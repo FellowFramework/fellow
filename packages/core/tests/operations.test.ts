@@ -1,0 +1,264 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { z } from 'zod'
+import {
+  cancelWorkflow,
+  closeDb,
+  configureCache,
+  cronMatches,
+  defineEvent,
+  defineJob,
+  defineRoute,
+  defineSchedule,
+  defineWorkflow,
+  dispatch,
+  emitEvent,
+  executeRoute,
+  getPool,
+  getWorkflow,
+  listJobs,
+  memoryStore,
+  nextRun,
+  onEvent,
+  once,
+  parseCron,
+  registerApp,
+  resetApp,
+  resetEnv,
+  retryJob,
+  runAsTenant,
+  runDueSchedules,
+  runJobs,
+  signToken,
+  signalWorkflow,
+  startWorkflow,
+  transaction,
+  createTenant,
+  sql,
+} from '../src'
+
+process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
+resetEnv()
+const enabled = !!process.env.DATABASE_URL
+const tenant = crypto.randomUUID()
+const suffix = crypto.randomUUID().slice(0, 8)
+
+beforeAll(async () => {
+  resetApp()
+  configureCache(memoryStore())
+  registerApp({ modules: [{ id: 'ops', version: '1.0.0', fellow: '^1.0.0-alpha.0', permissions: { 'ops.thing.write': 'Write' } }] })
+  if (enabled) {
+    await getPool()`delete from fellow_jobs where name like 'ops.%' or (name like 'fellow.%' and status <> 'completed')`
+    await getPool().unsafe(`
+      drop table if exists fwtest_ops;
+      create table fwtest_ops (id serial primary key, tenant_id uuid not null, label text not null);
+      alter table fwtest_ops enable row level security;
+      alter table fwtest_ops force row level security;
+      create policy tenant_isolation on fwtest_ops
+        using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+        with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);`)
+  }
+})
+afterAll(async () => {
+  if (enabled) {
+    await getPool().unsafe('drop table if exists fwtest_ops')
+    await getPool()`delete from fellow_jobs where tenant_id = ${tenant} or name like 'ops.%'`
+    await getPool()`delete from fellow_workflows where tenant_id = ${tenant}`
+    await getPool()`delete from fellow_tenants where slug = ${`ops-${suffix}`}`
+  }
+  resetApp()
+  await closeDb()
+})
+
+describe('cron', () => {
+  test('parses fields, steps, ranges and aliases; computes the next run (UTC)', () => {
+    const every15 = parseCron('*/15 9-17 * * 1-5')
+    expect(cronMatches(every15, new Date('2026-12-07T09:30:00Z'))).toBe(true) // Monday
+    expect(cronMatches(every15, new Date('2026-12-06T09:30:00Z'))).toBe(false) // Sunday
+    expect(nextRun(parseCron('@daily'), new Date('2026-12-03T10:00:00Z')).toISOString()).toBe('2026-12-04T00:00:00.000Z')
+    expect(() => parseCron('61 * * * *')).toThrow()
+    expect(() => parseCron('* * *')).toThrow()
+  })
+})
+
+describe.skipIf(!enabled)('jobs', () => {
+  test('run in the tenant context of the dispatch, retry with backoff, then go to the dead-letter state', async () => {
+    const seen: (string | null)[] = []
+    let failures = 2
+    const job = defineJob({
+      name: 'ops.thing.process',
+      payload: z.object({ label: z.string() }),
+      maxAttempts: 3,
+      backoff: 0,
+      async handler({ label }, context) {
+        seen.push(context.tenantId)
+        if (label === 'flaky' && failures-- > 0) throw new Error('temporary')
+        if (label === 'broken') throw new Error('always')
+        await sql`insert into fwtest_ops (tenant_id, label) values (${context.tenantId}, ${label})`
+      },
+    })
+    await runAsTenant(tenant, async () => {
+      await dispatch(job, { label: 'ok' })
+      await dispatch(job, { label: 'flaky' })
+      await dispatch(job, { label: 'broken' })
+    })
+    for (let i = 0; i < 4; i++) await runJobs({ queues: ['default'] })
+    expect(seen.every((value) => value === tenant)).toBe(true)
+    expect((await runAsTenant(tenant, () => sql<{ label: string }>`select label from fwtest_ops order by label`)).map((r) => r.label)).toEqual(['flaky', 'ok'])
+    const [dead] = await listJobs({ status: 'dead', name: 'ops.thing.process' })
+    expect(dead).toMatchObject({ attempts: 3, last_error: 'Error: always' })
+    expect(await retryJob(dead!.id)).toBe(true)
+    expect((await listJobs({ status: 'pending', name: 'ops.thing.process' })).length).toBe(1)
+    await getPool()`update fellow_jobs set status = 'cancelled' where name = 'ops.thing.process' and status = 'pending'`
+  })
+
+  test('jobs dispatched in a rolled-back transaction never run; idempotency keys deduplicate', async () => {
+    const job = defineJob({ name: 'ops.thing.noop', payload: z.object({}), handler: () => undefined })
+    await expect(
+      runAsTenant(tenant, () =>
+        transaction(async () => {
+          await dispatch(job, {})
+          throw new Error('rollback')
+        }),
+      ),
+    ).rejects.toThrow('rollback')
+    expect(await listJobs({ name: 'ops.thing.noop' })).toEqual([])
+    const first = await runAsTenant(tenant, () => dispatch(job, {}, { idempotencyKey: 'k1' }))
+    const second = await runAsTenant(tenant, () => dispatch(job, {}, { idempotencyKey: 'k1' }))
+    expect([first.duplicate, second.duplicate]).toEqual([false, true])
+    await runJobs()
+  })
+})
+
+describe.skipIf(!enabled)('durable events (transactional outbox)', () => {
+  test('are recorded with the transaction and delivered once per consumer by workers', async () => {
+    const created = defineEvent({ name: 'ops.thing.created', version: 1, payload: z.object({ label: z.string() }) })
+    const delivered: string[] = []
+    let fail = true
+    onEvent(created, async ({ label }) => {
+      if (fail) {
+        fail = false
+        throw new Error('consumer down')
+      }
+      await once(`indexed:${label}`, async () => void delivered.push(label))
+    }, { durable: 'ops.index' })
+
+    await expect(runAsTenant(tenant, () => transaction(async () => {
+      await emitEvent(created, { label: 'lost' })
+      throw new Error('rollback')
+    }))).rejects.toThrow()
+    await runAsTenant(tenant, () => transaction(() => emitEvent(created, { label: 'kept' })))
+    expect(delivered).toEqual([]) // not inline
+    await runJobs()
+    await getPool()`update fellow_jobs set run_at = now() where name = 'fellow.event.deliver' and status = 'pending'`
+    await runJobs()
+    expect(delivered).toEqual(['kept'])
+  })
+})
+
+describe.skipIf(!enabled)('durable workflows', () => {
+  const calls: string[] = []
+  const routing = defineWorkflow({
+    name: 'ops.document.routing',
+    version: 1,
+    input: z.object({ doc: z.string() }),
+    async run(ctx, input) {
+      const reserved = await ctx.step('reserve', () => (calls.push(`reserve:${input.doc}`), 'R1'), { compensate: (id) => void calls.push(`release:${id}`) })
+      const decision = await ctx.waitForSignal<{ approved: boolean }>('approval', { timeout: '3d' })
+      if (!decision?.approved) throw new Error('rejected')
+      await ctx.sleep('cooldown', 1)
+      await ctx.step('archive', () => void calls.push('archive'))
+      return { reserved }
+    },
+  })
+
+  const advance = async () => {
+    await getPool()`update fellow_jobs set run_at = now() where name = 'fellow.workflow.run' and status = 'pending'`
+    await runJobs()
+  }
+
+  test('survive suspension: steps run once, signals resume, sleeps wake up, the result is kept', async () => {
+    calls.length = 0
+    const { id } = await runAsTenant(tenant, () => startWorkflow(routing, { doc: 'D1' }, { idempotencyKey: 'D1' }))
+    expect((await runAsTenant(tenant, () => startWorkflow(routing, { doc: 'D1' }, { idempotencyKey: 'D1' }))).duplicate).toBe(true)
+    await advance()
+    expect((await getWorkflow(id)).status).toBe('waiting')
+    await advance() // nothing to do while waiting
+    await runAsTenant(tenant, () => signalWorkflow(id, 'approval', { approved: true }))
+    await advance()
+    expect((await getWorkflow(id)).status).toBe('sleeping')
+    await getPool()`update fellow_workflow_steps set wake_at = now() - interval '1 second' where workflow_id = ${id} and step = 'cooldown'`
+    await advance()
+    const done = await getWorkflow(id)
+    expect(done).toMatchObject({ status: 'completed', output: { reserved: 'R1' } })
+    expect(calls).toEqual(['reserve:D1', 'archive'])
+    expect(done.steps.map((s) => `${s.step}:${s.status}`)).toEqual(['reserve:completed', 'approval:completed', 'cooldown:completed', 'archive:completed'])
+    await expect(runAsTenant(crypto.randomUUID(), () => getWorkflow(id))).rejects.toMatchObject({ code: 'workflow.not_found' })
+  })
+
+  test('failures and cancellations compensate completed steps', async () => {
+    calls.length = 0
+    const rejected = await runAsTenant(tenant, () => startWorkflow(routing, { doc: 'D2' }))
+    await advance()
+    await runAsTenant(tenant, () => signalWorkflow(rejected.id, 'approval', { approved: false }))
+    for (let i = 0; i < 6; i++) {
+      await getPool()`update fellow_workflows set locked_until = null where id = ${rejected.id}`
+      await advance()
+    }
+    expect(await getWorkflow(rejected.id)).toMatchObject({ status: 'failed', error: 'Error: rejected' })
+    expect(calls).toEqual(['reserve:D2', 'release:R1'])
+
+    calls.length = 0
+    const cancelled = await runAsTenant(tenant, () => startWorkflow(routing, { doc: 'D3' }))
+    await advance()
+    await runAsTenant(tenant, () => cancelWorkflow(cancelled.id))
+    await advance()
+    expect((await getWorkflow(cancelled.id)).status).toBe('cancelled')
+    expect(calls).toEqual(['reserve:D3', 'release:R1'])
+  })
+})
+
+describe.skipIf(!enabled)('scheduler', () => {
+  test('queues one job per active tenant and minute, even with several schedulers', async () => {
+    const t = await createTenant({ slug: `ops-${suffix}`, name: 'Ops' })
+    const ran: (string | null)[] = []
+    const job = defineJob({ name: 'ops.report.build', payload: z.object({}), handler: (_, context) => void ran.push(context.tenantId) })
+    defineSchedule({ name: 'ops.nightly-report', cron: '0 3 * * *', job })
+    const at = new Date('2026-12-04T03:00:20Z')
+    const first = await runDueSchedules(at, { force: true })
+    const second = await runDueSchedules(at, { force: true })
+    expect(first).toBeGreaterThanOrEqual(1)
+    expect(second).toBe(0)
+    await runJobs()
+    expect(ran).toContain(t.id)
+    expect(await runDueSchedules(new Date('2026-12-04T03:01:00Z'), { force: true })).toBe(0)
+  })
+})
+
+describe.skipIf(!enabled)('idempotent routes', () => {
+  let count = 0
+  const create = defineRoute({
+    id: 'ops.things.create',
+    method: 'POST',
+    path: '/things',
+    input: { body: z.object({ label: z.string() }) },
+    output: z.object({ n: z.number() }),
+    access: { permission: 'ops.thing.write' },
+    tenant: 'required',
+    idempotent: true,
+    status: 201,
+    handler: () => ({ n: ++count }),
+  })
+
+  test('a retried request with the same key gets the first response; a different body is refused', async () => {
+    const token = await signToken({ subject: 'ana', tenantId: tenant, permissions: ['ops.thing.write'] })
+    const send = (key: string, body: unknown) =>
+      executeRoute(create.contract, new Request('http://x/things', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'idempotency-key': key }, body: JSON.stringify(body) }), {})
+    const key = `key-${crypto.randomUUID()}`
+    const first = await send(key, { label: 'a' })
+    const replay = await send(key, { label: 'a' })
+    expect([first.status, await first.json()]).toEqual([201, { n: 1 }])
+    expect([replay.status, await replay.json(), replay.headers.get('idempotent-replayed')]).toEqual([201, { n: 1 }, 'true'])
+    expect((await (await send(key, { label: 'b' })).json()).error.code).toBe('idempotency.key_reused')
+    expect(await (await send(`other-${key}`, { label: 'a' })).json()).toEqual({ n: 2 })
+  })
+})

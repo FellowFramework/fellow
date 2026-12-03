@@ -1,0 +1,63 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { Diagnostic } from '@fellow/core'
+import { EXIT, paint, type CommandContext, type CommandResult } from './runtime'
+
+export interface PlannedFile {
+  path: string
+  content: string
+  /** `update` rewrites an existing file on purpose (e.g. adding a permission to a manifest). */
+  intent?: 'create' | 'update'
+}
+
+export interface PlanStep {
+  path: string
+  action: 'create' | 'update' | 'unchanged' | 'conflict'
+}
+
+/**
+ * Generators never write directly: they produce a plan, which is shown (--dry-run)
+ * or applied. Re-running a generator is safe: identical files are left untouched and
+ * diverging files are reported as conflicts unless --force is given.
+ */
+export function executePlan(context: CommandContext, files: PlannedFile[], notes: Diagnostic[] = []): CommandResult {
+  const dryRun = !!context.flags['dry-run']
+  const force = !!context.flags.force
+  const steps: PlanStep[] = files.map((file) => {
+    const target = join(context.root, file.path)
+    if (!existsSync(target)) return { path: file.path, action: 'create' }
+    if (readFileSync(target, 'utf8') === file.content) return { path: file.path, action: 'unchanged' }
+    return { path: file.path, action: file.intent === 'update' || force ? 'update' : 'conflict' }
+  })
+  const conflicts = steps.filter((step) => step.action === 'conflict')
+  const diagnostics: Diagnostic[] = [
+    ...notes,
+    ...conflicts.map((step) => ({
+      id: 'FW-GEN-001',
+      severity: 'error' as const,
+      rule: 'generator-does-not-overwrite',
+      file: step.path,
+      message: 'File already exists with different content.',
+      suggestion: 'Review the file, then re-run with --force to overwrite it, or remove it first.',
+    })),
+  ]
+  const applied = !dryRun && conflicts.length === 0
+  if (applied) {
+    for (const [index, file] of files.entries()) {
+      if (steps[index]!.action === 'unchanged') continue
+      const target = join(context.root, file.path)
+      mkdirSync(dirname(target), { recursive: true })
+      writeFileSync(target, file.content)
+    }
+  }
+  const mark = { create: paint.green('create   '), update: paint.yellow('update   '), unchanged: paint.dim('unchanged'), conflict: paint.red('conflict ') }
+  return {
+    exitCode: conflicts.length > 0 ? EXIT.FAILED : EXIT.OK,
+    data: { applied, dryRun, steps },
+    diagnostics,
+    text: [
+      dryRun ? paint.bold('Plan (dry run, nothing written):') : applied ? paint.bold('Applied:') : paint.bold('Not applied:'),
+      ...steps.map((step) => `  ${mark[step.action]} ${step.path}`),
+    ].join('\n'),
+  }
+}

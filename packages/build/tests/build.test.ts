@@ -1,0 +1,66 @@
+import { expect, test } from 'bun:test'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { compileSfc, readTemplate, renderShell } from '../src'
+import { bundleDependencies, depId } from '../src/dev'
+
+const SFC = `<script setup lang="ts">
+import { ref } from 'vue'
+const count = ref<number>(1)
+</script>
+<template><button @click="count++">n {{ count }}</button></template>
+<style scoped>button { color: red }</style>`
+
+test('compileSfc: browser, server and HMR outputs from the official compiler', () => {
+  const browser = compileSfc('/app/A.vue', SFC, { production: true })
+  expect(browser.code).toContain('export default __sfc__')
+  expect(browser.code).not.toContain('ref<number>') // TypeScript stripped
+  expect(browser.css).toMatch(/button\[data-v-[0-9a-f]{8}\]/)
+  expect(browser.code).not.toContain('__file') // no absolute paths in production
+  expect(compileSfc('/app/A.vue', SFC, { ssr: true }).code).toContain('ssrRender')
+  const hot = compileSfc('/app/A.vue', SFC, { hmr: true })
+  expect(hot.code).toContain('__sfc__.render = render')
+  expect(hot.code).toContain(`__fellowHot.vue(__sfc__, "${hot.id}", "${hot.scriptHash}")`)
+  // A template-only edit keeps the script hash (re-render with state); a script edit changes it (reload).
+  expect(compileSfc('/app/A.vue', SFC.replace('n {{', 'clicks {{'), { hmr: true }).scriptHash).toBe(hot.scriptHash)
+  expect(compileSfc('/app/A.vue', SFC.replace('ref<number>(1)', 'ref<number>(2)'), { hmr: true }).scriptHash).not.toBe(hot.scriptHash)
+})
+
+test('compileSfc: template-only and script-only components', () => {
+  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>').code).toContain('__sfc__.render = render')
+  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>', { ssr: true }).code).toContain('__sfc__.ssrRender = render')
+})
+
+test('index.html is the template; the entry script is replaced by the given tags', () => {
+  const root = join(import.meta.dir, `.tmp-shell-${process.pid}`)
+  mkdirSync(root, { recursive: true })
+  try {
+    writeFileSync(join(root, 'index.html'), '<html><head><title>x</title></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    const { html, entry } = readTemplate(root)
+    expect(entry).toBe(join(root, 'src/main.ts'))
+    const shell = renderShell(html, { styles: ['/_fellow/a.css'], scripts: ['/_fellow/main.js'] })
+    expect(shell).toContain('<link rel="stylesheet" href="/_fellow/a.css"></head>')
+    expect(shell).toContain('<script type="module" src="/_fellow/main.js"></script>')
+    expect(shell).not.toContain('/src/main.ts')
+    writeFileSync(join(root, 'index.html'), '<html><body></body></html>')
+    expect(() => readTemplate(root)).toThrow(/must load the client entry/)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('dependencies are pre-bundled once with shared chunks (one Vue instance for every importer)', async () => {
+  expect(depId('@inertiajs/vue3')).toBe('@inertiajs__vue3')
+  const root = join(import.meta.dir, '..')
+  const outputs = await bundleDependencies(root, ['vue', 'vue/server-renderer', 'not-installed-pkg'])
+  expect([...outputs.keys()]).toEqual(expect.arrayContaining(['vue.js', 'vue__server-renderer.js']))
+  // vue/server-renderer imports vue: with splitting, Vue lives in a shared chunk both entries import.
+  const chunks = [...outputs.keys()].filter((name) => name.startsWith('chunk-'))
+  expect(chunks.length).toBeGreaterThan(0)
+  expect(outputs.get('vue.js')).toContain('chunk-')
+  expect(outputs.get('vue__server-renderer.js')).toContain('chunk-')
+  // A missing package fails in the browser with a clear message instead of breaking every dependency.
+  expect(outputs.get('not-installed-pkg.js')).toContain('cannot resolve dependency "not-installed-pkg"')
+  // Development build: Vue's HMR runtime is present.
+  expect([...outputs.values()].join('\n')).toContain('__VUE_HMR_RUNTIME__')
+})

@@ -1,0 +1,370 @@
+import { recordError } from './error-groups'
+import { hostname } from 'node:os'
+import { z as zod, type z } from 'zod'
+import { captureContext, runWithEnvelope, type ContextEnvelope } from './context'
+import { getPool, sql, transaction } from './db'
+import { FellowError, errors } from './errors'
+import { currentRegisteringModule, durableConsumer, setOutboxWriter } from './event'
+import { isModuleActive } from './lifecycle'
+import { log } from './logger'
+import { getApp } from './registry'
+import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
+
+export interface JobContext {
+  jobId: string
+  attempt: number
+  /** Tenant of the work (from the envelope captured at dispatch), or null. */
+  tenantId: string | null
+}
+
+export interface JobDefinition<S extends z.ZodType = z.ZodType> {
+  /** `<module>.<entity>.<action>`, e.g. `records.document.index`. */
+  name: string
+  payload: S
+  /** Queue name. Workers choose the queues they serve. Default: `default`. */
+  queue?: string
+  /** Attempts before the job goes to the dead-letter state. Default: 5. */
+  maxAttempts?: number
+  /** Exponential backoff: base delay in seconds (doubled each attempt, with jitter), capped by `maxBackoff`. Default: 5 s, max 1 h. */
+  backoff?: number
+  maxBackoff?: number
+  /** Seconds a worker holds the job before another may take it over. Default: 300. */
+  timeout?: number
+  handler: (payload: z.output<S>, context: JobContext) => Promise<void> | void
+}
+
+interface RegisteredJob extends JobDefinition {
+  module: string | null
+}
+
+const jobs = new Map<string, RegisteredJob>()
+
+/** Declares a job. Modules keep them in `jobs/*.ts`; they are loaded at boot and by workers. */
+export function defineJob<S extends z.ZodType>(definition: JobDefinition<S>): JobDefinition<S> {
+  jobs.set(definition.name, { ...(definition as unknown as JobDefinition), module: definition.name.startsWith('fellow.') ? null : currentRegisteringModule() ?? definition.name.split('.')[0]! })
+  return definition
+}
+
+export function getJob(name: string): RegisteredJob | undefined {
+  return jobs.get(name)
+}
+
+export interface DispatchOptions {
+  /** Delay in seconds. */
+  delay?: number
+  runAt?: Date
+  /** A second dispatch with the same key (for the same job) is ignored. */
+  idempotencyKey?: string
+  /** Override the envelope (tenant, subject, roles). Default: the current context. */
+  envelope?: ContextEnvelope
+}
+
+export interface Dispatched {
+  id: string | null
+  /** True when an earlier dispatch with the same idempotency key exists. */
+  duplicate: boolean
+}
+
+/**
+ * Queues a job. Inside `transaction()` the job is committed (or rolled back) with the transaction:
+ * work is never queued for data that was not saved. The tenant, subject and trace travel with it.
+ */
+export async function dispatch<S extends z.ZodType>(job: JobDefinition<S>, payload: z.input<S>, options: DispatchOptions = {}): Promise<Dispatched> {
+  const parsed = job.payload.safeParse(payload)
+  if (!parsed.success) throw errors.validation(`job ${job.name}`, parsed.error.issues)
+  const envelope = options.envelope ?? captureContext()
+  const runAt = options.runAt ?? new Date(Date.now() + (options.delay ?? 0) * 1000)
+  const rows = await sql<{ id: string }>`
+    insert into fellow_jobs (tenant_id, queue, name, payload, envelope, max_attempts, run_at, idempotency_key)
+    values (${envelope.tenantId}, ${job.queue ?? 'default'}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.maxAttempts ?? 5}, ${runAt}, ${options.idempotencyKey ?? null})
+    on conflict (name, idempotency_key) where idempotency_key is not null do nothing
+    returning id`
+  return rows[0] ? { id: String(rows[0].id), duplicate: false } : { id: null, duplicate: true }
+}
+
+export interface JobRow {
+  id: string
+  tenant_id: string | null
+  queue: string
+  name: string
+  payload: unknown
+  envelope: ContextEnvelope
+  status: 'pending' | 'running' | 'completed' | 'dead' | 'cancelled'
+  attempts: number
+  max_attempts: number
+  run_at: Date
+  last_error: string | null
+  created_at: Date
+  finished_at: Date | null
+}
+
+function backoffSeconds(job: RegisteredJob | undefined, attempt: number): number {
+  const base = job?.backoff ?? 5
+  const max = job?.maxBackoff ?? 3600
+  const delay = Math.min(max, base * 2 ** (attempt - 1))
+  return Math.round(delay * (0.8 + Math.random() * 0.4))
+}
+
+/** Lease long enough for the slowest job: a job is only taken over after its own timeout. */
+function leaseSeconds(): number {
+  return Math.max(300, ...[...jobs.values()].map((job) => job.timeout ?? 300)) + 30
+}
+
+/** Claims ready jobs (and jobs whose worker died), skipping rows other workers hold. */
+async function claim(workerId: string, queues: string[], limit: number): Promise<JobRow[]> {
+  return (await getPool()`
+    update fellow_jobs set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
+      locked_until = now() + make_interval(secs => ${leaseSeconds()})
+    where id in (
+      select id from fellow_jobs
+      where queue = any(${queues}) and (
+        (status = 'pending' and run_at <= now()) or (status = 'running' and locked_until < now())
+      )
+      order by run_at limit ${limit}
+      for update skip locked
+    )
+    returning *`) as JobRow[]
+}
+
+async function finish(row: JobRow, error: unknown): Promise<'completed' | 'retry' | 'dead'> {
+  const definition = jobs.get(row.name)
+  if (!error) {
+    await getPool()`update fellow_jobs set status = 'completed', finished_at = now(), locked_by = null, locked_until = null, last_error = null where id = ${row.id}`
+    return 'completed'
+  }
+  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  const permanent = error instanceof FellowError && error.status < 500 && error.status !== 409 && error.status !== 429
+  if (row.attempts >= row.max_attempts || permanent) {
+    await getPool()`update fellow_jobs set status = 'dead', finished_at = now(), locked_by = null, locked_until = null, last_error = ${message} where id = ${row.id}`
+    // Unexpected failures join the error groups read by `fellow errors` and `fellow diagnose`.
+    if (!permanent) await recordError(error, { route: `job:${row.name}`, requestId: row.envelope?.requestId, tenantId: row.tenant_id })
+    return 'dead'
+  }
+  await getPool()`
+    update fellow_jobs set status = 'pending', locked_by = null, locked_until = null, last_error = ${message},
+      run_at = now() + make_interval(secs => ${backoffSeconds(definition, row.attempts)}) where id = ${row.id}`
+  return 'retry'
+}
+
+/** Runs one claimed job in the tenant context of its envelope. */
+async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 'skipped'> {
+  const definition = jobs.get(row.name)
+  const started = performance.now()
+  const envelope = row.envelope?.requestId ? row.envelope : { tenantId: row.tenant_id, subject: null, roles: [], requestId: crypto.randomUUID() }
+  let error: unknown = null
+  await withRemoteParent(envelope.traceparent, () =>
+    withSpan(`job ${row.name}`, { 'fellow.job.id': String(row.id), 'fellow.job.attempt': row.attempts, 'fellow.tenant': row.tenant_id ?? '' }, async () =>
+      runWithEnvelope(envelope, async () => {
+        try {
+          if (!definition) throw new FellowError('job.unknown', `No job named "${row.name}" is registered in this worker.`, { status: 500 })
+          if (definition.module && row.tenant_id && getApp().moduleActivation && !(await isModuleActive(definition.module, row.tenant_id))) {
+            throw new FellowError('module.inactive', `Module "${definition.module}" is not active for the tenant.`, { status: 409 })
+          }
+          const payload = definition.payload.parse(row.payload)
+          const timeout = (definition.timeout ?? 300) * 1000
+          await Promise.race([
+            definition.handler(payload, { jobId: String(row.id), attempt: row.attempts, tenantId: row.tenant_id }),
+            new Promise((_, reject) => setTimeout(() => reject(new FellowError('job.timeout', `Job exceeded ${timeout / 1000}s.`, { status: 504 })), timeout).unref?.()),
+          ])
+        } catch (cause) {
+          error = cause
+        }
+      }),
+    SpanKind.CONSUMER),
+  )
+  const outcome = await finish(row, error)
+  if (error) log[outcome === 'dead' ? 'error' : 'warn'](outcome === 'dead' ? 'job.dead' : 'job.retry', { jobId: row.id, job: row.name, attempt: row.attempts, tenantId: row.tenant_id, error })
+  instruments.jobs.add(1, { job: row.name, outcome })
+  instruments.jobDuration.record(performance.now() - started, { job: row.name })
+  return outcome
+}
+
+/**
+ * Processes ready jobs until none is left (or `max` jobs ran). Deterministic: used by tests and by
+ * `fellow work --once`. Delayed jobs are not waited for.
+ */
+export async function runJobs(options: { queues?: string[]; max?: number; workerId?: string } = {}): Promise<{ processed: number; completed: number; retried: number; dead: number }> {
+  const workerId = options.workerId ?? `once:${hostname()}:${process.pid}`
+  const queues = options.queues ?? [...new Set(['default', ...[...jobs.values()].map((job) => job.queue ?? 'default')])]
+  const totals = { processed: 0, completed: 0, retried: 0, dead: 0 }
+  while (totals.processed < (options.max ?? Infinity)) {
+    const batch = await claim(workerId, queues, 1)
+    if (batch.length === 0) break
+    const outcome = await execute(batch[0]!)
+    totals.processed++
+    if (outcome === 'completed') totals.completed++
+    else if (outcome === 'retry') totals.retried++
+    else if (outcome === 'dead') totals.dead++
+  }
+  return totals
+}
+
+export interface Worker {
+  id: string
+  stop(): Promise<void>
+}
+
+/**
+ * Starts a long-running worker: polls the queues, runs up to `concurrency` jobs at a time and
+ * records a heartbeat (`fellow doctor` warns when jobs wait and no worker is alive).
+ * `onTick` runs once per poll (the scheduler and the workflow timer use it).
+ */
+export function startWorker(options: { queues?: string[]; concurrency?: number; pollMs?: number; onTick?: () => Promise<void> } = {}): Worker {
+  const id = `${hostname()}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`
+  const queues = options.queues ?? ['default']
+  const concurrency = options.concurrency ?? 4
+  let running = 0
+  let stopped = false
+  let wake: (() => void) | null = null
+  const inflight = new Set<Promise<unknown>>()
+  const heartbeat = () =>
+    getPool()`insert into fellow_workers (id, host, queues) values (${id}, ${hostname()}, ${queues}) on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
+  const loop = async () => {
+    await heartbeat()
+    let lastBeat = Date.now()
+    while (!stopped) {
+      try {
+        if (Date.now() - lastBeat > 15_000) {
+          await heartbeat()
+          lastBeat = Date.now()
+        }
+        await options.onTick?.()
+        const free = concurrency - running
+        const batch = free > 0 ? await claim(id, queues, free) : []
+        for (const row of batch) {
+          running++
+          const task = execute(row).finally(() => {
+            running--
+            inflight.delete(task)
+          })
+          inflight.add(task)
+        }
+        if (batch.length === 0 || running >= concurrency) await new Promise<void>((resolve) => ((wake = resolve), setTimeout(resolve, options.pollMs ?? 1000)))
+      } catch (cause) {
+        log.error('worker.loop_failed', { error: cause })
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+      }
+    }
+  }
+  const done = loop()
+  log.info('worker.started', { worker: id, queues, concurrency })
+  return {
+    id,
+    async stop() {
+      stopped = true
+      wake?.()
+      await done
+      await Promise.allSettled(inflight)
+      await getPool()`delete from fellow_workers where id = ${id}`.catch(() => undefined)
+      log.info('worker.stopped', { worker: id })
+    },
+  }
+}
+
+export async function listJobs(filter: { status?: JobRow['status']; name?: string; tenantId?: string; limit?: number } = {}): Promise<JobRow[]> {
+  return (await getPool()`
+    select * from fellow_jobs
+    where (${filter.status ?? null}::text is null or status = ${filter.status ?? null})
+      and (${filter.name ?? null}::text is null or name = ${filter.name ?? null})
+      and (${filter.tenantId ?? null}::uuid is null or tenant_id = ${filter.tenantId ?? null}::uuid)
+    order by id desc limit ${Math.min(filter.limit ?? 50, 1000)}`) as JobRow[]
+}
+
+/** Puts a dead (or cancelled) job back in the queue with a fresh attempt budget. */
+export async function retryJob(id: string): Promise<boolean> {
+  const rows = await getPool()`update fellow_jobs set status = 'pending', attempts = 0, run_at = now(), finished_at = null, last_error = null where id = ${id} and status in ('dead', 'cancelled') returning id`
+  return rows.length > 0
+}
+
+export async function cancelJob(id: string): Promise<boolean> {
+  const rows = await getPool()`update fellow_jobs set status = 'cancelled', finished_at = now() where id = ${id} and status = 'pending' returning id`
+  return rows.length > 0
+}
+
+export interface QueueStats {
+  queue: string
+  pending: number
+  ready: number
+  running: number
+  dead: number
+  oldestReadySeconds: number | null
+}
+
+export async function queueStats(): Promise<{ queues: QueueStats[]; workers: { id: string; host: string; queues: string[]; heartbeat_at: Date }[] }> {
+  const queues = (await getPool()`
+    select queue,
+      count(*) filter (where status = 'pending')::int as pending,
+      count(*) filter (where status = 'pending' and run_at <= now())::int as ready,
+      count(*) filter (where status = 'running')::int as running,
+      count(*) filter (where status = 'dead')::int as dead,
+      extract(epoch from now() - min(run_at) filter (where status = 'pending' and run_at <= now()))::int as "oldestReadySeconds"
+    from fellow_jobs group by queue order by queue`) as QueueStats[]
+  const workers = (await getPool()`select id, host, queues, heartbeat_at from fellow_workers where heartbeat_at > now() - interval '60 seconds' order by id`) as never
+  return { queues, workers }
+}
+
+/** Deletes completed and cancelled jobs older than `days` (dead jobs are kept for inspection). */
+export async function pruneJobs(days: number): Promise<number> {
+  const rows = await getPool()`delete from fellow_jobs where status in ('completed', 'cancelled') and finished_at < now() - make_interval(days => ${days}) returning 1`
+  return rows.length
+}
+
+// ── Transactional outbox for durable event consumers ──────────────────────────────────────────
+
+
+const deliverEvent = defineJob({
+  name: 'fellow.event.deliver',
+  payload: zod.object({ eventId: zod.string(), consumer: zod.string() }),
+  maxAttempts: 8,
+  async handler({ eventId, consumer }) {
+    const registration = durableConsumer(consumer)
+    if (!registration) throw new FellowError('event.consumer_unknown', `No durable consumer "${consumer}" is registered in this worker.`, { status: 500 })
+    const [event] = (await getPool()`select payload from fellow_events where id = ${eventId}`) as { payload: unknown }[]
+    if (!event) return // pruned by retention
+    const tenantId = captureContext().tenantId
+    if (registration.module && tenantId && getApp().moduleActivation && !(await isModuleActive(registration.module, tenantId))) return
+    await registration.subscriber(event.payload)
+  },
+})
+
+setOutboxWriter(async (event, consumers) => {
+  const envelope = captureContext()
+  await sql`insert into fellow_events (id, tenant_id, name, version, payload, request_id) values (${event.id}, ${envelope.tenantId}, ${event.name}, ${event.version}, ${event.payload as object}, ${envelope.requestId})`
+  for (const consumer of consumers) await dispatch(deliverEvent, { eventId: event.id, consumer }, { idempotencyKey: `${event.id}:${consumer}`, envelope })
+  instruments.events.add(1, { event: event.name })
+})
+
+/** Event log of the current tenant (durable events), newest first. */
+export async function listEvents(filter: { name?: string; limit?: number } = {}): Promise<{ id: string; name: string; version: number; payload: unknown; request_id: string | null; created_at: Date }[]> {
+  const tenantId = captureContext().tenantId
+  return (await getPool()`
+    select id, name, version, payload, request_id, created_at from fellow_events
+    where tenant_id is not distinct from ${tenantId} and (${filter.name ?? null}::text is null or name = ${filter.name ?? null})
+    order by created_at desc limit ${Math.min(filter.limit ?? 50, 500)}`) as never
+}
+
+/**
+ * Runs `fn` once per key (per tenant), for idempotent consumers and jobs: a repeated delivery returns
+ * without running it again. Key and `fn` share one transaction: if `fn` fails, the key is not kept.
+ * Side effects outside the database (e-mail, HTTP) can still repeat if the process dies mid-way.
+ */
+export async function once(key: string, fn: () => Promise<void>, options: { ttlDays?: number } = {}): Promise<boolean> {
+  const scope = `once:${captureContext().tenantId ?? 'global'}`
+  return transaction(async () => {
+    const inserted = await sql`
+      insert into fellow_idempotency (scope, key, request_hash, status, expires_at) values (${scope}, ${key}, '', 'done', now() + make_interval(days => ${options.ttlDays ?? 30}))
+      on conflict (scope, key) do nothing returning 1`
+    if (inserted.length === 0) return false
+    await fn()
+    return true
+  })
+}
+
+/** Deletes outbox events older than `days` whose deliveries all finished. */
+export async function pruneEvents(days: number): Promise<number> {
+  const rows = await getPool()`
+    delete from fellow_events e where e.created_at < now() - make_interval(days => ${days})
+      and not exists (select 1 from fellow_jobs j where j.name = 'fellow.event.deliver' and j.status in ('pending', 'running', 'dead') and j.payload->>'eventId' = e.id::text)
+    returning 1`
+  return rows.length
+}

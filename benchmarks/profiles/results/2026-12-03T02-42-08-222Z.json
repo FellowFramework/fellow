@@ -1,0 +1,59 @@
+{
+  "at": "2026-12-03T02:42:08.222Z",
+  "bun": "1.4.4",
+  "platform": "linux-x64",
+  "cpus": 4,
+  "seconds": 5,
+  "concurrency": 32,
+  "executableMb": 104.4,
+  "results": {
+    "production": {
+      "startupMs": {
+        "median": 190.4,
+        "min": 183.9
+      },
+      "rssMb": {
+        "idle": 46.3,
+        "afterLoad": 72.2
+      },
+      "createStatus": 201,
+      "assetStatus": 200,
+      "health": {
+        "rps": 77775,
+        "p50": 0.36,
+        "p99": 1.64,
+        "errors": 0
+      },
+      "documentsList": {
+        "rps": 4017,
+        "p50": 7.64,
+        "p99": 15.55,
+        "errors": 0
+      }
+    },
+    "compiled": {
+      "startupMs": {
+        "median": 170.4,
+        "min": 163.1
+      },
+      "rssMb": {
+        "idle": 48.8,
+        "afterLoad": 74.9
+      },
+      "createStatus": 201,
+      "assetStatus": 200,
+      "health": {
+        "rps": 76362,
+        "p50": 0.36,
+        "p99": 1.88,
+        "errors": 0
+      },
+      "documentsList": {
+        "rps": 4396,
+        "p50": 6.8,
+        "p99": 13.59,
+        "errors": 0
+      }
+    }
+  }
+}

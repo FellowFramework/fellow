@@ -1,0 +1,146 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { FELLOW_VERSION, type Diagnostic } from '@fellow/core'
+import { loadProject } from '@fellow/core/project'
+import { listSkills } from './agent/skills'
+import { FELLOW_RANGE } from './generators'
+import { executePlan, type PlannedFile } from './plan'
+import { readLock } from './registry'
+import { EXIT, paint, type Command, type CommandContext } from './runtime'
+
+/**
+ * What changed in each release that an application must know about when upgrading.
+ * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
+ */
+export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-alpha.1',
+    changes: [
+      'First pre-release of Fellow 1.0.',
+      'Modules and applications declare `fellow: ^1.0.0-alpha.0`, which accepts every later pre-release and the final 1.x.',
+    ],
+    actions: ['bun fellow upgrade', 'bun fellow migrate'],
+  },
+]
+
+const caretBase = (range: string) => /^\^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim())?.[1] ?? null
+
+interface UpgradeReport {
+  framework: string
+  from: string | null
+  notes: typeof UPGRADE_NOTES
+  plan: (PlannedFile & { reason: string })[]
+  diagnostics: Diagnostic[]
+}
+
+/** Reads the project and works out what an upgrade to the installed Fellow version involves. */
+async function analyze(context: CommandContext): Promise<UpgradeReport> {
+  const plan: UpgradeReport['plan'] = []
+  const diagnostics: Diagnostic[] = []
+  const project = await loadProject(context.root)
+  const lock = readLock(context.root)
+  const seen: string[] = []
+
+  for (const module of project.modules) {
+    const range = module.manifest?.fellow
+    if (!range || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
+    const base = caretBase(range)
+    if (base) seen.push(base)
+    if (lock[module.id]) {
+      diagnostics.push({ id: 'FW-UPG-001', severity: 'error', rule: 'module-compatibility', module: module.id, file: module.manifestFile, message: `${module.id}@${module.manifest!.version} (from registry ${lock[module.id]!.registry}) requires Fellow ${range}.`, suggestion: `Install a compatible version from its publisher: \`fellow module:outdated\`, then \`fellow module:install ${module.id} --upgrade\`. Do not edit vendored modules.` })
+      continue
+    }
+    const source = readFileSync(join(context.root, module.manifestFile), 'utf8')
+    const pattern = new RegExp(`fellow:\\s*(['"])${range.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\1`)
+    if (base && Bun.semver.order(base, FELLOW_VERSION) < 0 && pattern.test(source)) {
+      plan.push({ path: module.manifestFile, content: source.replace(pattern, `fellow: '${FELLOW_RANGE}'`), intent: 'update', reason: `${module.id}: fellow ${range} → ${FELLOW_RANGE}` })
+    } else {
+      diagnostics.push({ id: 'FW-UPG-001', severity: 'error', rule: 'module-compatibility', module: module.id, file: module.manifestFile, message: `${module.id} requires Fellow ${range}, which ${FELLOW_VERSION} does not satisfy, and the range cannot be rewritten automatically.`, suggestion: 'Review the module against the upgrade notes, then set its `fellow` range by hand.' })
+    }
+  }
+
+  const packageFile = join(context.root, 'package.json')
+  if (existsSync(packageFile)) {
+    const text = readFileSync(packageFile, 'utf8')
+    const json = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+    let changed = text
+    for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
+      for (const [name, range] of Object.entries(group)) {
+        if (!name.startsWith('@fellow/') || range.startsWith('workspace:') || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
+        const base = caretBase(range)
+        if (base) seen.push(base)
+        changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${FELLOW_RANGE}"`)
+      }
+    }
+    if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: `@fellow/* dependencies → ${FELLOW_RANGE}` })
+  }
+
+  // Installed agent skills follow the framework version: stale skills teach outdated commands.
+  for (const dir of ['.agents/skills', '.claude/skills']) {
+    for (const skill of listSkills()) {
+      const path = `${dir}/${skill.name}/SKILL.md`
+      const target = join(context.root, path)
+      if (!existsSync(target)) continue
+      const current = readFileSync(skill.file, 'utf8')
+      if (readFileSync(target, 'utf8') !== current) plan.push({ path, content: current, intent: 'update', reason: `skill ${skill.name} → ${FELLOW_VERSION}` })
+    }
+  }
+
+  const from = seen.sort(Bun.semver.order)[0] ?? null
+  const notes = UPGRADE_NOTES.filter((entry) => (from ? Bun.semver.order(entry.version, from) > 0 : false) && Bun.semver.order(entry.version, FELLOW_VERSION) <= 0)
+  return { framework: FELLOW_VERSION, from, notes, plan, diagnostics }
+}
+
+function renderNotes(notes: typeof UPGRADE_NOTES): string[] {
+  return notes.flatMap((note) => [`${paint.bold(note.version)}`, ...note.changes.map((change) => `  - ${change}`), ...note.actions.map((action) => `  ${paint.cyan('→')} ${action}`)])
+}
+
+export const upgradeCommands: Command[] = [
+  {
+    name: 'upgrade:check',
+    summary: 'Check compatibility with the installed Fellow version: module ranges, @fellow/* dependencies, agent skills; lists the release notes to read.',
+    usage: 'fellow upgrade:check',
+    async run(context) {
+      const report = await analyze(context)
+      const blocked = report.diagnostics.some((d) => d.severity === 'error')
+      const pending = report.plan.length > 0
+      return {
+        exitCode: blocked || pending ? EXIT.FAILED : EXIT.OK,
+        data: { framework: report.framework, from: report.from, notes: report.notes, codemods: report.plan.map(({ path, reason }) => ({ path, reason })) },
+        diagnostics: [
+          ...report.diagnostics,
+          ...(pending ? [{ id: 'FW-UPG-002', severity: 'warning' as const, rule: 'upgrade-pending', message: `${report.plan.length} file(s) can be upgraded automatically.`, suggestion: 'Run `fellow upgrade --dry-run`, review, then `fellow upgrade`.' }] : []),
+        ],
+        text: [
+          `Fellow ${report.framework}${report.from ? ` · project written for ${report.from}` : ''}`,
+          ...(report.plan.length ? ['', paint.bold('Automatic changes'), ...report.plan.map((step) => `  ${step.path} ${paint.dim(step.reason)}`)] : []),
+          ...(report.notes.length ? ['', paint.bold('Release notes'), ...renderNotes(report.notes)] : []),
+          ...(!blocked && !pending ? ['', paint.green('The project is compatible with this Fellow version.')] : []),
+        ].join('\n'),
+      }
+    },
+  },
+  {
+    name: 'upgrade',
+    summary: 'Apply the automatic upgrade changes (module fellow ranges, @fellow/* dependencies, installed skills), then print the release notes.',
+    usage: 'fellow upgrade [--dry-run]',
+    options: [{ name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' }],
+    mutates: true,
+    async run(context) {
+      const report = await analyze(context)
+      const result = executePlan(context, report.plan.map(({ reason, ...file }) => file), report.diagnostics)
+      const blocked = report.diagnostics.some((d) => d.severity === 'error')
+      return {
+        ...result,
+        exitCode: blocked ? EXIT.FAILED : result.exitCode,
+        data: { ...(result.data as object), notes: report.notes, from: report.from, framework: report.framework },
+        text: [
+          report.plan.length ? result.text : 'Nothing to change automatically.',
+          ...(report.notes.length ? ['', paint.bold('Release notes'), ...renderNotes(report.notes)] : []),
+          '',
+          'Next: bun install, bun fellow migrate, bun fellow check --tests',
+        ].join('\n'),
+      }
+    },
+  },
+]

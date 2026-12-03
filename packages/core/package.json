@@ -1,0 +1,37 @@
+{
+  "name": "@fellow/core",
+  "version": "1.0.0-alpha.1",
+  "description": "Fellow Framework core: contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./nitro": "./src/nitro.ts",
+    "./testing": "./src/testing.ts",
+    "./project": "./src/project/index.ts",
+    "./contracts": "./src/contracts.ts",
+    "./otel": "./src/otel.ts"
+  },
+  "files": [
+    "src",
+    "docs"
+  ],
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "jose": "^6.0.0",
+    "nodemailer": "^10.6.3",
+    "openid-client": "^6.9.1",
+    "zod": "^4.0.0"
+  },
+  "peerDependencies": {
+    "nitro": ">=3.0.0-0"
+  },
+  "peerDependenciesMeta": {
+    "nitro": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2"
+  }
+}

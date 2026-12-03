@@ -1,0 +1,249 @@
+import { healthHandler, readinessHandler } from './health'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { AppSetup } from './app'
+import type { Identity } from './context'
+import { closeCache, configureCache, memoryStore } from './cache'
+import { closeDb } from './db'
+import { loadModuleListeners } from './event'
+import { runAsTenant } from './context'
+import { FellowError } from './errors'
+import { configureNotifications, memoryChannel, type Delivery } from './notification'
+import { executePage, type FellowPage } from './page'
+import { isPage, loadProject, migrate, type DiscoveredRoute, type Project } from './project'
+import { bootApp, buildIdentity, registerApp, resetApp } from './registry'
+import { executeRoute, type RouteContract } from './route'
+import { configureStorage, memoryDisk } from './storage'
+
+export interface CallOptions {
+  params?: Record<string, string>
+  query?: Record<string, string | number | boolean>
+  body?: unknown
+  /** Identity performing the call. Omit for an anonymous request. */
+  identity?: Identity | null
+  headers?: Record<string, string>
+  /** Client IP seen by middleware (rate limits). Default: 127.0.0.1. */
+  ip?: string
+}
+
+export interface CallResult<T = any> {
+  status: number
+  headers: Headers
+  body: T
+}
+
+export interface Agent {
+  /** Sends a request through routing with a cookie jar, like a browser. */
+  request<T = any>(method: string, path: string, init?: { body?: unknown; headers?: Record<string, string> }): Promise<CallResult<T>>
+  /** Cookies currently held. */
+  cookies: Map<string, string>
+}
+
+export interface TestApp {
+  project: Project
+  /** Runs a route or page by id through the full pipeline (auth, tenant, validation, handler, output contract). */
+  call<T = any>(routeId: string, options?: CallOptions): Promise<CallResult<T>>
+  /** Matches `path` against every route and page, as Nitro would, and runs it. */
+  request<T = any>(method: string, path: string, init?: RequestInit): Promise<CallResult<T>>
+  /** A browser-like client with a cookie jar (sessions, CSRF). Each agent has its own IP unless one is given. */
+  agent(options?: { ip?: string }): Agent
+  /** Notifications sent during the test (memory channel on every channel). */
+  notifications: Delivery[]
+  /**
+   * Cross-tenant check of every tenant-scoped route: `seed` creates data as tenant A and returns
+   * values for path parameters (e.g. `{ id }`); each route is then called as tenant B with every
+   * permission. See `IsolationOptions`.
+   */
+  checkIsolation(options: IsolationOptions): Promise<IsolationReport>
+  close(): Promise<void>
+}
+
+export interface IsolationOptions {
+  /** Runs as tenant A. Returns path parameter values (`{ id: document.id }`) for the seeded rows. */
+  seed: () => Promise<Record<string, string | number>>
+  /** Bodies for mutating routes, by route id. Mutating routes without a body are skipped (validation would stop them first). */
+  bodies?: Record<string, unknown>
+  /** Extra values that must never appear in tenant B's responses (titles, e-mails). */
+  markers?: string[]
+  /** Runs as tenant A after all calls; return false when the seeded data was changed. */
+  verify?: () => Promise<boolean>
+  /** Route ids to leave out. */
+  skip?: string[]
+}
+
+export interface IsolationReport {
+  tenants: { a: string; b: string }
+  checked: { route: string; method: string; status: number }[]
+  skipped: { route: string; reason: string }[]
+  leaks: { route: string; status: number; reason: string }[]
+}
+
+async function checkIsolation(app: TestApp, routes: Map<string, Contract>, options: IsolationOptions): Promise<IsolationReport> {
+  const a = crypto.randomUUID()
+  const b = crypto.randomUUID()
+  const seeded = await runAsTenant(a, options.seed)
+  const secrets = [...Object.values(seeded).map(String), ...(options.markers ?? [])].filter((value) => value.length >= 6)
+  const intruder = testIdentity({ tenantId: b, permissions: ['*'], subject: 'isolation-intruder' })
+  const report: IsolationReport = { tenants: { a, b }, checked: [], skipped: [], leaks: [] }
+  for (const contract of [...routes.values()].sort((x, y) => x.id.localeCompare(y.id))) {
+    if (contract.tenant !== 'required' || isPage(contract) || options.skip?.includes(contract.id)) continue
+    const names = [...contract.path.matchAll(/:([^/]+)/g)].map((match) => match[1]!)
+    const missing = names.filter((name) => seeded[name] === undefined)
+    if (missing.length > 0) {
+      report.skipped.push({ route: contract.id, reason: `no seeded value for :${missing.join(', :')}` })
+      continue
+    }
+    const mutating = !['GET', 'HEAD', 'DELETE'].includes(contract.method)
+    if (mutating && !(contract.id in (options.bodies ?? {}))) {
+      report.skipped.push({ route: contract.id, reason: 'mutating route without a body in options.bodies' })
+      continue
+    }
+    const params = Object.fromEntries(names.map((name) => [name, String(seeded[name])]))
+    const response = await app.call(contract.id, { identity: intruder, params, ...(mutating && { body: options.bodies![contract.id] }) })
+    report.checked.push({ route: contract.id, method: contract.method, status: response.status })
+    const text = typeof response.body === 'string' ? response.body : JSON.stringify(response.body ?? '')
+    const ok = response.status >= 200 && response.status < 300
+    if (ok && names.length > 0) report.leaks.push({ route: contract.id, status: response.status, reason: `tenant B reached tenant A's resource (${names.map((n) => `:${n}`).join(', ')})` })
+    else if (ok && secrets.some((secret) => text.includes(secret))) report.leaks.push({ route: contract.id, status: response.status, reason: "tenant A's data appears in tenant B's response" })
+  }
+  if (options.verify && !(await runAsTenant(a, options.verify))) report.leaks.push({ route: '(verify)', status: 0, reason: "tenant A's data changed after tenant B's calls" })
+  return report
+}
+
+type Contract = DiscoveredRoute['contract']
+
+function compile(path: string): RegExp {
+  const pattern = path
+    .split('/')
+    .map((part) => (part === '**' ? '.*' : part.startsWith(':') ? `(?<${part.slice(1)}>[^/]+)` : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .join('/')
+  return new RegExp(`^${pattern}/?$`)
+}
+
+async function parse(response: Response): Promise<CallResult> {
+  const text = await response.text()
+  let body: unknown = text
+  if ((response.headers.get('content-type') ?? '').includes('json')) body = text ? JSON.parse(text) : null
+  return { status: response.status, headers: response.headers, body }
+}
+
+/**
+ * Loads the application for tests: modules, roles, `app.ts` and listeners are registered,
+ * cache and storage run in memory and notifications are captured.
+ * With `migrate: true`, pending migrations are applied first.
+ */
+export async function createTestApp(options: { root?: string; migrate?: boolean; moduleActivation?: boolean } = {}): Promise<TestApp> {
+  const project = await loadProject(options.root)
+  if (project.diagnostics.length > 0) {
+    throw new FellowError('testing.project_invalid', 'Project failed to load.', { details: project.diagnostics })
+  }
+  process.env.FELLOW_SECRET ??= 'fellow-test-secret-not-for-production-use'
+  resetApp()
+  configureCache(memoryStore())
+  configureStorage(memoryDisk())
+  const channel = memoryChannel()
+  configureNotifications({ mail: channel, database: channel, sms: channel, whatsapp: channel })
+
+  registerApp({ modules: project.modules.flatMap((module) => (module.manifest ? [module.manifest] : [])) })
+  for (const module of project.modules) {
+    await loadModuleListeners(module.id, async () => {
+      for (const file of module.runtime) await import(pathToFileURL(join(project.root, file)).href)
+    })
+  }
+  const appFile = join(project.root, 'app.ts')
+  if (existsSync(appFile)) await bootApp((await import(pathToFileURL(appFile).href)).default as AppSetup)
+  // Module activation is off unless a test opts in: tests create random tenants.
+  registerApp({ moduleActivation: options.moduleActivation ?? false })
+  if (options.migrate) await migrate(project)
+
+  const routes = new Map<string, Contract>()
+  for (const module of project.modules) for (const route of module.routes) routes.set(route.contract.id, route.contract)
+  const table = [...routes.values()].map((contract) => ({ contract, regex: compile(contract.path) }))
+
+  const run = (contract: Contract, request: Request, params: Record<string, string>, identity?: Identity | null, ip = '127.0.0.1') =>
+    isPage(contract)
+      ? executePage(contract as FellowPage['contract'], request, { params, identity, ip })
+      : executeRoute(contract as RouteContract, request, { params, identity, ip })
+
+  const dispatch = async (request: Request, ip?: string) => {
+    const url = new URL(request.url)
+    if (request.method === 'GET' && url.pathname === '/__fellow/health') return parse(healthHandler())
+    if (request.method === 'GET' && url.pathname === '/__fellow/ready') return parse(await readinessHandler())
+    let methodMismatch = false
+    for (const { contract, regex } of table) {
+      const match = regex.exec(url.pathname)
+      if (!match) continue
+      if (contract.method !== request.method) {
+        methodMismatch = true
+        continue
+      }
+      return parse(await run(contract, request, { ...(match.groups ?? {}) }, undefined, ip))
+    }
+    return { status: methodMismatch ? 405 : 404, headers: new Headers(), body: null }
+  }
+
+  const app: TestApp = {
+    project,
+    notifications: channel.sent,
+    checkIsolation: (options) => checkIsolation(app, routes, options),
+    async call(routeId, call = {}) {
+      const contract = routes.get(routeId)
+      if (!contract) throw new Error(`Unknown route "${routeId}". Known routes: ${[...routes.keys()].join(', ') || '(none)'}`)
+      const path = contract.path.replace(/:([^/]+)/g, (_, name: string) => encodeURIComponent(call.params?.[name] ?? `:${name}`))
+      const url = new URL(path, 'http://fellow.test')
+      for (const [key, value] of Object.entries(call.query ?? {})) url.searchParams.set(key, String(value))
+      const isForm = call.body instanceof FormData
+      const request = new Request(url, {
+        method: contract.method,
+        headers: { ...(call.body !== undefined && !isForm && { 'content-type': 'application/json' }), ...call.headers },
+        ...(call.body !== undefined && { body: isForm ? (call.body as FormData) : JSON.stringify(call.body) }),
+      })
+      return parse(await run(contract, request, call.params ?? {}, call.identity ?? null, call.ip))
+    },
+    request: (method, path, init = {}) => dispatch(new Request(new URL(path, 'http://fellow.test'), { ...init, method })),
+    agent(options = {}) {
+      const cookies = new Map<string, string>()
+      const ip = options.ip ?? `10.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250)}`
+      return {
+        cookies,
+        async request(method, path, init = {}) {
+          const headers: Record<string, string> = { ...init.headers }
+          if (cookies.size) headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+          if (init.body !== undefined) headers['content-type'] ??= 'application/json'
+          const result = await dispatch(
+            new Request(new URL(path, 'http://fellow.test'), {
+              method,
+              headers,
+              ...(init.body !== undefined && { body: JSON.stringify(init.body) }),
+            }),
+            ip,
+          )
+          for (const line of result.headers.getSetCookie?.() ?? []) {
+            const [pair, ...attributes] = line.split(';')
+            const [name, value = ''] = pair!.split('=')
+            if (attributes.some((attribute) => /max-age=0/i.test(attribute.trim())) || value === '') cookies.delete(name!.trim())
+            else cookies.set(name!.trim(), value)
+          }
+          return result
+        },
+      }
+    },
+    async close() {
+      await closeDb()
+      await closeCache()
+    },
+  }
+  return app
+}
+
+/** Builds an identity for tests. Each call gets a fresh random tenant unless one is given. Roles are expanded. */
+export function testIdentity(overrides: Partial<Identity> = {}): Identity {
+  return buildIdentity({
+    subject: overrides.subject ?? `user-${crypto.randomUUID()}`,
+    tenantId: overrides.tenantId === undefined ? crypto.randomUUID() : overrides.tenantId,
+    permissions: overrides.permissions ?? [],
+    roles: overrides.roles ?? [],
+    via: 'test',
+  })
+}

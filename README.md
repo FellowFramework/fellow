@@ -1,0 +1,109 @@
+# Fellow Framework
+
+> We do not need to build everything. We need to build what turns Nitro and Bun into a development platform for applications built with Fellow.
+
+AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run
+
+Version **1.0.0-alpha.1** (first pre-release; not on npm yet). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
+
+## What works today
+
+- **Contract routes** (`defineRoute`): authentication, permission, tenant, input and output validation enforced by the pipeline. Nitro still does the routing.
+- **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
+- **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
+- **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
+- **Architecture Validator**: 53 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
+- **Project Intelligence** and **OpenAPI 3.1** generated from the code, with no second source of truth.
+- **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
+- **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).
+- **Vue 3 front end without Vite**: `Bun.build` for the client, Nitro v3 for the server, state-preserving HMR, all in one Bun process, without Nuxt ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)).
+- **Module platform**: lifecycle, per-tenant activation, entitlements and signed packages (`fellow docs modules`).
+- **Multi-tenant platform**: tenant registry, immutable and verifiable audit log, quotas, feature flags, retention and export (`fellow docs tenancy`).
+- **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose` and backups (`fellow docs operations`).
+- **Ecosystem**: `web`/`saas`/`module` templates, a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
+
+## Try it
+
+Requirements: Bun ≥ 1.3 and PostgreSQL with a role that is **not** a superuser.
+
+New application: `bun packages/cli/src/bin.ts new my-app --template saas` (see `fellow docs getting-started`).
+
+```bash
+bun install
+cp .env.example .env                 # DATABASE_URL for the framework tests
+bun test packages                    # core and CLI tests
+```
+
+Reference application (`examples/records`), generated entirely by the CLI:
+
+```bash
+cd examples/records
+cp .env.example .env                 # DATABASE_URL and FELLOW_SECRET
+bun fellow doctor
+bun fellow migrate
+bun fellow check --tests
+bun fellow dev
+```
+
+Create a new vertical slice:
+
+```bash
+bun fellow make:module records
+bun fellow make:resource records.document --fields title:string,summary:text?,status:string --dry-run
+bun fellow make:resource records.document --fields title:string,summary:text?,status:string
+bun fellow migrate
+bun fellow check --tests
+```
+
+Create a user and sign in at http://localhost:3000/login:
+
+```bash
+bun modules/accounts/seed.ts ana@city-x.test strong-password-123 11111111-1111-4111-8111-111111111111 records.clerk
+```
+
+Call the API:
+
+```bash
+TOKEN=$(bun fellow token --tenant 11111111-1111-4111-8111-111111111111 --permission 'records.document.*' | tail -1)
+curl -X POST localhost:3000/api/records/documents \
+  -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
+  -d '{"title":"Memo 12/2026","status":"open"}'
+```
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `packages/core` | `@fellow/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
+| `packages/vue` | `@fellow/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
+| `packages/core/docs` | Documentation versioned with the code, read by `fellow docs` and `fellow context` |
+| `packages/cli` | `@fellow/cli`: the `fellow` command |
+| `packages/build` | `@fellow/build`: client build, dev server with HMR and Nitro build, all on Bun |
+| `examples/records` | Reference application |
+| `packages/core/docs/adr` | Architecture decisions (shipped with the package; `fellow docs adr/0001-...`) |
+| `benchmarks/agent` | Agent task benchmark (hidden acceptance tests, metrics from the CLI logs) |
+| `benchmarks/profiles` | Production vs compiled profile comparison |
+
+## Status
+
+| Area | Status |
+|---|---|
+| Foundation | Nitro 3 + Bun, Vue SFC on Bun.build without Vite or Node ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)), Bun.SQL + PostgreSQL, transactions and context: tested; production vs compiled benchmark ([ADR 0012](packages/core/docs/adr/0012-compiled-profile.md)). **Missing:** SSR |
+| Agent-first tooling | CLI, contracts, JSON and exit codes, Project Intelligence, lexical Context Engine, versioned docs, generators, validation, migrations, tests, validator, vertical slice: done |
+| Application core & Vue | Done: routing, middleware, rate limiting, roles and policies, sessions with CSRF, OIDC, `accounts` module (`make:auth`), Vue pages over the Inertia protocol, generated typed client, forms and pagination, cache (memory/Redis), storage (local/S3) with upload validation, notifications (mail, in-app, SMS/WhatsApp via webhook), per-module configuration, factories |
+| Agent-native engineering | Done: Task Planner (`task:new/check`), context packs with traceable origin (BM25 + pt/en synonyms), Evidence Report from verifiable facts, risk-based human approval bound to content, MCP (official SDK), versioned official skills, assisted fixes (`fix`), Test Orchestrator (`--affected`, `--failed`, categories), advanced validator, outdated-docs detection, agent benchmark with reference solutions. **Missing:** semantic search with embeddings; measurement with real agents |
+| Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
+| Business modules | Done: full manifest (events, navigation, requirements, update policy, retention), dependencies and graph, Lifecycle Manager (installation recorded by `migrate`, upgrade, deactivation, uninstall with approval), per-tenant activation without rebuild, Entitlement Engine with expiry, events that respect activation, signed packages (Ed25519) with per-file integrity and contract versioning |
+| Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, backup/verify/restore with approval. **Missing:** web operations dashboard |
+| Ecosystem | Done: `web`, `saas` and `module` templates; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, npm publication of the packages, key revocation |
+
+## Known limitations
+
+- Packages ship as TypeScript and run on Bun only.
+- `nitro` is pinned to `3.0.261103-rc`: the `3.0.0` published on npm is old and incompatible ([ADR 0001](packages/core/docs/adr/0001-nitro-bun-vite.md)).
+- Adding or removing a route file makes `fellow dev` regenerate the types and restart Nitro automatically.
+- The static SQL rules read text; dynamically built SQL can slip through. RLS is the final guarantee.
+
+## License
+
+MIT — see [LICENSE](LICENSE). The same license as Laravel Rust.

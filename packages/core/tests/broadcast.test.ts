@@ -1,0 +1,162 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import {
+  afterCommit,
+  broadcast,
+  closeDb,
+  configureBroadcast,
+  configureCache,
+  defineChannel,
+  eventStreamHandler,
+  healthHandler,
+  memoryStore,
+  memoryTransport,
+  readinessHandler,
+  redisTransport,
+  registerApp,
+  resetApp,
+  resetChannels,
+  resetEnv,
+  runAsTenant,
+  setDraining,
+  signToken,
+  subscribeBroadcast,
+  transaction,
+  type BroadcastMessage,
+} from '../src'
+
+process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
+resetEnv()
+const enabled = !!process.env.DATABASE_URL
+const tenantA = crypto.randomUUID()
+const tenantB = crypto.randomUUID()
+
+beforeAll(() => {
+  resetApp()
+  resetChannels()
+  configureCache(memoryStore())
+  configureBroadcast(memoryTransport())
+  registerApp({ modules: [{ id: 'live', version: '1.0.0', fellow: '^1.0.0-alpha.0', permissions: { 'live.doc.read': 'Read' } }] })
+  defineChannel({ name: 'live.documents', permission: 'live.doc.read' })
+  defineChannel({ name: 'live.document.{id}', permission: 'live.doc.read', authorize: ({ params }) => params.id !== 'secret' })
+})
+afterAll(async () => {
+  resetChannels()
+  resetApp()
+  await closeDb()
+})
+
+async function readFrames(response: Response, count: number): Promise<string[]> {
+  const reader = response.body!.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  const frames: string[] = []
+  while (frames.length < count) {
+    const { value, done } = await reader.read()
+    if (done) break
+    text += decoder.decode(value)
+    const parts = text.split('\n\n')
+    text = parts.pop()!
+    frames.push(...parts.filter((part) => part.includes('data: ')))
+  }
+  await reader.cancel()
+  return frames
+}
+
+describe('broadcasting', () => {
+  test('channel names are validated and unknown channels refused', async () => {
+    expect(() => defineChannel({ name: 'Bad Name' })).toThrow()
+    await expect(runAsTenant(tenantA, () => broadcast('live.nope', 'x'))).rejects.toMatchObject({ code: 'broadcast.unknown_channel' })
+    await expect(broadcast('live.documents', 'x')).rejects.toMatchObject({ code: 'tenant.required' })
+  })
+
+  test('messages reach only subscribers of the same tenant', async () => {
+    const a: BroadcastMessage[] = []
+    const b: BroadcastMessage[] = []
+    const offA = await subscribeBroadcast(tenantA, 'live.documents', (m) => a.push(m))
+    const offB = await subscribeBroadcast(tenantB, 'live.documents', (m) => b.push(m))
+    await runAsTenant(tenantA, () => broadcast('live.documents', 'document.created', { id: 1 }))
+    expect(a.map((m) => [m.event, m.data])).toEqual([['document.created', { id: 1 }]])
+    expect(b).toEqual([])
+    await offA()
+    await offB()
+  })
+
+  test.skipIf(!enabled)('inside a transaction, broadcasts wait for the commit and are dropped on rollback', async () => {
+    const seen: string[] = []
+    const off = await subscribeBroadcast(tenantA, 'live.documents', (m) => seen.push(m.event))
+    await runAsTenant(tenantA, () =>
+      transaction(async () => {
+        await broadcast('live.documents', 'committed')
+        expect(seen).toEqual([])
+      }),
+    )
+    await expect(
+      runAsTenant(tenantA, () =>
+        transaction(async () => {
+          await broadcast('live.documents', 'rolled-back')
+          throw new Error('rollback')
+        }),
+      ),
+    ).rejects.toThrow('rollback')
+    const order: string[] = []
+    await afterCommit(() => void order.push('immediate'))
+    expect(order).toEqual(['immediate'])
+    expect(seen).toEqual(['committed'])
+    await off()
+  })
+
+  test('the SSE endpoint authenticates, authorizes every channel and streams tenant messages', async () => {
+    const token = await signToken({ subject: 'ana', tenantId: tenantA, permissions: ['live.doc.read'] })
+    const noPermission = await signToken({ subject: 'bob', tenantId: tenantA, permissions: [] })
+    const open = (query: string, bearer?: string) =>
+      eventStreamHandler(new Request(`http://x/__fellow/events?${query}`, { headers: bearer ? { authorization: `Bearer ${bearer}` } : {} }))
+
+    expect((await open('channel=live.documents')).status).toBe(401)
+    expect((await open('channel=live.documents', noPermission)).status).toBe(403)
+    expect((await open('channel=live.document.secret', token)).status).toBe(403)
+    expect((await open('channel=live.unknown', token)).status).toBe(404)
+    expect((await open('', token)).status).toBe(400)
+
+    const response = await open('channel=live.documents&channel=live.document.7', token)
+    expect(response.headers.get('content-type')).toContain('text/event-stream')
+    const frames = readFrames(response, 2)
+    await Bun.sleep(5)
+    await runAsTenant(tenantB, () => broadcast('live.documents', 'other-tenant'))
+    await runAsTenant(tenantA, () => broadcast('live.documents', 'first', { n: 1 }))
+    await runAsTenant(tenantA, () => broadcast('live.document.7', 'second'))
+    const events = (await frames).map((frame) => JSON.parse(frame.split('data: ')[1]!).event)
+    expect(events).toEqual(['first', 'second'])
+  })
+
+  test('the Redis transport fans out across connections', async () => {
+    const transport = redisTransport()
+    try {
+      await transport.publish('fellow:probe', 'x')
+    } catch {
+      return // Redis not available here
+    }
+    const received: string[] = []
+    const off = await transport.subscribe('fellow:test:redis', (m) => received.push(m))
+    await Bun.sleep(50)
+    await transport.publish('fellow:test:redis', 'hello')
+    for (let i = 0; i < 40 && received.length === 0; i++) await Bun.sleep(25)
+    expect(received).toEqual(['hello'])
+    await off()
+    await transport.close?.()
+  })
+})
+
+describe('health endpoints', () => {
+  test('liveness never touches dependencies', async () => {
+    expect(await healthHandler().json()).toMatchObject({ ok: true })
+  })
+
+  test.skipIf(!enabled)('readiness checks the database and cache and fails while draining', async () => {
+    const ready = await readinessHandler()
+    expect(ready.status).toBe(200)
+    expect((await ready.json()).checks.map((c: { name: string }) => c.name)).toEqual(['database', 'cache'])
+    setDraining(true)
+    expect((await readinessHandler()).status).toBe(503)
+    setDraining(false)
+  })
+})

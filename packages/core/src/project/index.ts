@@ -1,0 +1,21 @@
+export {
+  findProjectRoot,
+  isPage,
+  lineOf,
+  loadProject,
+  sortModules,
+  type DiscoveredMigration,
+  type DiscoveredModule,
+  type DiscoveredRoute,
+  type PageRouteContract,
+  type Project,
+  type SourceFile,
+} from './discovery'
+export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
+export { validateProject } from './validator'
+export { buildIntelligence, buildOpenApi, type Intelligence } from './intelligence'
+export { CLIENT_TYPES_FILE, generateClientTypes } from './client-types'
+export { migrate, migrationStatus, orderedMigrations, planModuleChanges, type MigrateResult, type MigrationState, type ModuleChange } from './migrations'
+export { tenantIsolationReport, type IsolationReport, type TableIsolation } from './isolation'
+export { exportTenant, runRetention, type ExportManifest, type RetentionResult } from './tenant-data'
+export { bootProject } from './boot'

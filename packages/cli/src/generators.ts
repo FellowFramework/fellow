@@ -1,0 +1,569 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { FELLOW_VERSION, type Diagnostic } from '@fellow/core'
+import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
+import { executePlan, type PlannedFile } from './plan'
+import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
+
+/**
+ * Range that new modules and applications declare. A pre-release (1.0.0-alpha.3) gives `^1.0.0-alpha.0`, which
+ * accepts every later alpha, beta, rc and the final 1.x; `^1.0.0` would reject pre-releases.
+ */
+export const FELLOW_RANGE = (() => {
+  const [core, pre] = FELLOW_VERSION.split('-', 2) as [string, string | undefined]
+  const [major, minor] = core.split('.')
+  return pre ? `^${core}-${pre.split('.')[0]}.0` : `^${major}.${minor}.0`
+})()
+export const GENERATOR_OPTIONS = [
+  { name: 'dry-run', type: 'boolean' as const, description: 'Show the plan without writing files.' },
+  { name: 'force', type: 'boolean' as const, description: 'Overwrite files that differ from the generated content.' },
+]
+
+export function requireModule(context: CommandContext, module: string): void {
+  if (!existsSync(join(context.root, 'modules', module, 'module.ts'))) {
+    throw new UsageError(`Module "${module}" does not exist. Run \`fellow make:module ${module}\` first.`)
+  }
+}
+
+/** Adds permissions to a module manifest, preserving everything else. Returns null when nothing changes. */
+export function addPermissions(context: CommandContext, module: string, permissions: Record<string, string>, notes: Diagnostic[]): PlannedFile | null {
+  const path = `modules/${module}/module.ts`
+  const current = readFileSync(join(context.root, path), 'utf8')
+  const missing = Object.entries(permissions).filter(([key]) => !current.includes(`'${key}'`))
+  if (missing.length === 0) return null
+  const entries = missing.map(([key, description]) => `    '${key}': '${description}',`).join('\n')
+  let content = current
+  if (/permissions:\s*\{\s*\}/.test(current)) content = current.replace(/permissions:\s*\{\s*\}/, `permissions: {\n${entries}\n  }`)
+  else if (/permissions:\s*\{[ \t]*\n/.test(current)) content = current.replace(/permissions:\s*\{[ \t]*\n/, (match) => `${match}${entries}\n`)
+  if (content === current) {
+    notes.push({
+      id: 'FW-GEN-002',
+      severity: 'warning',
+      rule: 'manifest-permissions-updated',
+      module,
+      file: path,
+      message: `Could not add permissions automatically: ${missing.map(([key]) => key).join(', ')}.`,
+      suggestion: `Add them to \`permissions\` in ${path}.`,
+    })
+    return null
+  }
+  return { path, content, intent: 'update' }
+}
+
+/** Declares an event in `events.publishes` of the manifest. Returns null when nothing changes or it cannot be placed. */
+export function addPublishedEvent(context: CommandContext, module: string, event: string, notes: Diagnostic[]): PlannedFile | null {
+  const path = `modules/${module}/module.ts`
+  const current = readFileSync(join(context.root, path), 'utf8')
+  if (current.includes(`'${event}'`)) return null
+  let content = current
+  if (/publishes:\s*\[\s*\]/.test(current)) content = current.replace(/publishes:\s*\[\s*\]/, `publishes: ['${event}']`)
+  else if (/publishes:\s*\[/.test(current)) content = current.replace(/publishes:\s*\[/, `publishes: ['${event}', `)
+  else if (/\n  permissions:/.test(current)) content = current.replace(/\n  permissions:/, `\n  events: { publishes: ['${event}'], consumes: [] },\n  permissions:`)
+  if (content === current) {
+    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'manifest-events-updated', module, file: path, message: `Could not declare event ${event} automatically.`, suggestion: `Add it to \`events.publishes\` in ${path}.` })
+    return null
+  }
+  return { path, content, intent: 'update' }
+}
+
+export function migrationPath(context: CommandContext, module: string, suffix: string): string {
+  const dir = join(context.root, 'modules', module, 'migrations')
+  const existing = existsSync(dir) ? readdirSync(dir).filter((file) => /^\d{4}_.*\.sql$/.test(file)).sort() : []
+  const same = existing.find((file) => file.slice(5) === `${suffix}.sql`)
+  if (same) return `modules/${module}/migrations/${same}`
+  const next = existing.length === 0 ? 1 : Number(existing.at(-1)!.slice(0, 4)) + 1
+  return `modules/${module}/migrations/${String(next).padStart(4, '0')}_${suffix}.sql`
+}
+
+// ── Templates ──────────────────────────────────────────────────────────────
+
+export function moduleFiles(id: string, description?: string): PlannedFile[] {
+  return [
+    {
+      path: `modules/${id}/module.ts`,
+      content: `import { defineModule } from '@fellow/core'
+
+export default defineModule({
+  id: '${id}',
+  version: '0.1.0',
+  name: '${pascal(id)}',
+${description ? `  description: '${description}',\n` : ''}  fellow: '${FELLOW_RANGE}',
+  dependencies: {},
+  permissions: {},
+})
+`,
+    },
+    {
+      path: `modules/${id}/public.ts`,
+      content: `// Public API of the "${id}" module.
+// Other modules may import ONLY from this file, and must declare "${id}" in their manifest dependencies.
+// Export services and types here deliberately; everything else in the module is internal.
+export {}
+`,
+    },
+  ]
+}
+
+function entityFiles(context: CommandContext, n: ResourceNames, fields: Field[]): PlannedFile[] {
+  const zodLine = (field: Field, kind: 'zod' | 'input') =>
+    `  ${field.name}: ${FIELD_TYPES[field.type][kind]}${field.nullable ? (kind === 'input' ? '.nullable().optional()' : '.nullable()') : ''},`
+  const policy = `nullif(current_setting('app.tenant_id', true), '')::uuid`
+  return [
+    {
+      path: `modules/${n.module}/entities/${n.entity}.ts`,
+      content: `import { defineEntity, z } from '@fellow/core/contracts'
+
+/** Shape exposed by the module. \`tenant_id\` is deliberately absent: it never leaves the server. */
+export const ${n.entityVar}Schema = z.object({
+  id: z.uuid(),
+${fields.map((field) => zodLine(field, 'zod')).join('\n')}
+  created_at: z.date(),
+  updated_at: z.date(),
+})
+
+/** Fields accepted when creating a ${words(n.entity)}. */
+export const ${n.entityVar}InputSchema = z.object({
+${fields.map((field) => zodLine(field, 'input')).join('\n')}
+})
+
+export type ${n.Entity} = z.infer<typeof ${n.entityVar}Schema>
+export type ${n.Entity}Input = z.infer<typeof ${n.entityVar}InputSchema>
+
+export default defineEntity({ name: '${n.module}.${n.entity}', table: '${n.table}', schema: ${n.entityVar}Schema })
+`,
+    },
+    {
+      path: migrationPath(context, n.module, `create_${n.table}`),
+      content: `-- Entity ${n.module}.${n.entity}. Owned by module "${n.module}".
+create table ${n.table} (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+${fields.map((field) => `  ${field.name} ${FIELD_TYPES[field.type].sql}${field.nullable ? '' : ' not null'},`).join('\n')}
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index ${n.table}_tenant_created_idx on ${n.table} (tenant_id, created_at desc);
+
+-- Tenant isolation enforced by the database, including for the table owner.
+alter table ${n.table} enable row level security;
+alter table ${n.table} force row level security;
+
+create policy tenant_isolation on ${n.table}
+  using (tenant_id = ${policy})
+  with check (tenant_id = ${policy});
+`.replace(/\n\n  created_at/, '\n  created_at'),
+    },
+  ]
+}
+
+function resourceFiles(n: ResourceNames, fields: Field[], withPage = false): PlannedFile[] {
+  const base = `modules/${n.module}`
+  const route = `${n.module}.${n.entities}`
+  const perm = `${n.module}.${n.entity}`
+  const columns = ['tenant_id', ...fields.map((field) => field.name)].join(', ')
+  const values = ['${useTenant()}', ...fields.map((field) => (field.nullable ? `\${input.${field.name} ?? null}` : `\${input.${field.name}}`))].join(', ')
+  const required = fields.filter((field) => !field.nullable)
+  const sample = `{ ${required.map((field) => `${field.name}: ${FIELD_TYPES[field.type].sample}`).join(', ')} }`
+  const first = required[0]
+  return [
+    {
+      path: `${base}/services/${n.entities}.ts`,
+      content: `import { errors, sql, useTenant } from '@fellow/core'
+import type { ${n.Entity}, ${n.Entity}Input } from '../entities/${n.entity}'
+
+// Every query is scoped twice: explicitly by tenant_id and by row-level security in the database.
+
+export async function create${n.Entity}(input: ${n.Entity}Input): Promise<${n.Entity}> {
+  const [row] = await sql<${n.Entity}>\`
+    insert into ${n.table} (${columns})
+    values (${values})
+    returning *\`
+  return row!
+}
+
+export async function list${n.Entities}(options: { limit: number; offset: number }): Promise<${n.Entity}[]> {
+  return sql<${n.Entity}>\`
+    select * from ${n.table}
+    where tenant_id = \${useTenant()}
+    order by created_at desc, id
+    limit \${options.limit} offset \${options.offset}\`
+}
+
+export async function get${n.Entity}(id: string): Promise<${n.Entity}> {
+  const [row] = await sql<${n.Entity}>\`
+    select * from ${n.table}
+    where tenant_id = \${useTenant()} and id = \${id}\`
+  if (!row) throw errors.notFound('${perm}.not_found', '${pascal(n.entity)} not found.')
+  return row
+}
+`,
+    },
+    {
+      path: `${base}/routes/${n.entities}.create.ts`,
+      content: `import { defineRoute } from '@fellow/core'
+import { ${n.entityVar}InputSchema, ${n.entityVar}Schema } from '../entities/${n.entity}'
+import { create${n.Entity} } from '../services/${n.entities}'
+
+export default defineRoute({
+  id: '${route}.create',
+  method: 'POST',
+  path: '/api/${n.module}/${n.entities}',
+  summary: 'Create a ${words(n.entity)}',
+  input: { body: ${n.entityVar}InputSchema },
+  output: ${n.entityVar}Schema,
+  status: 201,
+  access: { permission: '${perm}.create' },
+  tenant: 'required',
+  handler: ({ input }) => create${n.Entity}(input.body),
+})
+`,
+    },
+    {
+      path: `${base}/routes/${n.entities}.list.ts`,
+      content: `import { defineRoute, z } from '@fellow/core'
+import { ${n.entityVar}Schema } from '../entities/${n.entity}'
+import { list${n.Entities} } from '../services/${n.entities}'
+
+export default defineRoute({
+  id: '${route}.list',
+  method: 'GET',
+  path: '/api/${n.module}/${n.entities}',
+  summary: 'List ${words(n.entities)}',
+  input: {
+    query: z.object({
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      offset: z.coerce.number().int().min(0).default(0),
+    }),
+  },
+  output: z.object({ items: z.array(${n.entityVar}Schema) }),
+  access: { permission: '${perm}.read' },
+  tenant: 'required',
+  handler: async ({ input }) => ({ items: await list${n.Entities}(input.query) }),
+})
+`,
+    },
+    {
+      path: `${base}/routes/${n.entities}.get.ts`,
+      content: `import { defineRoute, z } from '@fellow/core'
+import { ${n.entityVar}Schema } from '../entities/${n.entity}'
+import { get${n.Entity} } from '../services/${n.entities}'
+
+export default defineRoute({
+  id: '${route}.get',
+  method: 'GET',
+  path: '/api/${n.module}/${n.entities}/:id',
+  summary: 'Get a ${words(n.entity)}',
+  input: { params: z.object({ id: z.uuid() }) },
+  output: ${n.entityVar}Schema,
+  access: { permission: '${perm}.read' },
+  tenant: 'required',
+  errors: ['${perm}.not_found'],
+  handler: ({ input }) => get${n.Entity}(input.params.id),
+})
+`,
+    },
+    {
+      path: `${base}/tests/${n.entities}.test.ts`,
+      content: `import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+
+const permissions = ['${perm}.create', '${perm}.read']
+const sample = ${sample}
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+})
+afterAll(() => app.close())
+
+describe('${route}', () => {
+  test('${route}.create stores and returns the ${words(n.entity)}', async () => {
+    const response = await app.call('${route}.create', { identity: testIdentity({ permissions }), body: sample })
+    expect(response.status).toBe(201)
+    expect(response.body).toMatchObject(sample)
+    expect(response.body.id).toBeString()
+    expect(response.body.tenant_id).toBeUndefined()
+  })
+${
+  first
+    ? `
+  test('${route}.create rejects invalid input', async () => {
+    const response = await app.call('${route}.create', { identity: testIdentity({ permissions }), body: {} })
+    expect(response.status).toBe(422)
+    expect(response.body.error.code).toBe('validation.failed')
+  })
+`
+    : ''
+}
+  test('${route}.create requires authentication', async () => {
+    const response = await app.call('${route}.create', { body: sample })
+    expect(response.status).toBe(401)
+  })
+
+  test('${route}.create requires the permission', async () => {
+    const response = await app.call('${route}.create', { identity: testIdentity({ permissions: ['${perm}.read'] }), body: sample })
+    expect(response.status).toBe(403)
+  })
+
+  test('${route}.list returns only rows of the caller tenant', async () => {
+    const alice = testIdentity({ permissions })
+    const bob = testIdentity({ permissions })
+    const created = await app.call('${route}.create', { identity: alice, body: sample })
+
+    const own = await app.call('${route}.list', { identity: alice })
+    expect(own.status).toBe(200)
+    expect(own.body.items.map((item: { id: string }) => item.id)).toEqual([created.body.id])
+
+    const other = await app.call('${route}.list', { identity: bob })
+    expect(other.body.items).toEqual([])
+  })
+
+  test('${route}.get never crosses tenants', async () => {
+    const alice = testIdentity({ permissions })
+    const bob = testIdentity({ permissions })
+    const created = await app.call('${route}.create', { identity: alice, body: sample })
+
+    const own = await app.call('${route}.get', { identity: alice, params: { id: created.body.id } })
+    expect(own.status).toBe(200)
+
+    const other = await app.call('${route}.get', { identity: bob, params: { id: created.body.id } })
+    expect(other.status).toBe(404)
+    expect(other.body.error.code).toBe('${perm}.not_found')
+  })
+${
+  withPage
+    ? `
+  test('${route}.index renders the page for readers only', async () => {
+    const page = await app.call('${route}.index', { identity: testIdentity({ permissions }), headers: { 'x-inertia': 'true' } })
+    expect(page.status).toBe(200)
+    expect(page.body.component).toBe('${n.module}/${n.entities}/Index')
+    expect((await app.call('${route}.index', { identity: testIdentity(), headers: { 'x-inertia': 'true' } })).status).toBe(403)
+  })
+`
+    : ''
+}})
+`,
+    },
+  ]
+}
+
+// ── Commands ───────────────────────────────────────────────────────────────
+
+const fieldsOption = { name: 'fields', type: 'string' as const, description: 'Comma-separated fields: name:type[?]. Types: string, text, int, number, bool, uuid, timestamp.' }
+
+export const generatorCommands: Command[] = [
+  {
+    name: 'make:module',
+    summary: 'Create a business module (manifest and public API).',
+    usage: 'fellow make:module <id> [--description "..."]',
+    options: [{ name: 'description', type: 'string', description: 'What the module does (recorded in the manifest).' }, ...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const id = assertIdentifier(requireArg(context, 0, 'id'), 'Module')
+      const description = typeof context.flags.description === 'string' ? context.flags.description.replace(/'/g, '’') : undefined
+      return executePlan(context, moduleFiles(id, description))
+    },
+  },
+  {
+    name: 'make:entity',
+    summary: 'Create an entity: schema plus a tenant-isolated migration.',
+    usage: 'fellow make:entity <module>.<entity> --fields title:string,notes:text?',
+    options: [fieldsOption, ...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const names = resourceNames(requireArg(context, 0, 'module.entity'))
+      requireModule(context, names.module)
+      return executePlan(context, entityFiles(context, names, parseFields(context.flags.fields as string | undefined)))
+    },
+  },
+  {
+    name: 'make:resource',
+    summary: 'Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.',
+    usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--page]',
+    options: [fieldsOption, { name: 'page', type: 'boolean', description: 'Also create an index page (list + create form).' }, ...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const names = resourceNames(requireArg(context, 0, 'module.entity'))
+      requireModule(context, names.module)
+      const fields = parseFields(context.flags.fields as string | undefined)
+      const notes: Diagnostic[] = []
+      const manifest = addPermissions(
+        context,
+        names.module,
+        {
+          [`${names.module}.${names.entity}.create`]: `Create ${words(names.entities)}`,
+          [`${names.module}.${names.entity}.read`]: `Read ${words(names.entities)}`,
+        },
+        notes,
+      )
+      const { factoryFile, resourcePageFiles } = await import('./generators-app')
+      const pages = context.flags.page ? resourcePageFiles(names, fields) : []
+      return executePlan(
+        context,
+        [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page), factoryFile(names, fields), ...pages],
+        notes,
+      )
+    },
+  },
+  {
+    name: 'make:route',
+    summary: 'Create a route contract with its permission and a test.',
+    usage: 'fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...]',
+    options: [
+      { name: 'method', type: 'string', description: 'HTTP method. Default: GET.' },
+      { name: 'path', type: 'string', description: 'Route path. Default: /api/<module>/<resource>/<action>.' },
+      ...GENERATOR_OPTIONS,
+    ],
+    mutates: true,
+    async run(context) {
+      const id = requireArg(context, 0, 'module.resource.action')
+      const [module, resource, action, ...rest] = id.split('.')
+      if (!module || !resource || !action || rest.length > 0) throw new UsageError(`Expected <module>.<resource>.<action>, got "${id}".`)
+      for (const part of [module, resource, action]) assertIdentifier(part, 'Name')
+      requireModule(context, module)
+      const method = String(context.flags.method ?? 'GET').toUpperCase()
+      if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new UsageError(`Unsupported method "${method}".`)
+      const path = String(context.flags.path ?? `/api/${module}/${resource}/${action}`)
+      const params = [...path.matchAll(/:([A-Za-z_][\w]*)/g)].map((match) => match[1]!)
+      const hasBody = ['POST', 'PUT', 'PATCH'].includes(method)
+      const input = [
+        params.length > 0 ? `params: z.object({ ${params.map((name) => `${name}: z.string().min(1)`).join(', ')} })` : '',
+        hasBody ? 'body: z.object({})' : '',
+      ].filter(Boolean)
+      const notes: Diagnostic[] = []
+      const manifest = addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
+      const call = [
+        `identity: testIdentity({ permissions: ['${id}'] })`,
+        params.length > 0 ? `params: { ${params.map((name) => `${name}: 'sample'`).join(', ')} }` : '',
+        hasBody ? 'body: {}' : '',
+      ].filter(Boolean)
+      const files: PlannedFile[] = [
+        {
+          path: `modules/${module}/routes/${resource}.${action}.ts`,
+          content: `import { defineRoute, z } from '@fellow/core'
+
+export default defineRoute({
+  id: '${id}',
+  method: '${method}',
+  path: '${path}',
+  summary: '${pascal(action)} ${words(resource)}',
+${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.object({ ok: z.boolean() }),
+  access: { permission: '${id}' },
+  tenant: 'required',
+  handler: async () => {
+    // TODO: call a service from ../services and return a value matching \`output\`.
+    return { ok: true }
+  },
+})
+`,
+        },
+        {
+          path: `modules/${module}/tests/${resource}.${action}.test.ts`,
+          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('${id} succeeds for an authorized identity', async () => {
+  const response = await app.call('${id}', { ${call.join(', ')} })
+  expect(response.status).toBe(200)
+  expect(response.body).toEqual({ ok: true })
+})
+
+test('${id} rejects anonymous and unauthorized callers', async () => {
+  expect((await app.call('${id}', { ${call.slice(1).join(', ')} })).status).toBe(401)
+  expect((await app.call('${id}', { ${['identity: testIdentity()', ...call.slice(1)].join(', ')} })).status).toBe(403)
+})
+`,
+        },
+      ]
+      return executePlan(context, [...(manifest ? [manifest] : []), ...files], notes)
+    },
+  },
+  {
+    name: 'make:event',
+    summary: 'Create a typed, versioned event.',
+    usage: 'fellow make:event <module>.<entity>.<fact>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const name = requireArg(context, 0, 'module.entity.fact')
+      const [module, entity, fact, ...rest] = name.split('.')
+      if (!module || !entity || !fact || rest.length > 0) throw new UsageError(`Expected <module>.<entity>.<fact>, got "${name}".`)
+      for (const part of [module, entity, fact]) assertIdentifier(part, 'Name')
+      requireModule(context, module)
+      const notes: Diagnostic[] = []
+      const manifest = addPublishedEvent(context, module, name, notes)
+      return executePlan(context, [
+        ...(manifest ? [manifest] : []),
+        {
+          path: `modules/${module}/events/${entity}.${fact}.ts`,
+          content: `import { defineEvent, z } from '@fellow/core'
+
+/** Emitted after a ${words(entity)} is ${words(fact)}. Bump \`version\` on any incompatible payload change. */
+export const ${camel(`${entity}_${fact}`)} = defineEvent({
+  name: '${name}',
+  version: 1,
+  payload: z.object({
+    id: z.uuid(),
+  }),
+})
+
+export default ${camel(`${entity}_${fact}`)}
+`,
+        },
+      ], notes)
+    },
+  },
+  {
+    name: 'make:isolation',
+    summary: "Create a cross-tenant isolation test for a module: seeds data as tenant A with one of the module's factories and calls every tenant-scoped route as tenant B.",
+    usage: 'fellow make:isolation <module> [--factory <name>]',
+    options: [...GENERATOR_OPTIONS, { name: 'factory', type: 'string', description: 'Factory file in modules/<module>/factories (default: the first one).' }],
+    mutates: true,
+    async run(context) {
+      const module = requireArg(context, 0, 'module')
+      assertIdentifier(module, 'Module')
+      requireModule(context, module)
+      const dir = join(context.root, 'modules', module, 'factories')
+      const factories = existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => file.replace(/\.ts$/, '')).sort() : []
+      const factory = context.flags.factory ? String(context.flags.factory) : factories[0]
+      if (!factory || !factories.includes(factory)) {
+        throw new UsageError(factories.length ? `Unknown factory "${factory}". Factories: ${factories.join(', ')}.` : `Module "${module}" has no factories. Create a resource first (\`fellow make:resource\`).`)
+      }
+      return executePlan(context, [
+        {
+          path: `modules/${module}/tests/isolation.test.ts`,
+          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellow/core/testing'
+import ${camel(factory)}Factory from '../factories/${factory}'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+})
+afterAll(() => app.close())
+
+// Tenant B (with every permission) must never read or change tenant A's data through any route.
+// Add path parameters to the seed and bodies for mutating routes as the module grows.
+test('no tenant-scoped route of ${module} reaches another tenant', async () => {
+  const report = await app.checkIsolation({
+    seed: async () => {
+      const row = await ${camel(factory)}Factory.create()
+      return { id: row.id }
+    },
+  })
+  expect(report.leaks).toEqual([])
+  expect(report.checked.length).toBeGreaterThan(0)
+})
+`,
+        },
+      ])
+    },
+  },
+]

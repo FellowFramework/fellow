@@ -1,0 +1,175 @@
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { closeDb, dbHealth, getEnv, type Diagnostic } from '@fellow/core'
+import { loadProject, type Project } from '@fellow/core/project'
+import { moduleOfFile } from './snapshot'
+
+export interface TestCase {
+  name: string
+  /** `describe` blocks, joined with " > ". Empty for top-level tests. */
+  suite: string
+  file: string
+  line: number
+  status: 'pass' | 'fail' | 'skip'
+  timeMs: number
+  message?: string
+}
+
+export interface TestSummary {
+  /**
+   * `pass`: every test passed. `code`: tests ran and failed. `environment`: tests could not run
+   * (configuration, database). `infrastructure`: tests failed because a service broke during the run.
+   */
+  category: 'pass' | 'code' | 'environment' | 'infrastructure'
+  tests: number
+  failures: number
+  skipped: number
+  files: string[]
+  failed: { name: string; file: string; line?: number; message?: string }[]
+  cases?: TestCase[]
+  output?: string
+}
+
+const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_POSTGRES_CONNECTION|Connection terminated|too many clients|the database system is (starting|shutting)/i
+
+const decode = (value: string) => value.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+const attribute = (tag: string, name: string) => {
+  const match = new RegExp(`\\b${name}="([^"]*)"`).exec(tag)
+  return match ? decode(match[1]!) : undefined
+}
+
+/** Parses bun's JUnit report into test cases. */
+export function parseJunit(xml: string): TestCase[] {
+  const cases: TestCase[] = []
+  for (const match of xml.matchAll(/<testcase\b([^>]*?)(\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    const tag = match[1]!
+    const body = match[3] ?? ''
+    const failure = /<failure\b([^>]*)\/?>(?:([\s\S]*?)<\/failure>)?/.exec(body)
+    const skipped = /<skipped\b/.test(body)
+    cases.push({
+      name: attribute(tag, 'name') ?? '',
+      suite: (attribute(tag, 'classname') ?? '').replace(/ &gt; /g, ' > '),
+      file: attribute(tag, 'file') ?? '',
+      line: Number(attribute(tag, 'line') ?? 0),
+      status: failure ? 'fail' : skipped ? 'skip' : 'pass',
+      timeMs: Math.round(Number(attribute(tag, 'time') ?? 0) * 1000),
+      ...(failure && { message: decode(attribute(failure[1]!, 'message') ?? failure[2] ?? '').trim().slice(0, 1000) }),
+    })
+  }
+  return cases
+}
+
+export const fullName = (test: { suite: string; name: string }) => (test.suite ? `${test.suite} > ${test.name}` : test.name)
+
+async function spawnCapture(root: string, command: string[]) {
+  const child = Bun.spawn(command, { cwd: root, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', env: process.env })
+  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
+  return { exitCode: await child.exited, stdout, stderr }
+}
+
+/** Checks that the services tests depend on are reachable before running them. */
+async function environmentProblem(project: Project): Promise<string | null> {
+  if (!project.modules.some((module) => module.migrations.length > 0)) return null
+  try {
+    if (!getEnv().DATABASE_URL) return 'DATABASE_URL is not set.'
+    const health = await dbHealth()
+    return health.ok ? null : `Database is unreachable: ${health.error}`
+  } catch (cause) {
+    return (cause as Error).message
+  } finally {
+    await closeDb()
+  }
+}
+
+export interface RunTestsOptions {
+  /** Test files or bun test filters. Empty: every test. */
+  files?: string[]
+  /** Extra arguments passed to `bun test`. */
+  extra?: string[]
+  /** Include every test case in the summary. */
+  cases?: boolean
+  /** Keep the tail of the runner output for failures. */
+  output?: boolean
+}
+
+export async function runTests(root: string, options: RunTestsOptions = {}): Promise<{ summary: TestSummary; diagnostics: Diagnostic[] }> {
+  const project = await loadProject(root)
+  const empty = { tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
+  const problem = await environmentProblem(project)
+  if (problem) {
+    return {
+      summary: { category: 'environment', ...empty },
+      diagnostics: [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `Tests were not run. ${problem}`, suggestion: 'Run `fellow doctor` and fix the environment. This is not a code failure.' }],
+    }
+  }
+  const report = join(root, '.fellow', 'test-results.xml')
+  mkdirSync(dirname(report), { recursive: true })
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...(options.extra ?? []), ...(options.files ?? [])])
+  const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
+  const failedCases = cases.filter((test) => test.status === 'fail')
+  const infrastructure = failedCases.length > 0 && failedCases.every((test) => INFRASTRUCTURE.test(test.message ?? ''))
+  const summary: TestSummary = {
+    category: run.exitCode === 0 ? 'pass' : infrastructure ? 'infrastructure' : 'code',
+    tests: cases.length,
+    failures: failedCases.length,
+    skipped: cases.filter((test) => test.status === 'skip').length,
+    files: [...new Set(cases.map((test) => test.file))].sort(),
+    failed: failedCases.map((test) => ({ name: fullName(test), file: test.file, line: test.line, message: test.message })),
+    ...(options.cases && { cases }),
+    ...(options.output && run.exitCode !== 0 && { output: (run.stderr || run.stdout).slice(-4000) }),
+  }
+  const diagnostics: Diagnostic[] =
+    run.exitCode === 0
+      ? []
+      : failedCases.length > 0
+        ? failedCases.map((test) => ({
+            id: infrastructure ? 'FW-ENV-005' : 'FW-TEST-002',
+            severity: 'error' as const,
+            rule: infrastructure ? 'infrastructure-available' : 'tests-pass',
+            file: test.file,
+            line: test.line || undefined,
+            message: `Test failed: ${fullName(test)}${test.message ? ` — ${test.message.split('\n')[0]}` : ''}`,
+            suggestion: infrastructure ? 'A service became unavailable during the run. Check it with `fellow doctor`, then rerun.' : `Run \`bun test ${test.file}\` to see the failure.`,
+          }))
+        : [{ id: 'FW-TEST-002', severity: 'error', rule: 'tests-pass', message: `Test run failed with exit code ${run.exitCode}.`, suggestion: 'Run `bun test` to see the output.' }]
+  return { summary, diagnostics }
+}
+
+/** Test files that failed in the last recorded run. */
+export function lastFailedFiles(root: string): string[] {
+  const report = join(root, '.fellow', 'test-results.xml')
+  if (!existsSync(report)) return []
+  return [...new Set(parseJunit(readFileSync(report, 'utf8')).filter((test) => test.status === 'fail').map((test) => test.file))]
+}
+
+/**
+ * Tests affected by a set of changed files: tests of the modules that changed and of every module
+ * depending on them, directly or transitively. Changes outside modules affect every test.
+ */
+export function affectedTests(project: Project, changed: string[]): { all: boolean; modules: string[]; files: string[] } {
+  const allTests = project.modules.flatMap((module) => module.tests.map((test) => test.file))
+  const touched = new Set<string>()
+  let all = false
+  for (const file of changed) {
+    const module = moduleOfFile(file)
+    if (module) touched.add(module)
+    else if (/\.(ts|vue|sql|json)$/.test(file) && !file.startsWith('docs/') && file !== 'src/fellow.gen.ts') all = true
+  }
+  if (all) return { all: true, modules: project.modules.map((module) => module.id), files: allTests }
+  const dependents = new Map<string, string[]>()
+  for (const module of project.modules) {
+    for (const dependency of Object.keys(module.manifest?.dependencies ?? {})) dependents.set(dependency, [...(dependents.get(dependency) ?? []), module.id])
+  }
+  const queue = [...touched]
+  while (queue.length) for (const next of dependents.get(queue.shift()!) ?? []) if (!touched.has(next)) touched.add(next), queue.push(next)
+  const modules = project.modules.filter((module) => touched.has(module.id))
+  return { all: false, modules: modules.map((module) => module.id), files: modules.flatMap((module) => module.tests.map((test) => test.file)) }
+}
+
+/** Files changed according to git (working tree and index against `ref`, plus untracked files). */
+export async function gitChangedFiles(root: string, ref = 'HEAD'): Promise<string[] | null> {
+  const diff = await spawnCapture(root, ['git', 'diff', '--name-only', '--relative', ref, '--', '.'])
+  if (diff.exitCode !== 0) return null
+  const untracked = await spawnCapture(root, ['git', 'ls-files', '--others', '--exclude-standard', '--', '.'])
+  return [...new Set(`${diff.stdout}\n${untracked.stdout}`.split('\n').filter(Boolean))].sort()
+}

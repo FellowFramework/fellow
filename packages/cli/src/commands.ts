@@ -1,0 +1,485 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { compileOutput } from './compile'
+import { FELLOW_VERSION, FellowError, type RouteAccess, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellow/core'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellow/core/project'
+import { fileDigest, findApproval } from './agent/approvals'
+import { runTests, type TestSummary } from './agent/tests'
+import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
+
+const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
+
+
+async function spawn(context: CommandContext, command: string[], capture = false) {
+  const child = Bun.spawn(command, {
+    cwd: context.root,
+    stdout: capture || context.json ? 'pipe' : 'inherit',
+    stderr: capture || context.json ? 'pipe' : 'inherit',
+    stdin: 'ignore',
+    env: process.env,
+  })
+  const [stdout, stderr] = await Promise.all([
+    child.stdout ? new Response(child.stdout as ReadableStream).text() : '',
+    child.stderr ? new Response(child.stderr as ReadableStream).text() : '',
+  ])
+  return { exitCode: await child.exited, stdout, stderr }
+}
+
+function localBin(context: CommandContext, name: string): string | null {
+  let dir = context.root
+  for (;;) {
+    const candidate = join(dir, 'node_modules', '.bin', name)
+    if (existsSync(candidate)) return candidate
+    const parent = dirname(dir)
+    if (parent === dir) return null
+    dir = parent
+  }
+}
+
+function environmentFailure(id: string, message: string, suggestion: string): CommandResult {
+  return {
+    exitCode: EXIT.ENVIRONMENT,
+    diagnostics: [{ id, severity: 'error', rule: 'environment-ready', message, suggestion }],
+  }
+}
+
+/**
+ * Runs `tsc --noEmit` on Bun (`bun --bun`), never on Node. A failed run that yields no
+ * parsable diagnostics is reported as an error: an unrunnable checker must never look green.
+ */
+export async function typecheck(context: CommandContext): Promise<Diagnostic[]> {
+  if (!existsSync(join(context.root, 'tsconfig.json'))) return []
+  const tsc = localBin(context, 'tsc')
+  if (!tsc) {
+    return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun install`.' }]
+  }
+  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', '--pretty', 'false'], true)
+  return parseTypecheck(exitCode, stdout, stderr)
+}
+
+export function parseTypecheck(exitCode: number, stdout: string, stderr: string): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [...stdout.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.+)$/gm)].map((match) => ({
+    id: match[3]!,
+    severity: 'error' as const,
+    rule: 'type-check',
+    file: match[1]!,
+    line: Number(match[2]),
+    message: match[4]!,
+  }))
+  if (exitCode === 0 || diagnostics.length > 0) return diagnostics
+  const output = `${stdout}\n${stderr}`.trim().split('\n').slice(0, 5).join('\n')
+  return [{
+    id: 'FW-ENV-006',
+    severity: 'error',
+    rule: 'type-check-ran',
+    message: `The type checker exited with code ${exitCode} without reporting diagnostics, so the types were not verified.${output ? `\n${output}` : ''}`,
+    suggestion: 'Run `bun --bun tsc --noEmit` to see the failure, or pass --no-types to skip type checking explicitly.',
+  }]
+}
+
+/** Writes src/fellow.gen.ts when the project has a frontend. Returns whether the file changed. */
+export function writeClientTypes(context: CommandContext, project: Awaited<ReturnType<typeof loadProject>>): { path: string; changed: boolean } | null {
+  if (!existsSync(join(context.root, 'src'))) return null
+  const target = join(context.root, CLIENT_TYPES_FILE)
+  const content = generateClientTypes(project)
+  const changed = !existsSync(target) || readFileSync(target, 'utf8') !== content
+  if (changed) writeFileSync(target, content)
+  return { path: CLIENT_TYPES_FILE, changed }
+}
+
+export const projectCommands: Command[] = [
+  {
+    name: 'types',
+    summary: 'Generate src/fellow.gen.ts: route table and types for the Vue client, from the contracts.',
+    usage: 'fellow types',
+    mutates: true,
+    async run(context) {
+      const project = await loadProject(context.root)
+      if (hasErrors(project.diagnostics)) return { exitCode: EXIT.FAILED, diagnostics: project.diagnostics, text: renderDiagnostics(project.diagnostics) }
+      const result = writeClientTypes(context, project)
+      return { data: result, text: result ? `${result.changed ? 'Updated' : 'Unchanged'} ${result.path}` : 'No src/ directory: nothing to generate.' }
+    },
+  },
+  {
+    name: 'check',
+    summary: 'Run the Architecture Validator and the type checker (and tests with --tests).',
+    usage: 'fellow check [--tests] [--strict] [--no-types]',
+    options: [
+      { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
+      { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
+      { name: 'no-types', type: 'boolean', description: 'Skip the type checker.' },
+    ],
+    async run(context) {
+      const project = await loadProject(context.root)
+      const diagnostics = validateProject(project)
+      const generated = join(context.root, CLIENT_TYPES_FILE)
+      if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics)) {
+        const expected = generateClientTypes(project)
+        if (!existsSync(generated) || readFileSync(generated, 'utf8') !== expected) {
+          diagnostics.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'The generated client types are out of date with the route contracts.', suggestion: 'Run `fellow types`.' })
+        }
+      }
+      if (!context.flags['no-types']) diagnostics.push(...(await typecheck(context)))
+      let tests: TestSummary | undefined
+      let environment = false
+      if (context.flags.tests) {
+        const result = await runTests(context.root, { output: context.json })
+        tests = result.summary
+        environment = tests.category === 'environment' || tests.category === 'infrastructure'
+        diagnostics.push(...result.diagnostics)
+      }
+      const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
+      const environmentIds = new Set(['FW-ENV-002', 'FW-ENV-005', 'FW-ENV-006'])
+      if (diagnostics.some((d) => d.id === 'FW-ENV-006')) environment = true
+      return {
+        exitCode: failed ? (environment && !diagnostics.some((d) => d.severity === 'error' && !environmentIds.has(d.id)) ? EXIT.ENVIRONMENT : EXIT.FAILED) : EXIT.OK,
+        data: { modules: project.modules.length, routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0), tests },
+        diagnostics,
+        text: `${renderDiagnostics(diagnostics) || paint.green('No problems found.')}${tests ? `\n\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})` : ''}`,
+      }
+    },
+  },
+  {
+    name: 'doctor',
+    summary: 'Diagnose the environment: runtime, configuration, database, migrations and modules.',
+    usage: 'fellow doctor',
+    async run(context) {
+      type Check = { name: string; status: 'ok' | 'warn' | 'fail'; message: string; suggestion?: string; environment?: boolean }
+      const checks: Check[] = []
+      checks.push(
+        Bun.semver.satisfies(Bun.version, '>=1.4.4')
+          ? { name: 'runtime', status: 'ok', message: `Bun ${Bun.version}` }
+          : { name: 'runtime', status: 'fail', message: `Bun ${Bun.version} is too old (Bun.SQL needs 1.4.4, ADR 0016).`, suggestion: 'Upgrade to Bun 1.4.4 or newer: `bun upgrade`.', environment: true },
+      )
+      const project = await loadProject(context.root)
+      const diagnostics = validateProject(project)
+      const errorCount = diagnostics.filter((d) => d.severity === 'error').length
+      checks.push(
+        project.modules.length === 0
+          ? { name: 'modules', status: 'warn', message: 'No modules found.', suggestion: 'Run `fellow make:module <id>`.' }
+          : errorCount > 0
+            ? { name: 'modules', status: 'fail', message: `${project.modules.length} module(s), ${errorCount} architecture error(s).`, suggestion: 'Run `fellow check`.' }
+            : { name: 'modules', status: 'ok', message: `${project.modules.length} module(s), architecture valid.` },
+      )
+      for (const pkg of ['nitro/builder', '@fellow/build']) {
+        let found = false
+        try {
+          Bun.resolveSync(pkg, context.root)
+          found = true
+        } catch {}
+        checks.push(found ? { name: pkg, status: 'ok', message: 'installed' } : { name: pkg, status: 'fail', message: 'not installed', suggestion: 'Run `bun install`.', environment: true })
+      }
+      // Fellow builds and serves without Vite (ADR 0017); a leftover Vite setup means a second, unsupported toolchain.
+      const viteLeftovers = ['vite.config.ts', 'vite.config.js', 'vite.config.mjs'].filter((file) => existsSync(join(context.root, file)))
+      if (viteLeftovers.length) checks.push({ name: 'toolchain', status: 'warn', message: `${viteLeftovers.join(', ')} found; Fellow does not use Vite.`, suggestion: 'Remove the Vite config and the vite / @vitejs/* dependencies.' })
+      let env: ReturnType<typeof getEnv> | undefined
+      try {
+        env = getEnv()
+        checks.push({ name: 'configuration', status: 'ok', message: 'Environment variables are valid.' })
+      } catch (cause) {
+        const details = (cause as FellowError).details as { variable: string; message: string }[] | undefined
+        checks.push({ name: 'configuration', status: 'fail', message: details?.map((d) => `${d.variable}: ${d.message}`).join('; ') ?? String(cause), suggestion: 'Fix the variables in .env (see .env.example).', environment: true })
+      }
+      if (env) {
+        checks.push(
+          env.FELLOW_SECRET
+            ? { name: 'secret', status: 'ok', message: 'FELLOW_SECRET is set.' }
+            : { name: 'secret', status: 'fail', message: 'FELLOW_SECRET is not set; authenticated routes will fail.', suggestion: 'Set FELLOW_SECRET in .env: `openssl rand -hex 32`.', environment: true },
+        )
+        if (!env.DATABASE_URL) {
+          checks.push({ name: 'database', status: 'fail', message: 'DATABASE_URL is not set.', suggestion: 'Set DATABASE_URL in .env.', environment: true })
+        } else {
+          const health = await dbHealth()
+          if (!health.ok) {
+            checks.push({ name: 'database', status: 'fail', message: `Cannot connect: ${health.error}`, suggestion: 'Check that PostgreSQL is running and DATABASE_URL is correct.', environment: true })
+          } else {
+            checks.push({ name: 'database', status: 'ok', message: `PostgreSQL ${health.serverVersion} as "${health.role}" (${health.latencyMs} ms)` })
+            checks.push(
+              health.bypassesRls
+                ? { name: 'tenant isolation', status: 'fail', message: `Role "${health.role}" bypasses row-level security, so tenant isolation is NOT enforced by the database.`, suggestion: 'Connect with a role that is neither SUPERUSER nor BYPASSRLS.', environment: true }
+                : { name: 'tenant isolation', status: 'ok', message: `Role "${health.role}" is subject to row-level security.` },
+            )
+            try {
+              const states = await migrationStatus(project)
+              const pending = states.filter((state) => state.status === 'pending').length
+              const changed = states.filter((state) => state.status === 'changed')
+              checks.push(
+                changed.length > 0
+                  ? { name: 'migrations', status: 'fail', message: `Applied migrations were modified: ${changed.map((state) => state.file).join(', ')}`, suggestion: 'Restore the original files and add a new migration instead.' }
+                  : pending > 0
+                    ? { name: 'migrations', status: 'warn', message: `${pending} pending migration(s).`, suggestion: 'Run `fellow migrate`.' }
+                    : { name: 'migrations', status: 'ok', message: `${states.length} migration(s) applied.` },
+              )
+            } catch (cause) {
+              checks.push({ name: 'migrations', status: 'fail', message: (cause as Error).message, environment: true })
+            }
+            try {
+              const changes = await planModuleChanges(project).catch((cause: FellowError) => cause)
+              const installedIds = new Set((await installedModules()).filter((row) => row.status !== 'uninstalled').map((row) => row.id))
+              const missingCode = [...installedIds].filter((id) => !project.modules.some((module) => module.id === id))
+              if (changes instanceof Error) {
+                checks.push({ name: 'modules', status: 'fail', message: changes.message, suggestion: 'Deploy a release with a newer version, or run `fellow module:upgrade`.' })
+              } else {
+                const pending = changes.filter((change) => change.action !== 'unchanged')
+                checks.push(
+                  missingCode.length > 0
+                    ? { name: 'modules', status: 'warn', message: `Installed modules without code in this release: ${missingCode.join(', ')}.`, suggestion: 'Restore their code or uninstall them (`fellow module:uninstall`).' }
+                    : pending.length > 0
+                      ? { name: 'modules', status: 'warn', message: `Module changes pending: ${pending.map((c) => `${c.module} ${c.from ?? 'new'} → ${c.to}`).join(', ')}.`, suggestion: 'Run `fellow migrate`.' }
+                      : { name: 'modules', status: 'ok', message: `${changes.length} module(s) installed at the release version.` },
+                )
+              }
+              const needs = new Set(project.modules.flatMap((module) => module.manifest?.requires ?? []))
+              const unmet = [
+                ...(needs.has('redis') && !process.env.REDIS_URL ? ['redis (REDIS_URL)'] : []),
+                ...((needs.has('storage') && !process.env.FELLOW_STORAGE) ? ['storage (FELLOW_STORAGE)'] : []),
+              ]
+              if (unmet.length > 0) checks.push({ name: 'module requirements', status: 'warn', message: `Modules require services that are not configured: ${unmet.join(', ')}.`, suggestion: 'Configure them in .env (see `fellow docs modules`).' })
+            } catch (cause) {
+              checks.push({ name: 'modules', status: 'fail', message: (cause as Error).message, environment: true })
+            }
+            try {
+              const report = await tenantIsolationReport(project)
+              checks.push(
+                report.ok
+                  ? { name: 'row-level security', status: 'ok', message: `${report.tables.filter((t) => !t.global).length} tenant table(s) isolated by RLS (enabled, forced, tenant policy).` }
+                  : { name: 'row-level security', status: 'fail', message: `Tables with tenant_id that the database does not isolate: ${report.unprotected.join(', ')}.`, suggestion: 'Enable and force row level security with a tenant policy in a new migration, or mark the table "-- fellow:global <table>".' },
+              )
+            } catch (cause) {
+              checks.push({ name: 'row-level security', status: 'fail', message: (cause as Error).message, environment: true })
+            }
+            try {
+              const stats = await queueStats()
+              const ready = stats.queues.reduce((sum, queue) => sum + queue.ready, 0)
+              const dead = stats.queues.reduce((sum, queue) => sum + queue.dead, 0)
+              const oldest = Math.max(0, ...stats.queues.map((queue) => queue.oldestReadySeconds ?? 0))
+              checks.push(
+                ready > 0 && stats.workers.length === 0
+                  ? { name: 'workers', status: 'warn', message: `${ready} job(s) ready and no live worker (oldest waiting ${oldest}s).`, suggestion: 'Start a worker: `fellow work`.' }
+                  : { name: 'workers', status: 'ok', message: `${stats.workers.length} live worker(s), ${ready} job(s) ready.` },
+              )
+              if (dead > 0) checks.push({ name: 'dead jobs', status: 'warn', message: `${dead} job(s) failed permanently.`, suggestion: 'Inspect with `fellow queue:list --status dead` and `fellow diagnose <id>`; retry with `fellow queue:retry`.' })
+              const [overdue] = (await getPool()`select count(*)::int as n from fellow_workflows where status in ('sleeping', 'waiting') and wake_at < now() - interval '5 minutes'`) as { n: number }[]
+              if (overdue && overdue.n > 0) checks.push({ name: 'workflows', status: 'warn', message: `${overdue.n} workflow(s) past their wake-up time.`, suggestion: 'Make sure a worker runs (`fellow work`): it resumes overdue workflows.' })
+              const errors = await listErrorGroups({ sinceHours: 24, limit: 500 })
+              if (errors.length > 0) checks.push({ name: 'errors', status: 'warn', message: `${errors.length} error group(s) in the last 24 hours (${errors.reduce((sum, group) => sum + group.count, 0)} occurrence(s)).`, suggestion: 'Run `fellow errors` and `fellow diagnose <fingerprint>`.' })
+            } catch {
+              // Operations tables arrive with migration 0008; the migrations check already reports pending ones.
+            }
+          }
+          await closeDb()
+        }
+      }
+      const failed = checks.filter((check) => check.status === 'fail')
+      const icon = { ok: paint.green('ok  '), warn: paint.yellow('warn'), fail: paint.red('fail') }
+      return {
+        exitCode: failed.length === 0 ? EXIT.OK : failed.some((check) => check.environment) ? EXIT.ENVIRONMENT : EXIT.FAILED,
+        data: { fellow: FELLOW_VERSION, checks: checks.map(({ environment, ...check }) => check) },
+        text: checks.map((check) => `${icon[check.status]} ${paint.bold(check.name)}: ${check.message}${check.suggestion ? `\n     ${paint.dim(`fix: ${check.suggestion}`)}` : ''}`).join('\n'),
+      }
+    },
+  },
+  {
+    name: 'migrate',
+    summary: 'Apply pending migrations in dependency order.',
+    usage: 'fellow migrate [--dry-run] [--allow-destructive]',
+    options: [
+      { name: 'dry-run', type: 'boolean', description: 'Show what would run.' },
+      { name: 'allow-destructive', type: 'boolean', description: 'Run destructive migrations that a person approved with `fellow approve migration.destructive <file>`.' },
+    ],
+    mutates: true,
+    async run(context) {
+      const project = await loadProject(context.root)
+      if (hasErrors(project.diagnostics)) return { exitCode: EXIT.FAILED, diagnostics: project.diagnostics, text: renderDiagnostics(project.diagnostics) }
+      try {
+        if (context.flags['allow-destructive'] && !context.flags['dry-run']) {
+          const planned = await migrate(project, { dryRun: true })
+          const unapproved = planned.planned.filter((state) => state.destructive && !findApproval(context.root, 'migration.destructive', state.file, fileDigest(context.root, state.file) ?? ''))
+          if (unapproved.length > 0) {
+            return {
+              exitCode: EXIT.FAILED,
+              data: { unapproved: unapproved.map((state) => state.file) },
+              diagnostics: unapproved.map((state) => ({ id: 'FW-APPROVAL-001', severity: 'error' as const, rule: 'destructive-migration-approved', file: state.file, message: 'Destructive migration has no human approval for its current content.', suggestion: `A person reviews the file and runs \`fellow approve migration.destructive ${state.file}\`.` })),
+            }
+          }
+        }
+        const result = await migrate(project, { dryRun: !!context.flags['dry-run'], allowDestructive: !!context.flags['allow-destructive'] })
+        const list = context.flags['dry-run'] ? result.planned : result.applied
+        return {
+          data: result,
+          text: [
+            list.length === 0 ? 'Nothing to migrate.' : `${context.flags['dry-run'] ? 'Would apply' : 'Applied'}:\n${list.map((state) => `  ${state.file}${state.destructive ? paint.red(' (destructive)') : ''}`).join('\n')}`,
+            ...result.modules.filter((change) => change.action !== 'unchanged').map((change) => `  module ${change.module}: ${change.from ?? 'new'} → ${change.to} (${change.action})`),
+          ].join('\n'),
+        }
+      } finally {
+        await closeDb()
+      }
+    },
+  },
+  {
+    name: 'migrate:status',
+    summary: 'Show the state of every migration.',
+    usage: 'fellow migrate:status',
+    async run(context) {
+      const project = await loadProject(context.root)
+      try {
+        const states = await migrationStatus(project)
+        return { data: { migrations: states }, text: states.map((state) => `${state.status.padEnd(8)} ${state.file}`).join('\n') || 'No migrations.' }
+      } finally {
+        await closeDb()
+      }
+    },
+  },
+  {
+    name: 'intel',
+    summary: 'Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.',
+    usage: 'fellow intel [--write]',
+    options: [{ name: 'write', type: 'boolean', description: 'Also write the map to .fellow/intelligence.json.' }],
+    async run(context) {
+      const project = await loadProject(context.root)
+      const intel = buildIntelligence(project)
+      if (context.flags.write) {
+        mkdirSync(join(context.root, '.fellow'), { recursive: true })
+        writeFileSync(join(context.root, '.fellow', 'intelligence.json'), `${JSON.stringify(intel, null, 2)}\n`)
+      }
+      const { diagnostics, ...data } = intel
+      return {
+        data,
+        diagnostics,
+        text: intel.modules
+          .map((module) =>
+            [
+              `${paint.bold(module.id)}@${module.version ?? '?'}  ${paint.dim(module.dir)}`,
+              ...module.routes.map((route) => `  ${route.method.padEnd(6)} ${route.path}  ${paint.dim(`${route.id} · ${accessLabel(route.access)} · tenant:${route.tenant}`)}`),
+              ...module.pages.map((page) => `  PAGE   ${page.path}  ${paint.dim(`${page.id} · ${page.component} · ${accessLabel(page.access)}`)}`),
+              ...module.entities.map((entity) => `  entity ${entity.name} → ${entity.table}`),
+              ...module.policies.map((policy) => `  policy ${policy.name}: ${policy.abilities.join(', ')}`),
+              ...Object.keys(module.roles).map((role) => `  role   ${role}`),
+              ...module.events.map((event) => `  event  ${event.name}@${event.version}`),
+            ].join('\n'),
+          )
+          .join('\n\n') || 'No modules.',
+      }
+    },
+  },
+  {
+    name: 'openapi',
+    summary: 'Print the OpenAPI 3.1 document derived from the route contracts.',
+    usage: 'fellow openapi',
+    async run(context) {
+      const project = await loadProject(context.root)
+      const pkg = JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string; version?: string }
+      const document = buildOpenApi(project, { title: pkg.name ?? 'Fellow application', version: pkg.version ?? '0.0.0' })
+      return { data: document, text: JSON.stringify(document, null, 2) }
+    },
+  },
+  {
+    name: 'module:validate',
+    summary: 'Validate a single module against the architecture rules.',
+    usage: 'fellow module:validate <id>',
+    async run(context) {
+      const id = requireArg(context, 0, 'id')
+      const project = await loadProject(context.root)
+      if (!project.modules.some((module) => module.id === id)) throw new UsageError(`Module "${id}" not found.`)
+      const diagnostics = validateProject(project).filter((d) => d.module === id)
+      return { exitCode: hasErrors(diagnostics) ? EXIT.FAILED : EXIT.OK, data: { module: id }, diagnostics, text: renderDiagnostics(diagnostics) || paint.green(`Module "${id}" is valid.`) }
+    },
+  },
+  {
+    name: 'module:graph',
+    summary: 'Show the module dependency graph and load order.',
+    usage: 'fellow module:graph',
+    async run(context) {
+      const project = await loadProject(context.root)
+      const { ordered, cycles } = sortModules(project.modules)
+      const nodes = project.modules.map((module) => ({ id: module.id, version: module.manifest?.version ?? null, dependencies: module.manifest?.dependencies ?? {} }))
+      return {
+        exitCode: cycles.length > 0 ? EXIT.FAILED : EXIT.OK,
+        data: { nodes, order: ordered.map((module) => module.id), cycles },
+        text: nodes.map((node) => `${node.id}@${node.version ?? '?'}${Object.keys(node.dependencies).length ? ` → ${Object.keys(node.dependencies).join(', ')}` : ''}`).join('\n') || 'No modules.',
+      }
+    },
+  },
+  {
+    name: 'token',
+    summary: 'Issue a short-lived access token for local development and manual testing.',
+    usage: 'fellow token --tenant <uuid> [--subject dev] [--permission a.b.c,d.e.f] [--expires 1h]',
+    options: [
+      { name: 'tenant', type: 'string', description: 'Tenant id (uuid) to bind the token to.' },
+      { name: 'subject', type: 'string', description: 'Subject. Default: dev.' },
+      { name: 'permission', type: 'string', description: 'Comma-separated permissions.' },
+      { name: 'expires', type: 'string', description: 'Lifetime, e.g. 15m, 1h. Default: 1h.' },
+    ],
+    mutates: true,
+    async run(context) {
+      if (process.env.NODE_ENV === 'production') return environmentFailure('FW-ENV-003', '`fellow token` is disabled when NODE_ENV=production.', 'Issue tokens through your identity provider.')
+      const identity = {
+        subject: String(context.flags.subject ?? 'dev'),
+        tenantId: context.flags.tenant ? String(context.flags.tenant) : null,
+        permissions: String(context.flags.permission ?? '').split(',').map((value) => value.trim()).filter(Boolean),
+      }
+      const token = await signToken(identity, { expiresIn: String(context.flags.expires ?? '1h') })
+      return { data: { token, identity }, text: token }
+    },
+  },
+  {
+    name: 'dev',
+    summary: 'Start the development server: Nitro and the Fellow module server on Bun, with state-preserving HMR.',
+    usage: 'fellow dev [--port 3000] [--host localhost] [--no-hmr]',
+    options: [
+      { name: 'port', type: 'string', description: 'Port. Default: PORT or 3000.' },
+      { name: 'host', type: 'string', description: 'Hostname. Default: localhost.' },
+      { name: 'no-hmr', type: 'boolean', description: 'Reload the page on every change instead of hot updates.' },
+    ],
+    async run(context) {
+      writeClientTypes(context, await loadProject(context.root))
+      const { startDev } = await import('@fellow/build')
+      const dev = await startDev(context.root, {
+        port: Number(context.flags.port ?? process.env.PORT ?? 3000),
+        hostname: String(context.flags.host ?? 'localhost'),
+        hmr: !context.flags['no-hmr'],
+        onRoutesChanged: async () => {
+          const project = await loadProject(context.root)
+          if (!hasErrors(project.diagnostics)) writeClientTypes(context, project)
+        },
+      })
+      await new Promise<void>((done) => {
+        for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => done())
+      })
+      await dev.close()
+      return { data: { url: dev.url }, text: 'Dev server stopped.' }
+    },
+  },
+  {
+    name: 'build',
+    summary: 'Build for production into .output/ (profile production), or a single executable (profile compiled, experimental).',
+    usage: 'fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static]',
+    options: [
+      { name: 'profile', type: 'string', description: 'production (default) or compiled (single executable, experimental).' },
+      { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64.' },
+      { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun.' },
+    ],
+    async run(context) {
+      const profile = String(context.flags.profile ?? 'production')
+      const target = context.flags.target ? String(context.flags.target) : undefined
+      if (!['production', 'compiled'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled.`)
+      writeClientTypes(context, await loadProject(context.root))
+      const { buildApp } = await import('@fellow/build')
+      try {
+        await buildApp(context.root, { preset: context.flags.preset ? String(context.flags.preset) : undefined, logLevel: context.json ? 1 : 3 })
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : String(cause)
+        return { exitCode: EXIT.FAILED, data: { output: '.output' }, diagnostics: [{ id: 'FW-BUILD-001', severity: 'error', rule: 'build-succeeds', message: message.slice(0, 4000) }] }
+      }
+      if (profile === 'production') return { data: { profile, output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
+      const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
+      const compiled = await compileOutput(context.root, name, target)
+      const executable = relative(context.root, compiled.executable)
+      return {
+        data: { profile, executable, bytes: compiled.bytes, assets: compiled.assets, start: `./${executable}` },
+        text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole .output/compiled directory. Start: ./${executable}`,
+      }
+    },
+  },
+]

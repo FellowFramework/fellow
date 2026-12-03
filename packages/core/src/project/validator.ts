@@ -1,0 +1,621 @@
+import { dirname, join, normalize } from 'node:path'
+import type { Diagnostic } from '../diagnostics'
+import { FELLOW_VERSION } from '../version'
+import { existsSync, readFileSync } from 'node:fs'
+import type { RouteContract } from '../route'
+import { validateCodeShape } from './code-shape'
+import { isPage, lineOf, sortModules, type DiscoveredModule, type Project } from './discovery'
+
+const MUTATING = new Set(['POST', 'PUT', 'PATCH'])
+
+/** Deprecated public APIs → replacement. Removed in the next major version. */
+export const DEPRECATED: Record<string, string> = {
+  resolveIdentity: '`resolveAuth(request)`, which also resolves session cookies',
+}
+
+/** Resolves an import specifier to a project-relative path when it points inside `modules/`. */
+function resolveModuleImport(fromFile: string, specifier: string): string | null {
+  let target: string
+  if (specifier.startsWith('.')) target = normalize(join(dirname(fromFile), specifier)).split('\\').join('/')
+  else {
+    const index = specifier.indexOf('modules/')
+    if (index < 0 || specifier.startsWith('@')) return null
+    target = specifier.slice(index)
+  }
+  return target.startsWith('modules/') ? target : null
+}
+
+/**
+ * Architecture Validator: checks the project against Fellow's structural rules.
+ * Every finding has a stable id, a location and a suggested fix.
+ */
+export function validateProject(project: Project): Diagnostic[] {
+  const out: Diagnostic[] = [...project.diagnostics]
+  const add = (diagnostic: Diagnostic) => out.push(diagnostic)
+  const modules = new Map(project.modules.map((module) => [module.id, module]))
+  const source = (module: DiscoveredModule, file: string) =>
+    module.sources.find((entry) => entry.file === file)?.code ?? ''
+
+  // ── Module manifests and dependency graph ────────────────────────────────
+  for (const module of project.modules) {
+    const manifest = module.manifest
+    if (!manifest) continue
+    const code = source(module, module.manifestFile)
+    if (manifest.id !== module.id) {
+      add({
+        id: 'FW-MOD-002',
+        severity: 'error',
+        rule: 'module-id-matches-directory',
+        module: module.id,
+        file: module.manifestFile,
+        line: lineOf(code, 'id:'),
+        message: `Manifest id "${manifest.id}" does not match directory "${module.id}".`,
+        suggestion: `Set id to "${module.id}" or rename the directory.`,
+      })
+    }
+    if (!Bun.semver.satisfies(FELLOW_VERSION, manifest.fellow)) {
+      add({
+        id: 'FW-MOD-003',
+        severity: 'error',
+        rule: 'module-framework-compatibility',
+        module: module.id,
+        file: module.manifestFile,
+        line: lineOf(code, 'fellow:'),
+        message: `Module requires Fellow "${manifest.fellow}" but ${FELLOW_VERSION} is installed.`,
+        suggestion: 'Upgrade the module or adjust the `fellow` range after verifying compatibility.',
+      })
+    }
+    for (const [dependency, range] of Object.entries(manifest.dependencies)) {
+      const target = modules.get(dependency)
+      if (!target?.manifest) {
+        add({
+          id: 'FW-MOD-004',
+          severity: 'error',
+          rule: 'module-dependency-exists',
+          module: module.id,
+          file: module.manifestFile,
+          line: lineOf(code, dependency),
+          message: `Dependency "${dependency}" is not installed.`,
+          suggestion: `Add module "${dependency}" to the project or remove the dependency.`,
+        })
+      } else if (!Bun.semver.satisfies(target.manifest.version, range)) {
+        add({
+          id: 'FW-MOD-005',
+          severity: 'error',
+          rule: 'module-dependency-compatible',
+          module: module.id,
+          file: module.manifestFile,
+          line: lineOf(code, dependency),
+          message: `Dependency "${dependency}" is at ${target.manifest.version}, which does not satisfy "${range}".`,
+          suggestion: `Update "${dependency}" or widen the range after verifying compatibility.`,
+        })
+      }
+    }
+    for (const permission of Object.keys(manifest.permissions)) {
+      if (!permission.startsWith(`${module.id}.`)) {
+        add({
+          id: 'FW-MOD-007',
+          severity: 'error',
+          rule: 'permission-owned-by-module',
+          module: module.id,
+          file: module.manifestFile,
+          line: lineOf(code, permission),
+          message: `Permission "${permission}" must be prefixed with "${module.id}.".`,
+          suggestion: `Rename it to "${module.id}.${permission.split('.').slice(1).join('.') || permission}".`,
+        })
+      }
+    }
+  }
+  for (const cycle of sortModules(project.modules).cycles) {
+    const module = modules.get(cycle[0]!)!
+    add({
+      id: 'FW-MOD-006',
+      severity: 'error',
+      rule: 'no-circular-module-dependencies',
+      module: module.id,
+      file: module.manifestFile,
+      line: lineOf(source(module, module.manifestFile), 'dependencies'),
+      message: `Circular module dependency: ${cycle.join(' → ')}.`,
+      suggestion: 'Break the cycle by extracting the shared contract or communicating through events.',
+    })
+  }
+
+  // ── Module boundaries ────────────────────────────────────────────────────
+  const tableOwner = new Map<string, string>()
+  for (const module of project.modules)
+    for (const migration of module.migrations) for (const table of migration.analysis.creates) tableOwner.set(table, module.id)
+
+  for (const module of project.modules) {
+    for (const file of [...module.sources, ...module.tests]) {
+      for (const specifier of file.imports) {
+        const target = resolveModuleImport(file.file, specifier)
+        const owner = target?.split('/')[1]
+        if (!target || !owner || owner === module.id) continue
+        const line = lineOf(file.code, specifier)
+        if (!/^modules\/[^/]+\/public(\.ts)?$/.test(target)) {
+          add({
+            id: 'FW-ARCH-001',
+            severity: 'error',
+            rule: 'no-cross-module-internal-imports',
+            module: module.id,
+            file: file.file,
+            line,
+            message: `Imports internals of module "${owner}" (${specifier}).`,
+            suggestion: `Import from modules/${owner}/public.ts, or communicate through events.`,
+          })
+        } else if (module.manifest && !(owner in module.manifest.dependencies)) {
+          add({
+            id: 'FW-ARCH-002',
+            severity: 'error',
+            rule: 'cross-module-imports-declared',
+            module: module.id,
+            file: file.file,
+            line,
+            message: `Uses module "${owner}" without declaring it as a dependency.`,
+            suggestion: `Add "${owner}" to dependencies in ${module.manifestFile}.`,
+          })
+        }
+      }
+    }
+    for (const file of module.sources) {
+      for (const [table, owner] of tableOwner) {
+        if (owner === module.id) continue
+        const match = new RegExp(String.raw`\b${table}\b`).exec(file.code)
+        if (match) {
+          add({
+            id: 'FW-ARCH-003',
+            severity: 'error',
+            rule: 'no-foreign-table-access',
+            module: module.id,
+            file: file.file,
+            line: file.code.slice(0, match.index).split('\n').length,
+            message: `References table "${table}", owned by module "${owner}".`,
+            suggestion: `Call a service exposed in modules/${owner}/public.ts instead of reading its tables.`,
+          })
+        }
+      }
+    }
+  }
+
+  // ── Routes ───────────────────────────────────────────────────────────────
+  const seenIds = new Map<string, string>()
+  const seenPaths = new Map<string, string>()
+  for (const module of project.modules) {
+    for (const { file, contract } of module.routes) {
+      const code = source(module, file)
+      const at = (needle: string) => ({ module: module.id, file, line: lineOf(code, needle) })
+      const id = String(contract.id ?? '')
+      if (!id.startsWith(`${module.id}.`)) {
+        add({
+          ...at('id:'),
+          id: 'FW-ROUTE-001',
+          severity: 'error',
+          rule: 'route-id-namespaced',
+          message: `Route id "${id}" must be prefixed with "${module.id}.".`,
+          suggestion: `Rename to "${module.id}.<resource>.<action>".`,
+        })
+      }
+      const duplicateId = seenIds.get(id)
+      if (duplicateId) {
+        add({
+          ...at('id:'),
+          id: 'FW-ROUTE-002',
+          severity: 'error',
+          rule: 'route-id-unique',
+          message: `Route id "${id}" is already used by ${duplicateId}.`,
+          suggestion: 'Give each route a unique id.',
+        })
+      }
+      seenIds.set(id, file)
+      const key = `${contract.method} ${String(contract.path).replace(/:[^/]+/g, ':param')}`
+      const duplicatePath = seenPaths.get(key)
+      if (duplicatePath) {
+        add({
+          ...at('path:'),
+          id: 'FW-ROUTE-003',
+          severity: 'error',
+          rule: 'route-path-unique',
+          message: `${contract.method} ${contract.path} is already handled by ${duplicatePath}.`,
+          suggestion: 'Change the method or the path of one of the routes.',
+        })
+      }
+      seenPaths.set(key, file)
+
+      const page = isPage(contract)
+      if (page) {
+        const componentFile = `${module.dir}/pages/${contract.component.slice(module.id.length + 1)}.vue`
+        if (!contract.component.startsWith(`${module.id}/`) || !existsSync(join(project.root, componentFile))) {
+          add({
+            ...at('component:'),
+            id: 'FW-PAGE-001',
+            severity: 'error',
+            rule: 'page-component-exists',
+            message: `Page component "${contract.component}" does not exist (expected ${componentFile}).`,
+            suggestion: `Create ${componentFile}, or run \`fellow make:page ${contract.component}\`.`,
+          })
+        }
+        if (!contract.props) {
+          add({
+            ...at('definePage'),
+            id: 'FW-PAGE-002',
+            severity: 'error',
+            rule: 'page-props-schema-required',
+            message: 'Page has no props schema.',
+            suggestion: 'Declare `props` with z.object({...}).',
+          })
+        }
+      }
+      if (!page && !(contract as RouteContract).output) {
+        add({
+          ...at('defineRoute'),
+          id: 'FW-ROUTE-004',
+          severity: 'error',
+          rule: 'route-output-schema-required',
+          message: 'Route has no output schema.',
+          suggestion: 'Declare `output` with the response schema.',
+        })
+      }
+      if (MUTATING.has(contract.method) && !(contract as RouteContract).input?.body) {
+        add({
+          ...at('method:'),
+          id: 'FW-ROUTE-005',
+          severity: 'error',
+          rule: 'route-input-validation-required',
+          message: `${contract.method} route accepts a body without validating it.`,
+          suggestion: 'Declare `input.body` with a schema (use z.object({}) for an empty body).',
+        })
+      }
+      if (/:[^/]+/.test(String(contract.path)) && !contract.input?.params) {
+        add({
+          ...at('path:'),
+          id: 'FW-ROUTE-006',
+          severity: 'error',
+          rule: 'route-params-validation-required',
+          message: 'Route has path parameters without a params schema.',
+          suggestion: 'Declare `input.params` with a schema for every path parameter.',
+        })
+      }
+      if (contract.access !== 'public' && contract.access !== 'authenticated') {
+        const permission = contract.access?.permission
+        if (!permission) {
+          add({
+            ...at('defineRoute'),
+            id: 'FW-ROUTE-007',
+            severity: 'error',
+            rule: 'route-authorization-required',
+            message: 'Route declares no server-side authorization.',
+            suggestion: "Set `access: { permission: '...' }`, or `access: 'public'` if it is intentionally open.",
+          })
+        } else if (module.manifest && !(permission in module.manifest.permissions)) {
+          add({
+            ...at(permission),
+            id: 'FW-ROUTE-008',
+            severity: 'error',
+            rule: 'route-permission-declared',
+            message: `Permission "${permission}" is not declared in the module manifest.`,
+            suggestion: `Add "${permission}" to permissions in ${module.manifestFile}.`,
+            data: { permission },
+          })
+        }
+      }
+      if (contract.tenant !== 'required' && contract.tenant !== 'none') {
+        add({
+          ...at('defineRoute'),
+          id: 'FW-ROUTE-009',
+          severity: 'error',
+          rule: 'route-tenant-declared',
+          message: 'Route does not declare its tenant requirement.',
+          suggestion: "Set `tenant: 'required'` (default for business data) or `tenant: 'none'`.",
+        })
+      }
+      if (contract.access === 'public' && contract.tenant === 'required') {
+        add({
+          ...at('tenant:'),
+          id: 'FW-ROUTE-010',
+          severity: 'error',
+          rule: 'public-route-has-no-tenant',
+          message: 'A public route cannot require a tenant: there is no verified identity to take it from.',
+          suggestion: "Require a permission, or set `tenant: 'none'`.",
+        })
+      }
+      if (!module.tests.some((test) => test.code.includes(id))) {
+        add({
+          ...at('id:'),
+          id: 'FW-TEST-001',
+          severity: 'warning',
+          rule: 'route-has-test',
+          message: `No test references route "${id}".`,
+          suggestion: `Add a test in ${module.dir}/tests that calls app.call('${id}', ...).`,
+        })
+      }
+    }
+  }
+
+  // ── Roles, policies, notifications, configuration ─────────────────────
+  const declared = new Set(project.modules.flatMap((module) => Object.keys(module.manifest?.permissions ?? {})))
+  for (const module of project.modules) {
+    const manifest = module.manifest
+    if (manifest) {
+      const code = source(module, module.manifestFile)
+      const reachable = new Set([module.id, ...Object.keys(manifest.dependencies)])
+      for (const [role, definition] of Object.entries(manifest.roles)) {
+        if (!role.startsWith(`${module.id}.`)) {
+          add({ id: 'FW-ROLE-001', severity: 'error', rule: 'role-owned-by-module', module: module.id, file: module.manifestFile, line: lineOf(code, role), message: `Role "${role}" must be prefixed with "${module.id}.".`, suggestion: `Rename it to "${module.id}.${role.split('.').pop()}".` })
+        }
+        for (const permission of definition.permissions) {
+          const owner = permission.split('.')[0]!
+          const wildcard = permission.endsWith('.*')
+          const known = wildcard ? [...declared].some((p) => p.startsWith(permission.slice(0, -1))) : declared.has(permission)
+          if (!reachable.has(owner) || !known) {
+            add({ id: 'FW-ROLE-002', severity: 'error', rule: 'role-grants-declared-permissions', module: module.id, file: module.manifestFile, line: lineOf(code, permission), message: `Role "${role}" grants "${permission}", which is not declared by this module or its dependencies.`, suggestion: 'Declare the permission in the owning module and depend on it, or remove it from the role.' })
+          }
+        }
+      }
+    }
+    for (const { file, definition } of module.policies) {
+      if (!String(definition.name).startsWith(`${module.id}.`)) {
+        add({ id: 'FW-POLICY-001', severity: 'error', rule: 'policy-name-namespaced', module: module.id, file, line: lineOf(source(module, file), 'name:'), message: `Policy "${definition.name}" must be prefixed with "${module.id}.".`, suggestion: `Rename to "${module.id}.<entity>".` })
+      }
+    }
+    for (const { file, definition } of module.notifications) {
+      if (!String(definition.name).startsWith(`${module.id}.`)) {
+        add({ id: 'FW-NOTIF-001', severity: 'error', rule: 'notification-name-namespaced', module: module.id, file, line: lineOf(source(module, file), 'name:'), message: `Notification "${definition.name}" must be prefixed with "${module.id}.".`, suggestion: `Rename to "${module.id}.<entity>.<event>".` })
+      }
+    }
+    if (module.config) {
+      const { file, definition } = module.config
+      const prefix = `${module.id.toUpperCase()}_`
+      const code = source(module, file)
+      if (definition.module !== module.id) {
+        add({ id: 'FW-CONFIG-001', severity: 'error', rule: 'config-owned-by-module', module: module.id, file, line: lineOf(code, 'module:'), message: `Config declares module "${definition.module}" inside module "${module.id}".`, suggestion: `Set module to "${module.id}".` })
+      }
+      for (const key of Object.keys((definition.schema as unknown as { shape: object }).shape)) {
+        if (!key.startsWith(prefix)) {
+          add({ id: 'FW-CONFIG-002', severity: 'error', rule: 'config-keys-prefixed', module: module.id, file, line: lineOf(code, key), message: `Configuration key "${key}" must start with "${prefix}".`, suggestion: `Rename it to "${prefix}${key}".` })
+        }
+      }
+    }
+    // Browser code must not pull the server runtime into the bundle.
+    for (const component of module.components) {
+      const file = `${module.dir}/pages/${component.slice(module.id.length + 1)}.vue`
+      const code = readFileSync(join(project.root, file), 'utf8')
+      const match = /from\s+['"](@fellow\/core(?:\/(?:nitro|project|testing))?)['"]/.exec(code)
+      if (match) {
+        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: "Import schemas from '@fellow/core/contracts' and call the server through '@fellow/vue'." })
+      }
+    }
+  }
+
+  // ── Events ───────────────────────────────────────────────────────────────
+  for (const module of project.modules) {
+    for (const { file, definition } of module.events) {
+      const code = source(module, file)
+      if (!Number.isInteger(definition.version) || definition.version < 1) {
+        add({
+          id: 'FW-EVENT-001',
+          severity: 'error',
+          rule: 'event-versioned',
+          module: module.id,
+          file,
+          line: lineOf(code, 'defineEvent'),
+          message: `Event "${definition.name}" has no valid version.`,
+          suggestion: 'Set `version` to a positive integer, starting at 1.',
+        })
+      }
+      if (!String(definition.name).startsWith(`${module.id}.`)) {
+        add({
+          id: 'FW-EVENT-002',
+          severity: 'error',
+          rule: 'event-name-namespaced',
+          module: module.id,
+          file,
+          line: lineOf(code, 'name:'),
+          message: `Event name "${definition.name}" must be prefixed with "${module.id}.".`,
+          suggestion: `Rename to "${module.id}.<entity>.<fact>".`,
+        })
+      }
+    }
+  }
+
+  // ── Entities and migrations ──────────────────────────────────────────────
+  for (const module of project.modules) {
+    const forced = new Set(module.migrations.flatMap((migration) => migration.analysis.rlsTables))
+    for (const { file, definition } of module.entities) {
+      if (tableOwner.get(definition.table) !== module.id) {
+        add({
+          id: 'FW-ENTITY-001',
+          severity: 'error',
+          rule: 'entity-table-has-migration',
+          module: module.id,
+          file,
+          line: lineOf(source(module, file), 'table:'),
+          message: `Entity "${definition.name}" maps to table "${definition.table}", which no migration of this module creates.`,
+          suggestion: `Add a migration in ${module.dir}/migrations that creates "${definition.table}".`,
+        })
+      }
+    }
+    for (const migration of module.migrations) {
+      if (!/^\d{4}_[a-z0-9_]+$/.test(migration.name)) {
+        add({
+          id: 'FW-MIG-001',
+          severity: 'error',
+          rule: 'migration-name-format',
+          module: module.id,
+          file: migration.file,
+          line: 1,
+          message: 'Migration file name must be NNNN_description.sql.',
+          suggestion: 'Rename the file, e.g. 0001_create_documents.sql.',
+        })
+      }
+      for (const table of migration.analysis.creates) {
+        const line = lineOf(migration.sql, table)
+        if (!table.startsWith(`${module.id}_`)) {
+          add({
+            id: 'FW-MIG-002',
+            severity: 'error',
+            rule: 'table-owned-by-module',
+            module: module.id,
+            file: migration.file,
+            line,
+            message: `Table "${table}" must be prefixed with "${module.id}_".`,
+            suggestion: `Rename it to "${module.id}_${table}".`,
+          })
+        }
+        const global = migration.analysis.globalTables.includes(table)
+        if (migration.analysis.tenantTables.includes(table) && !forced.has(table) && !global) {
+          add({
+            id: 'FW-MIG-003',
+            severity: 'error',
+            rule: 'tenant-table-enforces-rls',
+            module: module.id,
+            file: migration.file,
+            line,
+            message: `Table "${table}" has tenant_id but row-level security is not enabled and forced.`,
+            suggestion: `Add "alter table ${table} enable row level security;", "alter table ${table} force row level security;" and a tenant isolation policy. If the table is intentionally read across tenants, mark it with "-- fellow:global ${table}".`,
+            data: { table },
+          })
+        } else if (!migration.analysis.tenantTables.includes(table) && !global) {
+          add({
+            id: 'FW-MIG-005',
+            severity: 'warning',
+            rule: 'table-declares-tenant',
+            module: module.id,
+            file: migration.file,
+            line,
+            message: `Table "${table}" has no tenant_id column, so its rows are shared across tenants.`,
+            suggestion: `Add a tenant_id column with RLS, or mark it intentional with "-- fellow:global ${table}".`,
+          })
+        }
+      }
+      for (const statement of migration.analysis.destructive) {
+        add({
+          id: 'FW-MIG-004',
+          severity: 'warning',
+          rule: 'destructive-migration-needs-approval',
+          module: module.id,
+          file: migration.file,
+          line: statement.line,
+          message: `Destructive statement: ${statement.statement.slice(0, 120)}`,
+          suggestion: 'Requires human approval: it only runs with `fellow migrate --allow-destructive`.',
+        })
+      }
+    }
+  }
+
+  const rank = { error: 0, warning: 1, info: 2 }
+  // ── Deprecated APIs, manifest completeness, thin routes ────────────────
+  for (const module of project.modules) {
+    if (module.manifest) {
+      const missing = (['name', 'description'] as const).filter((field) => !module.manifest![field]?.trim())
+      if (missing.length > 0) {
+        add({
+          id: 'FW-MOD-008',
+          severity: 'warning',
+          rule: 'manifest-complete',
+          module: module.id,
+          file: module.manifestFile,
+          message: `Manifest has no ${missing.join(' or ')}.`,
+          suggestion: 'Describe what the module does: agents and the module registry rely on it.',
+          data: { missing },
+        })
+      }
+      const manifest = module.manifest
+      const defined = new Set(module.events.map((event) => String(event.definition.name)))
+      const published = new Set(manifest.events?.publishes ?? [])
+      for (const name of defined) {
+        if (!published.has(name)) {
+          add({ id: 'FW-MOD-010', severity: 'warning', rule: 'manifest-events-declared', module: module.id, file: module.manifestFile, message: `Event "${name}" is not declared in events.publishes.`, suggestion: `Add '${name}' to events.publishes in the manifest: other modules and the registry read it.`, data: { event: name } })
+        }
+      }
+      for (const name of published) {
+        if (!defined.has(name)) {
+          add({ id: 'FW-MOD-011', severity: 'error', rule: 'manifest-events-exist', module: module.id, file: module.manifestFile, message: `events.publishes lists "${name}", which the module does not define.`, suggestion: `Create it with \`fellow make:event ${name}\` or remove it from the manifest.`, data: { event: name } })
+        }
+      }
+      for (const name of manifest.events?.consumes ?? []) {
+        const owner = project.modules.find((other) => other.events.some((event) => event.definition.name === name))
+        if (!owner || owner.id === module.id || !(owner.id in manifest.dependencies)) {
+          add({ id: 'FW-MOD-012', severity: 'error', rule: 'consumed-events-from-dependencies', module: module.id, file: module.manifestFile, message: owner ? `Consumes "${name}" from "${owner.id}", which is not a dependency.` : `Consumes "${name}", which no module defines.`, suggestion: owner ? `Add "${owner.id}" to dependencies.` : 'Fix the event name or remove it from events.consumes.', data: { event: name } })
+        }
+      }
+      const permissions = new Set(project.modules.flatMap((other) => Object.keys(other.manifest?.permissions ?? {})))
+      for (const entry of manifest.navigation ?? []) {
+        if (entry.permission && !permissions.has(entry.permission)) {
+          add({ id: 'FW-MOD-013', severity: 'error', rule: 'navigation-permission-exists', module: module.id, file: module.manifestFile, message: `Navigation entry "${entry.label}" requires unknown permission "${entry.permission}".`, suggestion: 'Use a permission declared by a module manifest.', data: { permission: entry.permission } })
+        }
+      }
+      if (manifest.core) {
+        for (const dependency of Object.keys(manifest.dependencies)) {
+          const target = project.modules.find((other) => other.id === dependency)
+          if (target?.manifest && !target.manifest.core) {
+            add({ id: 'FW-MOD-014', severity: 'error', rule: 'core-depends-on-core', module: module.id, file: module.manifestFile, message: `Core module depends on "${dependency}", which can be inactive for a tenant.`, suggestion: `Mark "${dependency}" as core or remove the dependency.`, data: { dependency } })
+          }
+        }
+      }
+      for (const [kind, items] of [['job', module.jobs], ['workflow', module.workflows], ['schedule', module.schedules], ['channel', module.channels]] as const) {
+        for (const item of items as { file: string; name: string }[]) {
+          if (!item.name.startsWith(`${module.id}.`)) {
+            add({ id: 'FW-JOB-001', severity: 'error', rule: 'background-names-prefixed', module: module.id, file: item.file, message: `The ${kind} "${item.name}" must be named "${module.id}.<...>".`, suggestion: `Rename it to "${module.id}.${item.name.split('.').pop()}": names identify the owning module in queues, activation checks and diagnostics.`, data: { kind, name: item.name } })
+          }
+        }
+      }
+      const ownTables = new Set(module.migrations.flatMap((migration) => migration.analysis.creates))
+      for (const policy of module.manifest.retention ?? []) {
+        if (!ownTables.has(policy.table)) {
+          add({
+            id: 'FW-MOD-009',
+            severity: 'error',
+            rule: 'retention-own-table',
+            module: module.id,
+            file: module.manifestFile,
+            message: `Retention policy targets "${policy.table}", which is not created by this module's migrations.`,
+            suggestion: 'A module may only expire data of its own tables. Move the policy to the module that owns the table.',
+            data: { table: policy.table },
+          })
+        }
+      }
+    }
+    for (const entry of module.sources) {
+      if (!entry.imports.some((specifier) => specifier.startsWith('@fellow/'))) continue
+      for (const [name, replacement] of Object.entries(DEPRECATED)) {
+        const match = new RegExp(`\\b${name}\\b`).exec(entry.code)
+        if (!match) continue
+        add({
+          id: 'FW-DEPR-001',
+          severity: 'warning',
+          rule: 'no-deprecated-api',
+          module: module.id,
+          file: entry.file,
+          line: entry.code.slice(0, match.index).split('\n').length,
+          message: `"${name}" is deprecated.`,
+          suggestion: `Use ${replacement}.`,
+          data: { name, replacement },
+        })
+      }
+    }
+    validateCodeShape(module, add)
+    for (const { file } of module.routes) {
+      const code = source(module, file)
+      const match = /\b(sql`|query\(|transaction\()/.exec(code)
+      if (!match) continue
+      add({
+        id: 'FW-ROUTE-011',
+        severity: 'warning',
+        rule: 'thin-routes',
+        module: module.id,
+        file,
+        line: code.slice(0, match.index).split('\n').length,
+        message: 'Route runs SQL directly.',
+        suggestion: `Move data access and business rules to modules/${module.id}/services and call the service from the handler.`,
+      })
+    }
+  }
+
+  return out.sort(
+    (a, b) =>
+      rank[a.severity] - rank[b.severity] ||
+      (a.file ?? '').localeCompare(b.file ?? '') ||
+      (a.line ?? 0) - (b.line ?? 0) ||
+      a.id.localeCompare(b.id),
+  )
+}

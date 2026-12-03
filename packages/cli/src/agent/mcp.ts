@@ -1,0 +1,119 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import { FELLOW_VERSION, z } from '@fellow/core'
+import type { Command } from '../runtime'
+import { listSkills, readSkill } from './skills'
+
+const BIN = join(import.meta.dir, '..', 'bin.ts')
+
+/** Options agents may never pass through MCP: they bypass review or need a human. */
+const FORBIDDEN_OPTIONS = new Set(['force', 'allow-destructive', 'json', 'cwd'])
+
+export interface McpCall {
+  tool: string
+  args: string[]
+}
+
+/**
+ * MCP server over stdio. Every tool maps to a CLI command with a narrow, explicit input schema.
+ * Tools run the CLI in a subprocess (stdout stays reserved for the protocol), and every call is
+ * logged to `.fellow/logs/mcp.jsonl`. Approvals, tokens, destructive migrations and forced
+ * overwrites are not exposed.
+ */
+export async function startMcpServer(root: string, commands: Command[]): Promise<void> {
+  const server = new McpServer({ name: 'fellow', version: FELLOW_VERSION })
+  const logDir = join(root, '.fellow', 'logs')
+
+  const run = async (tool: string, args: string[]) => {
+    const started = performance.now()
+    const child = Bun.spawn(['bun', BIN, ...args, '--json', '--cwd', root], { cwd: root, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', env: { ...process.env, FELLOW_INVOKER: 'mcp' } })
+    const [stdout] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
+    const exitCode = await child.exited
+    try {
+      mkdirSync(logDir, { recursive: true })
+      appendFileSync(join(logDir, 'mcp.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), tool, args, exitCode, ms: Math.round(performance.now() - started) })}\n`)
+    } catch {
+      // Logging must never break a tool call.
+    }
+    return { content: [{ type: 'text' as const, text: stdout.trim() || JSON.stringify({ ok: false, exitCode, data: null, diagnostics: [] }) }], isError: exitCode !== 0 }
+  }
+
+  const readOnly = { readOnlyHint: true, openWorldHint: false }
+  const generators = commands.filter((command) => command.name.startsWith('make:'))
+  const toFlags = (options: Record<string, string | boolean> = {}, allowed: Set<string>) =>
+    Object.entries(options).flatMap(([name, value]) => {
+      if (FORBIDDEN_OPTIONS.has(name) || !allowed.has(name)) throw new Error(`Option --${name} is not allowed here.`)
+      return value === true ? [`--${name}`] : value === false ? [] : [`--${name}`, String(value)]
+    })
+  const positional = z.array(z.string().regex(/^[^-]/, 'Arguments may not start with "-"; use options.')).default([])
+
+  server.registerTool('fellow_intel', { title: 'Project map', description: 'Modules, routes, pages, schemas, permissions, roles, entities, events, tables and tests of the application.', inputSchema: {}, annotations: readOnly }, () => run('fellow_intel', ['intel']))
+  server.registerTool(
+    'fellow_context',
+    {
+      title: 'Find context',
+      description: 'Ranked search over contracts, code, migrations, tests, docs and decisions. With pack=true, returns excerpts with their origin, cut to a token budget.',
+      inputSchema: { query: z.string().min(2), pack: z.boolean().default(false), budget: z.number().int().min(500).max(50000).optional(), limit: z.number().int().min(1).max(50).optional() },
+      annotations: readOnly,
+    },
+    ({ query, pack, budget, limit }) => run('fellow_context', ['context', query, ...(pack ? ['--pack'] : []), ...(budget ? ['--budget', String(budget)] : []), ...(limit ? ['--limit', String(limit)] : [])]),
+  )
+  server.registerTool('fellow_docs', { title: 'Framework docs', description: 'Documentation of the installed Fellow version. Without topic, lists topics.', inputSchema: { topic: z.string().optional() }, annotations: readOnly }, ({ topic }) => run('fellow_docs', ['docs', ...(topic ? [topic] : [])]))
+  server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: {}, annotations: readOnly }, () => run('fellow_doctor', ['doctor']))
+  server.registerTool(
+    'fellow_check',
+    { title: 'Check', description: 'Architecture Validator, type checker and optionally tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: { tests: z.boolean().default(false), strict: z.boolean().default(false) }, annotations: readOnly },
+    ({ tests, strict }) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(strict ? ['--strict'] : [])]),
+  )
+  server.registerTool(
+    'fellow_test',
+    {
+      title: 'Run tests',
+      description: 'Run tests with a structured report. affected: tests of changed modules and their dependents. failed: rerun the last failures.',
+      inputSchema: { affected: z.boolean().default(false), failed: z.boolean().default(false), task: z.string().optional(), files: positional },
+      annotations: { readOnlyHint: true },
+    },
+    ({ affected, failed, task, files }) => run('fellow_test', ['test', ...(affected ? ['--affected'] : []), ...(failed ? ['--failed'] : []), ...(task ? ['--task', task] : []), ...files]),
+  )
+  server.registerTool(
+    'fellow_generate',
+    {
+      title: 'Generate code',
+      description: `Run a generator. Without apply=true it only returns the plan. Generators: ${generators.map((command) => `${command.name} (${command.usage})`).join('; ')}`,
+      inputSchema: { generator: z.enum(generators.map((command) => command.name) as [string, ...string[]]), args: positional, options: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(), apply: z.boolean().default(false) },
+      annotations: { destructiveHint: false, idempotentHint: true },
+    },
+    ({ generator, args, options, apply }) => {
+      const command = generators.find((entry) => entry.name === generator)!
+      const flags = toFlags(options, new Set((command.options ?? []).map((option) => option.name)))
+      return run('fellow_generate', [generator, ...args, ...flags, ...(apply ? [] : ['--dry-run'])])
+    },
+  )
+  server.registerTool('fellow_migrate', { title: 'Migrate', description: 'Apply pending migrations (apply=true) or show the plan. Destructive migrations are refused: they need human approval.', inputSchema: { apply: z.boolean().default(false) }, annotations: { destructiveHint: false } }, ({ apply }) =>
+    run('fellow_migrate', ['migrate', ...(apply ? [] : ['--dry-run'])]),
+  )
+  server.registerTool('fellow_fix', { title: 'Assisted fixes', description: 'Mechanical fixes for diagnostics. Without apply=true only shows the plan.', inputSchema: { apply: z.boolean().default(false) }, annotations: { destructiveHint: false } }, ({ apply }) =>
+    run('fellow_fix', ['fix', ...(apply ? [] : ['--dry-run'])]),
+  )
+  server.registerTool('fellow_task_new', { title: 'Start a task', description: 'Record a baseline and create a plan skeleton with relevant context for a business request.', inputSchema: { request: z.string().min(3) } }, ({ request }) => run('fellow_task_new', ['task:new', request]))
+  server.registerTool('fellow_task_check', { title: 'Validate a plan', description: 'Validate the task plan: completeness, traceability, consistency with the project, predicted approvals.', inputSchema: { id: z.string() }, annotations: readOnly }, ({ id }) => run('fellow_task_check', ['task:check', id]))
+  server.registerTool(
+    'fellow_task_evidence',
+    { title: 'Evidence Report', description: 'Build the Evidence Report of a task: diff, contracts, migrations, checks, tests, acceptance, risks, approvals.', inputSchema: { id: z.string(), tests: z.boolean().default(true) } },
+    ({ id, tests }) => run('fellow_task_evidence', ['task:evidence', id, ...(tests ? [] : ['--no-tests'])]),
+  )
+
+  server.registerTool('fellow_errors', { title: 'Error groups', description: 'Unexpected errors grouped by fingerprint, with counts, route, origin and last request id.', inputSchema: { hours: z.number().int().positive().default(168) }, annotations: readOnly }, ({ hours }) => run('fellow_errors', ['errors', '--hours', String(hours)]))
+  server.registerTool('fellow_diagnose', { title: 'Diagnose a failure', description: 'Explain a request id, error fingerprint, job id or workflow id: findings, origin, related code, likely causes, next steps.', inputSchema: { id: z.string().min(1) }, annotations: readOnly }, ({ id }) => run('fellow_diagnose', ['diagnose', id]))
+  server.registerTool('fellow_queue_status', { title: 'Queues and workers', description: 'Job queue depth (pending, ready, running, dead) and live workers.', inputSchema: {}, annotations: readOnly }, () => run('fellow_queue_status', ['queue:status']))
+
+  for (const skill of listSkills()) {
+    server.registerPrompt(skill.name, { title: skill.name, description: skill.description }, () => ({ messages: [{ role: 'user', content: { type: 'text', text: readSkill(skill.name)!.body } }] }))
+  }
+
+  await server.connect(new StdioServerTransport())
+  // Keep running until the client closes stdin.
+  await new Promise<void>((resolve) => process.stdin.on('close', resolve))
+}

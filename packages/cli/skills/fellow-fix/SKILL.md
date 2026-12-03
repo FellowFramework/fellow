@@ -1,0 +1,42 @@
+---
+name: fellow-fix
+description: Resolve failures reported by `fellow check` or `fellow test` — architecture diagnostics, type errors and failing tests — without weakening the rules.
+version: 1.0.0
+fellow: ^1.0.0-alpha.0
+---
+
+# Fix diagnostics and failing tests
+
+## 1. Collect
+
+```bash
+bun fellow check --tests --json
+```
+
+Each diagnostic has a stable `id`, `file`, `line`, `message` and `suggestion`. Read the rule with `bun fellow docs diagnostics`.
+Exit code 3 means the environment is not ready: run `bun fellow doctor` and fix the environment, not the code.
+For a failure in a running application (a request id, an error fingerprint, a dead job or a failed workflow), start with `bun fellow diagnose <id> --json`.
+
+## 2. Apply mechanical fixes
+
+```bash
+bun fellow fix --dry-run --json
+bun fellow fix
+```
+
+`fix` handles regenerated client types, undeclared permissions, row-level security on unapplied migrations and browser imports of server code. Everything else is reported as `skipped` with the reason.
+
+## 3. Fix the rest by hand
+
+- Never silence a rule by removing a check, an `access` declaration, a tenant requirement or a test.
+- A failing test is evidence: fix the code unless the test is provably wrong, and say so.
+- Applied migrations are immutable: add a new migration.
+
+## 4. Confirm
+
+```bash
+bun fellow check --tests --json
+bun fellow test --failed --json
+```
+
+Report each diagnostic you fixed and how.
