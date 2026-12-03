@@ -1,4 +1,20 @@
-# Fellow Framework
+<p align="center">
+  <a href="https://fellow.run">
+    <img src="https://raw.githubusercontent.com/FellowFramework/.github/main/assets/fellow-banner.webp" alt="Fellow Framework: never build alone. The Explorer (cyan) and the Builder (amber), the two Fellow companions." width="100%">
+  </a>
+</p>
+
+<h1 align="center">Fellow Framework</h1>
+
+<p align="center">
+  <a href="https://www.npmjs.com/package/@fellowframework/core"><img src="https://img.shields.io/npm/v/@fellowframework/core/alpha?style=flat-square&color=01B9E0&label=%40fellowframework%2Fcore" alt="npm version"></a>
+  <a href="https://github.com/FellowFramework/fellow/releases"><img src="https://img.shields.io/github/v/release/FellowFramework/fellow?include_prereleases&style=flat-square&color=FEA800" alt="Latest release"></a>
+  <a href="https://github.com/FellowFramework/fellow/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/FellowFramework/fellow/release.yml?style=flat-square&label=checks&color=00A3D7" alt="Checks"></a>
+  <a href="https://fellow.run/docs"><img src="https://img.shields.io/badge/docs-fellow.run-FE682D?style=flat-square" alt="Documentation"></a>
+  <a href="https://fellow.run/llms.txt"><img src="https://img.shields.io/badge/for%20agents-llms.txt-101827?style=flat-square" alt="llms.txt"></a>
+  <img src="https://img.shields.io/badge/runtime-Bun-101827?style=flat-square&logo=bun&logoColor=F5F7FA" alt="Bun">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square" alt="MIT license"></a>
+</p>
 
 **Fellow is an AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications. It runs on Bun, Nitro 3, Vue 3 and PostgreSQL, and it is built so that coding agents and people can work on the same codebase safely.**
 
@@ -143,6 +159,38 @@ curl -X POST localhost:3000/api/records/documents \
 - Adding or removing a route file makes `fellow dev` regenerate the types and restart Nitro automatically.
 - The static SQL rules read text; dynamically built SQL can slip through. RLS is the final guarantee.
 
+## FAQ
+
+### What is Fellow Framework?
+An open-source, MIT-licensed TypeScript framework for modular, multi-tenant business applications on Bun, Nitro 3, Vue 3 and PostgreSQL. It is designed so that AI coding agents and people work on the same codebase safely: contracts declare what the application does, and the framework enforces authentication, permissions, tenant isolation and validation.
+
+### How is Fellow different from Nuxt, Next.js or Laravel?
+Those frameworks are built for people writing code. Fellow is built for people and agents operating a codebase together: every CLI command has `--json` and stable exit codes, the project describes itself (`fellow intel`, `fellow knowledge`, OpenAPI), an MCP server ships in the CLI, and risky steps such as destructive migrations need a human approval bound to the exact content. It also enforces multi-tenancy in the database with row-level security, which none of them do by default.
+
+### Does Fellow run on Node.js?
+No. Fellow runs on Bun only (≥ 1.4.4): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.
+
+### How do AI agents use a Fellow project?
+Through `bun fellow mcp` (tools for the project map, ranked context, docs, knowledge, checks and tests), through the CLI with `--json`, and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), which is the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt.
+
+### How does Fellow keep tenants apart?
+Twice: queries are scoped by the tenant of the verified identity, and PostgreSQL row-level security is forced on every tenant table, so a forgotten filter still returns nothing from another tenant. `fellow doctor` verifies the policies against the database catalog. See the [tenancy guide](https://fellow.run/docs/tenancy).
+
+### Is Fellow production ready?
+Not yet. It is an alpha (`1.0.0-alpha.N`) and APIs may change before 1.0.0. The [Status](#status) table says what exists and what does not.
+
+## Transparency on AI-assisted development
+
+Fellow is built with AI-assisted software engineering under human architecture decisions, review and testing. Every change passes the type checker, the test suite (including the database and tenant-isolation tests), the architecture validator and the documentation drift check before it is released; releases are tagged by GitHub Actions, never by hand.
+
+## Contributing and security
+
+- [Contributing](https://github.com/FellowFramework/.github/blob/main/CONTRIBUTING.md): Bun only, docs change with the code, Conventional Commits. Agents are welcome; the author answers for every line.
+- [Security](https://github.com/FellowFramework/.github/blob/main/SECURITY.md): report vulnerabilities privately through **Security → Report a vulnerability**, never in a public issue.
+- [Brand](https://github.com/FellowFramework/.github/blob/main/BRAND.md): colours and rules for the logo and the two companions.
+
 ## License
 
-MIT — see [LICENSE](LICENSE). The same license as Laravel Rust.
+MIT, see [LICENSE](LICENSE). The Fellow name, logo and the two companions, the Explorer and the Builder, are trademarks of the project. Made by [Softagon Sistemas](https://softagon.com.br).
+
+<p align="center"><sub><b>Never build alone.</b></sub></p>
