@@ -1,4 +1,4 @@
-import { defineRoute, z } from '@fellow/core'
+import { defineRoute, z } from '@fellowframework/core'
 import { getDocument } from '../services/documents'
 import { listMovements } from '../services/routing'
 

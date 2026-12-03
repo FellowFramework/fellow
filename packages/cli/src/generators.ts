@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { FELLOW_VERSION, type Diagnostic } from '@fellow/core'
+import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
@@ -81,7 +81,7 @@ export function moduleFiles(id: string, description?: string): PlannedFile[] {
   return [
     {
       path: `modules/${id}/module.ts`,
-      content: `import { defineModule } from '@fellow/core'
+      content: `import { defineModule } from '@fellowframework/core'
 
 export default defineModule({
   id: '${id}',
@@ -111,7 +111,7 @@ function entityFiles(context: CommandContext, n: ResourceNames, fields: Field[])
   return [
     {
       path: `modules/${n.module}/entities/${n.entity}.ts`,
-      content: `import { defineEntity, z } from '@fellow/core/contracts'
+      content: `import { defineEntity, z } from '@fellowframework/core/contracts'
 
 /** Shape exposed by the module. \`tenant_id\` is deliberately absent: it never leaves the server. */
 export const ${n.entityVar}Schema = z.object({
@@ -169,7 +169,7 @@ function resourceFiles(n: ResourceNames, fields: Field[], withPage = false): Pla
   return [
     {
       path: `${base}/services/${n.entities}.ts`,
-      content: `import { errors, sql, useTenant } from '@fellow/core'
+      content: `import { errors, sql, useTenant } from '@fellowframework/core'
 import type { ${n.Entity}, ${n.Entity}Input } from '../entities/${n.entity}'
 
 // Every query is scoped twice: explicitly by tenant_id and by row-level security in the database.
@@ -201,7 +201,7 @@ export async function get${n.Entity}(id: string): Promise<${n.Entity}> {
     },
     {
       path: `${base}/routes/${n.entities}.create.ts`,
-      content: `import { defineRoute } from '@fellow/core'
+      content: `import { defineRoute } from '@fellowframework/core'
 import { ${n.entityVar}InputSchema, ${n.entityVar}Schema } from '../entities/${n.entity}'
 import { create${n.Entity} } from '../services/${n.entities}'
 
@@ -221,7 +221,7 @@ export default defineRoute({
     },
     {
       path: `${base}/routes/${n.entities}.list.ts`,
-      content: `import { defineRoute, z } from '@fellow/core'
+      content: `import { defineRoute, z } from '@fellowframework/core'
 import { ${n.entityVar}Schema } from '../entities/${n.entity}'
 import { list${n.Entities} } from '../services/${n.entities}'
 
@@ -245,7 +245,7 @@ export default defineRoute({
     },
     {
       path: `${base}/routes/${n.entities}.get.ts`,
-      content: `import { defineRoute, z } from '@fellow/core'
+      content: `import { defineRoute, z } from '@fellowframework/core'
 import { ${n.entityVar}Schema } from '../entities/${n.entity}'
 import { get${n.Entity} } from '../services/${n.entities}'
 
@@ -266,7 +266,7 @@ export default defineRoute({
     {
       path: `${base}/tests/${n.entities}.test.ts`,
       content: `import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 const permissions = ['${perm}.create', '${perm}.read']
 const sample = ${sample}
@@ -441,7 +441,7 @@ export const generatorCommands: Command[] = [
       const files: PlannedFile[] = [
         {
           path: `modules/${module}/routes/${resource}.${action}.ts`,
-          content: `import { defineRoute, z } from '@fellow/core'
+          content: `import { defineRoute, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: '${id}',
@@ -461,7 +461,7 @@ ${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.obje
         {
           path: `modules/${module}/tests/${resource}.${action}.test.ts`,
           content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {
@@ -503,7 +503,7 @@ test('${id} rejects anonymous and unauthorized callers', async () => {
         ...(manifest ? [manifest] : []),
         {
           path: `modules/${module}/events/${entity}.${fact}.ts`,
-          content: `import { defineEvent, z } from '@fellow/core'
+          content: `import { defineEvent, z } from '@fellowframework/core'
 
 /** Emitted after a ${words(entity)} is ${words(fact)}. Bump \`version\` on any incompatible payload change. */
 export const ${camel(`${entity}_${fact}`)} = defineEvent({
@@ -540,7 +540,7 @@ export default ${camel(`${entity}_${fact}`)}
         {
           path: `modules/${module}/tests/isolation.test.ts`,
           content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import ${camel(factory)}Factory from '../factories/${factory}'
 
 let app: TestApp

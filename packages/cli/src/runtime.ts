@@ -1,4 +1,4 @@
-import type { Diagnostic } from '@fellow/core'
+import type { Diagnostic } from '@fellowframework/core'
 
 /** Stable exit codes. Automation may rely on them. */
 export const EXIT = {

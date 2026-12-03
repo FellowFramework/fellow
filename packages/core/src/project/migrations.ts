@@ -34,7 +34,7 @@ export function orderedMigrations(project: Project): DiscoveredMigration[] {
   const core: DiscoveredMigration[] = CORE_MIGRATIONS.map((migration) => ({
     module: 'fellow',
     name: migration.name,
-    file: `@fellow/core/${migration.name}.sql`,
+    file: `@fellowframework/core/${migration.name}.sql`,
     sql: migration.sql,
     checksum: new Bun.CryptoHasher('sha256').update(migration.sql).digest('hex'),
     analysis: analyzeMigration(migration.sql),

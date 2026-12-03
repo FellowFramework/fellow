@@ -6,16 +6,16 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 | Dependency | Package | Why | License | Exit path |
 |---|---|---|---|---|
 | Bun | runtime | Runtime, PostgreSQL/Redis/S3 clients, test runner, bundler, compiler | MIT | Node.js + `postgres`/`ioredis` adapters behind `db.ts`, `cache.ts`, `storage.ts` |
-| Nitro 3 | `@fellow/core` (peer) | HTTP server, routing build, deployment presets | MIT | The pipeline (`runPipeline`) works on `Request`/`Response`; any server that speaks `Request`/`Response` |
-| `@fellow/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Client build, dev module server with HMR, Nitro build and dev server, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
-| Vue 3 | `@fellow/vue` (peer) | Page components | MIT | Pages are a protocol (Inertia); another adapter can render them |
-| `@inertiajs/vue3` | `@fellow/vue` (peer) | Client side of the page protocol | MIT | The protocol is small and documented; a local client |
-| Zod 4 | `@fellow/core` | Contracts, validation, JSON Schema | MIT | Contracts go through `toJSONSchema`; Standard Schema libraries |
-| jose | `@fellow/core` | JWT/JWS for tokens | MIT | WebCrypto directly |
-| nodemailer | `@fellow/core` | SMTP mail channel | MIT-0 | The mailer is an interface; HTTP mail APIs |
-| openid-client | `@fellow/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |
-| `@opentelemetry/api` | `@fellow/core` | Neutral tracing/metrics API (no-op without an SDK) | Apache-2.0 | Removing it disables telemetry only |
-| `@modelcontextprotocol/sdk` | `@fellow/cli` | MCP server for agents | MIT | The tools are CLI commands; another MCP implementation |
+| Nitro 3 | `@fellowframework/core` (peer) | HTTP server, routing build, deployment presets | MIT | The pipeline (`runPipeline`) works on `Request`/`Response`; any server that speaks `Request`/`Response` |
+| `@fellowframework/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Client build, dev module server with HMR, Nitro build and dev server, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
+| Vue 3 | `@fellowframework/vue` (peer) | Page components | MIT | Pages are a protocol (Inertia); another adapter can render them |
+| `@inertiajs/vue3` | `@fellowframework/vue` (peer) | Client side of the page protocol | MIT | The protocol is small and documented; a local client |
+| Zod 4 | `@fellowframework/core` | Contracts, validation, JSON Schema | MIT | Contracts go through `toJSONSchema`; Standard Schema libraries |
+| jose | `@fellowframework/core` | JWT/JWS for tokens | MIT | WebCrypto directly |
+| nodemailer | `@fellowframework/core` | SMTP mail channel | MIT-0 | The mailer is an interface; HTTP mail APIs |
+| openid-client | `@fellowframework/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |
+| `@opentelemetry/api` | `@fellowframework/core` | Neutral tracing/metrics API (no-op without an SDK) | Apache-2.0 | Removing it disables telemetry only |
+| `@modelcontextprotocol/sdk` | `@fellowframework/cli` | MCP server for agents | MIT | The tools are CLI commands; another MCP implementation |
 | TypeScript | development | Type checking (`fellow check`) | Apache-2.0 | `tsgo` when stable |
 
 Optional, installed by the application only when used: the OpenTelemetry SDK and exporters (`fellow docs operations`).
@@ -29,4 +29,4 @@ Optional, installed by the application only when used: the OpenTelemetry SDK and
   repository lockfile pins what was tested.
 - **Security:** advisories for any dependency trigger a patch release.
 - **Pre-releases:** Nitro 3 is a release candidate; Fellow pins a tested range and isolates it behind
-  `@fellow/core/nitro` so a breaking change touches one file.
+  `@fellowframework/core/nitro` so a breaking change touches one file.

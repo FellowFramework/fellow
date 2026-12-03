@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// The scratch app lives inside the workspace so that `@fellow/core` resolves.
+// The scratch app lives inside the workspace so that `@fellowframework/core` resolves.
 const root = join(import.meta.dir, `.tmp-app-${process.pid}`)
 const bin = join(import.meta.dir, '../src/bin.ts')
 

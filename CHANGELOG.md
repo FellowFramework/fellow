@@ -3,6 +3,21 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.2 (2026-12-03)
+
+First release on npm.
+
+### Breaking changes
+
+- **Package scope:** the packages are now `@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build` and
+  `@fellowframework/cli` (were `@fellow/*`, a scope the project does not own on npm). Replace the scope in
+  `package.json` and in imports. The `fellow` command and the `fellow:` ranges do not change.
+
+### Distribution
+
+- Published on npm under the `alpha` dist-tag, which `latest` follows until 1.0.0:
+  `bunx @fellowframework/cli new my-app`.
+
 ## 1.0.0-alpha.1 (2026-12-03)
 
 First pre-release of Fellow 1.0. Alpha: APIs, diagnostics and CLI output may still change before 1.0.0. See

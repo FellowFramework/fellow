@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FellowError } from '@fellow/core'
+import { FellowError } from '@fellowframework/core'
 
 /** The first line of a Nitro server entry: it anchors asset paths to the entry file. */
 const NITRO_MAIN = 'globalThis.__nitro_main__ = import.meta.url;'

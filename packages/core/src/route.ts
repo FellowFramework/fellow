@@ -62,7 +62,7 @@ export interface FellowRoute<P = unknown, Q = unknown, B = unknown, O = unknown>
   /** Nitro/h3 compatible event handler. */
   (event: { req: Request & { ip?: string }; context?: { params?: Record<string, string> } }): Promise<Response>
   contract: RouteContract
-  /** Phantom type carrier for clients (`@fellow/vue`). Never set at runtime. */
+  /** Phantom type carrier for clients (`@fellowframework/vue`). Never set at runtime. */
   readonly __types?: RouteTypes<P, Q, B, O>
 }
 

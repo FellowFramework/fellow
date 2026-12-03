@@ -11,14 +11,14 @@
     "fellow": "fellow"
   },
   "dependencies": {
-    "@fellow/core": "workspace:*",
-    "@fellow/vue": "workspace:*",
+    "@fellowframework/core": "workspace:*",
+    "@fellowframework/vue": "workspace:*",
     "@inertiajs/vue3": "^3.11.0",
     "vue": "^3.5.0"
   },
   "devDependencies": {
-    "@fellow/build": "workspace:*",
-    "@fellow/cli": "workspace:*",
+    "@fellowframework/build": "workspace:*",
+    "@fellowframework/cli": "workspace:*",
     "@types/bun": "latest",
     "nitro": "3.0.261103-rc",
     "typescript": "^5.9.0"

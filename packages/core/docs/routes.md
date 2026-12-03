@@ -3,7 +3,7 @@
 A route is an explicit contract. Nitro does the routing; Fellow enforces the contract.
 
 ```ts
-import { defineRoute, z } from '@fellow/core'
+import { defineRoute, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: 'records.documents.get',
@@ -38,7 +38,7 @@ Every response carries `x-request-id` and the security headers (`x-content-type-
 ## Middleware
 
 ```ts
-import { defineMiddleware, rateLimit } from '@fellow/core'
+import { defineMiddleware, rateLimit } from '@fellowframework/core'
 
 export const audit = defineMiddleware('records.audit', async ({ request, identity }, next) => {
   const response = await next()

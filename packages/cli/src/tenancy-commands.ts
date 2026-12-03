@@ -14,8 +14,8 @@ import {
   updateTenant,
   verifyAuditChain,
   type Tenant,
-} from '@fellow/core'
-import { exportTenant, loadProject, runRetention } from '@fellow/core/project'
+} from '@fellowframework/core'
+import { exportTenant, loadProject, runRetention } from '@fellowframework/core/project'
 import { findApproval, tenantDigest } from './agent/approvals'
 import { EXIT, UsageError, paint, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 

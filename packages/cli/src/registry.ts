@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
-import { FELLOW_VERSION, FellowError } from '@fellow/core'
+import { FELLOW_VERSION, FellowError } from '@fellowframework/core'
 import type { Provenance, VerifiedPackage } from './packages'
 
 /**

@@ -1,4 +1,4 @@
-import { broadcast, errors, sql, transaction, useTenant } from '@fellow/core'
+import { broadcast, errors, sql, transaction, useTenant } from '@fellowframework/core'
 
 export interface Movement {
   id: string

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { closeDb, dbHealth, getEnv, type Diagnostic } from '@fellow/core'
-import { loadProject, type Project } from '@fellow/core/project'
+import { closeDb, dbHealth, getEnv, type Diagnostic } from '@fellowframework/core'
+import { loadProject, type Project } from '@fellowframework/core/project'
 import { moduleOfFile } from './snapshot'
 
 export interface TestCase {

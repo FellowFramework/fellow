@@ -12,24 +12,24 @@
     "examples/records": {
       "name": "records",
       "dependencies": {
-        "@fellow/core": "workspace:*",
-        "@fellow/vue": "workspace:*",
+        "@fellowframework/core": "workspace:*",
+        "@fellowframework/vue": "workspace:*",
         "@inertiajs/vue3": "^3.11.0",
         "vue": "^3.5.0",
       },
       "devDependencies": {
-        "@fellow/build": "workspace:*",
-        "@fellow/cli": "workspace:*",
+        "@fellowframework/build": "workspace:*",
+        "@fellowframework/cli": "workspace:*",
         "@types/bun": "latest",
         "nitro": "3.0.261103-rc",
         "typescript": "^5.9.0",
       },
     },
     "packages/build": {
-      "name": "@fellow/build",
-      "version": "1.0.0-alpha.1",
+      "name": "@fellowframework/build",
+      "version": "1.0.0-alpha.2",
       "dependencies": {
-        "@fellow/core": "workspace:*",
+        "@fellowframework/core": "workspace:*",
       },
       "devDependencies": {
         "nitro": "3.0.261103-rc",
@@ -45,20 +45,20 @@
       ],
     },
     "packages/cli": {
-      "name": "@fellow/cli",
-      "version": "1.0.0-alpha.1",
+      "name": "@fellowframework/cli",
+      "version": "1.0.0-alpha.2",
       "bin": {
         "fellow": "./src/bin.ts",
       },
       "dependencies": {
-        "@fellow/build": "workspace:*",
-        "@fellow/core": "workspace:*",
+        "@fellowframework/build": "workspace:*",
+        "@fellowframework/core": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.32.2",
       },
     },
     "packages/core": {
-      "name": "@fellow/core",
-      "version": "1.0.0-alpha.1",
+      "name": "@fellowframework/core",
+      "version": "1.0.0-alpha.2",
       "dependencies": {
         "@opentelemetry/api": "^1.9.0",
         "jose": "^6.0.0",
@@ -77,10 +77,10 @@
       ],
     },
     "packages/vue": {
-      "name": "@fellow/vue",
-      "version": "1.0.0-alpha.1",
+      "name": "@fellowframework/vue",
+      "version": "1.0.0-alpha.2",
       "dependencies": {
-        "@fellow/core": "workspace:*",
+        "@fellowframework/core": "workspace:*",
       },
       "devDependencies": {
         "@inertiajs/vue3": "^3",
@@ -101,13 +101,13 @@
 
     "@babel/types": ["@babel/types@7.29.17", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.17", "@babel/helper-validator-identifier": "^7.29.17" } }, "sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q=="],
 
-    "@fellow/build": ["@fellow/build@workspace:packages/build"],
+    "@fellowframework/build": ["@fellowframework/build@workspace:packages/build"],
 
-    "@fellow/cli": ["@fellow/cli@workspace:packages/cli"],
+    "@fellowframework/cli": ["@fellowframework/cli@workspace:packages/cli"],
 
-    "@fellow/core": ["@fellow/core@workspace:packages/core"],
+    "@fellowframework/core": ["@fellowframework/core@workspace:packages/core"],
 
-    "@fellow/vue": ["@fellow/vue@workspace:packages/vue"],
+    "@fellowframework/vue": ["@fellowframework/vue@workspace:packages/vue"],
 
     "@hono/node-server": ["@hono/node-server@2.1.11", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-KzKz9vl4vvr1vgLHamj+g5uonbrj5NwAdO3yzOS6cd2HjALVeOgTgeZOyAzNxejbkfOOPIcvuf/Tg8l1pEFLog=="],
 

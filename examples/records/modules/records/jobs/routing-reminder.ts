@@ -1,4 +1,4 @@
-import { audit, defineJob, sql, useTenant, z } from '@fellow/core'
+import { audit, defineJob, sql, useTenant, z } from '@fellowframework/core'
 
 /** Records how many documents wait for review for more than `days` days (runs per tenant, from the schedule). */
 export default defineJob({

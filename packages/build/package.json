@@ -1,16 +1,35 @@
 {
-  "name": "@fellow/build",
-  "version": "1.0.0-alpha.1",
+  "name": "@fellowframework/build",
+  "version": "1.0.0-alpha.2",
   "description": "Fellow Framework build and dev pipeline on Bun and Nitro: Vue compilation, client bundles, state-preserving HMR. No Vite, no Node.js.",
   "license": "MIT",
+  "homepage": "https://fellow.run/docs",
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "nitro",
+    "vue",
+    "multi-tenant",
+    "ai-first",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
   },
-  "files": ["src"],
-  "engines": { "bun": ">=1.4.4" },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "bun": ">=1.4.4"
+  },
   "dependencies": {
-    "@fellow/core": "workspace:*"
+    "@fellowframework/core": "workspace:*"
   },
   "peerDependencies": {
     "nitro": "3.0.261103-rc",
@@ -18,7 +37,9 @@
     "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
-    "sass": { "optional": true }
+    "sass": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "nitro": "3.0.261103-rc",

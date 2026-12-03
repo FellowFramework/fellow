@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellow/core'
-import { buildIntelligence, loadProject, validateProject } from '@fellow/core/project'
+import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellowframework/core'
+import { buildIntelligence, loadProject, validateProject } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, targetDigest, tenantDigest, readApprovals, recordApproval, requiredApprovals, type ApprovalAction } from './approvals'
@@ -150,7 +150,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       mutates: true,
       async run(context) {
         const project = await loadProject(context.root)
-        const { generateClientTypes, CLIENT_TYPES_FILE } = await import('@fellow/core/project')
+        const { generateClientTypes, CLIENT_TYPES_FILE } = await import('@fellowframework/core/project')
         let diagnostics = validateProject(project)
         const generated = join(context.root, CLIENT_TYPES_FILE)
         if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics) && (!existsSync(generated) || readFileSync(generated, 'utf8') !== generateClientTypes(project))) {

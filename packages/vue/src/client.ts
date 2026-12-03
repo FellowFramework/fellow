@@ -1,4 +1,4 @@
-import type { ErrorBody } from '@fellow/core/contracts'
+import type { ErrorBody } from '@fellowframework/core/contracts'
 
 export interface RouteShape {
   params: unknown

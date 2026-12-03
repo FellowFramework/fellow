@@ -31,7 +31,7 @@ version yanking and framework upgrades.
 - **Yanking** (`module:yank`) marks the version in the index with a reason; it does not remove the file, so as not to break
   existing installations.
 - **Framework upgrades** through `upgrade:check`/`upgrade`: they rewrite only project files (`fellow` ranges of
-  local modules, `@fellow/*` dependencies, installed skills); registry modules are reported (FW-UPG-001).
+  local modules, `@fellowframework/*` dependencies, installed skills); registry modules are reported (FW-UPG-001).
 - **Templates** `web`, `saas` and `module` in `fellow new`, all of which pass `fellow check` when generated.
 
 ## Risks

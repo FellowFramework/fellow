@@ -39,7 +39,7 @@ function handlersOf(project: Project): NitroHandlerEntry[] {
 
 /** Generates the code that registers the application at boot: manifests, `app.ts` and listeners. */
 export function bootModuleCode(project: Project): string {
-  const lines = [`import { registerApp, bootApp, loadModuleListeners } from '@fellow/core'`]
+  const lines = [`import { registerApp, bootApp, loadModuleListeners } from '@fellowframework/core'`]
   const manifests: string[] = []
   const listeners: string[] = []
   project.modules.forEach((module, index) => {
@@ -76,7 +76,7 @@ export async function fellowNitro(root = process.cwd()) {
   }
 }
 
-/** Written by `@fellow/build` (client build or dev server); the default shell keeps API-only apps working. */
+/** Written by `@fellowframework/build` (client build or dev server); the default shell keeps API-only apps working. */
 export const SHELL_FILE = '.fellow/shell.html'
 const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>'
 

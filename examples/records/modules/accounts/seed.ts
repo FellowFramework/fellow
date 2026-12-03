@@ -1,6 +1,6 @@
 // Creates a user with a membership. Usage:
 //   bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]
-import { closeDb } from '@fellow/core'
+import { closeDb } from '@fellowframework/core'
 import { addMembership, createUser, findUserByEmail } from './services/accounts'
 
 const [email, password, tenantId, roles = ''] = process.argv.slice(2)

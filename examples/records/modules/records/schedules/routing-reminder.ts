@@ -1,4 +1,4 @@
-import { defineSchedule } from '@fellow/core'
+import { defineSchedule } from '@fellowframework/core'
 import reminder from '../jobs/routing-reminder'
 
 /** Every weekday at 11:00 UTC (08:00 at UTC-3), for each active tenant. */

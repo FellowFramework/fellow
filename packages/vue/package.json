@@ -1,16 +1,33 @@
 {
-  "name": "@fellow/vue",
-  "version": "1.0.0-alpha.1",
+  "name": "@fellowframework/vue",
+  "version": "1.0.0-alpha.2",
   "description": "Fellow Framework Vue 3 integration: typed client, forms with shared validation, pages over Inertia.",
   "license": "MIT",
+  "homepage": "https://fellow.run/docs",
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "nitro",
+    "vue",
+    "multi-tenant",
+    "ai-first",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./Error.vue": "./src/Error.vue"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "dependencies": {
-    "@fellow/core": "workspace:*"
+    "@fellowframework/core": "workspace:*"
   },
   "peerDependencies": {
     "@inertiajs/vue3": "^3.0.0",
@@ -19,5 +36,8 @@
   "devDependencies": {
     "@inertiajs/vue3": "^3",
     "vue": "^3.5"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
   }
 }

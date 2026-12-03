@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import type { Diagnostic } from '@fellow/core'
+import type { Diagnostic } from '@fellowframework/core'
 import type { Command } from '../runtime'
 import { DOCS_DIR } from './search'
 import { SKILLS_DIR } from './skills'
@@ -70,8 +70,8 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
   const diagnostics: Diagnostic[] = []
   const files: { path: string; display: string; project: boolean }[] = []
   if (scope !== 'project') {
-    for (const path of markdownFiles(DOCS_DIR)) files.push({ path, display: `@fellow/core/docs/${relative(DOCS_DIR, path)}`, project: false })
-    for (const path of markdownFiles(SKILLS_DIR)) files.push({ path, display: `@fellow/cli/skills/${relative(SKILLS_DIR, path)}`, project: false })
+    for (const path of markdownFiles(DOCS_DIR)) files.push({ path, display: `@fellowframework/core/docs/${relative(DOCS_DIR, path)}`, project: false })
+    for (const path of markdownFiles(SKILLS_DIR)) files.push({ path, display: `@fellowframework/cli/skills/${relative(SKILLS_DIR, path)}`, project: false })
   }
   if (scope !== 'framework') {
     for (const path of [join(root, 'AGENTS.md'), join(root, 'README.md'), ...markdownFiles(join(root, 'docs'))]) if (existsSync(path)) files.push({ path, display: relative(root, path), project: true })
@@ -103,7 +103,7 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
         if (!ids.has(match[1]!) && !file.display.endsWith('diagnostics.md')) diagnostics.push({ ...at, id: 'FW-DOCS-003', severity: 'error', rule: 'docs-diagnostics-exist', message: `Diagnostic ${match[1]} is not in the diagnostics reference.`, suggestion: 'Fix the id or add it to packages/core/docs/diagnostics.md.' })
       }
       if (inCode) {
-        const imported = /import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"](@fellow\/[a-z/]+)['"]/.exec(text)
+        const imported = /import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"](@fellowframework\/[a-z/]+)['"]/.exec(text)
         if (imported) {
           const specifier = imported[2]!
           if (!exportsOf.has(specifier)) exportsOf.set(specifier, exportedNames(specifier))

@@ -19,10 +19,11 @@ stable contracts for agents (diagnostic ids, JSON output, MCP tools).
   `1.0.0-rc.N` pre-releases, with entry criteria defined in `fellow docs versioning`. The first is `1.0.0-alpha.1`.
 - Compatibility ranges use the pre-release tag (`^1.0.0-alpha.0`), which accepts all subsequent pre-releases
   and the final 1.x. `FELLOW_RANGE` and the upgrade codemod follow this rule.
-- Commits follow Conventional Commits, always in English. All `@fellow/*` packages always ship with the same
+- Commits follow Conventional Commits, always in English. All `@fellowframework/*` packages always ship with the same
   version, set in their `package.json`. The `release` GitHub Actions workflow tags and releases each new version
   pushed to `main` after the type check and tests pass; nobody creates tags or releases by hand. npm publication
-  (dist-tags `alpha`, `beta`, `rc`) will be added to the same workflow.
+  (dist-tags `alpha`, `beta`, `rc`, under the `@fellowframework` scope since 1.0.0-alpha.2) is run with
+  `bun run publish:npm`; see `fellow docs versioning`.
 
 ## Risks
 - Promising stability at 1.0.0 without real users. Mitigation: long beta and rc phases, with early adopters.

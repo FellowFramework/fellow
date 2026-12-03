@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { activateModule, deactivateModule, grantEntitlement, moduleAccess, suspendModule } from '@fellow/core'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { activateModule, deactivateModule, grantEntitlement, moduleAccess, suspendModule } from '@fellowframework/core'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {

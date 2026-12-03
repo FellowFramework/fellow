@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { buildIntelligence, loadProject } from '@fellow/core/project'
+import { buildIntelligence, loadProject } from '@fellowframework/core/project'
 
 const SKIP = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'dist', 'storage', '.vite'])
 

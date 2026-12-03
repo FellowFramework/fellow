@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FELLOW_VERSION, type Diagnostic } from '@fellow/core'
-import { loadProject } from '@fellow/core/project'
+import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
+import { loadProject } from '@fellowframework/core/project'
 import { listSkills } from './agent/skills'
 import { FELLOW_RANGE } from './generators'
 import { executePlan, type PlannedFile } from './plan'
@@ -13,6 +13,13 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-alpha.2',
+    changes: [
+      'First release on npm. The packages moved to the `@fellowframework` scope: `@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build` and `@fellowframework/cli`.',
+    ],
+    actions: ['Replace `@fellow/` with `@fellowframework/` in package.json and in every import', 'bun install', 'bun fellow upgrade'],
+  },
   {
     version: '1.0.0-alpha.1',
     changes: [
@@ -66,13 +73,13 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
     let changed = text
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
       for (const [name, range] of Object.entries(group)) {
-        if (!name.startsWith('@fellow/') || range.startsWith('workspace:') || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
+        if (!name.startsWith('@fellowframework/') || range.startsWith('workspace:') || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
         const base = caretBase(range)
         if (base) seen.push(base)
         changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${FELLOW_RANGE}"`)
       }
     }
-    if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: `@fellow/* dependencies → ${FELLOW_RANGE}` })
+    if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: `@fellowframework/* dependencies → ${FELLOW_RANGE}` })
   }
 
   // Installed agent skills follow the framework version: stale skills teach outdated commands.
@@ -98,7 +105,7 @@ function renderNotes(notes: typeof UPGRADE_NOTES): string[] {
 export const upgradeCommands: Command[] = [
   {
     name: 'upgrade:check',
-    summary: 'Check compatibility with the installed Fellow version: module ranges, @fellow/* dependencies, agent skills; lists the release notes to read.',
+    summary: 'Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read.',
     usage: 'fellow upgrade:check',
     async run(context) {
       const report = await analyze(context)
@@ -122,7 +129,7 @@ export const upgradeCommands: Command[] = [
   },
   {
     name: 'upgrade',
-    summary: 'Apply the automatic upgrade changes (module fellow ranges, @fellow/* dependencies, installed skills), then print the release notes.',
+    summary: 'Apply the automatic upgrade changes (module fellow ranges, @fellowframework/* dependencies, installed skills), then print the release notes.',
     usage: 'fellow upgrade [--dry-run]',
     options: [{ name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' }],
     mutates: true,

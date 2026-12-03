@@ -25,8 +25,8 @@ the component in `modules/<module>/pages/` and a test.
 
 ## 3. Component
 
-- Call the server only through `api` from `~/src/fellow.gen.ts` (`useForm`, `useQuery`, `usePagination` from `@fellow/vue`).
-- Share validation with the server: import the entity schema through `@fellow/core/contracts`, never `@fellow/core`.
+- Call the server only through `api` from `~/src/fellow.gen.ts` (`useForm`, `useQuery`, `usePagination` from `@fellowframework/vue`).
+- Share validation with the server: import the entity schema through `@fellowframework/core/contracts`, never `@fellowframework/core`.
 - Handle loading, empty and error states.
 
 ## 4. Verify

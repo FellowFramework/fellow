@@ -1,4 +1,4 @@
-import { defineFactory } from '@fellow/core'
+import { defineFactory } from '@fellowframework/core'
 import document from '../entities/document'
 
 /** Deterministic test data for records.document. Rows are always created in the current tenant. */

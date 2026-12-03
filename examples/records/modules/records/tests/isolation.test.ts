@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import documents from '../factories/document'
 
 let app: TestApp

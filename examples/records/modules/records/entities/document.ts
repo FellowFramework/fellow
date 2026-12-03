@@ -1,4 +1,4 @@
-import { defineEntity, z } from '@fellow/core/contracts'
+import { defineEntity, z } from '@fellowframework/core/contracts'
 
 /** Shape exposed by the module. `tenant_id` is deliberately absent: it never leaves the server. */
 export const documentSchema = z.object({

@@ -20,7 +20,7 @@ export default async function solve(ctx: SolverContext, request: string) {
   ctx.write(
     'modules/records/tests/documents.filter.test.ts',
     `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {

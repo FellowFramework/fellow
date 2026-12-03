@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { listAudit, runAsTenant } from '@fellow/core'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { listAudit, runAsTenant } from '@fellowframework/core'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import { addMembership, createUser } from '../services/accounts'
 
 let app: TestApp

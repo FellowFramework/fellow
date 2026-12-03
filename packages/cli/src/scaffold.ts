@@ -1,12 +1,12 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { Diagnostic } from '@fellow/core'
+import type { Diagnostic } from '@fellowframework/core'
 import { DEFAULT_APP, authFiles } from './generators-app'
 import { FELLOW_RANGE, moduleFiles } from './generators'
 import { assertIdentifier } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
-import { loadProject } from '@fellow/core/project'
+import { loadProject } from '@fellowframework/core/project'
 import { writeClientTypes } from './commands'
 
 const AGENTS = (name: string) => `# ${name} — guide for coding agents
@@ -43,7 +43,7 @@ An MCP server with the same operations: \`bun fellow mcp\` (stdio).
 - Tables with \`tenant_id\` must enable and force row-level security.
 - Applied migrations are immutable. Destructive migrations need human approval (\`--allow-destructive\`).
 - Pages (\`definePage\`) declare a \`props\` schema; their component lives in \`modules/<module>/pages/\`.
-- Vue components never import server code; share schemas through \`@fellow/core/contracts\`.
+- Vue components never import server code; share schemas through \`@fellowframework/core/contracts\`.
 - Roles and permissions are declared in the manifest; per-record rules go in policies (\`make:policy\`).
 - The UI calls routes only through \`api\` from \`src/fellow.gen.ts\` (regenerate with \`bun fellow types\`).
 - Keep behaviour local and explicit: small single-purpose files, no decorators or DI containers, no barrels outside \`public.ts\`, every service reached by a test (\`bun fellow docs principles\`).
@@ -74,10 +74,10 @@ function appFiles(name: string, workspace: boolean): PlannedFile[] {
             check: 'fellow check --tests',
             fellow: 'fellow',
           },
-          dependencies: { '@fellow/core': version, '@fellow/vue': version, '@inertiajs/vue3': '^3.11.0', vue: '^3.5.0' },
+          dependencies: { '@fellowframework/core': version, '@fellowframework/vue': version, '@inertiajs/vue3': '^3.11.0', vue: '^3.5.0' },
           devDependencies: {
-            '@fellow/build': version,
-            '@fellow/cli': version,
+            '@fellowframework/build': version,
+            '@fellowframework/cli': version,
             '@types/bun': 'latest',
             nitro: '3.0.261103-rc',
             typescript: '^5.9.0',
@@ -165,7 +165,7 @@ bun fellow migrate
     },
     {
       path: 'src/main.ts',
-      content: `import { createFellowApp } from '@fellow/vue'
+      content: `import { createFellowApp } from '@fellowframework/vue'
 import { pages } from './fellow.gen'
 import './app.css'
 
@@ -178,7 +178,7 @@ createFellowApp({
     { path: 'app.ts', content: DEFAULT_APP },
     {
       path: 'modules/home/module.ts',
-      content: `import { defineModule } from '@fellow/core'
+      content: `import { defineModule } from '@fellowframework/core'
 
 export default defineModule({
   id: 'home',
@@ -195,7 +195,7 @@ export default defineModule({
     { path: 'modules/home/public.ts', content: 'export {}\n' },
     {
       path: 'modules/home/routes/welcome.page.ts',
-      content: `import { definePage, z } from '@fellow/core'
+      content: `import { definePage, z } from '@fellowframework/core'
 
 export default definePage({
   id: 'home.welcome.show',
@@ -211,7 +211,7 @@ export default definePage({
     {
       path: 'modules/home/pages/Welcome.vue',
       content: `<script setup lang="ts">
-import { Head, useAuth } from '@fellow/vue'
+import { Head, useAuth } from '@fellowframework/vue'
 
 defineProps<{ app: string }>()
 const { auth } = useAuth()
@@ -230,7 +230,7 @@ const { auth } = useAuth()
     {
       path: 'modules/home/tests/welcome.test.ts',
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {
@@ -350,7 +350,7 @@ export const scaffoldCommands: Command[] = [
       if (template === 'module' && !moduleId) assertIdentifier(name.replaceAll('-', '_'), 'Module')
       const { files, notes } = templateFiles(name, template, { workspace: !!context.flags.workspace, module: moduleId, root })
       const result = executePlan({ ...context, root }, files, notes)
-      // The typed client needs the modules to load, which needs @fellow/core: possible once dependencies resolve.
+      // The typed client needs the modules to load, which needs @fellowframework/core: possible once dependencies resolve.
       let types = false
       if (result.exitCode === 0 && !context.flags['dry-run']) {
         try {

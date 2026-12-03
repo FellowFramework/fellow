@@ -1,4 +1,4 @@
-import { createFellowApp } from '@fellow/vue'
+import { createFellowApp } from '@fellowframework/vue'
 import { pages } from './fellow.gen'
 import './app.css'
 

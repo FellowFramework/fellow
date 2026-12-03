@@ -1,4 +1,4 @@
-import { defineRoute, endSession, z } from '@fellow/core'
+import { defineRoute, endSession, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: 'accounts.session.delete',

@@ -1,10 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { RouteAccess } from '@fellow/core'
-import type { Intelligence } from '@fellow/core/project'
+import type { RouteAccess } from '@fellowframework/core'
+import type { Intelligence } from '@fellowframework/core/project'
 import { hashContent } from './snapshot'
 
-export const DOCS_DIR = join(dirname(Bun.resolveSync('@fellow/core/package.json', import.meta.dir)), 'docs')
+export const DOCS_DIR = join(dirname(Bun.resolveSync('@fellowframework/core/package.json', import.meta.dir)), 'docs')
 
 export interface SearchItem {
   kind: string

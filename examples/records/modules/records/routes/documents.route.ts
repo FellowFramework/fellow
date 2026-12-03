@@ -1,4 +1,4 @@
-import { defineRoute, startWorkflow, useIdentity, z } from '@fellow/core'
+import { defineRoute, startWorkflow, useIdentity, z } from '@fellowframework/core'
 import { routingWorkflowOf, setRoutingWorkflow } from '../services/routing'
 import routing from '../workflows/document-routing'
 

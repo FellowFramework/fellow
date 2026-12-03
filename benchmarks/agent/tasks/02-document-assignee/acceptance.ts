@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { onEvent } from '@fellow/core'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { onEvent } from '@fellowframework/core'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 import assigned from '../events/document.assigned'
 
 let app: TestApp

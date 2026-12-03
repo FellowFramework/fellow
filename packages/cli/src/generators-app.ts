@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Diagnostic } from '@fellow/core'
+import type { Diagnostic } from '@fellowframework/core'
 import { GENERATOR_OPTIONS, addPermissions, migrationPath, requireModule } from './generators'
 import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
@@ -30,7 +30,7 @@ const SAMPLE: Record<Field['type'], (name: string) => string> = {
 export function factoryFile(n: ResourceNames, fields: Field[]): PlannedFile {
   return {
     path: `modules/${n.module}/factories/${n.entity}.ts`,
-    content: `import { defineFactory } from '@fellow/core'
+    content: `import { defineFactory } from '@fellowframework/core'
 import ${n.entityVar} from '../entities/${n.entity}'
 
 /** Deterministic test data for ${n.module}.${n.entity}. Rows are always created in the current tenant. */
@@ -76,7 +76,7 @@ export function resourcePageFiles(n: ResourceNames, fields: Field[]): PlannedFil
   return [
     {
       path: `modules/${n.module}/routes/${n.entities}.index.ts`,
-      content: `import { definePage, z } from '@fellow/core'
+      content: `import { definePage, z } from '@fellowframework/core'
 
 export default definePage({
   id: '${route}.index',
@@ -93,7 +93,7 @@ export default definePage({
     {
       path: `modules/${n.module}/pages/${n.entities}/Index.vue`,
       content: `<script setup lang="ts">
-import { Head, useAuth, useForm, usePagination } from '@fellow/vue'
+import { Head, useAuth, useForm, usePagination } from '@fellowframework/vue'
 import { ${n.entityVar}InputSchema } from '~/modules/${n.module}/entities/${n.entity}'
 import { api } from '~/src/fellow.gen'
 
@@ -158,7 +158,7 @@ function pageFiles(component: string): PlannedFile[] {
   return [
     {
       path: `modules/${module}/routes/${file}`,
-      content: `import { definePage, z } from '@fellow/core'
+      content: `import { definePage, z } from '@fellowframework/core'
 
 export default definePage({
   id: '${id}',
@@ -174,7 +174,7 @@ export default definePage({
     {
       path: `modules/${module}/pages/${rest.join('/')}.vue`,
       content: `<script setup lang="ts">
-import { Head } from '@fellow/vue'
+import { Head } from '@fellowframework/vue'
 
 defineProps<{ title: string }>()
 </script>
@@ -190,7 +190,7 @@ defineProps<{ title: string }>()
     {
       path: `modules/${module}/tests/${slug.join('.')}.page.test.ts`,
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {
@@ -215,7 +215,7 @@ test('${id} rejects anonymous visits', async () => {
 
 // ── Accounts (authentication) ──────────────────────────────────────────────
 
-const DEFAULT_APP = `import { defineApp } from '@fellow/core'
+const DEFAULT_APP = `import { defineApp } from '@fellowframework/core'
 
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({
@@ -224,7 +224,7 @@ export default defineApp({
 })
 `
 
-const AUTH_APP = `import { defineApp } from '@fellow/core'
+const AUTH_APP = `import { defineApp } from '@fellowframework/core'
 
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({
@@ -240,7 +240,7 @@ export function authFiles(context: { root: string }, notes: Diagnostic[]): Plann
   const files: PlannedFile[] = [
     {
       path: `${m}/module.ts`,
-      content: `import { defineModule } from '@fellow/core'
+      content: `import { defineModule } from '@fellowframework/core'
 
 export default defineModule({
   id: 'accounts',
@@ -286,7 +286,7 @@ create table accounts_memberships (
     },
     {
       path: `${m}/services/accounts.ts`,
-      content: `import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellow/core'
+      content: `import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellowframework/core'
 
 export interface User {
   id: string
@@ -355,7 +355,7 @@ export async function authenticate(email: string, password: string, tenantId?: s
     },
     {
       path: `${m}/routes/session.create.ts`,
-      content: `import { defineRoute, rateLimit, startSession, z } from '@fellow/core'
+      content: `import { defineRoute, rateLimit, startSession, z } from '@fellowframework/core'
 import { authenticate } from '../services/accounts'
 
 export default defineRoute({
@@ -385,7 +385,7 @@ export default defineRoute({
     },
     {
       path: `${m}/routes/session.delete.ts`,
-      content: `import { defineRoute, endSession, z } from '@fellow/core'
+      content: `import { defineRoute, endSession, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: 'accounts.session.delete',
@@ -405,7 +405,7 @@ export default defineRoute({
     },
     {
       path: `${m}/routes/me.ts`,
-      content: `import { defineRoute, z } from '@fellow/core'
+      content: `import { defineRoute, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: 'accounts.me.show',
@@ -433,7 +433,7 @@ export default defineRoute({
     },
     {
       path: `${m}/routes/login.page.ts`,
-      content: `import { definePage, z } from '@fellow/core'
+      content: `import { definePage, z } from '@fellowframework/core'
 
 // Only same-site relative paths are accepted, so the login page cannot be used as an open redirect.
 const safeRedirect = z
@@ -458,7 +458,7 @@ export default definePage({
     {
       path: `${m}/pages/Login.vue`,
       content: `<script setup lang="ts">
-import { Head, router, useForm } from '@fellow/vue'
+import { Head, router, useForm } from '@fellowframework/vue'
 import { api } from '~/src/fellow.gen'
 
 const props = defineProps<{ redirect: string }>()
@@ -496,7 +496,7 @@ const form = useForm(
       path: `${m}/seed.ts`,
       content: `// Creates a user with a membership. Usage:
 //   bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]
-import { closeDb } from '@fellow/core'
+import { closeDb } from '@fellowframework/core'
 import { addMembership, createUser, findUserByEmail } from './services/accounts'
 
 const [email, password, tenantId, roles = ''] = process.argv.slice(2)
@@ -513,8 +513,8 @@ await closeDb()
     {
       path: `${m}/tests/accounts.test.ts`,
       content: `import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { listAudit, runAsTenant } from '@fellow/core'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { listAudit, runAsTenant } from '@fellowframework/core'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import { addMembership, createUser } from '../services/accounts'
 
 let app: TestApp
@@ -649,7 +649,7 @@ export const appGeneratorCommands: Command[] = [
           ...(manifest ? [manifest] : []),
           {
             path: `modules/${n.module}/policies/${n.entity}.ts`,
-            content: `import { definePolicy, hasPermission } from '@fellow/core'
+            content: `import { definePolicy, hasPermission } from '@fellowframework/core'
 ${hasEntity ? `import type { ${n.Entity} } from '../entities/${n.entity}'\n` : ''}
 /**
  * Per-record rules for ${n.module}.${n.entity}. Each ability starts as a permission check;
@@ -666,7 +666,7 @@ ${abilities.map((a) => `    ${a}: (identity) => hasPermission(identity, '${n.mod
           {
             path: `modules/${n.module}/tests/${n.entity}.policy.test.ts`,
             content: `import { expect, test } from 'bun:test'
-import { testIdentity } from '@fellow/core/testing'
+import { testIdentity } from '@fellowframework/core/testing'
 import policy from '../policies/${n.entity}'
 
 const resource = { id: crypto.randomUUID() } as never
@@ -693,7 +693,7 @@ ${abilities.map((a) => `  expect(await policy.can('${a}', resource, testIdentity
       return executePlan(context, [
         {
           path: `modules/${module}/middleware/${name}.ts`,
-          content: `import { defineMiddleware } from '@fellow/core'
+          content: `import { defineMiddleware } from '@fellowframework/core'
 
 /** Runs after authentication, before input validation. Add it to a route: \`middleware: [${camel(name!)}]\`. */
 export const ${camel(name!)} = defineMiddleware('${module}.${name}', async (context, next) => {
@@ -721,7 +721,7 @@ export default ${camel(name!)}
       return executePlan(context, [
         {
           path: `modules/${module}/notifications/${entity}.${event}.ts`,
-          content: `import { defineNotification, z } from '@fellow/core'
+          content: `import { defineNotification, z } from '@fellowframework/core'
 
 export const ${variable} = defineNotification({
   name: '${name}',
@@ -741,8 +741,8 @@ export default ${variable}
         {
           path: `modules/${module}/tests/${entity}.${event}.notification.test.ts`,
           content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { notify, runAsTenant } from '@fellow/core'
-import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { notify, runAsTenant } from '@fellowframework/core'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import notification from '../notifications/${entity}.${event}'
 
 let app: TestApp
@@ -776,7 +776,7 @@ test('${name} is delivered through every channel', async () => {
       return executePlan(context, [
         {
           path: `modules/${module}/services/${name}.ts`,
-          content: `import { useTenant } from '@fellow/core'
+          content: `import { useTenant } from '@fellowframework/core'
 
 /** ${pascal(name!)}: business rule of module "${module}". Routes and pages call services; services own the data access. */
 export async function ${fn}(input: { id: string }): Promise<{ id: string; tenantId: string }> {
@@ -787,7 +787,7 @@ export async function ${fn}(input: { id: string }): Promise<{ id: string; tenant
         {
           path: `modules/${module}/tests/${name}.service.test.ts`,
           content: `import { expect, test } from 'bun:test'
-import { runAsTenant } from '@fellow/core'
+import { runAsTenant } from '@fellowframework/core'
 import { ${fn} } from '../services/${name}'
 
 test('${fn} runs inside the caller tenant', async () => {
@@ -812,7 +812,7 @@ test('${fn} runs inside the caller tenant', async () => {
         {
           path: `modules/${module}/tests/${name}.test.ts`,
           content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {
@@ -843,7 +843,7 @@ test('${module}.${name}', async () => {
       return executePlan(context, [
         {
           path: `modules/${module}/config.ts`,
-          content: `import { defineConfig, z } from '@fellow/core'
+          content: `import { defineConfig, z } from '@fellowframework/core'
 
 /** Configuration of module "${module}". Keys start with ${prefix}; \`fellow doctor\` validates them. */
 export default defineConfig({

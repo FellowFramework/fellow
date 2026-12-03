@@ -3,7 +3,7 @@
 Explicit, parameterized SQL through Bun.SQL on PostgreSQL. There is no ORM.
 
 ```ts
-import { sql, transaction, useTenant } from '@fellow/core'
+import { sql, transaction, useTenant } from '@fellowframework/core'
 
 const rows = await sql<Document>`select * from records_documents where tenant_id = ${useTenant()} and id = ${id}`
 

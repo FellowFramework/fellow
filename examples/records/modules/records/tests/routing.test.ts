@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { getPool, listSchedules, runJobs, runAsTenant, subscribeBroadcast, type BroadcastMessage } from '@fellow/core'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { getPool, listSchedules, runJobs, runAsTenant, subscribeBroadcast, type BroadcastMessage } from '@fellowframework/core'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {

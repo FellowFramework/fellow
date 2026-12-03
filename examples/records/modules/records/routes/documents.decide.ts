@@ -1,4 +1,4 @@
-import { FellowError, defineRoute, signalWorkflow, useIdentity, z } from '@fellow/core'
+import { FellowError, defineRoute, signalWorkflow, useIdentity, z } from '@fellowframework/core'
 import { routingWorkflowOf } from '../services/routing'
 
 export default defineRoute({

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { recordApproval, fileDigest } from '../src/agent/approvals'
 import { readIndex, resolveVersion, serveRegistry } from '../src/registry'
 
-// Scratch apps inside the workspace so `@fellow/core` resolves.
+// Scratch apps inside the workspace so `@fellowframework/core` resolves.
 const base = join(import.meta.dir, `.tmp-reg-${process.pid}`)
 const publisher = join(base, 'publisher')
 const consumer = join(base, 'consumer')
@@ -24,7 +24,7 @@ function app(dir: string, modules: Record<string, string>) {
   writeFileSync(join(dir, 'fellow.json'), JSON.stringify({ registries: { company: '../registry' } }))
   for (const [id, manifest] of Object.entries(modules)) {
     mkdirSync(join(dir, 'modules', id), { recursive: true })
-    writeFileSync(join(dir, 'modules', id, 'module.ts'), `import { defineModule } from '@fellow/core'\nexport default defineModule(${manifest})\n`)
+    writeFileSync(join(dir, 'modules', id, 'module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule(${manifest})\n`)
     writeFileSync(join(dir, 'modules', id, 'public.ts'), 'export {}\n')
   }
 }
@@ -37,7 +37,7 @@ function approve(path: string) {
 }
 
 async function packAndPublish(version: string) {
-  writeFileSync(join(publisher, 'modules/billing/module.ts'), `import { defineModule } from '@fellow/core'\nexport default defineModule(${billing(version)})\n`)
+  writeFileSync(join(publisher, 'modules/billing/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule(${billing(version)})\n`)
   const packed = await fellow(publisher, 'module:pack', 'billing', '--sign', '.fellow/keys/publisher.key.pem', '--out', 'dist')
   expect(packed.result.diagnostics).toEqual([])
   const path = `dist/billing-${version}.tgz`
@@ -161,24 +161,24 @@ describe('upgrade tools', () => {
   test('upgrade:check finds stale ranges and skills, upgrade rewrites them, vendored modules are left alone', async () => {
     const old = join(base, 'old')
     app(old, { notes: "{ id: 'notes', version: '1.0.0', fellow: '^0.5.0' }" })
-    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellow/core': '^0.5.0', '@fellow/vue': 'workspace:*' } }, null, 2))
+    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellowframework/core': '^0.5.0', '@fellowframework/vue': 'workspace:*' } }, null, 2))
     mkdirSync(join(old, '.agents/skills/fellow-fix'), { recursive: true })
     writeFileSync(join(old, '.agents/skills/fellow-fix/SKILL.md'), '---\nname: fellow-fix\nfellow: ^0.5.0\n---\nold\n')
 
     const check = await fellow(old, 'upgrade:check')
     expect(check.exitCode).toBe(1)
     expect(check.result.data.from).toBe('0.5.0')
-    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-alpha.1'])
+    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-alpha.2', '1.0.0-alpha.1'])
     expect(check.result.data.codemods.map((c: { path: string }) => c.path).sort()).toEqual(['.agents/skills/fellow-fix/SKILL.md', 'modules/notes/module.ts', 'package.json'])
 
     expect((await fellow(old, 'upgrade')).exitCode).toBe(0)
     expect(readFileSync(join(old, 'modules/notes/module.ts'), 'utf8')).toContain("fellow: '^1.0.0-alpha.0'")
     const pkg = JSON.parse(readFileSync(join(old, 'package.json'), 'utf8'))
-    expect(pkg.dependencies).toEqual({ '@fellow/core': '^1.0.0-alpha.0', '@fellow/vue': 'workspace:*' })
+    expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.0', '@fellowframework/vue': 'workspace:*' })
     expect((await fellow(old, 'upgrade:check')).exitCode).toBe(0)
 
     // A module installed from a registry belongs to its publisher: reported, never edited.
-    writeFileSync(join(old, 'modules/notes/module.ts'), "import { defineModule } from '@fellow/core'\nexport default defineModule({ id: 'notes', version: '1.0.0', fellow: '^0.5.0' })\n")
+    writeFileSync(join(old, 'modules/notes/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'notes', version: '1.0.0', fellow: '^0.5.0' })\n")
     writeFileSync(join(old, 'fellow.lock.json'), JSON.stringify({ format: 1, modules: { notes: { version: '1.0.0', integrity: 'x', signer: 'y', registry: 'company', installedAt: '' } } }))
     const vendored = await fellow(old, 'upgrade')
     expect(vendored.exitCode).toBe(1)

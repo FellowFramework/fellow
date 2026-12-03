@@ -379,9 +379,9 @@ export function validateProject(project: Project): Diagnostic[] {
     for (const component of module.components) {
       const file = `${module.dir}/pages/${component.slice(module.id.length + 1)}.vue`
       const code = readFileSync(join(project.root, file), 'utf8')
-      const match = /from\s+['"](@fellow\/core(?:\/(?:nitro|project|testing))?)['"]/.exec(code)
+      const match = /from\s+['"](@fellowframework\/core(?:\/(?:nitro|project|testing))?)['"]/.exec(code)
       if (match) {
-        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: "Import schemas from '@fellow/core/contracts' and call the server through '@fellow/vue'." })
+        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: "Import schemas from '@fellowframework/core/contracts' and call the server through '@fellowframework/vue'." })
       }
     }
   }
@@ -576,7 +576,7 @@ export function validateProject(project: Project): Diagnostic[] {
       }
     }
     for (const entry of module.sources) {
-      if (!entry.imports.some((specifier) => specifier.startsWith('@fellow/'))) continue
+      if (!entry.imports.some((specifier) => specifier.startsWith('@fellowframework/'))) continue
       for (const [name, replacement] of Object.entries(DEPRECATED)) {
         const match = new RegExp(`\\b${name}\\b`).exec(entry.code)
         if (!match) continue

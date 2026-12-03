@@ -1,4 +1,4 @@
-import { defineModule } from '@fellow/core'
+import { defineModule } from '@fellowframework/core'
 
 export default defineModule({
   id: 'accounts',

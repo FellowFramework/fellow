@@ -85,7 +85,7 @@ export async function emitEvent<S extends z.ZodType>(event: EventDefinition<S>, 
   const registrations = subscribers.get(`${event.name}@${event.version}`) ?? []
   const durable = registrations.filter((entry) => entry.durable).map((entry) => entry.durable!)
   if (durable.length > 0) {
-    if (!outbox) throw new Error('Durable event consumers need the queue module (import @fellow/core).')
+    if (!outbox) throw new Error('Durable event consumers need the queue module (import @fellowframework/core).')
     await outbox({ id: crypto.randomUUID(), name: event.name, version: event.version, payload: parsed.data }, durable)
   }
   for (const { subscriber, module, durable: isDurable } of registrations) {

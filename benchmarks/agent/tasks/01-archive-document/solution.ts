@@ -42,7 +42,7 @@ export async function getDocument`,
   )
   ctx.write(
     'modules/records/routes/document.archive.ts',
-    `import { defineRoute, z } from '@fellow/core'
+    `import { defineRoute, z } from '@fellowframework/core'
 import { documentSchema } from '../entities/document'
 import { archiveDocument } from '../services/documents'
 
@@ -63,7 +63,7 @@ export default defineRoute({
   ctx.write(
     'modules/records/tests/document.archive.test.ts',
     `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
 beforeAll(async () => {

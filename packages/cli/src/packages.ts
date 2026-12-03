@@ -2,7 +2,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, t
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { FellowError } from '@fellow/core'
+import { FellowError } from '@fellowframework/core'
 
 /** Format of `fellow-package.json`, the signed description of a module package. */
 export interface PackageManifest {

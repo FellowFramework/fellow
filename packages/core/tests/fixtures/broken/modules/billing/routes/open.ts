@@ -1,4 +1,4 @@
-import { defineRoute, z } from '@fellow/core'
+import { defineRoute, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: 'billing.open',

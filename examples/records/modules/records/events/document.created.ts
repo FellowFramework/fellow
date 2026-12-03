@@ -1,4 +1,4 @@
-import { defineEvent, z } from '@fellow/core'
+import { defineEvent, z } from '@fellowframework/core'
 
 /** Emitted after a document is created. Bump `version` on any incompatible payload change. */
 export const documentCreated = defineEvent({

@@ -1,4 +1,4 @@
-import { defineApp } from '@fellow/core'
+import { defineApp } from '@fellowframework/core'
 
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({

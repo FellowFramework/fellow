@@ -1,4 +1,4 @@
-# ADR 0017 — Bun + Nitro without Vite: `@fellow/build`
+# ADR 0017 — Bun + Nitro without Vite: `@fellowframework/build`
 
 **Status:** accepted. **Date:** 2026-12-03. **Supersedes:** the front-end part of [ADR 0001](0001-nitro-bun-vite.md).
 **Principles:** no Vite and no Node.js process, in development or production.
@@ -9,7 +9,7 @@ Node.js process. Bun and Nitro v3 cover everything Vite did for Fellow: the Vue 
 pipeline, CSS/Sass, the client build, server rendering, state-preserving HMR and the dev server.
 
 ## Decision
-A new package, `@fellow/build`, owns the toolchain. Everything runs inside the `fellow` Bun process.
+A new package, `@fellowframework/build`, owns the toolchain. Everything runs inside the `fellow` Bun process.
 
 - **Server:** Nitro v3 driven in-process through `nitro/builder` (`createNitro`, `prepare`, `build`,
   `createDevServer`, `copyPublicAssets`, `prerender`), Bun builder, `bun` preset by default. No Nitro CLI, so
@@ -71,5 +71,5 @@ A new package, `@fellow/build`, owns the toolchain. Everything runs inside the `
 ## Consequences
 - `vite`, `@vitejs/plugin-vue` and `vite.config.ts` are gone from the templates and the example; `fellow doctor`
   warns when a Vite config is left in a project.
-- Fellow owns more toolchain code (about 700 lines in `@fellow/build`), covered by the tests above.
+- Fellow owns more toolchain code (about 700 lines in `@fellowframework/build`), covered by the tests above.
 - There is no public Bun dev-bundler/HMR API yet; if one ships, the module server can be replaced by it.

@@ -1,4 +1,4 @@
-import { defineRoute } from '@fellow/core'
+import { defineRoute } from '@fellowframework/core'
 import { documentInputSchema, documentSchema } from '../entities/document'
 import { createDocument } from '../services/documents'
 

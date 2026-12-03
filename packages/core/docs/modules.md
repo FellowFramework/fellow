@@ -4,7 +4,7 @@ A module is a business capability: it owns its domain, data, contracts and lifec
 plugins are technical extensions; external integrations should run as services that talk to Fellow by API and events.
 
 ```ts
-import { defineModule } from '@fellow/core'
+import { defineModule } from '@fellowframework/core'
 
 export default defineModule({
   id: 'records',
@@ -64,7 +64,7 @@ modules depend on the module. Deactivating never deletes data. Every change is a
 Changes made by the CLI reach running servers within 15 seconds (or at once with a shared Redis cache).
 
 ```ts
-import { hasEntitlement, isModuleActive } from '@fellow/core'
+import { hasEntitlement, isModuleActive } from '@fellowframework/core'
 
 if (await hasEntitlement('records.signature')) { /* premium path */ }
 ```
