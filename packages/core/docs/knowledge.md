@@ -79,6 +79,8 @@ bun add @fellowframework/ask
 | `tools` | `off` keeps the search from being offered to browser agents | on |
 | `tool-name` | Name of the WebMCP tool | `search_knowledge` |
 
+Children of the element are shown in the answer area until the first question.
+
 Properties, set from JavaScript: `labels` (any text of the element) and `options` (search synonyms and stop
 words, the instruction given to the model, and `fetch` for a source that needs a bearer token; by default the
 request carries the session cookie). Events: `fellow-ask-question`, `fellow-ask-answer` (`detail.mode` is
