@@ -131,8 +131,10 @@ describe('broadcasting', () => {
   test('the Redis transport fans out across connections', async () => {
     const transport = redisTransport()
     try {
-      await transport.publish('fellow:probe', 'x')
+      // The client keeps retrying a refused connection, so the probe needs its own deadline.
+      await Promise.race([transport.publish('fellow:probe', 'x'), Bun.sleep(1000).then(() => Promise.reject(new Error('timeout')))])
     } catch {
+      await Promise.resolve(transport.close?.()).catch(() => {})
       return // Redis not available here
     }
     const received: string[] = []
