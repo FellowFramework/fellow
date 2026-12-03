@@ -137,6 +137,8 @@ export class FellowAskElement extends HTMLElement {
     answer.className = 'answer'
     answer.part.add('answer')
     answer.setAttribute('aria-live', 'polite')
+    // Children of the element are what the answer area shows before the first question.
+    if (this.children.length) answer.append(document.createElement('slot'))
     form.addEventListener('submit', (event) => {
       event.preventDefault()
       const question = input.value.trim()
