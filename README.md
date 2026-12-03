@@ -1,10 +1,47 @@
 # Fellow Framework
 
-> We do not need to build everything. We need to build what turns Nitro and Bun into a development platform for applications built with Fellow.
+**Fellow is an AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications. It runs on Bun, Nitro 3, Vue 3 and PostgreSQL, and it is built so that coding agents and people can work on the same codebase safely.**
 
-AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run · Docs: https://fellow.run/docs
+Every command speaks JSON with stable exit codes, every change carries evidence, and the risky ones wait for a person.
 
-Version **1.0.0-alpha.4** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
+```bash
+bunx @fellowframework/cli new my-app --template saas
+```
+
+- Website: https://fellow.run
+- Documentation: https://fellow.run/docs (the same pages ship inside the package: `fellow docs`)
+- For agents: https://fellow.run/llms.txt and https://fellow.run/llms-full.txt, or `fellow mcp` in a project
+- Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
+- Changes: [CHANGELOG](CHANGELOG.md)
+
+Version **1.0.0-alpha.4**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+
+## What is Fellow Framework?
+
+Fellow turns Nitro and Bun into a development platform. You declare what the application does as contracts (routes, pages, entities, modules), and the framework enforces the rest: authentication, permissions, tenant isolation, validation of inputs and outputs.
+
+It is called AI-first because the same contracts are readable by machines. An agent can ask the project what exists (`fellow intel`), find the right context (`fellow context`), plan a change, run the checks, and hand a person an Evidence Report of what was done. Destructive steps need a human approval bound to the exact content.
+
+| Question | Answer |
+|---|---|
+| What is it for? | Business applications with several customers (tenants) in one database, built from modules |
+| What does it run on? | [Bun](https://bun.sh) only (no Node.js), [Nitro 3](https://nitro.build), PostgreSQL through Bun.SQL |
+| Which front ends? | Vue 3 pages over Inertia ([guide](https://fellow.run/docs/vue)), Astro sites ([guide](https://fellow.run/docs/astro)), any other as an API client ([React](https://fellow.run/docs/react)) |
+| How do agents use it? | A CLI with `--json` on every command, an MCP server, versioned docs and skills ([guide](https://fellow.run/docs/agents)) |
+| How are tenants kept apart? | Explicit scoping in queries plus row-level security forced in PostgreSQL ([guide](https://fellow.run/docs/tenancy)) |
+| Is it production ready? | Not yet: it is an alpha. APIs may change before 1.0.0 |
+| License | MIT |
+
+## Packages
+
+| Package | What it is |
+|---|---|
+| [`@fellowframework/core`](https://www.npmjs.com/package/@fellowframework/core) | Contracts, request pipeline, tenant context, auth, database, migrations, validator, and the documentation |
+| [`@fellowframework/cli`](https://www.npmjs.com/package/@fellowframework/cli) | The `fellow` command: generators, checks, migrations, MCP server |
+| [`@fellowframework/build`](https://www.npmjs.com/package/@fellowframework/build) | Client build, dev server with HMR and Nitro build, all on Bun |
+| [`@fellowframework/vue`](https://www.npmjs.com/package/@fellowframework/vue) | Vue 3 pages, typed client, forms and queries |
+| [`@fellowframework/astro`](https://www.npmjs.com/package/@fellowframework/astro) | Astro integration; [fellow.run](https://github.com/FellowFramework/fellow.run) is the reference example |
+| [`@fellowframework/ask`](https://www.npmjs.com/package/@fellowframework/ask) | `<fellow-ask>`: questions answered on the user's device from the application's own docs and contracts ([guide](https://fellow.run/docs/knowledge)) |
 
 ## What works today
 
@@ -24,7 +61,7 @@ Version **1.0.0-alpha.4** (pre-release, on npm as `@fellowframework/*`). The pub
 
 ## Try it
 
-Requirements: Bun ≥ 1.3 and PostgreSQL with a role that is **not** a superuser.
+Requirements: Bun ≥ 1.4.4 and PostgreSQL with a role that is **not** a superuser.
 
 New application: `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
 
