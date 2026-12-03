@@ -7,15 +7,17 @@ components. This page says how the two fit together today.
 
 For documentation and landing pages, Fellow itself can produce a static site: pages declare `document` (the
 HTML that crawlers and agents read) and `fellow build --preset static` writes one HTML file per public page into
-`.output/public`, ready for any static host. https://fellow.run is built this way, from the `docs/` directory of
-`@fellowframework/core`. See `fellow docs pages` and `fellow docs deployment`.
+`.output/public`, ready for any static host. See `fellow docs pages` and `fellow docs deployment`.
 
 ## An Astro site in front of a Fellow application
 
-Astro is a good fit for a marketing or content site that reads data from a Fellow application:
+Astro is a good fit for a marketing or content site that reads data from a Fellow application.
+https://fellow.run is one: an Astro site whose `/docs` pages are rendered from the `docs/` directory of the
+installed `@fellowframework/core`, so upgrading the dependency updates the documentation.
 
 | Need | How |
 |---|---|
+| The framework documentation as content | Read the Markdown files in `node_modules/@fellowframework/core/docs` |
 | Data at build time or in server endpoints | Call the Fellow API with `Authorization: Bearer <token>` (`signToken`, or `fellow token` in development) |
 | Types | `fellow openapi > openapi.json`, then any OpenAPI 3.1 generator |
 | Shared validation in islands | Zod schemas from `@fellowframework/core/contracts` (browser-safe) |
