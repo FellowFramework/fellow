@@ -22,7 +22,7 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 |---|---|
 | `fellow help [command]` | List commands, arguments and options (machine-readable with `--json`) |
 | `fellow new <name> [--template web\|saas\|module] [--module]` | Create an application from a template (see `fellow docs getting-started`) |
-| `fellow dev` / `fellow build [--profile production\|compiled] [--target]` | Development server / build into `.output/`; `compiled` adds a single executable (both regenerate `src/fellow.gen.ts`, see `fellow docs deployment`) |
+| `fellow dev` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static]` | Development server / build into `.output/`; `compiled` adds a single executable; `--preset static` exports public pages as HTML files (both regenerate `src/fellow.gen.ts`, see `fellow docs deployment`) |
 | `fellow types` | Generate `src/fellow.gen.ts`: typed route table for the Vue client |
 | `fellow check [--tests] [--strict]` | Architecture Validator, type checker and optionally tests |
 | `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |

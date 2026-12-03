@@ -453,12 +453,12 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'build',
-    summary: 'Build for production into .output/ (profile production), or a single executable (profile compiled, experimental).',
+    summary: 'Build for production into .output/ (profile production), a single executable (profile compiled, experimental), or static files (--preset static).',
     usage: 'fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static]',
     options: [
       { name: 'profile', type: 'string', description: 'production (default) or compiled (single executable, experimental).' },
       { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64.' },
-      { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun.' },
+      { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.' },
     ],
     async run(context) {
       const profile = String(context.flags.profile ?? 'production')
@@ -472,6 +472,7 @@ export const projectCommands: Command[] = [
         const message = cause instanceof Error ? cause.message : String(cause)
         return { exitCode: EXIT.FAILED, data: { output: '.output' }, diagnostics: [{ id: 'FW-BUILD-001', severity: 'error', rule: 'build-succeeds', message: message.slice(0, 4000) }] }
       }
+      if (context.flags.preset === 'static') return { data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' }
       if (profile === 'production') return { data: { profile, output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
       const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
       const compiled = await compileOutput(context.root, name, target)

@@ -11,6 +11,7 @@ import {
   definePage,
   definePolicy,
   defineRoute,
+  escapeHtml,
   executePage,
   executeRoute,
   localDisk,
@@ -25,6 +26,7 @@ import {
   memoryDisk,
   storage,
   validateUpload,
+  setPageShell,
   sniffContentType,
   type Identity,
 } from '../src'
@@ -210,6 +212,36 @@ describe('pages (Inertia protocol)', () => {
     expect(json.props.auth.subject).toBe('ana')
     expect(json.deferredProps).toEqual({ default: ['stats'] })
     expect(stats).toBe(0)
+  })
+
+  test('document: server-rendered title, head and body on first visits only, with escaping left explicit', async () => {
+    const guide = definePage({
+      id: 'notes.guide.show',
+      path: '/guide',
+      component: 'notes/Guide',
+      props: z.object({ title: z.string(), html: z.string() }),
+      access: 'public',
+      tenant: 'none',
+      handler: () => ({ title: 'Costs & <b>$1</b>', html: '<h1>Costs $& more</h1>' }),
+      document: ({ props }) => ({
+        title: props.title,
+        head: `<meta name="description" content="${escapeHtml(props.title)}">`,
+        body: `<main>${props.html}</main>`,
+      }),
+    })
+    setPageShell(async () => '<html><head><title>app</title></head><body><div id="app"></div></body></html>')
+    try {
+      const html = await (await executePage(guide.contract, new Request('http://x/guide'))).text()
+      expect(html).toContain('<title>Costs &amp; &lt;b&gt;$1&lt;/b&gt;</title>')
+      expect(html).not.toContain('<title>app</title>')
+      expect(html).toContain('<meta name="description" content="Costs &amp; &lt;b&gt;$1&lt;/b&gt;"></head>')
+      expect(html).toContain('</script><div id="app"><main><h1>Costs $& more</h1></main></div>')
+      const inertia = await executePage(guide.contract, new Request('http://x/guide', { headers: { 'x-inertia': 'true' } }))
+      expect(inertia.headers.get('content-type')).toContain('application/json')
+      expect(Object.keys((await inertia.json()).props)).toEqual(expect.arrayContaining(['title', 'html']))
+    } finally {
+      setPageShell(async () => '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>')
+    }
   })
 
   test('partial reloads resolve only requested props; version mismatch forces a reload', async () => {

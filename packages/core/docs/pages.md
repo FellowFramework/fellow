@@ -25,7 +25,49 @@ export default definePage({
 - The page object is embedded as JSON in `<script type="application/json">`, escaped against injection.
 - A changed `version` in `app.ts` forces a full reload (409 + `X-Inertia-Location`).
 
+## Content readable without JavaScript: `document`
+
+Pages render in the browser, so a first visit normally returns the shell and the page object. A page whose
+content must be read by crawlers, agents or browsers without JavaScript declares `document`: the server puts
+its parts in the HTML of the first visit, built from the validated props.
+
+```ts
+import { definePage, escapeHtml, z } from '@fellowframework/core'
+
+export default definePage({
+  id: 'docs.topics.show',
+  path: '/docs/:topic',
+  component: 'docs/Topic',
+  input: { params: z.object({ topic: z.string() }) },
+  props: z.object({ title: z.string(), html: z.string() }),
+  access: 'public',
+  tenant: 'none',
+  handler: ({ input }) => loadTopic(input.params.topic),
+  document: ({ props }) => ({
+    title: `${props.title} · Docs`,                                              // replaces <title>, escaped
+    head: `<meta name="description" content="${escapeHtml(props.title)}">`,     // appended to <head>, trusted
+    body: `<main><article>${props.html}</article></main>`,                       // inside <div id="app">, trusted
+  }),
+})
+```
+
+- `head` and `body` are trusted HTML: escape every value with `escapeHtml`. `title` is escaped for you.
+- There is no hydration: the component replaces `body` when it mounts. Render the same content in both, for
+  example by passing the HTML as a prop and showing it with `v-html`.
+- `document` runs only on first visits, never on Inertia navigations, and does not see deferred props.
+
+### Static export
+
+`fellow build --preset static` writes the site to `.output/public` with no server: every page with
+`access: 'public'`, `tenant: 'none'` and no path parameters becomes an HTML file, and the links found in what
+those pages render (`document.body`) are followed, which reaches the pages with parameters. A broken link fails
+the build. `/docs/vue` is written as `docs/vue.html`, so the host must serve `x.html` at `/x` (Cloudflare Pages,
+Netlify and GitHub Pages do; nginx needs `try_files $uri $uri.html`). In a static site use plain `<a href>`
+links: there is no server to answer Inertia navigations.
+
 ## Vue side: `@fellowframework/vue`
+
+The full guide is `fellow docs vue`; React and Astro are covered in `fellow docs react` and `fellow docs astro`.
 
 ```ts
 // src/main.ts — `pages` comes from the generated src/fellow.gen.ts (one lazy import per page component)
