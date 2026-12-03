@@ -35,9 +35,14 @@ for (const name of order) {
 
 // After every package is out (so a 2FA prompt here cannot interrupt the publishes): `latest` follows pre-releases.
 if (!dryRun && version.includes('-')) {
+  const pending: string[] = []
   for (const name of order) {
     const tags = (await $`npm view @fellowframework/${name} dist-tags --json`.quiet().nothrow()).stdout.toString()
     if (tags.includes(`"latest": "${version}"`) || tags.includes(`"latest":"${version}"`)) continue
-    await $`npm dist-tag add @fellowframework/${name}@${version} latest`
+    // npm asks for 2FA here and, without a terminal, only prints a link and fails. The packages are already out,
+    // so report what is left instead of failing the release.
+    const moved = await $`npm dist-tag add @fellowframework/${name}@${version} latest`.nothrow()
+    if (moved.exitCode !== 0) pending.push(`npm dist-tag add @fellowframework/${name}@${version} latest`)
   }
+  if (pending.length) console.log(`\nPublished. \`latest\` still has to move; run these in a terminal (npm asks for your 2FA code):\n${pending.join('\n')}`)
 }
