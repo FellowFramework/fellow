@@ -1,7 +1,7 @@
 # React
 
 **Status: there is no `@fellowframework/react` package yet.** Fellow's pages, build pipeline and generated
-client are Vue only today (see `fellow docs vue`). This page says what works for a React front end now and what
+client are Vue only today (see `fellow docs vue`; for Astro sites there is `fellow docs astro`). This page says what works for a React front end now and what
 is needed for a first-class adapter, so nobody builds on something that does not exist.
 
 ## What works today: Fellow as the API

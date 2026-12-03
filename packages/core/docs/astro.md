@@ -1,39 +1,82 @@
 # Astro
 
-**Status: there is no Astro integration.** Fellow does not run inside Astro and does not render `.astro`
-components. This page says how the two fit together today.
+`@fellowframework/astro` connects an [Astro](https://astro.build) site to Fellow: the framework documentation
+becomes a content collection, and Fellow routes can be served from Astro endpoints. Astro renders the pages;
+Fellow keeps the contracts.
 
-## Content sites without Astro
+```bash
+bun add @fellowframework/astro @fellowframework/core
+```
 
-For documentation and landing pages, Fellow itself can produce a static site: pages declare `document` (the
-HTML that crawlers and agents read) and `fellow build --preset static` writes one HTML file per public page into
-`.output/public`, ready for any static host. See `fellow docs pages` and `fellow docs deployment`.
+Run Astro on Bun (`bunx --bun astro dev`, `bunx --bun astro build`): the Fellow packages ship TypeScript and do
+not run on Node.js.
 
-## An Astro site in front of a Fellow application
+**The reference example is https://fellow.run itself** (source: https://github.com/FellowFramework/fellow.run):
+an Astro site whose `/docs` pages come from the `docs/` directory of the installed `@fellowframework/core`,
+deployed as static files on Cloudflare Workers.
 
-Astro is a good fit for a marketing or content site that reads data from a Fellow application.
-https://fellow.run is one: an Astro site whose `/docs` pages are rendered from the `docs/` directory of the
-installed `@fellowframework/core`, so upgrading the dependency updates the documentation.
+## The integration
 
-| Need | How |
+```ts
+// astro.config.ts
+import fellowAstro from '@fellowframework/astro'
+import { defineConfig } from 'astro/config'
+
+export default defineConfig({ integrations: [fellowAstro()] })
+```
+
+It adds the virtual module `virtual:fellow`, which exports `version`: the installed `@fellowframework/core`.
+For its types, reference `@fellowframework/astro/src/virtual.d.ts` from `src/env.d.ts`.
+
+## The documentation as a content collection
+
+```ts
+// src/content.config.ts
+import { fellowDocs } from '@fellowframework/astro'
+import { defineCollection } from 'astro:content'
+
+export const collections = { docs: defineCollection({ loader: fellowDocs() }) }
+```
+
+Each entry is one document of the installed version:
+
+| Field | Content |
 |---|---|
-| The framework documentation as content | Read the Markdown files in `node_modules/@fellowframework/core/docs` |
-| Data at build time or in server endpoints | Call the Fellow API with `Authorization: Bearer <token>` (`signToken`, or `fellow token` in development) |
-| Types | `fellow openapi > openapi.json`, then any OpenAPI 3.1 generator |
-| Shared validation in islands | Zod schemas from `@fellowframework/core/contracts` (browser-safe) |
-| Signed-in areas | Keep them in the Fellow application (Vue pages); link to them from the Astro site |
+| `id` | The topic: `routes`, `adr/0017-bun-nitro-without-vite` |
+| `data.title`, `data.description` | From the document's heading and first paragraph |
+| `data.group`, `data.order` | Navigation group (`Start`, `Build`, ..., `Decisions`) and reading order |
+| `body` | The Markdown, with links between documents and `fellow docs <topic>` mentions pointing at site pages |
+| rendered HTML | Through Astro's Markdown pipeline: `render(entry)` gives `Content` and `headings` |
 
-Constraints to plan for:
+`fellowDocs({ base, repository, root })`: `base` is the URL prefix of the pages (default `/docs`), `repository`
+is where links to files outside `docs/` point, `root` is where `node_modules` is looked up (default: the Astro
+project). Upgrading `@fellowframework/core` is what updates the pages; a new document appears without any change
+in the site. `@fellowframework/astro/docs` exports the same data without Astro (`docsTopics`, `docsNavigation`,
+`readTopic`, `linkTopic`, `frameworkVersion`) for scripts.
 
-- **Same origin for browser calls.** Fellow ships no CORS middleware; islands that call the API from the browser
-  need the Astro site and the API under one origin (a reverse proxy).
-- **Keep the token on the server.** A bearer token used at build time or in Astro endpoints must never reach
-  client-side code.
-- **Tenant comes from the identity.** The token decides the tenant; a public site normally uses a token with
-  read-only permissions for one tenant.
+## Fellow routes as Astro endpoints
 
-## What an integration needs
+```ts
+// src/pages/api/documents.ts
+import { fellowEndpoint } from '@fellowframework/astro'
+import listDocuments from '~/modules/records/routes/documents.list'
 
-A typed client usable outside Vue, which is the same work a React adapter needs (see `fellow docs react`), and a
-way to share the session between the Astro site and the Fellow application. Neither is available yet; the
-changelog will say when it is.
+export const prerender = false
+export const GET = fellowEndpoint(listDocuments)
+```
+
+The route runs through the whole Fellow pipeline: identity, permission, tenant, input and output validation
+(see `fellow docs routes`). Path parameters come from Astro's `params`; the file name decides the URL, so keep it
+equal to the contract's `path`.
+
+## Limits
+
+- **Endpoints need Bun.** `fellowEndpoint` runs `@fellowframework/core`, which uses Bun APIs: it works when the
+  Astro server runs on Bun, not on Node.js adapters and not inside Cloudflare Workers. A static Astro site
+  (the documentation collection, prerendered pages) can be hosted anywhere.
+- **No Astro pages from `definePage`.** Pages declared with `definePage` render Vue components
+  (`fellow docs vue`); in an Astro site, write `.astro` pages and call routes.
+- **No generated client for islands yet.** The typed client of `src/fellow.gen.ts` targets
+  `@fellowframework/vue`; from an island, call the endpoints with `fetch` and share Zod schemas through
+  `@fellowframework/core/contracts`.
+- **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.

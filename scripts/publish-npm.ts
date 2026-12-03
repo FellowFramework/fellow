@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Publishes the four packages to npm in dependency order. Usage: bun run publish:npm [--dry-run]
+// Publishes the packages to npm in dependency order. Usage: bun run publish:npm [--dry-run]
 // `bun publish` replaces `workspace:*` with the released version; `npm publish` would ship it verbatim.
 // Until 1.0.0, `latest` follows the newest pre-release so `bunx @fellowframework/cli new` resolves.
 import { $ } from 'bun'
@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
 const dryRun = process.argv.includes('--dry-run')
-const order = ['core', 'build', 'vue', 'cli']
+const order = ['core', 'build', 'vue', 'cli', 'astro']
 const version: string = (await Bun.file(join(root, 'packages/core/package.json')).json()).version
 
 for (const name of order) {

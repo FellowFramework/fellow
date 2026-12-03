@@ -2,9 +2,9 @@
 
 > We do not need to build everything. We need to build what turns Nitro and Bun into a development platform for applications built with Fellow.
 
-AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run
+AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run · Docs: https://fellow.run/docs
 
-Version **1.0.0-alpha.2** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.3** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
 
 ## What works today
 
@@ -76,6 +76,7 @@ curl -X POST localhost:3000/api/records/documents \
 |---|---|
 | `packages/core` | `@fellowframework/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
 | `packages/vue` | `@fellowframework/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
+| `packages/astro` | `@fellowframework/astro`: Astro integration (docs as a content collection, routes as endpoints); https://fellow.run uses it |
 | `packages/core/docs` | Documentation versioned with the code, read by `fellow docs` and `fellow context` |
 | `packages/cli` | `@fellowframework/cli`: the `fellow` command |
 | `packages/build` | `@fellowframework/build`: client build, dev server with HMR and Nitro build, all on Bun |
@@ -88,7 +89,7 @@ curl -X POST localhost:3000/api/records/documents \
 
 | Area | Status |
 |---|---|
-| Foundation | Nitro 3 + Bun, Vue SFC on Bun.build without Vite or Node ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)), Bun.SQL + PostgreSQL, transactions and context: tested; production vs compiled benchmark ([ADR 0012](packages/core/docs/adr/0012-compiled-profile.md)); pages with a server-rendered `document` and static export (`build --preset static`). **Missing:** SSR of Vue components with hydration; React and Astro adapters |
+| Foundation | Nitro 3 + Bun, Vue SFC on Bun.build without Vite or Node ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)), Bun.SQL + PostgreSQL, transactions and context: tested; production vs compiled benchmark ([ADR 0012](packages/core/docs/adr/0012-compiled-profile.md)); pages with a server-rendered `document` and static export (`build --preset static`). **Missing:** SSR of Vue components with hydration; a React adapter |
 | Agent-first tooling | CLI, contracts, JSON and exit codes, Project Intelligence, lexical Context Engine, versioned docs, generators, validation, migrations, tests, validator, vertical slice: done |
 | Application core & Vue | Done: routing, middleware, rate limiting, roles and policies, sessions with CSRF, OIDC, `accounts` module (`make:auth`), Vue pages over the Inertia protocol, generated typed client, forms and pagination, cache (memory/Redis), storage (local/S3) with upload validation, notifications (mail, in-app, SMS/WhatsApp via webhook), per-module configuration, factories |
 | Agent-native engineering | Done: Task Planner (`task:new/check`), context packs with traceable origin (BM25 + pt/en synonyms), Evidence Report from verifiable facts, risk-based human approval bound to content, MCP (official SDK), versioned official skills, assisted fixes (`fix`), Test Orchestrator (`--affected`, `--failed`, categories), advanced validator, outdated-docs detection, agent benchmark with reference solutions. **Missing:** semantic search with embeddings; measurement with real agents |

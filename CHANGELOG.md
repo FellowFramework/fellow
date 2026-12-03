@@ -3,6 +3,15 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.3 (2026-12-03)
+
+### Features
+
+- **`@fellowframework/astro`:** Astro integration. `fellowDocs()` is a content loader for the documentation of
+  the installed `@fellowframework/core`, `fellowEndpoint()` serves a Fellow route from an Astro endpoint, and the
+  integration adds `virtual:fellow` (the framework version). https://fellow.run is built with it and is the
+  reference example (`fellow docs astro`).
+
 ## 1.0.0-alpha.2 (2026-12-03)
 
 First release on npm.
