@@ -1,0 +1,332 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellow/core'
+import { buildIntelligence, loadProject, validateProject } from '@fellow/core/project'
+import { executePlan } from '../plan'
+import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
+import { APPROVAL_ACTIONS, approverName, fileDigest, targetDigest, tenantDigest, readApprovals, recordApproval, requiredApprovals, type ApprovalAction } from './approvals'
+import { checkDocs } from './docs-check'
+import { planFixes } from './fix'
+import { startMcpServer } from './mcp'
+import { DOCS_DIR, buildItems, buildPack, search } from './search'
+import { listSkills, readSkill } from './skills'
+import { contractsOf, diffContracts, diffFiles, hashFiles } from './snapshot'
+import { buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
+import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
+
+export interface AgentCommandDeps {
+  commands: () => Command[]
+  typecheck: (context: CommandContext) => Promise<Diagnostic[]>
+}
+
+function docsTopics(): { topic: string; title: string; file: string }[] {
+  const topics: { topic: string; title: string; file: string }[] = []
+  for (const [dir, prefix] of [[DOCS_DIR, ''], [join(DOCS_DIR, 'adr'), 'adr/']] as const) {
+    if (!existsSync(dir)) continue
+    for (const file of new Bun.Glob('*.md').scanSync(dir)) {
+      const path = join(dir, file)
+      topics.push({ topic: `${prefix}${file.replace(/\.md$/, '')}`, title: /^# (.+)$/m.exec(readFileSync(path, 'utf8'))?.[1] ?? file, file: path })
+    }
+  }
+  return topics.sort((a, b) => a.topic.localeCompare(b.topic))
+}
+
+function taskBaselineChanges(root: string, id: string): string[] {
+  const baseline = JSON.parse(readFileSync(join(root, '.fellow', 'tasks', id, 'baseline.json'), 'utf8')) as { files: Record<string, string> }
+  const changes = diffFiles(baseline.files, hashFiles(root))
+  return [...changes.created, ...changes.modified, ...changes.deleted]
+}
+
+export function agentCommands(deps: AgentCommandDeps): Command[] {
+  return [
+    {
+      name: 'context',
+      summary: 'Find the contracts, code, migrations, tests, docs and decisions relevant to a task; --pack returns excerpts with origin.',
+      usage: 'fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>]',
+      options: [
+        { name: 'limit', type: 'string', description: 'Maximum number of results. Default: 10.' },
+        { name: 'pack', type: 'boolean', description: 'Return a context pack: excerpts with file, line range and hash, within a token budget.' },
+        { name: 'budget', type: 'string', description: 'Token budget of the pack. Default: 6000.' },
+        { name: 'task', type: 'string', description: 'Use the request of a task as the query.' },
+      ],
+      async run(context) {
+        let query = context.args.join(' ')
+        if (context.flags.task) query = `${query} ${(readPlan(context.root, resolveTask(context.root, String(context.flags.task))) as { request: string }).request}`.trim()
+        if (query.trim().length < 2) throw new UsageError('Provide search terms or --task.')
+        const project = await loadProject(context.root)
+        const items = buildItems(context.root, buildIntelligence(project, []))
+        if (context.flags.pack) {
+          const pack = buildPack(items, query, Number(context.flags.budget ?? 6000))
+          return {
+            data: pack,
+            text: [
+              paint.bold(`Context pack · ${pack.usedTokens}/${pack.budgetTokens} tokens`),
+              ...pack.entries.map((entry) => `\n${paint.cyan(`── ${entry.kind} ${entry.name} · ${entry.source.file}:${entry.source.lines.join('-')}`)}\n${entry.content}`),
+              ...(pack.omitted.length ? [`\n${paint.dim(`Omitted (budget): ${pack.omitted.map((item) => item.name).join(', ')}`)}`] : []),
+            ].join('\n'),
+          }
+        }
+        const results = search(items, query, Number(context.flags.limit ?? 10))
+        return {
+          data: { query, results },
+          text: results.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.',
+        }
+      },
+    },
+    {
+      name: 'docs',
+      summary: 'Read the framework documentation and architecture decisions shipped with the installed version.',
+      usage: 'fellow docs [topic]',
+      async run(context) {
+        const topics = docsTopics()
+        const topic = context.args[0]
+        if (!topic) return { data: { version: FELLOW_VERSION, topics: topics.map(({ topic, title }) => ({ topic, title })) }, text: topics.map((entry) => `${entry.topic.padEnd(36)} ${entry.title}`).join('\n') }
+        const found = topics.find((entry) => entry.topic === topic) ?? topics.find((entry) => entry.topic.startsWith(topic))
+        if (!found) throw new UsageError(`Unknown topic "${topic}". Available: ${topics.map((entry) => entry.topic).join(', ')}.`)
+        const content = readFileSync(found.file, 'utf8')
+        return { data: { version: FELLOW_VERSION, topic: found.topic, content }, text: content }
+      },
+    },
+    {
+      name: 'docs:check',
+      summary: 'Detect outdated documentation: unknown commands, options, diagnostic ids, imports and paths.',
+      usage: 'fellow docs:check [--framework]',
+      options: [{ name: 'framework', type: 'boolean', description: 'Check the framework documentation and skills instead of the project docs.' }],
+      async run(context) {
+        const result = checkDocs(context.root, deps.commands(), context.flags.framework ? 'framework' : 'project')
+        return { exitCode: hasErrors(result.diagnostics) ? EXIT.FAILED : EXIT.OK, data: { files: result.files }, diagnostics: result.diagnostics, text: renderDiagnostics(result.diagnostics) || paint.green(`${result.files} document(s) checked, no problems.`) }
+      },
+    },
+    {
+      name: 'test',
+      summary: 'Run tests with a structured report, separating code, environment and infrastructure failures.',
+      usage: 'fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases]',
+      options: [
+        { name: 'affected', type: 'boolean', description: 'Only tests of changed modules and of modules that depend on them (git changes, or the task baseline with --task).' },
+        { name: 'since', type: 'string', description: 'Git reference for --affected. Default: HEAD.' },
+        { name: 'task', type: 'string', description: 'Use the changes since the baseline of a task.' },
+        { name: 'failed', type: 'boolean', description: 'Rerun the test files that failed in the last run.' },
+        { name: 'module', type: 'string', description: 'Only tests of this module.' },
+        { name: 'cases', type: 'boolean', description: 'Include every test case in the report.' },
+      ],
+      async run(context) {
+        const project = await loadProject(context.root)
+        let files = [...context.args]
+        let selection: Record<string, unknown> = { mode: files.length ? 'files' : 'all' }
+        if (context.flags.failed) {
+          files = lastFailedFiles(context.root)
+          selection = { mode: 'failed', files }
+          if (files.length === 0) return { data: { selection, tests: 0 }, text: 'No failed tests recorded in the last run.' }
+        } else if (context.flags.affected || context.flags.task) {
+          const changed = context.flags.task ? taskBaselineChanges(context.root, resolveTask(context.root, String(context.flags.task))) : await gitChangedFiles(context.root, String(context.flags.since ?? 'HEAD'))
+          if (!changed) throw new UsageError('Cannot determine changed files: not a git repository. Use --task <id>.')
+          const affected = affectedTests(project, changed)
+          files = affected.files
+          selection = { mode: 'affected', changed, modules: affected.modules, all: affected.all }
+          if (files.length === 0) return { data: { selection, tests: 0 }, text: 'No tests affected by the changes.' }
+        } else if (context.flags.module) {
+          const module = project.modules.find((entry) => entry.id === context.flags.module)
+          if (!module) throw new UsageError(`Module "${context.flags.module}" not found.`)
+          files = module.tests.map((test) => test.file)
+          selection = { mode: 'module', module: module.id }
+        }
+        const { summary, diagnostics } = await runTests(context.root, { files: files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`)), cases: !!context.flags.cases, output: context.json })
+        return {
+          exitCode: summary.category === 'pass' ? EXIT.OK : summary.category === 'environment' || summary.category === 'infrastructure' ? EXIT.ENVIRONMENT : EXIT.FAILED,
+          data: { selection, ...summary },
+          diagnostics,
+          text: summary.category === 'environment' ? renderDiagnostics(diagnostics) : `Tests: ${summary.tests - summary.failures}/${summary.tests} passed (${summary.category})${summary.failed.length ? `\n${summary.failed.map((test) => `  ${paint.red('✗')} ${test.name}  ${paint.dim(`${test.file}:${test.line ?? ''}`)}`).join('\n')}` : ''}`,
+        }
+      },
+    },
+    {
+      name: 'fix',
+      summary: 'Apply mechanical, safe fixes for diagnostics (plan first with --dry-run).',
+      usage: 'fellow fix [--dry-run] [--id FW-...]',
+      options: [
+        { name: 'dry-run', type: 'boolean', description: 'Show the fixes without writing files.' },
+        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id.' },
+      ],
+      mutates: true,
+      async run(context) {
+        const project = await loadProject(context.root)
+        const { generateClientTypes, CLIENT_TYPES_FILE } = await import('@fellow/core/project')
+        let diagnostics = validateProject(project)
+        const generated = join(context.root, CLIENT_TYPES_FILE)
+        if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics) && (!existsSync(generated) || readFileSync(generated, 'utf8') !== generateClientTypes(project))) {
+          diagnostics.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'Client types out of date.' })
+        }
+        if (context.flags.id) diagnostics = diagnostics.filter((d) => d.id === context.flags.id)
+        const { files, outcomes } = await planFixes(context, project, diagnostics)
+        const plan = executePlan(context, files)
+        const fixed = outcomes.filter((outcome) => outcome.status === 'fixed')
+        return {
+          exitCode: plan.exitCode,
+          data: { ...(plan.data as object), outcomes },
+          diagnostics: plan.diagnostics,
+          text: [
+            ...outcomes.map((outcome) => `${outcome.status === 'fixed' ? paint.green('fix ') : paint.dim('skip')} ${paint.bold(outcome.diagnostic)} ${paint.cyan(outcome.file ?? '')}\n     ${outcome.description}`),
+            '',
+            fixed.length ? plan.text : 'Nothing to fix automatically.',
+          ].join('\n'),
+        }
+      },
+    },
+    {
+      name: 'task:new',
+      summary: 'Start a task: record a baseline and write a plan skeleton with the context relevant to the request.',
+      usage: 'fellow task:new "<request>"',
+      mutates: true,
+      async run(context) {
+        const request = context.args.join(' ').trim()
+        if (!request) throw new UsageError('Describe the request: fellow task:new "<request>".')
+        const task = await createTask(context.root, request)
+        return {
+          data: { id: task.id, plan: task.planFile, context: task.context, next: [`Fill in ${task.planFile}`, `fellow task:check ${task.id}`] },
+          text: `${paint.bold(`Task ${task.id}`)}\nPlan: ${task.planFile}\n\nRelevant context:\n${task.context.map((result) => `  ${result.kind.padEnd(12)} ${result.name}  ${paint.dim(result.file)}`).join('\n') || '  (nothing matched)'}\n\nNext: fill in the plan, then \`fellow task:check ${task.id}\`.`,
+        }
+      },
+    },
+    {
+      name: 'task:check',
+      summary: 'Validate a task plan: completeness, traceability, consistency with the project and predicted approvals.',
+      usage: 'fellow task:check <id>',
+      async run(context) {
+        const id = resolveTask(context.root, requireArg(context, 0, 'id'))
+        const result = await checkPlan(context.root, id)
+        return {
+          exitCode: result.valid ? EXIT.OK : EXIT.FAILED,
+          data: { task: id, valid: result.valid, predictedApprovals: result.predictedApprovals },
+          diagnostics: result.diagnostics,
+          text: `${renderDiagnostics(result.diagnostics) || paint.green(`Plan ${id} is valid.`)}${result.predictedApprovals.length ? `\n\nApprovals likely needed:\n${result.predictedApprovals.map((approval) => `  ${approval.action}: ${approval.why}`).join('\n')}` : ''}`,
+        }
+      },
+    },
+    {
+      name: 'task:evidence',
+      summary: 'Build the Evidence Report of a task from verifiable facts: diff, contracts, migrations, checks, tests, acceptance, approvals.',
+      usage: 'fellow task:evidence <id> [--no-tests] [--no-types]',
+      options: [
+        { name: 'no-tests', type: 'boolean', description: 'Do not run the tests (the report will say so).' },
+        { name: 'no-types', type: 'boolean', description: 'Do not run the type checker (the report will say so).' },
+      ],
+      async run(context) {
+        const id = resolveTask(context.root, requireArg(context, 0, 'id'))
+        const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], typecheck: context.flags['no-types'] ? undefined : (root) => deps.typecheck({ ...context, root }) })
+        const written = writeEvidence(context.root, evidence)
+        const { diagnostics, ...data } = evidence
+        return {
+          exitCode: evidence.status === 'complete' ? EXIT.OK : EXIT.FAILED,
+          data: { ...data, report: written },
+          diagnostics: diagnostics.filter((d) => d.severity === 'error'),
+          text: `${paint.bold(`Evidence ${id}: ${evidence.status}`)}\n${evidence.reasons.map((reason) => `  - ${reason}`).join('\n')}\nReport: ${written.markdown}`,
+        }
+      },
+    },
+    {
+      name: 'task:list',
+      summary: 'List tasks and the status of their last Evidence Report.',
+      usage: 'fellow task:list',
+      async run(context) {
+        const tasks = listTasks(context.root).map((id) => {
+          const file = join(context.root, '.fellow', 'tasks', id, 'evidence.json')
+          const evidence = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { status: string; generatedAt: string }) : null
+          return { id, request: (readPlan(context.root, id) as { request?: string }).request ?? '', status: evidence?.status ?? 'no evidence', evidenceAt: evidence?.generatedAt ?? null }
+        })
+        return { data: { tasks }, text: tasks.map((task) => `${task.id.padEnd(40)} ${task.status.padEnd(18)} ${paint.dim(task.request.slice(0, 60))}`).join('\n') || 'No tasks.' }
+      },
+    },
+    {
+      name: 'approve',
+      summary: 'Record a human approval for a high-risk action. Interactive only: agents cannot approve.',
+      usage: `fellow approve <${Object.keys(APPROVAL_ACTIONS).join('|')}> <target> [--reason "..."]`,
+      options: [{ name: 'reason', type: 'string', description: 'Why the action is approved (recorded).' }],
+      mutates: true,
+      async run(context) {
+        const action = requireArg(context, 0, 'action') as ApprovalAction
+        const target = requireArg(context, 1, 'target')
+        if (!(action in APPROVAL_ACTIONS)) throw new UsageError(`Unknown action "${action}". Actions: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
+        if (context.json || !process.stdin.isTTY || !process.stdout.isTTY || process.env.FELLOW_INVOKER === 'mcp') {
+          return { exitCode: EXIT.USAGE, diagnostics: [{ id: 'FW-APPROVAL-002', severity: 'error', rule: 'approvals-are-human', message: 'Approvals must be given interactively by a person, in a terminal.', suggestion: 'Ask a human to run this command.' }] }
+        }
+        let digest: string | null
+        let why: string
+        if (action === 'migration.destructive' || action === 'backup.restore' || action === 'module.publish') {
+          digest = fileDigest(context.root, target)
+          why = action === 'backup.restore' ? `restore backup ${target} over the current database (run \`fellow backup:verify\` first)` : action === 'module.publish' ? `publish package ${target} (check \`fellow module:verify ${target}\` first)` : `migration ${target}`
+          if (!digest) throw new UsageError(`File "${target}" not found.`)
+        } else if (action === 'module.uninstall') {
+          digest = targetDigest(action, target)
+          why = `uninstall module ${target} (data is kept)`
+        } else if (action === 'tenant.cross') {
+          digest = tenantDigest(target)
+          why = `cross-tenant access to the data of tenant ${target} (export)`
+        } else {
+          const id = resolveTask(context.root, target)
+          const baseline = JSON.parse(readFileSync(join(context.root, '.fellow', 'tasks', id, 'baseline.json'), 'utf8'))
+          const required = requiredApprovals(context.root, id, diffFiles(baseline.files, hashFiles(context.root)), diffContracts(baseline.contracts, await contractsOf(context.root))).find((entry) => entry.action === action)
+          digest = required?.digest ?? (await import('./snapshot')).hashContent(`${action}:${id}`)
+          why = required?.why ?? 'declared by the task plan'
+        }
+        console.log(`${paint.bold(APPROVAL_ACTIONS[action])}\n  target: ${target}\n  ${why}\n`)
+        process.stdout.write(`Type "${target}" to approve: `)
+        const answer = await new Promise<string>((resolve) => process.stdin.once('data', (chunk) => resolve(String(chunk).trim())))
+        process.stdin.pause()
+        if (answer !== target) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
+        const approval = { action, target, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(context.flags.reason && { reason: String(context.flags.reason) }) }
+        recordApproval(context.root, approval)
+        return { data: approval, text: paint.green(`Approved by ${approval.approvedBy}. Recorded in .fellow/approvals.json.`) }
+      },
+    },
+    {
+      name: 'approvals',
+      summary: 'List recorded human approvals.',
+      usage: 'fellow approvals',
+      async run(context) {
+        const approvals = readApprovals(context.root)
+        return { data: { approvals }, text: approvals.map((approval) => `${approval.approvedAt}  ${approval.action.padEnd(22)} ${approval.target}  ${paint.dim(`by ${approval.approvedBy}`)}`).join('\n') || 'No approvals recorded.' }
+      },
+    },
+    {
+      name: 'skills',
+      summary: 'List the official agent skills (versioned workflows), or print one.',
+      usage: 'fellow skills [name]',
+      async run(context) {
+        const name = context.args[0]
+        if (!name) {
+          const skills = listSkills().map(({ body, file, ...skill }) => skill)
+          return { data: { skills }, text: skills.map((skill) => `${paint.bold(skill.name.padEnd(18))} ${skill.description}`).join('\n') }
+        }
+        const skill = readSkill(name)
+        if (!skill) throw new UsageError(`Unknown skill "${name}". Run \`fellow skills\`.`)
+        return { data: skill, text: skill.body }
+      },
+    },
+    {
+      name: 'skills:install',
+      summary: 'Copy the official skills into the project for agents that discover skills from a directory.',
+      usage: 'fellow skills:install [--target .agents/skills]',
+      options: [
+        { name: 'target', type: 'string', description: 'Directory to install into. Default: .agents/skills (use .claude/skills for Claude Code).' },
+        { name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' },
+        { name: 'force', type: 'boolean', description: 'Overwrite modified skills.' },
+      ],
+      mutates: true,
+      async run(context) {
+        const target = String(context.flags.target ?? '.agents/skills')
+        const files = listSkills().map((skill) => ({ path: `${target}/${skill.name}/SKILL.md`, content: readFileSync(skill.file, 'utf8') }))
+        return executePlan(context, files)
+      },
+    },
+    {
+      name: 'mcp',
+      summary: 'Start the Model Context Protocol server (stdio) exposing scoped, logged Fellow tools and the skills as prompts.',
+      usage: 'fellow mcp',
+      async run(context) {
+        await startMcpServer(context.root, deps.commands())
+        return { exitCode: EXIT.OK }
+      },
+    },
+  ]
+}
+

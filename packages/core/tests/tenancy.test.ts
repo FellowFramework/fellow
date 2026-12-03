@@ -1,0 +1,261 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { z } from 'zod'
+import {
+  audit,
+  captureContext,
+  closeDb,
+  configureCache,
+  configureLogger,
+  consumeQuota,
+  createTenant,
+  defineFlag,
+  defineQuota,
+  defineRoute,
+  executeRoute,
+  getContext,
+  getPool,
+  isEnabled,
+  listAudit,
+  log,
+  memoryStore,
+  quotaUsage,
+  redact,
+  registerApp,
+  resetApp,
+  resetEnv,
+  rolloutBucket,
+  runAsTenant,
+  runWithContext,
+  runWithEnvelope,
+  setFlag,
+  signToken,
+  suspendTenant,
+  activateTenant,
+  updateTenant,
+  verifyAuditChain,
+} from '../src'
+
+process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
+resetEnv()
+
+const enabled = !!process.env.DATABASE_URL
+const suffix = crypto.randomUUID().slice(0, 8)
+let tenantA = ''
+let tenantB = ''
+
+beforeAll(async () => {
+  resetApp()
+  configureCache(memoryStore())
+  registerApp({
+    modules: [{ id: 'notes', version: '1.0.0', fellow: '^1.0.0-alpha.0', dependencies: {}, permissions: { 'notes.note.write': 'Write' }, roles: {}, entitlements: [] }],
+    tenancy: { verifyStatus: true, requireRegistered: true, verifyDomain: true },
+  })
+  if (enabled) {
+    tenantA = (await createTenant({ slug: `fwtest-a-${suffix}`, name: 'A', domains: [`a-${suffix}.test`] })).id
+    tenantB = (await createTenant({ slug: `fwtest-b-${suffix}`, name: 'B' })).id
+  }
+})
+afterAll(async () => {
+  if (enabled) {
+    await getPool()`delete from fellow_feature_flags where flag like 'fwtest.%'`
+    await getPool()`delete from fellow_tenants where slug like ${`fwtest-%-${suffix}`}`
+  }
+  resetApp()
+  await closeDb()
+})
+
+describe('logger', () => {
+  test('redacts secrets by key and by value and carries the context', () => {
+    expect(redact({ password: 'x', nested: { apiKey: 'k' }, url: 'postgres://u:pw@h/db', header: 'Bearer abcdefghijklmnop' })).toEqual({
+      password: '[redacted]',
+      nested: { apiKey: '[redacted]' },
+      url: 'post[redacted]h/db',
+      header: 'Bearer [redacted]',
+    })
+    const entries: Record<string, unknown>[] = []
+    configureLogger({ write: (entry) => entries.push(entry) })
+    runWithContext({ requestId: 'r1', tenantId: 't1', identity: null }, () => log.info('x.happened', { token: 'secret', n: 1 }))
+    expect(entries[0]).toMatchObject({ level: 'info', event: 'x.happened', requestId: 'r1', tenantId: 't1', token: '[redacted]', n: 1 })
+    configureLogger()
+  })
+})
+
+describe('context envelopes', () => {
+  test('carry tenant, subject and request id into background work; permissions are rebuilt, not trusted', () => {
+    const envelope = runWithContext(
+      { requestId: 'req-1', tenantId: null, identity: { subject: 'ana', tenantId: 't9', roles: ['notes.editor'], permissions: ['*'] } },
+      captureContext,
+    )
+    expect(envelope).toEqual({ tenantId: 't9', subject: 'ana', roles: ['notes.editor'], requestId: 'req-1' })
+    const seen = runWithEnvelope(envelope, () => getContext(), (e) => ({ subject: e.subject!, tenantId: e.tenantId, roles: e.roles, permissions: [] }))
+    expect(seen).toMatchObject({ requestId: 'req-1', tenantId: 't9', identity: { subject: 'ana', permissions: [] } })
+  })
+})
+
+describe('feature flags', () => {
+  test('rollout buckets are deterministic and spread', () => {
+    expect(rolloutBucket('t1', 'f')).toBe(rolloutBucket('t1', 'f'))
+    const buckets = new Set(Array.from({ length: 200 }, (_, i) => rolloutBucket(`t${i}`, 'f')))
+    expect(buckets.size).toBeGreaterThan(50)
+  })
+
+  test.skipIf(!enabled)('tenant override > global (with rollout) > default', async () => {
+    const flag = defineFlag({ name: `fwtest.sig_${suffix}`, description: 'Signature', default: false })
+    expect(await isEnabled(flag.name, tenantA)).toBe(false)
+    await setFlag(flag.name, { tenantId: null, enabled: true })
+    expect(await isEnabled(flag.name, tenantA)).toBe(true)
+    await setFlag(flag.name, { tenantId: tenantA, enabled: false })
+    expect(await isEnabled(flag.name, tenantA)).toBe(false)
+    expect(await isEnabled(flag.name, tenantB)).toBe(true)
+    await setFlag(flag.name, { tenantId: null, enabled: true, rollout: 0 })
+    expect(await isEnabled(flag.name, tenantB)).toBe(false)
+    await expect(setFlag(flag.name, { tenantId: null, enabled: true, rollout: 101 })).rejects.toMatchObject({ code: 'flag.invalid_rollout' })
+  })
+})
+
+/** Raw SQL as a tenant (bypassing the framework), the way an attacker with a connection would. */
+const asTenant = (tenantId: string, statement: string) =>
+  getPool().begin(async (tx) => {
+    await tx`select set_config('app.tenant_id', ${tenantId}, true)`
+    return tx.unsafe(statement)
+  })
+
+describe.skipIf(!enabled)('audit log', () => {
+  test('entries are tenant-scoped, redacted, hash-chained and append-only', async () => {
+    await runAsTenant(tenantA, async () => {
+      await audit('notes.note.create', { resource: { type: 'notes.note', id: '1' }, actor: 'ana', data: { title: 'x', password: 'p' } })
+      await audit('notes.note.delete', { resource: { type: 'notes.note', id: '1' }, actor: 'ana' })
+    })
+    const entries = await runAsTenant(tenantA, () => listAudit())
+    expect(entries.map((e) => e.action)).toEqual(['notes.note.delete', 'notes.note.create'])
+    expect(entries[1]!.data).toEqual({ title: 'x', password: '[redacted]' })
+    expect(entries[0]!.prev_hash).toBe(entries[1]!.hash)
+    expect(await runAsTenant(tenantB, () => listAudit())).toEqual([])
+    expect(await runAsTenant(tenantA, () => verifyAuditChain())).toEqual({ ok: true, entries: 2 })
+
+    await expect(asTenant(tenantA, `update fellow_audit_log set actor = 'eve'`)).rejects.toThrow(/append-only/)
+    await expect(asTenant(tenantA, 'delete from fellow_audit_log')).rejects.toThrow(/append-only/)
+  })
+
+  test('tampering that bypasses the trigger is detected by the chain', async () => {
+    await runAsTenant(tenantB, () => audit('notes.note.create', { actor: 'bob' }))
+    await runAsTenant(tenantB, () => audit('notes.note.update', { actor: 'bob' }))
+    const pool = getPool()
+    await pool.unsafe('alter table fellow_audit_log disable trigger fellow_audit_log_immutable')
+    try {
+      await asTenant(tenantB, `update fellow_audit_log set actor = 'mallory' where action = 'notes.note.create'`)
+    } finally {
+      await pool.unsafe('alter table fellow_audit_log enable trigger fellow_audit_log_immutable')
+    }
+    const result = await runAsTenant(tenantB, () => verifyAuditChain())
+    expect(result).toMatchObject({ ok: false, brokenAt: { reason: 'hash' } })
+  })
+})
+
+describe.skipIf(!enabled)('quotas', () => {
+  test('consume atomically up to the tenant limit; overrides come from the tenant registry', async () => {
+    const docs = defineQuota({ name: `fwtest.docs_${suffix}`, description: 'Documents', limit: 2, period: 'month' })
+    await runAsTenant(tenantA, async () => {
+      expect((await consumeQuota(docs)).remaining).toBe(1)
+      expect((await consumeQuota(docs)).remaining).toBe(0)
+      await expect(consumeQuota(docs)).rejects.toMatchObject({ code: 'quota.exceeded', status: 429 })
+      expect((await quotaUsage(docs)).used).toBe(2)
+    })
+    await updateTenant(tenantB, { limits: { [docs.name]: 5 } })
+    const results = await runAsTenant(tenantB, () => Promise.allSettled(Array.from({ length: 8 }, () => consumeQuota(docs))))
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(5)
+    await expect(consumeQuota(docs)).rejects.toMatchObject({ code: 'tenant.required' })
+  })
+})
+
+describe.skipIf(!enabled)('request pipeline', () => {
+  const flag = defineFlag({ name: `fwtest.beta_${suffix}`, description: 'Beta', default: false })
+  const route = defineRoute({
+    id: 'notes.notes.create',
+    method: 'POST',
+    path: '/notes/:id',
+    input: { params: z.object({ id: z.string() }), body: z.object({ title: z.string(), mine: z.boolean() }) },
+    output: z.object({ ok: z.boolean() }),
+    access: { permission: 'notes.note.write' },
+    tenant: 'required',
+    audit: true,
+    authorize: ({ input }) => input.body.mine,
+    handler: () => ({ ok: true }),
+  })
+  const beta = defineRoute({ id: 'notes.beta.get', method: 'GET', path: '/beta', output: z.object({}), access: 'authenticated', tenant: 'required', flag: flag.name, handler: () => ({}) })
+  const call = async (tenantId: string, contract: typeof route.contract | typeof beta.contract, body?: unknown, host = 'api.test') => {
+    const token = await signToken({ subject: 'ana', tenantId, permissions: ['notes.note.write'] })
+    const request = new Request(`http://${host}/notes/7`, {
+      method: body ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${token}`, host, ...(body ? { 'content-type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    })
+    return executeRoute(contract, request, { params: { id: '7' } })
+  }
+
+  test('successful audited routes and denials land in the audit log', async () => {
+    expect((await call(tenantA, route.contract, { title: 't', mine: true })).status).toBe(200)
+    const denied = await call(tenantA, route.contract, { title: 't', mine: false })
+    expect(denied.status).toBe(403)
+    const [last, previous] = await runAsTenant(tenantA, () => listAudit({ limit: 2 }))
+    expect(last).toMatchObject({ action: 'access.denied', outcome: 'denied', actor: 'ana' })
+    expect(previous).toMatchObject({ action: 'notes.notes.create', outcome: 'success', resource_id: '7' })
+  })
+
+  test('suspended, unknown and foreign-domain tenants are refused', async () => {
+    await suspendTenant(tenantB)
+    expect(await (await call(tenantB, route.contract, { title: 't', mine: true })).json()).toMatchObject({ error: { code: 'tenant.suspended' } })
+    await activateTenant(tenantB)
+    expect((await call(tenantB, route.contract, { title: 't', mine: true })).status).toBe(200)
+    expect(await (await call(crypto.randomUUID(), route.contract, { title: 't', mine: true })).json()).toMatchObject({ error: { code: 'tenant.unknown' } })
+    const foreign = await call(tenantB, route.contract, { title: 't', mine: true }, `a-${suffix}.test`)
+    expect(await foreign.json()).toMatchObject({ error: { code: 'tenant.domain_mismatch' } })
+  })
+
+  test('routes behind a disabled flag do not exist', async () => {
+    expect((await call(tenantA, beta.contract)).status).toBe(404)
+    await setFlag(flag.name, { tenantId: tenantA, enabled: true })
+    expect((await call(tenantA, beta.contract)).status).toBe(200)
+  })
+})
+
+describe.skipIf(!enabled)('retention and export', () => {
+  test('retention deletes old rows per tenant; export writes every tenant row with a verifiable manifest', async () => {
+    const { exportTenant, runRetention } = await import('../src/project')
+    const { mkdtempSync, readFileSync, rmSync } = await import('node:fs')
+    const { join } = await import('node:path')
+    const { tmpdir } = await import('node:os')
+    await getPool().unsafe(`
+      drop table if exists fwtest_events;
+      create table fwtest_events (id serial primary key, tenant_id uuid not null, created_at timestamptz not null);
+      alter table fwtest_events enable row level security;
+      alter table fwtest_events force row level security;
+      create policy tenant_isolation on fwtest_events
+        using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+        with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);`)
+    const out = mkdtempSync(join(tmpdir(), 'fellow-export-'))
+    try {
+      for (const tenantId of [tenantA, tenantB]) {
+        await asTenant(tenantId, `insert into fwtest_events (tenant_id, created_at) values ('${tenantId}', now() - interval '90 days'), ('${tenantId}', now())`)
+      }
+      const project = { root: '.', modules: [{ id: 'fwtest', migrations: [], manifest: { retention: [{ table: 'fwtest_events', days: 30, column: 'created_at', description: 'Events' }] } }] } as never
+      const dry = await runRetention(project, { dryRun: true })
+      expect(dry.filter((r) => r.table === 'fwtest_events' && r.rows > 0).map((r) => r.rows)).toEqual([1, 1])
+      await runRetention(project)
+      expect(await asTenant(tenantA, 'select count(*)::int as n from fwtest_events')).toEqual([{ n: 1 }])
+      expect(await runAsTenant(tenantA, () => listAudit({ action: 'retention.applied' }))).toHaveLength(1)
+
+      const manifest = await exportTenant({ root: '.', modules: [] } as never, tenantA, out)
+      const events = manifest.tables.find((t) => t.table === 'fwtest_events')!
+      expect(events.rows).toBe(1)
+      const content = readFileSync(join(out, events.file), 'utf8')
+      expect(JSON.parse(content.trim()).tenant_id).toBe(tenantA)
+      expect(new Bun.CryptoHasher('sha256').update(content).digest('hex')).toBe(events.sha256)
+      expect(manifest.tables.some((t) => t.table === 'fellow_sessions')).toBe(false)
+      expect(await runAsTenant(tenantA, () => listAudit({ action: 'tenant.exported' }))).toHaveLength(1)
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+      await getPool().unsafe('drop table if exists fwtest_events')
+    }
+  })
+})

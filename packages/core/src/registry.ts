@@ -1,0 +1,98 @@
+import { setRoleExpander, type Identity } from './context'
+import type { Middleware } from './middleware'
+import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
+import type { TenancyOptions } from './tenants'
+
+export interface ShareContext {
+  identity: Identity | null
+  request: Request
+}
+
+export interface AppDefinition {
+  /** Installed module manifests (roles, permissions, versions). */
+  modules?: (ModuleManifest | ModuleManifestInput)[]
+  /** Middleware applied to every route and page, before route middleware. */
+  middleware?: Middleware[]
+  /** Props shared with every page (merged over the built-in `auth` and `csrfToken`). */
+  share?: (context: ShareContext) => Record<string, unknown> | Promise<Record<string, unknown>>
+  /** Where unauthenticated page visits are redirected. Default: no redirect (401). */
+  loginPath?: string
+  /** Asset version for page visits. A mismatch forces a full reload. */
+  version?: string
+  /** Tenant policy applied to every route and page that requires a tenant. */
+  tenancy?: TenancyOptions
+  /**
+   * Per-tenant module activation: routes and pages of a non-core module answer only for tenants where it is
+   * installed, active and entitled (`fellow module:activate`). Default: false (every installed module serves every tenant).
+   */
+  moduleActivation?: boolean
+  /** Record every 403 of an identity bound to a tenant in the audit log (`access.denied`). Default: true. */
+  auditDenials?: boolean
+  /** Called for every unexpected (5xx) error, after it was logged. */
+  onError?: (error: unknown, details: { requestId: string; route?: string }) => void
+}
+
+interface App extends Required<Pick<AppDefinition, 'middleware'>>, Omit<AppDefinition, 'modules' | 'middleware'> {
+  modules: ModuleManifest[]
+}
+
+let app: App = { modules: [], middleware: [] }
+
+/** Registers the application. Called once at boot (Nitro plugin or test app). Later calls merge. */
+export function registerApp(definition: AppDefinition): void {
+  app = {
+    ...app,
+    ...definition,
+    modules: [...app.modules.filter((m) => !definition.modules?.some((d) => d.id === m.id)), ...(definition.modules ?? []).map((m) => moduleManifestSchema.parse(m))],
+    middleware: [...app.middleware, ...(definition.middleware ?? [])],
+  }
+}
+
+export function getApp(): Readonly<App> {
+  return app
+}
+
+/** Clears the registry (tests only). */
+export function resetApp(): void {
+  app = { modules: [], middleware: [] }
+}
+
+/** Expands roles into permissions using the roles declared by installed modules. Unknown roles grant nothing. */
+export function resolveRoles(roles: readonly string[]): string[] {
+  const out = new Set<string>()
+  for (const role of roles) {
+    for (const module of app.modules) {
+      for (const permission of module.roles[role]?.permissions ?? []) out.add(permission)
+    }
+  }
+  return [...out]
+}
+
+/** Builds an identity with effective permissions = explicit grants ∪ role permissions. */
+export function buildIdentity(input: {
+  subject: string
+  tenantId: string | null
+  permissions?: string[]
+  roles?: string[]
+  via?: Identity['via']
+  name?: string
+}): Identity {
+  const roles = input.roles ?? []
+  return {
+    subject: input.subject,
+    tenantId: input.tenantId,
+    roles,
+    permissions: [...new Set([...(input.permissions ?? []), ...resolveRoles(roles)])],
+    via: input.via,
+    ...(input.name && { name: input.name }),
+  }
+}
+
+/** Applies an `app.ts` definition: registers it, then runs its `boot` hook. */
+export async function bootApp(setup: AppDefinition & { boot?: () => void | Promise<void> }): Promise<void> {
+  const { boot, ...definition } = setup
+  registerApp(definition)
+  await boot?.()
+}
+
+setRoleExpander((envelope) => buildIdentity({ subject: envelope.subject!, tenantId: envelope.tenantId, roles: envelope.roles, via: 'system' }))

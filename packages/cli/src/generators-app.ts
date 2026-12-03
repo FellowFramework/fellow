@@ -1,0 +1,890 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Diagnostic } from '@fellow/core'
+import { GENERATOR_OPTIONS, addPermissions, migrationPath, requireModule } from './generators'
+import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
+import { executePlan, type PlannedFile } from './plan'
+import { UsageError, requireArg, type Command } from './runtime'
+
+const fieldsOption = { name: 'fields', type: 'string' as const, description: 'Comma-separated fields: name:type[?]. Types: string, text, int, number, bool, uuid, timestamp.' }
+
+function splitName(value: string, parts: number, shape: string): string[] {
+  const out = value.split('.')
+  if (out.length !== parts || out.some((part) => !part)) throw new UsageError(`Expected ${shape}, got "${value}".`)
+  for (const part of out) assertIdentifier(part, 'Name')
+  return out
+}
+
+// ── Factories ──────────────────────────────────────────────────────────────
+
+const SAMPLE: Record<Field['type'], (name: string) => string> = {
+  string: (name) => `\`${pascal(name)} \${sequence}\``,
+  text: (name) => `\`${words(name)} \${sequence}\``,
+  int: () => 'sequence',
+  number: () => 'sequence * 1.5',
+  bool: () => 'sequence % 2 === 0',
+  uuid: () => 'crypto.randomUUID()',
+  timestamp: () => 'new Date(Date.UTC(2026, 0, sequence))',
+}
+
+export function factoryFile(n: ResourceNames, fields: Field[]): PlannedFile {
+  return {
+    path: `modules/${n.module}/factories/${n.entity}.ts`,
+    content: `import { defineFactory } from '@fellow/core'
+import ${n.entityVar} from '../entities/${n.entity}'
+
+/** Deterministic test data for ${n.module}.${n.entity}. Rows are always created in the current tenant. */
+export default defineFactory(${n.entityVar}, ({ sequence }) => ({
+${fields.map((field) => `  ${field.name}: ${field.nullable ? 'null as string | null' : SAMPLE[field.type](field.name)},`).join('\n')}
+}))
+`,
+  }
+}
+
+// ── Pages ──────────────────────────────────────────────────────────────────
+
+function initialValue(field: Field): string {
+  if (field.nullable) return 'null'
+  return { string: "''", text: "''", uuid: "''", timestamp: "''", int: '0', number: '0', bool: 'false' }[field.type]
+}
+
+function inputFor(field: Field): string {
+  const model = `form.data.${field.name}`
+  const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
+  const control =
+    field.type === 'bool'
+      ? `<input v-model="${model}" type="checkbox" />`
+      : field.type === 'text'
+        ? `<textarea v-model="${model}" rows="3" />`
+        : field.type === 'int' || field.type === 'number'
+          ? `<input v-model.number="${model}" type="number" />`
+          : field.type === 'timestamp'
+            ? `<input v-model="${model}" type="datetime-local" />`
+            : `<input v-model="${model}" type="text" />`
+  return `      <label>
+        <span>${label}</span>
+        ${control}
+        <small v-if="form.errors.${field.name}" class="error">{{ form.errors.${field.name} }}</small>
+      </label>`
+}
+
+/** Index page of a resource: paginated list and a create form validated by the shared schema. */
+export function resourcePageFiles(n: ResourceNames, fields: Field[]): PlannedFile[] {
+  const route = `${n.module}.${n.entities}`
+  const perm = `${n.module}.${n.entity}`
+  const display = fields.find((field) => field.type === 'string')?.name ?? 'id'
+  return [
+    {
+      path: `modules/${n.module}/routes/${n.entities}.index.ts`,
+      content: `import { definePage, z } from '@fellow/core'
+
+export default definePage({
+  id: '${route}.index',
+  path: '/${n.module}/${n.entities}',
+  component: '${n.module}/${n.entities}/Index',
+  summary: '${pascal(n.entities)} list',
+  props: z.object({ title: z.string() }),
+  access: { permission: '${perm}.read' },
+  tenant: 'required',
+  handler: () => ({ title: '${pascal(n.entities)}' }),
+})
+`,
+    },
+    {
+      path: `modules/${n.module}/pages/${n.entities}/Index.vue`,
+      content: `<script setup lang="ts">
+import { Head, useAuth, useForm, usePagination } from '@fellow/vue'
+import { ${n.entityVar}InputSchema } from '~/modules/${n.module}/entities/${n.entity}'
+import { api } from '~/src/fellow.gen'
+
+defineProps<{ title: string }>()
+
+const { can } = useAuth()
+const list = usePagination(api, '${route}.list', { limit: 20 })
+const form = useForm(
+  api,
+  '${route}.create',
+  { ${fields.map((field) => `${field.name}: ${initialValue(field)}`).join(', ')} },
+  {
+    schema: ${n.entityVar}InputSchema,
+    onSuccess: () => {
+      form.reset()
+      list.refresh()
+    },
+  },
+)
+</script>
+
+<template>
+  <Head :title="title" />
+  <main class="page">
+    <h1>{{ title }}</h1>
+
+    <form v-if="can('${perm}.create')" class="card" @submit.prevent="form.submit()">
+${fields.map(inputFor).join('\n')}
+      <p v-if="form.errors._" class="error">{{ form.errors._ }}</p>
+      <button type="submit" :disabled="form.processing.value">Create</button>
+    </form>
+
+    <p v-if="list.loading.value">Loading…</p>
+    <p v-else-if="list.error.value" class="error">{{ list.error.value.message }}</p>
+    <p v-else-if="list.items.value.length === 0">No ${words(n.entities)} yet.</p>
+    <ul v-else class="list">
+      <li v-for="item in list.items.value" :key="item.id">{{ item.${display} }}</li>
+    </ul>
+
+    <nav class="pager">
+      <button :disabled="!list.hasPrevious.value" @click="list.previous()">Previous</button>
+      <span>Page {{ list.page.value }}</span>
+      <button :disabled="!list.hasNext.value" @click="list.next()">Next</button>
+    </nav>
+  </main>
+</template>
+`,
+    },
+  ]
+}
+
+function pageFiles(component: string): PlannedFile[] {
+  const segments = component.split('/')
+  const [module, ...rest] = segments
+  if (!module || rest.length === 0) throw new UsageError(`Expected <module>/<Path>, got "${component}".`)
+  assertIdentifier(module, 'Module')
+  for (const segment of rest) if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(segment)) throw new UsageError(`Invalid page path segment "${segment}".`)
+  const slug = rest.map((segment) => segment.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())
+  const id = `${module}.${slug.join('.')}`
+  const path = `/${module}/${slug.filter((part) => part !== 'index').join('/')}`.replace(/\/$/, '') || `/${module}`
+  const file = `${slug.join('.')}.page.ts`
+  return [
+    {
+      path: `modules/${module}/routes/${file}`,
+      content: `import { definePage, z } from '@fellow/core'
+
+export default definePage({
+  id: '${id}',
+  path: '${path}',
+  component: '${component}',
+  props: z.object({ title: z.string() }),
+  access: 'authenticated',
+  tenant: 'required',
+  handler: () => ({ title: '${rest.at(-1)}' }),
+})
+`,
+    },
+    {
+      path: `modules/${module}/pages/${rest.join('/')}.vue`,
+      content: `<script setup lang="ts">
+import { Head } from '@fellow/vue'
+
+defineProps<{ title: string }>()
+</script>
+
+<template>
+  <Head :title="title" />
+  <main class="page">
+    <h1>{{ title }}</h1>
+  </main>
+</template>
+`,
+    },
+    {
+      path: `modules/${module}/tests/${slug.join('.')}.page.test.ts`,
+      content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('${id} renders ${component} for an authenticated identity', async () => {
+  const response = await app.call('${id}', { identity: testIdentity(), headers: { 'x-inertia': 'true' } })
+  expect(response.status).toBe(200)
+  expect(response.body.component).toBe('${component}')
+})
+
+test('${id} rejects anonymous visits', async () => {
+  const response = await app.call('${id}', { headers: { 'x-inertia': 'true' } })
+  expect(response.status).toBe(401)
+})
+`,
+    },
+  ]
+}
+
+// ── Accounts (authentication) ──────────────────────────────────────────────
+
+const DEFAULT_APP = `import { defineApp } from '@fellow/core'
+
+// Application-level configuration: global middleware, shared page props, notification channels.
+export default defineApp({
+  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
+  tenancy: { verifyStatus: true },
+})
+`
+
+const AUTH_APP = `import { defineApp } from '@fellow/core'
+
+// Application-level configuration: global middleware, shared page props, notification channels.
+export default defineApp({
+  // Unauthenticated page visits are redirected here (see modules/accounts).
+  loginPath: '/login',
+  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
+  tenancy: { verifyStatus: true },
+})
+`
+
+export function authFiles(context: { root: string }, notes: Diagnostic[]): PlannedFile[] {
+  const m = 'modules/accounts'
+  const files: PlannedFile[] = [
+    {
+      path: `${m}/module.ts`,
+      content: `import { defineModule } from '@fellow/core'
+
+export default defineModule({
+  id: 'accounts',
+  version: '0.1.0',
+  core: true,
+  name: 'Accounts',
+  description: 'Users, tenant memberships and session authentication.',
+  fellow: '__RANGE__',
+  dependencies: {},
+  permissions: {},
+})
+`,
+    },
+    {
+      path: `${m}/public.ts`,
+      content: `// Public API of the "accounts" module.
+export { addMembership, createUser, findUserByEmail } from './services/accounts'
+export type { User } from './services/accounts'
+`,
+    },
+    {
+      path: migrationPath(context as never, 'accounts', 'create_accounts'),
+      content: `-- A person can belong to several tenants, so users and memberships are global by design.
+-- fellow:global accounts_users
+-- fellow:global accounts_memberships
+create table accounts_users (
+  id uuid primary key default gen_random_uuid(),
+  email text not null unique check (email = lower(email)),
+  name text not null,
+  password_hash text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table accounts_memberships (
+  user_id uuid not null references accounts_users (id) on delete cascade,
+  tenant_id uuid not null,
+  roles text[] not null default '{}',
+  created_at timestamptz not null default now(),
+  primary key (user_id, tenant_id)
+);
+`,
+    },
+    {
+      path: `${m}/services/accounts.ts`,
+      content: `import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellow/core'
+
+export interface User {
+  id: string
+  email: string
+  name: string
+}
+
+interface Membership {
+  tenant_id: string
+  roles: string[]
+}
+
+// Verified against when the e-mail is unknown, so response time does not reveal which accounts exist.
+const DUMMY_HASH = await hashPassword(crypto.randomUUID())
+
+export async function createUser(input: { email: string; name: string; password: string }): Promise<User> {
+  const [user] = await sql<User>\`
+    insert into accounts_users (email, name, password_hash)
+    values (\${input.email.toLowerCase()}, \${input.name}, \${await hashPassword(input.password)})
+    returning id, email, name\`
+  return user!
+}
+
+export async function findUserByEmail(email: string): Promise<User | null> {
+  const [user] = await sql<User>\`select id, email, name from accounts_users where email = \${email.toLowerCase()}\`
+  return user ?? null
+}
+
+export async function addMembership(userId: string, tenantId: string, roles: string[]): Promise<void> {
+  await sql\`
+    insert into accounts_memberships (user_id, tenant_id, roles) values (\${userId}, \${tenantId}, \${roles})
+    on conflict (user_id, tenant_id) do update set roles = excluded.roles\`
+}
+
+/**
+ * Verifies credentials and picks the tenant to sign in to. With several memberships the caller
+ * must choose one (\\\`accounts.tenant_selection_required\\\` lists them).
+ */
+export async function authenticate(email: string, password: string, tenantId?: string): Promise<{ user: User; membership: Membership }> {
+  const [row] = await sql<User & { password_hash: string }>\`
+    select id, email, name, password_hash from accounts_users where email = \${email.toLowerCase()}\`
+  const valid = await verifyPassword(password, row?.password_hash ?? DUMMY_HASH)
+  if (!row) throw new FellowError('accounts.invalid_credentials', 'Invalid e-mail or password.', { status: 401 })
+
+  const memberships = await sql<Membership>\`
+    select tenant_id, roles from accounts_memberships where user_id = \${row.id} order by created_at\`
+  if (!valid) {
+    // Failed attempts on a known account are audited in every organization it belongs to.
+    for (const entry of memberships) await audit('accounts.login', { tenantId: entry.tenant_id, actor: row.id, outcome: 'failure', resource: { type: 'accounts.user', id: row.id } })
+    throw new FellowError('accounts.invalid_credentials', 'Invalid e-mail or password.', { status: 401 })
+  }
+  const membership = tenantId ? memberships.find((entry) => entry.tenant_id === tenantId) : memberships.length === 1 ? memberships[0] : undefined
+  if (!membership) {
+    if (memberships.length > 1 && !tenantId) {
+      throw new FellowError('accounts.tenant_selection_required', 'Choose the organization to sign in to.', {
+        status: 409,
+        details: { tenants: memberships.map((entry) => entry.tenant_id) },
+      })
+    }
+    throw errors.forbidden()
+  }
+  await audit('accounts.login', { tenantId: membership.tenant_id, actor: row.id, resource: { type: 'accounts.user', id: row.id } })
+  return { user: { id: row.id, email: row.email, name: row.name }, membership }
+}
+`,
+    },
+    {
+      path: `${m}/routes/session.create.ts`,
+      content: `import { defineRoute, rateLimit, startSession, z } from '@fellow/core'
+import { authenticate } from '../services/accounts'
+
+export default defineRoute({
+  id: 'accounts.session.create',
+  method: 'POST',
+  path: '/api/accounts/session',
+  summary: 'Sign in with e-mail and password',
+  input: {
+    body: z.object({ email: z.email(), password: z.string().min(1).max(200), tenant_id: z.uuid().optional() }),
+  },
+  output: z.object({
+    user: z.object({ id: z.uuid(), email: z.string(), name: z.string() }),
+    tenant_id: z.uuid(),
+    csrf_token: z.string(),
+  }),
+  access: 'public',
+  tenant: 'none',
+  middleware: [rateLimit({ limit: 5, window: 60, by: 'ip' })],
+  errors: ['accounts.invalid_credentials', 'accounts.tenant_selection_required'],
+  handler: async ({ input }) => {
+    const { user, membership } = await authenticate(input.body.email, input.body.password, input.body.tenant_id)
+    const { csrf } = await startSession({ subject: user.id, tenantId: membership.tenant_id, roles: membership.roles, name: user.name })
+    return { user, tenant_id: membership.tenant_id, csrf_token: csrf }
+  },
+})
+`,
+    },
+    {
+      path: `${m}/routes/session.delete.ts`,
+      content: `import { defineRoute, endSession, z } from '@fellow/core'
+
+export default defineRoute({
+  id: 'accounts.session.delete',
+  method: 'DELETE',
+  path: '/api/accounts/session',
+  summary: 'Sign out',
+  output: z.null(),
+  status: 204,
+  access: 'authenticated',
+  tenant: 'none',
+  handler: async () => {
+    await endSession()
+    return null
+  },
+})
+`,
+    },
+    {
+      path: `${m}/routes/me.ts`,
+      content: `import { defineRoute, z } from '@fellow/core'
+
+export default defineRoute({
+  id: 'accounts.me.show',
+  method: 'GET',
+  path: '/api/accounts/me',
+  summary: 'Current identity',
+  output: z.object({
+    subject: z.string(),
+    name: z.string().nullable(),
+    tenant_id: z.string().nullable(),
+    roles: z.array(z.string()),
+    permissions: z.array(z.string()),
+  }),
+  access: 'authenticated',
+  tenant: 'none',
+  handler: ({ identity }) => ({
+    subject: identity!.subject,
+    name: identity!.name ?? null,
+    tenant_id: identity!.tenantId,
+    roles: identity!.roles ?? [],
+    permissions: identity!.permissions,
+  }),
+})
+`,
+    },
+    {
+      path: `${m}/routes/login.page.ts`,
+      content: `import { definePage, z } from '@fellow/core'
+
+// Only same-site relative paths are accepted, so the login page cannot be used as an open redirect.
+const safeRedirect = z
+  .string()
+  .regex(/^\\/(?![/\\\\])/)
+  .optional()
+  .catch(undefined)
+
+export default definePage({
+  id: 'accounts.login.show',
+  path: '/login',
+  component: 'accounts/Login',
+  summary: 'Sign-in page',
+  input: { query: z.object({ redirect: safeRedirect }) },
+  props: z.object({ redirect: z.string() }),
+  access: 'public',
+  tenant: 'none',
+  handler: ({ input }) => ({ redirect: input.query.redirect ?? '/' }),
+})
+`,
+    },
+    {
+      path: `${m}/pages/Login.vue`,
+      content: `<script setup lang="ts">
+import { Head, router, useForm } from '@fellow/vue'
+import { api } from '~/src/fellow.gen'
+
+const props = defineProps<{ redirect: string }>()
+
+const form = useForm(
+  api,
+  'accounts.session.create',
+  { email: '', password: '' },
+  { onSuccess: () => router.visit(props.redirect) },
+)
+</script>
+
+<template>
+  <Head title="Sign in" />
+  <main class="page narrow">
+    <h1>Sign in</h1>
+    <form class="card" @submit.prevent="form.submit()">
+      <label>
+        <span>E-mail</span>
+        <input v-model="form.data.email" type="email" autocomplete="username" required />
+        <small v-if="form.errors.email" class="error">{{ form.errors.email }}</small>
+      </label>
+      <label>
+        <span>Password</span>
+        <input v-model="form.data.password" type="password" autocomplete="current-password" required />
+      </label>
+      <p v-if="form.errors._" class="error">{{ form.errors._ }}</p>
+      <button type="submit" :disabled="form.processing.value">Sign in</button>
+    </form>
+  </main>
+</template>
+`,
+    },
+    {
+      path: `${m}/seed.ts`,
+      content: `// Creates a user with a membership. Usage:
+//   bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]
+import { closeDb } from '@fellow/core'
+import { addMembership, createUser, findUserByEmail } from './services/accounts'
+
+const [email, password, tenantId, roles = ''] = process.argv.slice(2)
+if (!email || !password || !tenantId) {
+  console.error('Usage: bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]')
+  process.exit(2)
+}
+const user = (await findUserByEmail(email)) ?? (await createUser({ email, name: email.split('@')[0]!, password }))
+await addMembership(user.id, tenantId, roles.split(',').filter(Boolean))
+console.log(JSON.stringify({ user, tenantId, roles: roles.split(',').filter(Boolean) }))
+await closeDb()
+`,
+    },
+    {
+      path: `${m}/tests/accounts.test.ts`,
+      content: `import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { listAudit, runAsTenant } from '@fellow/core'
+import { createTestApp, type TestApp } from '@fellow/core/testing'
+import { addMembership, createUser } from '../services/accounts'
+
+let app: TestApp
+const tenantA = crypto.randomUUID()
+const tenantB = crypto.randomUUID()
+const email = \`ana-\${crypto.randomUUID()}@example.test\`
+const password = 'correct horse battery staple'
+
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+  const user = await createUser({ email, name: 'Ana', password })
+  await addMembership(user.id, tenantA, [])
+})
+afterAll(() => app.close())
+
+describe('accounts.session.create', () => {
+  test('signs in, sets an HttpOnly session cookie and exposes the identity', async () => {
+    const agent = app.agent()
+    const login = await agent.request('POST', '/api/accounts/session', { body: { email, password } })
+    expect(login.status).toBe(200)
+    expect(login.body.tenant_id).toBe(tenantA)
+    expect(login.headers.get('set-cookie')).toContain('HttpOnly')
+
+    const me = await agent.request('GET', '/api/accounts/me')
+    expect(me.status).toBe(200)
+    expect(me.body.tenant_id).toBe(tenantA)
+
+    const [entry] = await runAsTenant(tenantA, () => listAudit({ action: 'accounts.login', limit: 1 }))
+    expect(entry).toMatchObject({ outcome: 'success', actor: login.body.user.id })
+  })
+
+  test('rejects wrong credentials without revealing which part is wrong', async () => {
+    const wrong = await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.1' })
+    const unknown = await app.call('accounts.session.create', { body: { email: 'ghost@example.test', password }, ip: '192.0.2.1' })
+    expect(wrong.status).toBe(401)
+    expect(unknown.body.error.code).toBe(wrong.body.error.code)
+  })
+
+  test('asks to choose a tenant when the user belongs to several', async () => {
+    const other = \`multi-\${crypto.randomUUID()}@example.test\`
+    const user = await createUser({ email: other, name: 'Multi', password })
+    await addMembership(user.id, tenantA, [])
+    await addMembership(user.id, tenantB, [])
+    const ambiguous = await app.call('accounts.session.create', { body: { email: other, password }, ip: '192.0.2.2' })
+    expect(ambiguous.status).toBe(409)
+    expect(ambiguous.body.error.details.tenants.sort()).toEqual([tenantA, tenantB].sort())
+    const chosen = await app.call('accounts.session.create', { body: { email: other, password, tenant_id: tenantB }, ip: '192.0.2.2' })
+    expect(chosen.body.tenant_id).toBe(tenantB)
+  })
+
+  test('throttles repeated sign-in attempts from the same address', async () => {
+    const statuses: number[] = []
+    for (let attempt = 0; attempt < 6; attempt++) {
+      statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
+    }
+    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+  })
+})
+
+test('accounts.me.show requires authentication', async () => {
+  expect((await app.call('accounts.me.show')).status).toBe(401)
+})
+
+describe('accounts.session.delete', () => {
+  test('requires the CSRF token for session-authenticated requests, then ends the session', async () => {
+    const agent = app.agent()
+    const login = await agent.request('POST', '/api/accounts/session', { body: { email, password } })
+
+    const forged = await agent.request('DELETE', '/api/accounts/session')
+    expect(forged.status).toBe(403)
+    expect(forged.body.error.code).toBe('auth.csrf_mismatch')
+
+    const logout = await agent.request('DELETE', '/api/accounts/session', { headers: { 'x-csrf-token': login.body.csrf_token } })
+    expect(logout.status).toBe(204)
+    expect((await agent.request('GET', '/api/accounts/me')).status).toBe(401)
+  })
+})
+
+test('accounts.login.show never redirects outside the site', async () => {
+  for (const redirect of ['//evil.example', 'https://evil.example', '/\\\\evil.example']) {
+    const page = await app.call('accounts.login.show', { query: { redirect }, headers: { 'x-inertia': 'true' } })
+    expect(page.body.props.redirect).toBe('/')
+  }
+  const ok = await app.call('accounts.login.show', { query: { redirect: '/records' }, headers: { 'x-inertia': 'true' } })
+  expect(ok.body.props.redirect).toBe('/records')
+})
+`,
+    },
+  ]
+  const appPath = join(context.root, 'app.ts')
+  if (!existsSync(appPath) || readFileSync(appPath, 'utf8') === DEFAULT_APP) files.push({ path: 'app.ts', content: AUTH_APP, intent: 'update' })
+  else if (!readFileSync(appPath, 'utf8').includes('loginPath')) {
+    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath was not added.', suggestion: "Add `loginPath: '/login'` to defineApp({...}) in app.ts." })
+  }
+  return files
+}
+
+export { DEFAULT_APP }
+
+// ── Commands ───────────────────────────────────────────────────────────────
+
+export const appGeneratorCommands: Command[] = [
+  {
+    name: 'make:page',
+    summary: 'Create a page: contract (Inertia protocol), Vue component and test.',
+    usage: 'fellow make:page <module>/<Path>   e.g. records/documents/Show',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const component = requireArg(context, 0, 'module/Path')
+      requireModule(context, component.split('/')[0]!)
+      return executePlan(context, pageFiles(component))
+    },
+  },
+  {
+    name: 'make:policy',
+    summary: 'Create a resource policy (per-record authorization) and its test.',
+    usage: 'fellow make:policy <module>.<entity> [--abilities view,update,delete]',
+    options: [{ name: 'abilities', type: 'string', description: 'Comma-separated abilities. Default: view,update,delete.' }, ...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const n = resourceNames(requireArg(context, 0, 'module.entity'))
+      requireModule(context, n.module)
+      const abilities = String(context.flags.abilities ?? 'view,update,delete').split(',').map((a) => assertIdentifier(a.trim(), 'Ability'))
+      const hasEntity = existsSync(join(context.root, `modules/${n.module}/entities/${n.entity}.ts`))
+      const type = hasEntity ? n.Entity : `{ id: string }`
+      const notes: Diagnostic[] = []
+      const manifest = addPermissions(context, n.module, Object.fromEntries(abilities.map((a) => [`${n.module}.${n.entity}.${a}`, `${pascal(a)} ${words(n.entities)}`])), notes)
+      return executePlan(
+        context,
+        [
+          ...(manifest ? [manifest] : []),
+          {
+            path: `modules/${n.module}/policies/${n.entity}.ts`,
+            content: `import { definePolicy, hasPermission } from '@fellow/core'
+${hasEntity ? `import type { ${n.Entity} } from '../entities/${n.entity}'\n` : ''}
+/**
+ * Per-record rules for ${n.module}.${n.entity}. Each ability starts as a permission check;
+ * add record conditions (ownership, status) where the business requires them.
+ */
+export default definePolicy<${type}, ${abilities.map((a) => `'${a}'`).join(' | ')}>({
+  name: '${n.module}.${n.entity}',
+  abilities: {
+${abilities.map((a) => `    ${a}: (identity) => hasPermission(identity, '${n.module}.${n.entity}.${a}'),`).join('\n')}
+  },
+})
+`,
+          },
+          {
+            path: `modules/${n.module}/tests/${n.entity}.policy.test.ts`,
+            content: `import { expect, test } from 'bun:test'
+import { testIdentity } from '@fellow/core/testing'
+import policy from '../policies/${n.entity}'
+
+const resource = { id: crypto.randomUUID() } as never
+
+test('${n.module}.${n.entity} policy allows each ability only with its permission', async () => {
+${abilities.map((a) => `  expect(await policy.can('${a}', resource, testIdentity({ permissions: ['${n.module}.${n.entity}.${a}'] }))).toBe(true)\n  expect(await policy.can('${a}', resource, testIdentity())).toBe(false)`).join('\n')}
+})
+`,
+          },
+        ],
+        notes,
+      )
+    },
+  },
+  {
+    name: 'make:middleware',
+    summary: 'Create a typed middleware.',
+    usage: 'fellow make:middleware <module>.<name>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const [module, name] = splitName(requireArg(context, 0, 'module.name'), 2, '<module>.<name>')
+      requireModule(context, module!)
+      return executePlan(context, [
+        {
+          path: `modules/${module}/middleware/${name}.ts`,
+          content: `import { defineMiddleware } from '@fellow/core'
+
+/** Runs after authentication, before input validation. Add it to a route: \`middleware: [${camel(name!)}]\`. */
+export const ${camel(name!)} = defineMiddleware('${module}.${name}', async (context, next) => {
+  // Inspect context.request / context.identity, throw a FellowError to stop, or change the response.
+  return next()
+})
+
+export default ${camel(name!)}
+`,
+        },
+      ])
+    },
+  },
+  {
+    name: 'make:notification',
+    summary: 'Create a notification with mail and in-app (database) channels.',
+    usage: 'fellow make:notification <module>.<entity>.<event>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const [module, entity, event] = splitName(requireArg(context, 0, 'module.entity.event'), 3, '<module>.<entity>.<event>')
+      requireModule(context, module!)
+      const name = `${module}.${entity}.${event}`
+      const variable = camel(`${entity}_${event}`)
+      return executePlan(context, [
+        {
+          path: `modules/${module}/notifications/${entity}.${event}.ts`,
+          content: `import { defineNotification, z } from '@fellow/core'
+
+export const ${variable} = defineNotification({
+  name: '${name}',
+  payload: z.object({ id: z.uuid(), title: z.string() }),
+  channels: {
+    mail: (payload, recipient) => ({
+      subject: \`${pascal(entity!)} ${words(event!)}: \${payload.title}\`,
+      text: \`Hello \${recipient.name ?? ''},\\n\\n${pascal(entity!)} "\${payload.title}" was ${words(event!)}.\`,
+    }),
+    database: (payload) => ({ title: \`${pascal(entity!)} ${words(event!)}\`, body: payload.title, data: { id: payload.id } }),
+  },
+})
+
+export default ${variable}
+`,
+        },
+        {
+          path: `modules/${module}/tests/${entity}.${event}.notification.test.ts`,
+          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { notify, runAsTenant } from '@fellow/core'
+import { createTestApp, type TestApp } from '@fellow/core/testing'
+import notification from '../notifications/${entity}.${event}'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('${name} is delivered through every channel', async () => {
+  const results = await runAsTenant(crypto.randomUUID(), () =>
+    notify({ subject: 'u1', email: 'u1@example.test' }, notification, { id: crypto.randomUUID(), title: 'Sample' }),
+  )
+  expect(results.every((result) => result.ok)).toBe(true)
+  expect(app.notifications.map((delivery) => delivery.channel).sort()).toEqual(['database', 'mail'])
+})
+`,
+        },
+      ])
+    },
+  },
+  {
+    name: 'make:service',
+    summary: 'Create an application service and its test.',
+    usage: 'fellow make:service <module>.<name>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const [module, name] = splitName(requireArg(context, 0, 'module.name'), 2, '<module>.<name>')
+      requireModule(context, module!)
+      const fn = camel(name!)
+      return executePlan(context, [
+        {
+          path: `modules/${module}/services/${name}.ts`,
+          content: `import { useTenant } from '@fellow/core'
+
+/** ${pascal(name!)}: business rule of module "${module}". Routes and pages call services; services own the data access. */
+export async function ${fn}(input: { id: string }): Promise<{ id: string; tenantId: string }> {
+  return { id: input.id, tenantId: useTenant() }
+}
+`,
+        },
+        {
+          path: `modules/${module}/tests/${name}.service.test.ts`,
+          content: `import { expect, test } from 'bun:test'
+import { runAsTenant } from '@fellow/core'
+import { ${fn} } from '../services/${name}'
+
+test('${fn} runs inside the caller tenant', async () => {
+  const tenant = crypto.randomUUID()
+  expect(await runAsTenant(tenant, () => ${fn}({ id: 'x' }))).toEqual({ id: 'x', tenantId: tenant })
+})
+`,
+        },
+      ])
+    },
+  },
+  {
+    name: 'make:test',
+    summary: 'Create a test file wired to the test app.',
+    usage: 'fellow make:test <module>.<name>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const [module, name] = splitName(requireArg(context, 0, 'module.name'), 2, '<module>.<name>')
+      requireModule(context, module!)
+      return executePlan(context, [
+        {
+          path: `modules/${module}/tests/${name}.test.ts`,
+          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+})
+afterAll(() => app.close())
+
+test('${module}.${name}', async () => {
+  const identity = testIdentity({ permissions: [] })
+  expect(identity.tenantId).toBeString()
+  // const response = await app.call('<route id>', { identity, body: {} })
+})
+`,
+        },
+      ])
+    },
+  },
+  {
+    name: 'make:config',
+    summary: "Create a module's validated configuration (environment variables).",
+    usage: 'fellow make:config <module>',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const module = assertIdentifier(requireArg(context, 0, 'module'), 'Module')
+      requireModule(context, module)
+      const prefix = `${module.toUpperCase()}_`
+      return executePlan(context, [
+        {
+          path: `modules/${module}/config.ts`,
+          content: `import { defineConfig, z } from '@fellow/core'
+
+/** Configuration of module "${module}". Keys start with ${prefix}; \`fellow doctor\` validates them. */
+export default defineConfig({
+  module: '${module}',
+  schema: z.object({
+    ${prefix}PAGE_SIZE: z.coerce.number().int().min(1).max(100).default(20).describe('Default page size.'),
+  }),
+})
+`,
+        },
+      ])
+    },
+  },
+  {
+    name: 'make:factory',
+    summary: 'Create a deterministic test-data factory for an entity.',
+    usage: 'fellow make:factory <module>.<entity> --fields title:string,done:bool',
+    options: [fieldsOption, ...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const n = resourceNames(requireArg(context, 0, 'module.entity'))
+      requireModule(context, n.module)
+      if (!existsSync(join(context.root, `modules/${n.module}/entities/${n.entity}.ts`))) {
+        throw new UsageError(`Entity ${n.module}.${n.entity} does not exist. Run \`fellow make:entity\` first.`)
+      }
+      return executePlan(context, [factoryFile(n, parseFields(context.flags.fields as string | undefined))])
+    },
+  },
+  {
+    name: 'make:auth',
+    summary: 'Create the accounts module: users, tenant memberships, sign-in/out, login page and tests.',
+    usage: 'fellow make:auth',
+    options: GENERATOR_OPTIONS,
+    mutates: true,
+    async run(context) {
+      const notes: Diagnostic[] = []
+      const { FELLOW_RANGE } = await import('./generators')
+      const files = authFiles(context, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) }))
+      return executePlan(context, files, notes)
+    },
+  },
+]
+
+export { FIELD_TYPES }

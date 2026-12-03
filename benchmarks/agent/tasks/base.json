@@ -1,0 +1,7 @@
+{
+  "description": "Electronic protocol app: module records with the document resource, migrated.",
+  "setup": [
+    ["make:module", "records", "--description", "Electronic protocol: registration and tracking of official documents."],
+    ["make:resource", "records.document", "--fields", "title:string,summary:text?,status:string"]
+  ]
+}

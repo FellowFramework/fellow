@@ -1,0 +1,15 @@
+{
+  "name": "fellow-monorepo",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "examples/*"],
+  "scripts": {
+    "test": "bun test packages",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "fellow": "bun packages/cli/src/bin.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.9.0"
+  }
+}

@@ -1,0 +1,129 @@
+import { currentTraceparent } from './telemetry'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { errors } from './errors'
+
+export interface Identity {
+  /** Stable subject identifier (user or service). */
+  subject: string
+  /** Tenant the identity is bound to. Comes from a verified credential, never from client input. */
+  tenantId: string | null
+  /** Effective permissions: explicit grants plus those derived from roles. Supports `*` and `prefix.*`. */
+  permissions: string[]
+  /** Roles declared by module manifests (`<module>.<role>`). */
+  roles?: string[]
+  /** How the identity was authenticated. */
+  via?: 'token' | 'session' | 'test' | 'system'
+  /** Optional display name, never used for authorization. */
+  name?: string
+}
+
+export interface SessionInfo {
+  id: string
+  csrf: string
+}
+
+export interface ExecutionContext {
+  requestId: string
+  identity: Identity | null
+  tenantId: string | null
+  /** Active database transaction, if any (opaque to callers). */
+  tx?: unknown
+  /** Callbacks run once the active transaction commits (see `afterCommit`). */
+  afterCommit?: (() => unknown)[]
+  /** Current HTTP request, when running inside one. */
+  request?: Request
+  /** Headers appended to the HTTP response (cookies, cache control). */
+  responseHeaders?: Headers
+  /** Session attached to the request, when authenticated by cookie. */
+  session?: SessionInfo
+}
+
+const storage = new AsyncLocalStorage<ExecutionContext>()
+
+export function runWithContext<T>(context: ExecutionContext, fn: () => T): T {
+  return storage.run(context, fn)
+}
+
+export function getContext(): ExecutionContext | undefined {
+  return storage.getStore()
+}
+
+/**
+ * Runs `fn` bound to a tenant outside of an HTTP request (tests, jobs, scripts).
+ * The caller is responsible for having validated the tenant.
+ */
+export function runAsTenant<T>(tenantId: string, fn: () => T, identity: Identity | null = null): T {
+  const parent = storage.getStore()
+  return storage.run({ requestId: parent?.requestId ?? crypto.randomUUID(), identity, tenantId }, fn)
+}
+
+/** Returns the validated tenant id of the current execution or throws `tenant.required`. */
+export function useTenant(): string {
+  const tenantId = storage.getStore()?.tenantId
+  if (!tenantId) throw errors.tenantRequired()
+  return tenantId
+}
+
+/** Returns the authenticated identity of the current execution or throws `auth.unauthenticated`. */
+export function useIdentity(): Identity {
+  const identity = storage.getStore()?.identity
+  if (!identity) throw errors.unauthenticated()
+  return identity
+}
+
+export function hasPermission(identity: Identity, permission: string): boolean {
+  return identity.permissions.some(
+    (granted) =>
+      granted === '*' || granted === permission || (granted.endsWith('.*') && permission.startsWith(granted.slice(0, -1))),
+  )
+}
+
+/** Appends a header to the current HTTP response. No-op outside a request. */
+export function appendResponseHeader(name: string, value: string): void {
+  storage.getStore()?.responseHeaders?.append(name, value)
+}
+
+/**
+ * Serializable snapshot of the execution context, carried by jobs, outbox messages and workflow steps
+ * so that background work runs in the tenant (and on behalf of the subject) that started it.
+ */
+export interface ContextEnvelope {
+  tenantId: string | null
+  subject: string | null
+  roles: string[]
+  /** Correlates background work with the request that caused it. */
+  requestId: string
+  /** W3C trace context, so background work continues the trace of its cause. */
+  traceparent?: string
+}
+
+export function captureContext(): ContextEnvelope {
+  const context = storage.getStore()
+  return {
+    tenantId: context?.tenantId ?? context?.identity?.tenantId ?? null,
+    subject: context?.identity?.subject ?? null,
+    roles: context?.identity?.roles ?? [],
+    requestId: context?.requestId ?? crypto.randomUUID(),
+    ...(currentTraceparent() && { traceparent: currentTraceparent() }),
+  }
+}
+
+/** Identity of background work: roles from the envelope, permissions rebuilt from the current role definitions. */
+export function envelopeIdentity(envelope: ContextEnvelope): Identity | null {
+  return envelope.subject ? { ...expandRoles(envelope), via: 'system' } : null
+}
+
+let expandRoles: (envelope: ContextEnvelope) => Identity = (envelope) => ({ subject: envelope.subject!, tenantId: envelope.tenantId, roles: envelope.roles, permissions: [] })
+
+/** @internal The registry installs role expansion here (avoids an import cycle). */
+export function setRoleExpander(fn: (envelope: ContextEnvelope) => Identity): void {
+  expandRoles = fn
+}
+
+/**
+ * Runs `fn` in the context described by an envelope. Permissions are not trusted from the envelope:
+ * `resolveIdentity` rebuilds them (normally from the roles, with the current role definitions).
+ */
+export function runWithEnvelope<T>(envelope: ContextEnvelope, fn: () => T, resolveIdentity: (envelope: ContextEnvelope) => Identity | null = envelopeIdentity): T {
+  return storage.run({ requestId: envelope.requestId, tenantId: envelope.tenantId, identity: resolveIdentity(envelope) }, fn)
+}

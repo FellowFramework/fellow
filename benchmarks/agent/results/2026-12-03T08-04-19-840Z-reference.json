@@ -1,0 +1,100 @@
+{
+  "run": "2026-12-03T08-04-19-840Z",
+  "label": "reference",
+  "solver": "reference",
+  "tasks": 3,
+  "succeeded": 3,
+  "completionRate": 1,
+  "results": [
+    {
+      "task": "01-archive-document",
+      "solver": "reference",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 4,
+      "totalSeconds": 9,
+      "acceptance": {
+        "passed": 4,
+        "total": 4,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 11,
+        "total": 11
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 6,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 5,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-allow-archiving-a-records-document-create",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": null
+    },
+    {
+      "task": "02-document-assignee",
+      "solver": "reference",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 5,
+      "totalSeconds": 10,
+      "acceptance": {
+        "passed": 3,
+        "total": 3,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 11,
+        "total": 11
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 8,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 8,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-records-documents-can-have-an-assignee",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": null
+    },
+    {
+      "task": "03-status-filter",
+      "solver": "reference",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 4,
+      "totalSeconds": 9,
+      "acceptance": {
+        "passed": 1,
+        "total": 1,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 8,
+        "total": 8
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 5,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 4,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-the-document-listing-route-records-documents",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": null
+    }
+  ]
+}

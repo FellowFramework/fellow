@@ -1,0 +1,16 @@
+node_modules
+.output
+.nitro
+.fellow
+dist
+.env
+*.tsbuildinfo
+packages/cli/tests/.tmp-app-*
+storage/
+benchmarks/agent/.runs
+packages/cli/tests/.tmp-ops-*
+backups/
+packages/cli/tests/.tmp-reg-*
+packages/cli/tests/.tmp-tpl-*
+packages/cli/tests/.tmp-compile
+**/public/_fellow/

@@ -1,0 +1,9 @@
+{
+  "id": "03-status-filter",
+  "title": "Filter documents by status",
+  "request": "The document listing (route records.documents.list, GET /api/records/documents) must accept an optional status parameter in the query string. With it, it returns only the documents with that status; without it, it keeps returning all of them. The existing pagination (limit and offset) keeps working together with the filter.",
+  "allowedPaths": ["modules/records/", "src/fellow.gen.ts"],
+  "acceptance": "acceptance.ts",
+  "acceptanceTarget": "modules/records/tests/__acceptance__.test.ts",
+  "timeoutSeconds": 1200
+}

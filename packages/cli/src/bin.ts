@@ -1,0 +1,172 @@
+#!/usr/bin/env bun
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
+import { FELLOW_VERSION, FellowError } from '@fellow/core'
+import { findProjectRoot } from '@fellow/core/project'
+import { agentCommands } from './agent/commands'
+import { projectCommands, typecheck } from './commands'
+import { generatorCommands } from './generators'
+import { appGeneratorCommands } from './generators-app'
+import { EXIT, UsageError, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
+import { scaffoldCommands } from './scaffold'
+import { tenancyCommands } from './tenancy-commands'
+import { moduleCommands } from './module-commands'
+import { opsCommands } from './ops-commands'
+import { opsGeneratorCommands } from './generators-ops'
+import { registryCommands } from './registry-commands'
+import { upgradeCommands } from './upgrade-commands'
+
+const commands: Command[] = [
+  ...scaffoldCommands,
+  ...projectCommands,
+  ...agentCommands({ commands: () => commands, typecheck }),
+  ...tenancyCommands,
+  ...moduleCommands,
+  ...opsCommands,
+  ...registryCommands,
+  ...upgradeCommands,
+  ...generatorCommands,
+  ...appGeneratorCommands,
+  ...opsGeneratorCommands,
+]
+const GLOBAL_OPTIONS = [
+  { name: 'json', type: 'boolean' as const, description: 'Print a single JSON object: { ok, command, exitCode, data, diagnostics }.' },
+  { name: 'cwd', type: 'string' as const, description: 'Project directory. Default: nearest directory containing modules/.' },
+]
+// Commands whose remaining arguments are passed through to another tool.
+const PASSTHROUGH = new Set(['dev', 'build'])
+
+/**
+ * Appends every command run to `.fellow/logs/cli.jsonl` in the project: the raw material for agent
+ * benchmarks (tool calls, correction cycles). Never logs option values that may hold secrets.
+ */
+function logInvocation(root: string | null, name: string, argv: string[], exitCode: number, ms: number): void {
+  if (process.env.FELLOW_NO_LOG || ['help', 'version', 'mcp'].includes(name)) return
+  try {
+    const project = root ?? findProjectRoot()
+    if (!existsSync(join(project, 'modules'))) return
+    mkdirSync(join(project, '.fellow', 'logs'), { recursive: true })
+    const flags = argv.filter((arg) => arg.startsWith('--')).map((arg) => arg.split('=')[0])
+    appendFileSync(join(project, '.fellow', 'logs', 'cli.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), command: name, flags, exitCode, ms: Math.round(ms), invoker: process.env.FELLOW_INVOKER ?? 'cli' })}\n`)
+  } catch {
+    // Logging must never change the outcome of a command.
+  }
+}
+
+/**
+ * Bun loads `.env` from the process directory only. With `--cwd` (or when run from a subdirectory) the
+ * project's `.env` is loaded too, without overriding variables that are already set, as Bun does.
+ */
+function loadProjectEnv(root: string): void {
+  const file = join(root, '.env')
+  if (resolve(root) === resolve(process.cwd()) || !existsSync(file)) return
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line)
+    if (!match || match[1]! in process.env) continue
+    let value = match[2]!
+    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1)
+    else value = value.replace(/\s+#.*$/, '')
+    process.env[match[1]!] = value
+  }
+}
+
+function help(): CommandResult {
+  return {
+    data: {
+      version: FELLOW_VERSION,
+      globalOptions: GLOBAL_OPTIONS,
+      exitCodes: { 0: 'ok', 1: 'problems found', 2: 'invalid usage', 3: 'environment not ready', 70: 'internal error' },
+      commands: commands.map(({ run, ...command }) => ({ ...command, options: command.options ?? [], mutates: !!command.mutates })),
+    },
+    text: [
+      `${paint.bold('Fellow Framework')} ${FELLOW_VERSION}`,
+      '',
+      'Usage: fellow <command> [arguments] [--json] [--cwd <dir>]',
+      '',
+      ...commands.map((command) => `  ${command.name.padEnd(17)} ${command.summary}`),
+      '',
+      'Run `fellow help <command>` for arguments and options. Every command supports --json.',
+    ].join('\n'),
+  }
+}
+
+function commandHelp(command: Command): CommandResult {
+  const { run, ...data } = command
+  return {
+    data,
+    text: [command.summary, '', `Usage: ${command.usage}`, ...(command.options?.length ? ['', 'Options:', ...command.options.map((option) => `  --${option.name.padEnd(18)} ${option.description}`)] : [])].join('\n'),
+  }
+}
+
+async function main(raw: string[]): Promise<number> {
+  // Global options are accepted anywhere, including before the command name.
+  const json = raw.includes('--json')
+  let cwd: string | undefined
+  const argv: string[] = []
+  for (let index = 0; index < raw.length; index++) {
+    const arg = raw[index]!
+    if (arg === '--json') continue
+    if (arg === '--cwd') cwd = raw[++index]
+    else if (arg.startsWith('--cwd=')) cwd = arg.slice(6)
+    else argv.push(arg)
+  }
+  const name = argv.find((arg) => !arg.startsWith('-')) ?? 'help'
+  const started = performance.now()
+  const finish = (result: CommandResult): number => {
+    const exitCode = result.exitCode ?? EXIT.OK
+    logInvocation(cwd ? resolve(cwd) : null, name, argv, exitCode, performance.now() - started)
+    if (json) {
+      console.log(JSON.stringify({ ok: exitCode === EXIT.OK, command: name, exitCode, data: result.data ?? null, diagnostics: result.diagnostics ?? [] }, null, 2))
+    } else {
+      if (result.text) console.log(result.text)
+      const extra = result.text?.includes('error(s)') ? '' : renderDiagnostics(result.diagnostics ?? [])
+      if (extra) console.error(`\n${extra}`)
+    }
+    return exitCode
+  }
+  const fail = (exitCode: number, id: string, message: string, suggestion?: string, data?: unknown): number =>
+    finish({ exitCode, data, diagnostics: [{ id, severity: 'error', rule: 'cli', message, suggestion }] })
+
+  try {
+    if (name === 'version' || argv.includes('--version')) return finish({ data: { version: FELLOW_VERSION }, text: FELLOW_VERSION })
+    const rest = argv.slice(argv.indexOf(name) + 1)
+    if (name === 'help' || argv.length === 0) {
+      const target = rest.find((arg) => !arg.startsWith('-'))
+      const command = commands.find((entry) => entry.name === target)
+      if (target && !command) throw new UsageError(`Unknown command "${target}".`)
+      return finish(command ? commandHelp(command) : help())
+    }
+    const command = commands.find((entry) => entry.name === name)
+    if (!command) throw new UsageError(`Unknown command "${name}". Run \`fellow help\`.`)
+    if (argv.includes('--help') || argv.includes('-h')) return finish(commandHelp(command))
+
+    const specs = command.options ?? []
+    const parsed = parseArgs({
+      args: rest,
+      options: Object.fromEntries(specs.map((option) => [option.name, { type: option.type }])),
+      allowPositionals: true,
+      strict: !PASSTHROUGH.has(command.name),
+    })
+    const flags = parsed.values as Record<string, string | boolean | undefined>
+    const root = cwd ? resolve(cwd) : findProjectRoot()
+    loadProjectEnv(root)
+    const args = PASSTHROUGH.has(command.name) ? rest : parsed.positionals
+    return finish(await command.run({ root, args, flags, json }))
+  } catch (cause) {
+    if (cause instanceof UsageError || (cause as { code?: string })?.code?.startsWith('ERR_PARSE_ARGS')) {
+      return fail(EXIT.USAGE, 'FW-CLI-001', (cause as Error).message, 'Run `fellow help <command>`.')
+    }
+    if (cause instanceof FellowError) {
+      const environment = cause.code.startsWith('config.')
+      return fail(environment ? EXIT.ENVIRONMENT : EXIT.FAILED, `FW-ERR-${cause.code}`, cause.message, environment ? 'Run `fellow doctor`.' : undefined, cause.details)
+    }
+    const error = cause as { code?: string; message?: string; stack?: string }
+    if (typeof error?.code === 'string' && /^(ERR_POSTGRES|ECONNREFUSED|ENOTFOUND)/.test(error.code)) {
+      return fail(EXIT.ENVIRONMENT, 'FW-ENV-002', `Database error: ${error.message}`, 'Run `fellow doctor`.')
+    }
+    return fail(EXIT.INTERNAL, 'FW-CLI-070', `Internal error: ${error?.stack ?? String(cause)}`, 'This is a bug in Fellow. Please report it.')
+  }
+}
+
+process.exit(await main(process.argv.slice(2)))

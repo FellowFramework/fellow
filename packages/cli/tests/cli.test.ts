@@ -1,0 +1,142 @@
+import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+// The scratch app lives inside the workspace so that `@fellow/core` resolves.
+const root = join(import.meta.dir, `.tmp-app-${process.pid}`)
+const bin = join(import.meta.dir, '../src/bin.ts')
+
+async function fellow(...args: string[]) {
+  const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
+  const stdout = await new Response(child.stdout).text()
+  const exitCode = await child.exited
+  return { exitCode, result: JSON.parse(stdout) as { ok: boolean; exitCode: number; data: any; diagnostics: { id: string; file?: string }[] } }
+}
+
+beforeAll(() => {
+  mkdirSync(join(root, 'modules'), { recursive: true })
+  writeFileSync(join(root, 'package.json'), '{"name":"scratch","type":"module"}')
+})
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+test('help describes every command in machine-readable form', async () => {
+  const { exitCode, result } = await fellow('help')
+  expect(exitCode).toBe(0)
+  const names = result.data.commands.map((command: { name: string }) => command.name)
+  expect(names).toContain('make:resource')
+  expect(names).toContain('check')
+  expect(result.data.exitCodes).toBeDefined()
+})
+
+test('usage errors exit with 2 and a diagnostic', async () => {
+  expect((await fellow('nope')).exitCode).toBe(2)
+  expect((await fellow('make:module', 'Bad-Name')).exitCode).toBe(2)
+  expect((await fellow('make:resource', 'ghost.item')).exitCode).toBe(2)
+  const unknownFlag = await fellow('make:module', 'x', '--whatever')
+  expect(unknownFlag.exitCode).toBe(2)
+  expect(unknownFlag.result.diagnostics[0]!.id).toBe('FW-CLI-001')
+})
+
+test('generators plan first, are idempotent and never overwrite silently', async () => {
+  expect((await fellow('make:module', 'tasks', '--description', 'Task tracking.')).result.data.applied).toBe(true)
+
+  const dry = await fellow('make:resource', 'tasks.task', '--fields', 'title:string,done:bool,notes:text?', '--dry-run')
+  expect(dry.result.data).toMatchObject({ applied: false, dryRun: true })
+  expect(dry.result.data.steps.map((step: { action: string }) => step.action)).toEqual(['update', 'create', 'create', 'create', 'create', 'create', 'create', 'create', 'create'])
+
+  const first = await fellow('make:resource', 'tasks.task', '--fields', 'title:string,done:bool,notes:text?')
+  expect(first.exitCode).toBe(0)
+  const again = await fellow('make:resource', 'tasks.task', '--fields', 'title:string,done:bool,notes:text?')
+  expect(again.result.data.steps.every((step: { action: string }) => step.action === 'unchanged')).toBe(true)
+
+  const different = await fellow('make:resource', 'tasks.task', '--fields', 'title:string')
+  expect(different.exitCode).toBe(1)
+  expect(different.result.data.applied).toBe(false)
+  expect(different.result.diagnostics.some((d) => d.id === 'FW-GEN-001')).toBe(true)
+  // A changed entity must not silently produce a second migration for the same table.
+  expect(different.result.data.steps.filter((step: { path: string }) => step.path.includes('/migrations/'))).toHaveLength(1)
+})
+
+test('generated code passes the architecture validator; violations fail check with exit 1', async () => {
+  await fellow('make:route', 'tasks.task.archive', '--method', 'POST', '--path', '/api/tasks/:id/archive')
+  await fellow('make:event', 'tasks.task.archived')
+  const clean = await fellow('check', '--no-types')
+  expect(clean.result.diagnostics).toEqual([])
+  expect(clean.exitCode).toBe(0)
+
+  const manifest = join(root, 'modules/tasks/module.ts')
+  expect(readFileSync(manifest, 'utf8')).toContain(`'tasks.task.archive'`)
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/\s*'tasks\.task\.read'.*\n/, '\n'))
+  const broken = await fellow('check', '--no-types')
+  expect(broken.exitCode).toBe(1)
+  expect(broken.result.diagnostics.map((d) => d.id)).toEqual(['FW-ROUTE-008', 'FW-ROUTE-008'])
+})
+
+test('intel maps the generated slice; context finds it', async () => {
+  const intel = await fellow('intel')
+  const module = intel.result.data.modules[0]
+  expect(module.routes.map((route: { id: string }) => route.id)).toEqual(['tasks.task.archive', 'tasks.tasks.create', 'tasks.tasks.get', 'tasks.tasks.list'])
+  expect(module.tables).toEqual(['tasks_tasks'])
+  expect(module.routes[1].input.body.required).toEqual(['title', 'done'])
+
+  const context = await fellow('context', 'archive', 'task')
+  expect(context.result.data.results[0]).toMatchObject({ kind: 'route', name: 'tasks.task.archive' })
+})
+
+test('tests that cannot reach the database are reported as environment failures, not code failures', async () => {
+  const { exitCode, result } = await fellow('test')
+  expect(exitCode).toBe(3)
+  expect(result.data.category).toBe('environment')
+})
+
+test('make:isolation creates a cross-tenant test seeded by a factory of the module', async () => {
+  const { exitCode, result } = await fellow('make:isolation', 'tasks')
+  expect(exitCode).toBe(0)
+  expect(result.data.steps.map((step: { path: string }) => step.path)).toEqual(['modules/tasks/tests/isolation.test.ts'])
+  expect(readFileSync(join(root, 'modules/tasks/tests/isolation.test.ts'), 'utf8')).toContain("from '../factories/task'")
+  expect((await fellow('make:isolation', 'tasks', '--factory', 'ghost')).exitCode).toBe(2)
+})
+
+test('module:pack refuses a version bump smaller than the contract change', async () => {
+  const out = join(root, 'dist-test')
+  const manifest = join(root, 'modules/tasks/module.ts')
+  await fellow('fix') // an earlier test removed a permission on purpose
+  const first = await fellow('module:pack', 'tasks', '--out', out)
+  expect(first.exitCode).toBe(0)
+  expect(first.result.data.signed).toBe(false)
+
+  rmSync(join(root, 'modules/tasks/routes/task.archive.ts'))
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace("version: '0.1.0'", "version: '0.1.1'"))
+  const patch = await fellow('module:pack', 'tasks', '--out', out)
+  expect(patch.exitCode).toBe(1)
+  expect(patch.result.diagnostics[0]!.id).toBe('FW-MOD-015')
+
+  writeFileSync(manifest, readFileSync(manifest, 'utf8').replace("version: '0.1.1'", "version: '0.2.0'"))
+  const minor = await fellow('module:pack', 'tasks', '--out', out)
+  expect(minor.exitCode).toBe(0)
+  expect(minor.result.data.compatibility).toMatchObject({ previous: '0.1.0', bump: 'major', required: 'major' })
+})
+
+test('a type checker that fails without diagnostics is never reported as green', async () => {
+  const { parseTypecheck } = await import('../src/commands')
+  expect(parseTypecheck(0, '', '')).toEqual([])
+  const typed = parseTypecheck(2, 'src/a.ts(3,5): error TS2322: Type mismatch.\n', '')
+  expect(typed.map((d) => d.id)).toEqual(['TS2322'])
+  const broken = parseTypecheck(127, '', 'env: node: No such file or directory')
+  expect(broken).toHaveLength(1)
+  expect(broken[0]!.id).toBe('FW-ENV-006')
+  expect(broken[0]!.severity).toBe('error')
+  expect(broken[0]!.message).toContain('node: No such file')
+})
+
+test('check runs tsc on Bun and reports real type errors', async () => {
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, skipLibCheck: true, types: [] }, include: ['typed/**/*.ts'] }))
+  mkdirSync(join(root, 'typed'), { recursive: true })
+  writeFileSync(join(root, 'typed/bad.ts'), 'export const count: number = "three"\n')
+  const { result } = await fellow('check')
+  const typeErrors = result.diagnostics.filter((d) => d.id === 'TS2322')
+  expect(typeErrors).toHaveLength(1)
+  expect(result.diagnostics.some((d) => d.id === 'FW-ENV-006')).toBe(false)
+  rmSync(join(root, 'tsconfig.json'))
+  rmSync(join(root, 'typed'), { recursive: true, force: true })
+}, 60_000)

@@ -1,0 +1,186 @@
+import { z } from 'zod'
+import { hasPermission, type Identity } from './context'
+import { FellowError } from './errors'
+import type { Middleware } from './middleware'
+import { runPipeline, type ExecuteOptions, type RouteAccess } from './pipeline'
+import { getApp } from './registry'
+import { csrfToken } from './session'
+import { activeModules } from './lifecycle'
+
+type Infer<S> = S extends z.ZodType ? z.output<S> : undefined
+
+const DEFERRED = Symbol('fellow.deferred')
+
+export interface Deferred<T> {
+  [DEFERRED]: true
+  group: string
+  resolve: () => Promise<T> | T
+}
+
+/** Marks a prop as deferred: it is left out of the first response and loaded by the client right after. */
+export function defer<T>(resolve: () => Promise<T> | T, group = 'default'): Deferred<T> {
+  return { [DEFERRED]: true, group, resolve }
+}
+
+const isDeferred = (value: unknown): value is Deferred<unknown> => typeof value === 'object' && value !== null && DEFERRED in value
+
+type PropsInput<S extends z.ZodType> = { [K in keyof z.input<S>]: z.input<S>[K] | Deferred<z.input<S>[K]> }
+
+export interface PageContract<
+  P extends z.ZodType | undefined = z.ZodType | undefined,
+  Q extends z.ZodType | undefined = z.ZodType | undefined,
+  S extends z.ZodObject = z.ZodObject,
+> {
+  /** `<module>.<resource>.<page>`. */
+  id: string
+  /** Browser path, e.g. `/records/documents`. */
+  path: string
+  /** Vue component, `<module>/<path>` → `modules/<module>/pages/<path>.vue`. */
+  component: string
+  summary?: string
+  input?: { params?: P; query?: Q }
+  /** Props schema. Props outside it never reach the browser. */
+  props: S
+  access: RouteAccess
+  tenant: 'required' | 'none'
+  middleware?: Middleware[]
+  errors?: string[]
+  /** Audit successful renders (`true`: the page id is the action). */
+  audit?: boolean | string
+  /** Feature flag that must be on for the tenant; otherwise the page answers 404. */
+  flag?: string
+  handler: (args: { input: { params: Infer<P>; query: Infer<Q> }; identity: Identity | null; request: Request }) =>
+    | Promise<PropsInput<S>>
+    | PropsInput<S>
+}
+
+export interface FellowPage<P = unknown, Q = unknown, S = unknown> {
+  (event: { req: Request & { ip?: string }; context?: { params?: Record<string, string> } }): Promise<Response>
+  contract: PageContract & { method: 'GET'; kind: 'page' }
+  readonly __types?: { params: P; query: Q; props: S extends z.ZodType ? z.output<S> : never }
+}
+
+export interface PageObject {
+  component: string
+  props: Record<string, unknown>
+  url: string
+  version: string
+  deferredProps?: Record<string, string[]>
+}
+
+const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>'
+let shellLoader: (request: Request) => Promise<string> = async () => DEFAULT_SHELL
+
+/** Sets how the HTML document is obtained for first visits (the Nitro boot plugin uses the shell built by @fellow/build). */
+export function setPageShell(loader: (request: Request) => Promise<string>): void {
+  shellLoader = loader
+}
+
+function escapeJson(page: PageObject): string {
+  return JSON.stringify(page).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028|\u2029/g, '')
+}
+
+async function renderHtml(request: Request, page: PageObject, status = 200): Promise<Response> {
+  const shell = await shellLoader(request)
+  const script = `<script data-page="app" type="application/json">${escapeJson(page)}</script>`
+  const html = shell.includes('<div id="app">') ? shell.replace('<div id="app">', `${script}<div id="app">`) : shell.replace('</body>', `${script}</body>`)
+  return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', vary: 'X-Inertia' } })
+}
+
+const version = () => getApp().version ?? process.env.FELLOW_ASSET_VERSION ?? '1'
+
+async function sharedProps(identity: Identity | null, request: Request): Promise<Record<string, unknown>> {
+  const auth = identity
+    ? { subject: identity.subject, name: identity.name ?? null, tenantId: identity.tenantId, permissions: identity.permissions, roles: identity.roles ?? [] }
+    : null
+  return { auth, csrfToken: csrfToken(), errors: {}, navigation: await navigation(identity), ...((await getApp().share?.({ identity, request })) ?? {}) }
+}
+
+/** Navigation entries of the modules that serve the tenant, filtered by the caller's permissions. */
+async function navigation(identity: Identity | null): Promise<{ module: string; label: string; path: string; icon: string | null }[]> {
+  const modules = getApp().modules.filter((module) => module.navigation.length > 0)
+  if (!identity || modules.length === 0) return []
+  const serving = getApp().moduleActivation && identity.tenantId ? new Set(await activeModules(identity.tenantId).catch(() => [])) : null
+  return modules
+    .filter((module) => !serving || serving.has(module.id))
+    .flatMap((module) =>
+      module.navigation
+        .filter((entry) => !entry.permission || hasPermission(identity, entry.permission))
+        .map((entry) => ({ module: module.id, label: entry.label, path: entry.path, icon: entry.icon ?? null })),
+    )
+}
+
+/**
+ * Declares a page: a GET route that speaks the Inertia protocol, so `@inertiajs/vue3`
+ * handles navigation on the client. Same pipeline as routes (auth, tenant, middleware, validation).
+ */
+export function definePage<P extends z.ZodType | undefined = undefined, Q extends z.ZodType | undefined = undefined, S extends z.ZodObject = z.ZodObject>(
+  contract: PageContract<P, Q, S>,
+): FellowPage<P, Q, S> {
+  const full = { ...(contract as unknown as PageContract), method: 'GET' as const, kind: 'page' as const }
+  const handler = ((event) => executePage(full, event.req, { params: event.context?.params, ip: event.req.ip })) as FellowPage<P, Q, S>
+  handler.contract = full
+  return handler
+}
+
+export function executePage(contract: FellowPage['contract'], request: Request, options: ExecuteOptions = {}): Promise<Response> {
+  const inertia = request.headers.get('x-inertia') === 'true'
+  const url = new URL(request.url)
+  const pageUrl = url.pathname + url.search
+
+  return runPipeline(contract, request, options, {
+    async run({ identity, input }) {
+      if (inertia && request.headers.get('x-inertia-version') && request.headers.get('x-inertia-version') !== version()) {
+        return new Response(null, { status: 409, headers: { 'x-inertia-location': url.href } })
+      }
+      const raw = (await contract.handler({ input: input as never, identity, request })) as Record<string, unknown>
+      const partial = inertia && request.headers.get('x-inertia-partial-component') === contract.component
+      const only = partial ? (request.headers.get('x-inertia-partial-data') ?? '').split(',').filter(Boolean) : []
+      const except = partial ? (request.headers.get('x-inertia-partial-except') ?? '').split(',').filter(Boolean) : []
+
+      const props: Record<string, unknown> = {}
+      const deferredProps: Record<string, string[]> = {}
+      for (const [key, value] of Object.entries(raw)) {
+        const requested = partial ? (only.length ? only.includes(key) : true) && !except.includes(key) : true
+        if (!requested) continue
+        if (isDeferred(value)) {
+          if (partial) props[key] = await value.resolve()
+          else (deferredProps[value.group] ??= []).push(key)
+        } else props[key] = value
+      }
+      // Validate only what is sent: partial responses and deferred props carry a subset.
+      const schema = partial || Object.keys(deferredProps).length ? contract.props.partial() : contract.props
+      const parsed = schema.safeParse(props)
+      if (!parsed.success) {
+        throw new FellowError('contract.output_invalid', 'The page produced props that violate its contract.', { cause: parsed.error })
+      }
+      const page: PageObject = {
+        component: contract.component,
+        props: { ...(await sharedProps(identity, request)), ...(parsed.data as Record<string, unknown>) },
+        url: pageUrl,
+        version: version(),
+        ...(Object.keys(deferredProps).length && { deferredProps }),
+      }
+      if (inertia) return Response.json(page, { headers: { 'x-inertia': 'true', vary: 'X-Inertia' } })
+      return renderHtml(request, page)
+    },
+    onError(error) {
+      const loginPath = getApp().loginPath
+      if (error.status === 401 && loginPath) {
+        const target = `${loginPath}?redirect=${encodeURIComponent(pageUrl)}`
+        return inertia
+          ? new Response(null, { status: 409, headers: { 'x-inertia-location': target } })
+          : new Response(null, { status: 302, headers: { location: target } })
+      }
+      if (inertia || error.status >= 500) return undefined
+      const page: PageObject = {
+        component: 'fellow/Error',
+        props: { auth: null, csrfToken: null, errors: {}, status: error.status, code: error.code, message: error.status >= 500 ? 'An unexpected error occurred.' : error.message },
+        url: pageUrl,
+        version: version(),
+      }
+      // Non-Inertia visits get an HTML document; the client renders `fellow/Error`.
+      return renderHtml(request, page, error.status)
+    },
+  })
+}

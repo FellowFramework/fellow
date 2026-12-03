@@ -1,0 +1,12 @@
+node_modules
+.output
+.nitro
+dist
+.env
+storage
+# Keep task plans, evidence and approvals; ignore logs and caches.
+.fellow/*
+!.fellow/tasks/
+!.fellow/approvals.json
+!.fellow/trust/
+public/_fellow

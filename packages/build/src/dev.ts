@@ -1,0 +1,376 @@
+// Fellow dev server: Nitro (in-process, `nitro/builder`) renders and serves the application; the Fellow module
+// server beside it serves unbundled browser modules with state-preserving HMR. Bun only: no Vite, no Node.js.
+//
+// - Dependencies (bare imports) are pre-bundled in ONE Bun.build with code splitting, so a package shared by two
+//   dependencies (Vue under @inertiajs/vue3 and under the app) exists once. A newly discovered dependency rebuilds
+//   them and reloads the page.
+// - App modules are transformed one by one and served at /_fellow/dev/@fs/<path>; Nitro proxies /_fellow/dev.
+// - A .vue edit re-renders in place (template only, state kept) or reloads that component (script edit); a CSS
+//   edit swaps the stylesheet. Any other edit reloads the page once Nitro has rebuilt the server.
+import { existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { build as buildNitro, createDevServer, createNitro, prepare } from 'nitro/builder'
+import { vueDefines, writeFile } from './client'
+import { appNitroConfig } from './nitro'
+import { aliasPlugin, compileSass, sassPlugin, vuePlugin } from './plugins'
+import { SHELL_FILE, readTemplate, renderShell } from './shell'
+import { compileSfc } from './vue'
+
+export const DEV_PREFIX = '/_fellow/dev'
+const IGNORED = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'dist', 'storage', 'public'])
+const ASSET = /\.(svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|webm|mp3|wav|txt)$/
+const IDENT = /^[A-Za-z_$][\w$]*$/
+
+export interface DevOptions {
+  port?: number
+  hostname?: string
+  /** Called when route files are added or removed (regenerate src/fellow.gen.ts); Nitro then restarts. */
+  onRoutesChanged?: () => Promise<void> | void
+  log?: (line: string) => void
+  /** false turns every change into a full reload. */
+  hmr?: boolean
+}
+
+export interface DevServer {
+  url: string
+  close(): Promise<void>
+}
+
+export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
+  root = resolve(root)
+  const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
+  const modules = createModuleServer(root, { hmr: options.hmr !== false, log })
+  await modules.prepare()
+  const { html } = readTemplate(root)
+  writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, readTemplate(root).entry)}`] }))
+
+  const port = options.port ?? 3000
+  const hostname = options.hostname ?? 'localhost'
+  let nitro: Awaited<ReturnType<typeof createNitro>>
+  let server: ReturnType<typeof createDevServer>
+  let serverStartedAt = 0
+  let serverBuiltAt = 0
+  const startNitro = async () => {
+    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules.port, logLevel: 2 }) as never)
+    nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
+    nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
+    server = createDevServer(nitro)
+    await server.listen({ port, hostname })
+    await prepare(nitro)
+    await buildNitro(nitro)
+  }
+  await startNitro()
+  /** Resolves once a server rebuild caused by a change at `since` finished (or none started within 400 ms). */
+  const serverSettled = async (since: number) => {
+    const deadline = performance.now() + 400
+    while (serverStartedAt < since && performance.now() < deadline) await Bun.sleep(10)
+    if (serverStartedAt < since) return
+    const done = performance.now() + 10_000
+    while (serverBuiltAt < serverStartedAt && performance.now() < done) await Bun.sleep(10)
+  }
+
+  // Route files are tracked by inventory, not by event kind: Bun's fs.watch reports a created file as `change`
+  // (and a deleted one as `rename`), and editors save through renames, so the event name alone cannot tell.
+  const isRouteFile = (file: string) => /\/modules\/[^/]+\/routes\/.+\.ts$/.test(file)
+  const routeFiles = new Set([...new Bun.Glob('modules/*/routes/**/*.ts').scanSync({ cwd: root })].map((file) => join(root, file)))
+  const routesAddedOrRemoved = (files: string[]) => {
+    let changed = false
+    for (const file of files.filter(isRouteFile)) {
+      const exists = existsSync(file)
+      if (exists === routeFiles.has(file)) continue
+      changed = true
+      if (exists) routeFiles.add(file)
+      else routeFiles.delete(file)
+    }
+    return changed
+  }
+
+  let pending: ReturnType<typeof setTimeout> | undefined
+  const changed = new Map<string, string>()
+  const watcher = watch(root, { recursive: true }, (event, name) => {
+    if (!name) return
+    const rel = String(name)
+    if (IGNORED.has(rel.split(sep)[0]!) || rel === 'src/fellow.gen.ts.tmp') return
+    changed.set(join(root, rel), event)
+    clearTimeout(pending)
+    const at = performance.now()
+    pending = setTimeout(async () => {
+      const batch = [...changed]
+      changed.clear()
+      if (routesAddedOrRemoved(batch.map(([file]) => file))) {
+        await options.onRoutesChanged?.()
+        log('route files changed: restarting the server')
+        await server.close()
+        await nitro.close()
+        await startNitro()
+        modules.broadcast({ type: 'reload' })
+        return
+      }
+      const hot = batch.filter(([file]) => modules.isBoundary(file) && existsSync(file))
+      if (hot.length === batch.length) {
+        for (const [file] of hot) modules.hotUpdate(file)
+        return
+      }
+      await serverSettled(at)
+      modules.broadcast({ type: 'reload' })
+      log(`reloaded: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
+    }, 30)
+  })
+
+  const url = `http://${hostname}:${port}/`
+  log(`dev server ready on ${url}`)
+  return {
+    url,
+    async close() {
+      watcher.close()
+      await server.close()
+      await nitro.close()
+      modules.stop()
+    },
+  }
+}
+
+interface ModuleServerOptions { hmr: boolean; log: (line: string) => void }
+
+/** Serves app modules, pre-bundled dependencies and the HMR channel. Exposed for tests. */
+export function createModuleServer(root: string, options: ModuleServerOptions) {
+  const deps = new Set<string>()
+  let depsOutputs = new Map<string, string>()
+  let depsVersion = 0
+  let depsBuild: Promise<void> | null = null
+  const versions = new Map<string, number>()
+  const clients = new Set<ReadableStreamDefaultController<Uint8Array>>()
+  const transpiler = new Bun.Transpiler({ loader: 'ts', target: 'browser', define: vueDefines(false) })
+
+  const broadcast = (event: object) => {
+    const frame = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
+    for (const client of clients) client.enqueue(frame)
+  }
+
+  const rebuildDeps = () => {
+    depsBuild = (async () => {
+      const started = performance.now()
+      depsOutputs = await bundleDependencies(root, [...deps])
+      depsVersion++
+      options.log(`pre-bundled ${deps.size} dependencies in ${Math.round(performance.now() - started)} ms`)
+    })()
+    return depsBuild
+  }
+
+  /** Transforms one app module and rewrites its imports. Unknown bare imports are added to the dependencies. */
+  async function transform(file: string, query: URLSearchParams): Promise<{ code: string; bare: string[]; local: string[] }> {
+    const rel = relative(root, file)
+    const url = `${DEV_PREFIX}/@fs/${rel}`
+    const hot = `import { __fellowHot as __hot } from '${DEV_PREFIX}/@hmr-client.js'\nconst __fellowHot = __hot(${JSON.stringify(url)})\n`
+    let code: string
+    if (file.endsWith('.vue')) {
+      const sfc = compileSfc(file, readFileSync(file, 'utf8'), { hmr: true })
+      code = hot + (sfc.css ? `__fellowHot.css(${JSON.stringify(sfc.id)}, ${JSON.stringify(sfc.css)})\n` : '') + sfc.code
+    } else if (/\.(css|s[ac]ss)$/.test(file)) {
+      const css = file.endsWith('.css') ? readFileSync(file, 'utf8') : await compileSass(file)
+      code = `${hot}__fellowHot.css(${JSON.stringify(rel)}, ${JSON.stringify(css)})\n`
+    } else if (ASSET.test(file) || query.has('url')) {
+      code = `export default ${JSON.stringify(`${DEV_PREFIX}/@raw/${rel}`)}\n`
+    } else {
+      code = transpiler.transformSync(readFileSync(file, 'utf8'), extname(file) === '.tsx' ? 'tsx' : 'ts')
+    }
+    return rewriteImports(code, dirname(file))
+  }
+
+  function rewriteImports(code: string, dir: string) {
+    const bare: string[] = []
+    const local: string[] = []
+    const swap = (spec: string) => {
+      if (spec.startsWith(DEV_PREFIX)) return spec
+      if (spec.startsWith('.') || spec.startsWith('/') || spec.startsWith('~/')) {
+        const target = Bun.resolveSync(spec.startsWith('~/') ? `./${spec.slice(2)}` : spec, spec.startsWith('~/') ? root : dir)
+        if (!target.startsWith(root + sep) || target.includes(`${sep}node_modules${sep}`)) throw new Error(`import "${spec}" resolves outside the application (${target})`)
+        local.push(target)
+        return `${DEV_PREFIX}/@fs/${relative(root, target)}`
+      }
+      bare.push(spec)
+      return `${DEV_PREFIX}/@deps/${depId(spec)}.js?v=${depsVersion}`
+    }
+    const rewritten = code
+      .replace(/(\bfrom\s*|\bimport\s*)(["'])([^"']+)\2/g, (_m, head, quote, spec) => `${head}${quote}${swap(spec)}${quote}`)
+      .replace(/\bimport\(\s*(["'])([^"']+)\1\s*\)/g, (_m, quote, spec) => `import(${quote}${swap(spec)}${quote})`)
+    return { code: rewritten, bare, local }
+  }
+
+  /** Follows the module graph from the entry (static and dynamic imports) to find every dependency up front. */
+  async function crawl(entry: string) {
+    const seen = new Set<string>()
+    const queue = [entry]
+    while (queue.length) {
+      const file = queue.pop()!
+      if (seen.has(file)) continue
+      seen.add(file)
+      try {
+        const { bare, local } = await transform(file, new URLSearchParams())
+        for (const spec of bare) deps.add(spec)
+        queue.push(...local)
+      } catch (error) {
+        options.log(`could not analyse ${relative(root, file)}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return seen.size
+  }
+
+  const server = Bun.serve({
+    port: 0,
+    hostname: '127.0.0.1',
+    idleTimeout: 0,
+    async fetch(request) {
+      const url = new URL(request.url)
+      const path = url.pathname.slice(DEV_PREFIX.length)
+      try {
+        if (path.startsWith('/@deps/')) {
+          await depsBuild
+          const code = depsOutputs.get(path.slice('/@deps/'.length))
+          return code === undefined ? new Response('unknown dependency', { status: 404 }) : js(code)
+        }
+        if (path === '/@hmr-client.js') return js(HMR_CLIENT.replace('__HMR_ENABLED__', String(options.hmr)))
+        if (path === '/@events') {
+          let self: ReadableStreamDefaultController<Uint8Array>
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) { self = controller; controller.enqueue(new TextEncoder().encode('retry: 300\n\n')); clients.add(controller) },
+            cancel() { clients.delete(self) },
+          }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
+        }
+        const file = resolve(root, decodeURIComponent(path.replace(/^\/@(fs|raw)\//, '')))
+        if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return new Response('not found', { status: 404 })
+        if (path.startsWith('/@raw/')) return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } })
+        if (path.startsWith('/@fs/')) {
+          const result = await transform(file, url.searchParams)
+          const missing = result.bare.filter((spec) => !deps.has(spec))
+          if (missing.length) {
+            for (const spec of missing) deps.add(spec)
+            options.log(`new dependencies: ${missing.join(', ')}`)
+            await rebuildDeps()
+            broadcast({ type: 'reload' })
+            return js((await transform(file, url.searchParams)).code)
+          }
+          return js(result.code)
+        }
+        return new Response('not found', { status: 404 })
+      } catch (error) {
+        options.log(`${path}: ${error instanceof Error ? error.message : String(error)}`)
+        return js(`throw new Error(${JSON.stringify(`[fellow] ${path}: ${error instanceof Error ? error.message : String(error)}`)})`, 500)
+      }
+    },
+  })
+
+  return {
+    port: server.port!,
+    broadcast,
+    async prepare() {
+      const started = performance.now()
+      const count = await crawl(readTemplate(root).entry)
+      await rebuildDeps()
+      options.log(`analysed ${count} modules in ${Math.round(performance.now() - started)} ms`)
+    },
+    isBoundary: (file: string) => options.hmr && /\.(vue|css|s[ac]ss)$/.test(file),
+    hotUpdate(file: string) {
+      const rel = relative(root, file)
+      const version = (versions.get(rel) ?? 0) + 1
+      versions.set(rel, version)
+      broadcast({ type: 'update', url: `${DEV_PREFIX}/@fs/${rel}?t=${version}`, file: rel })
+      options.log(`hot update: ${rel}`)
+    },
+    stop() { server.stop(true) },
+  }
+}
+
+const js = (code: string, status = 200) => new Response(code, { status, headers: { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' } })
+
+/** File name of a dependency's pre-bundled entry: `@inertiajs/vue3` → `@inertiajs__vue3`. */
+export const depId = (spec: string) => spec.replace(/\//g, '__')
+
+/**
+ * Pre-bundles every dependency in one Bun.build with code splitting (shared code lands in common chunks, so each
+ * package exists once in the page). ESM packages are re-exported with `export *`; CommonJS packages get explicit
+ * named exports (they have none statically). Output stays in memory.
+ */
+export async function bundleDependencies(root: string, specs: string[]): Promise<Map<string, string>> {
+  if (specs.length === 0) return new Map()
+  const dir = join(root, '.fellow', 'deps')
+  mkdirSync(dir, { recursive: true })
+  const files: Record<string, string> = {}
+  for (const spec of specs) files[join(dir, `${depId(spec)}.ts`)] = wrapper(root, spec)
+  const result = await Bun.build({
+    entrypoints: Object.keys(files),
+    files,
+    root: dir,
+    target: 'browser',
+    format: 'esm',
+    splitting: true,
+    jsx: { development: true },
+    define: vueDefines(false),
+    naming: { entry: '[name].[ext]', chunk: 'chunk-[hash].[ext]', asset: 'asset-[hash].[ext]' },
+    plugins: [aliasPlugin(root), vuePlugin({ production: false }), sassPlugin()],
+  } as Parameters<typeof Bun.build>[0])
+  if (!result.success) throw new Error(`dependency pre-bundle failed:\n${result.logs.map(String).join('\n')}`)
+  const outputs = new Map<string, string>()
+  for (const output of result.outputs) outputs.set(output.path.replace(/^\.\//, ''), await output.text())
+  return outputs
+}
+
+function wrapper(root: string, spec: string): string {
+  const quoted = JSON.stringify(spec)
+  let resolved: string
+  try {
+    resolved = Bun.resolveSync(spec, root)
+  } catch {
+    return `throw new Error(${JSON.stringify(`[fellow] cannot resolve dependency "${spec}" from the application`)})`
+  }
+  const source = readFileSync(resolved, 'utf8')
+  const scan = (() => {
+    try {
+      return new Bun.Transpiler({ loader: /\.tsx?$|\.mts$/.test(resolved) ? 'ts' : 'js' }).scan(source)
+    } catch {
+      return { exports: [] as string[], imports: [] }
+    }
+  })()
+  const esm = /\.(mjs|mts|ts|tsx)$/.test(resolved) || scan.exports.length > 0 || /^\s*(import|export)\s/m.test(source)
+  if (esm) return `export * from ${quoted}\n${scan.exports.includes('default') ? `export { default } from ${quoted}\n` : ''}`
+  const names = Object.keys(require(resolved)).filter((name) => name !== 'default' && IDENT.test(name))
+  return [`import * as m from ${quoted}`, 'const src = m.default ?? m', 'export default src', ...names.map((name) => `export const ${name} = src[${JSON.stringify(name)}]`)].join('\n')
+}
+
+// Browser runtime of the dev server: hot updates and reloads over Server-Sent Events.
+const HMR_CLIENT = `
+const enabled = __HMR_ENABLED__
+const scriptHashes = new Map()
+export function __fellowHot(url) {
+  return {
+    css(id, text) {
+      let style = document.querySelector('style[data-fellow-css="' + CSS.escape(id) + '"]')
+      if (!style) { style = document.createElement('style'); style.dataset.fellowCss = id; document.head.appendChild(style) }
+      style.textContent = text
+    },
+    vue(component, id, scriptHash) {
+      const runtime = globalThis.__VUE_HMR_RUNTIME__
+      if (!runtime) return
+      if (runtime.createRecord(id, component)) { scriptHashes.set(id, scriptHash); return }
+      if (scriptHashes.get(id) === scriptHash) runtime.rerender(id, component.render)
+      else runtime.reload(id, component)
+      scriptHashes.set(id, scriptHash)
+    },
+  }
+}
+const events = new EventSource('${DEV_PREFIX}/@events')
+events.onmessage = async (message) => {
+  const event = JSON.parse(message.data)
+  if (event.type === 'update' && enabled) {
+    try {
+      await import(event.url)
+      window.__fellowHotUpdates = (window.__fellowHotUpdates || 0) + 1
+    } catch (error) {
+      console.error('[fellow] hot update failed, reloading', error)
+      location.reload()
+    }
+  } else {
+    location.reload()
+  }
+}
+`

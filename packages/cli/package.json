@@ -1,0 +1,16 @@
+{
+  "name": "@fellow/cli",
+  "version": "1.0.0-alpha.1",
+  "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "fellow": "./src/bin.ts"
+  },
+  "files": ["src", "skills"],
+  "dependencies": {
+    "@fellow/build": "workspace:*",
+    "@fellow/core": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

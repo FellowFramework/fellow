@@ -1,0 +1,9 @@
+{
+  "id": "02-document-assignee",
+  "title": "Assign a document",
+  "request": "Records documents can have an assignee. Add the field assignee_id (uuid, optional, null by default) to documents in a new migration and expose it on the document. Create the route PATCH /api/records/documents/:id/assignee, route id and permission records.document.assign, with body { assignee_id: uuid or null }, returning the updated document. When assigning, emit the event records.document.assigned version 1 with { document_id, assignee_id }, defined in modules/records/events/document.assigned.ts (export default). A document from another tenant responds 404.",
+  "allowedPaths": ["modules/records/", "src/fellow.gen.ts"],
+  "acceptance": "acceptance.ts",
+  "acceptanceTarget": "modules/records/tests/__acceptance__.test.ts",
+  "timeoutSeconds": 1800
+}

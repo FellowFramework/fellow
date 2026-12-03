@@ -1,0 +1,169 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { recordApproval, requiredApprovals } from '../src/agent/approvals'
+import { buildPack, expandQuery, search, tokenize, type SearchItem } from '../src/agent/search'
+import { parseJunit } from '../src/agent/tests'
+
+const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
+const bin = join(import.meta.dir, '../src/bin.ts')
+
+async function fellow(...args: string[]) {
+  const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
+  const stdout = await new Response(child.stdout).text()
+  const exitCode = await child.exited
+  return { exitCode, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; file?: string; message: string }[] } }
+}
+
+beforeAll(async () => {
+  mkdirSync(join(root, 'modules'), { recursive: true })
+  writeFileSync(join(root, 'package.json'), '{"name":"scratch","type":"module"}')
+  await fellow('make:module', 'tasks', '--description', 'Task tracking.')
+  await fellow('make:route', 'tasks.task.archive', '--method', 'POST', '--path', '/api/tasks/:id/archive')
+})
+afterAll(() => rmSync(root, { recursive: true, force: true }))
+
+describe('context engine', () => {
+  test('tokenizes identifiers and maps Portuguese requests to code vocabulary', () => {
+    expect(tokenize('archiveDocument records.documents_list')).toEqual(['archive', 'document', 'record', 'document', 'list'])
+    expect(expandQuery('arquivar documentos')).toEqual(expect.arrayContaining(['arquivar', 'archive', 'documento', 'document']))
+  })
+
+  test('ranks names above descriptions and cuts packs to the budget with traceable sources', () => {
+    const items: SearchItem[] = [
+      { kind: 'route', name: 'tasks.task.archive', file: 'a.ts', summary: '', text: 'archive' },
+      { kind: 'docs', name: 'routes: Pipeline', file: 'fellow docs routes', summary: '', text: 'the archive of requests and a very long text '.repeat(20) },
+      { kind: 'entity', name: 'billing.invoice', file: 'b.ts', summary: '', text: 'invoice' },
+    ]
+    expect(search(items, 'arquivar tarefa')[0]!.name).toBe('tasks.task.archive')
+    expect(search(items, 'nothing-matches-this')).toEqual([])
+    const file = join(root, 'pack-source.ts')
+    writeFileSync(file, 'export const x = 1\n'.repeat(50))
+    const pack = buildPack([{ kind: 'service', name: 'x', file: 'pack-source.ts', source: file, summary: '', text: 'invoice x' }], 'invoice', 100)
+    expect(pack.entries).toHaveLength(0)
+    expect(pack.omitted).toHaveLength(1)
+    const roomy = buildPack([{ kind: 'service', name: 'x', file: 'pack-source.ts', source: file, summary: '', text: 'invoice x' }], 'invoice', 5000)
+    expect(roomy.entries[0]!.source).toMatchObject({ file: 'pack-source.ts', lines: [1, 51] })
+    expect(roomy.entries[0]!.source.sha).toHaveLength(16)
+  })
+})
+
+describe('task planner and evidence', () => {
+  test('a skeleton plan is rejected until it is complete and traceable', async () => {
+    const created = await fellow('task:new', 'Arquivar tarefas concluídas')
+    expect(created.exitCode).toBe(0)
+    const id = created.result.data.id as string
+    expect(id).toBe('0001-arquivar-tarefas-concluidas')
+    expect(created.result.data.context.map((item: { name: string }) => item.name)).toContain('tasks.task.archive')
+
+    const empty = await fellow('task:check', id)
+    expect(empty.exitCode).toBe(1)
+    expect(empty.result.diagnostics.map((d) => d.id)).toEqual(expect.arrayContaining(['FW-TASK-001', 'FW-TASK-004']))
+
+    const file = join(root, '.fellow/tasks', id, 'plan.json')
+    const plan = {
+      id,
+      request: 'Arquivar tarefas concluídas',
+      requirements: [{ id: 'R1', text: 'Done tasks can be archived.' }, { id: 'R2', text: 'Only owners archive.' }],
+      ambiguities: [{ question: 'Can archived tasks be restored?', resolution: null }],
+      scope: { items: [{ kind: 'route', id: 'tasks.task.archive', change: 'modify' }, { kind: 'route', id: 'billing.invoice.pay', change: 'add' }, { kind: 'entity', id: 'tasks.ghost', change: 'modify' }], files: [] },
+      acceptance: [{ id: 'A1', criterion: 'Archiving works', requirements: ['R1'], verifiedBy: ['succeeds for an authorized identity'] }],
+    }
+    writeFileSync(file, JSON.stringify(plan))
+    const ids = (await fellow('task:check', id)).result.diagnostics.map((d) => d.id)
+    expect(ids).toEqual(expect.arrayContaining(['FW-TASK-002', 'FW-TASK-003', 'FW-TASK-005', 'FW-TASK-006']))
+
+    plan.ambiguities[0]!.resolution = 'No.' as never
+    plan.scope.items = [{ kind: 'route', id: 'tasks.task.archive', change: 'modify' }]
+    plan.acceptance.push({ id: 'A2', criterion: 'Others are refused', requirements: ['R2'], verifiedBy: ['rejects anonymous and unauthorized callers'] })
+    writeFileSync(file, JSON.stringify(plan))
+    const valid = await fellow('task:check', id)
+    expect(valid.result.diagnostics).toEqual([])
+    expect(valid.result.data.predictedApprovals.map((approval: { action: string }) => approval.action)).toEqual(['auth.change'])
+  })
+
+  test('evidence is built from the diff and never claims what was not verified', async () => {
+    const id = '0001-arquivar-tarefas-concluidas'
+    mkdirSync(join(root, 'modules/tasks/services'), { recursive: true })
+    writeFileSync(join(root, 'modules/tasks/services/archive.ts'), 'export function archiveTask() {}\n')
+    mkdirSync(join(root, 'docs'), { recursive: true })
+    writeFileSync(join(root, 'docs/notes.md'), '# Notes\n')
+    const evidence = await fellow('task:evidence', id, '--no-tests', '--no-types')
+    expect(evidence.exitCode).toBe(1)
+    const data = evidence.result.data
+    expect(data.status).toBe('incomplete')
+    expect(data.files.created).toEqual(['docs/notes.md', 'modules/tasks/services/archive.ts'])
+    expect(data.outOfScope).toEqual(['docs/notes.md'])
+    expect(data.acceptance.every((criterion: { status: string }) => criterion.status === 'unverified')).toBe(true)
+    expect(data.notVerified).toEqual(expect.arrayContaining(['Tests were not run (--no-tests).', 'Type checking was not run.']))
+    expect(readFileSync(join(root, data.report.markdown), 'utf8')).toContain('**Status:** incomplete')
+    const list = await fellow('task:list')
+    expect(list.result.data.tasks[0]).toMatchObject({ id, status: 'incomplete' })
+  })
+})
+
+describe('assisted fixes and approvals', () => {
+  test('fix plans first, then declares a missing permission', async () => {
+    const manifest = join(root, 'modules/tasks/module.ts')
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replace(/\s*'tasks\.task\.archive'.*\n/, '\n'))
+    expect((await fellow('check', '--no-types')).result.diagnostics.map((d) => d.id)).toContain('FW-ROUTE-008')
+    const dry = await fellow('fix', '--dry-run')
+    expect(dry.result.data.outcomes).toContainEqual(expect.objectContaining({ diagnostic: 'FW-ROUTE-008', status: 'fixed' }))
+    expect(readFileSync(manifest, 'utf8')).not.toContain("'tasks.task.archive'")
+    expect((await fellow('fix')).exitCode).toBe(0)
+    expect((await fellow('check', '--no-types')).result.diagnostics.filter((d) => d.id === 'FW-ROUTE-008')).toEqual([])
+  })
+
+  test('approvals cannot be given non-interactively', async () => {
+    const result = await fellow('approve', 'migration.destructive', 'modules/tasks/module.ts')
+    expect(result.exitCode).toBe(2)
+    expect(result.result.diagnostics[0]!.id).toBe('FW-APPROVAL-002')
+  })
+
+  test('required approvals come from the actual change and are bound to its content', () => {
+    const migration = 'modules/tasks/migrations/0009_drop_old.sql'
+    mkdirSync(join(root, 'modules/tasks/migrations'), { recursive: true })
+    writeFileSync(join(root, migration), 'drop table tasks_old;\n')
+    const files = { created: [migration], modified: [], deleted: [] }
+    const roleChange = [{ kind: 'role', id: 'tasks.manager', change: 'changed' as const }]
+    const required = requiredApprovals(root, 'T1', files, roleChange)
+    expect(required.map((entry) => [entry.action, entry.approved])).toEqual([
+      ['migration.destructive', false],
+      ['auth.change', false],
+    ])
+    recordApproval(root, { action: 'migration.destructive', target: migration, digest: required[0]!.digest, approvedBy: 'Ana', approvedAt: new Date().toISOString() })
+    expect(requiredApprovals(root, 'T1', files, [])[0]).toMatchObject({ approved: true, approvedBy: 'Ana' })
+    writeFileSync(join(root, migration), 'drop table tasks_old cascade;\n')
+    expect(requiredApprovals(root, 'T1', files, [])[0]!.approved).toBe(false)
+    // Adding a permission or a route is ordinary work.
+    expect(requiredApprovals(root, 'T1', { created: [], modified: [], deleted: [] }, [{ kind: 'permission', id: 'tasks.task.x', change: 'added' }])).toEqual([])
+    rmSync(join(root, migration))
+  })
+})
+
+describe('test orchestrator', () => {
+  test('parses JUnit reports with suites, failures and entities', () => {
+    const cases = parseJunit(`<testsuites><testsuite name="a.test.ts"><testcase name="works" classname="suite" time="0.002" file="a.test.ts" line="3" /><testcase name="breaks" classname="" time="0.1" file="a.test.ts" line="9"><failure message="Expected: 200&#10;Received: 415" type="AssertionError" /></testcase></testsuite></testsuites>`)
+    expect(cases).toEqual([
+      { name: 'works', suite: 'suite', file: 'a.test.ts', line: 3, status: 'pass', timeMs: 2 },
+      { name: 'breaks', suite: '', file: 'a.test.ts', line: 9, status: 'fail', timeMs: 100, message: 'Expected: 200\nReceived: 415' },
+    ])
+  })
+
+  test('selects tests of changed modules and their dependents', async () => {
+    const { affectedTests } = await import('../src/agent/tests')
+    const module = (id: string, dependencies: Record<string, string> = {}) => ({ id, manifest: { dependencies }, tests: [{ file: `modules/${id}/tests/a.test.ts` }] })
+    const project = { modules: [module('core'), module('sales', { core: '^1' }), module('reports', { sales: '^1' }), module('other')] } as never
+    expect(affectedTests(project, ['modules/core/services/x.ts'])).toMatchObject({ all: false, modules: ['core', 'sales', 'reports'] })
+    expect(affectedTests(project, ['modules/reports/x.ts']).modules).toEqual(['reports'])
+    expect(affectedTests(project, ['app.ts']).all).toBe(true)
+    expect(affectedTests(project, ['docs/readme.md', 'src/fellow.gen.ts']).files).toEqual([])
+  })
+})
+
+test('framework documentation and official skills only reference commands, options and APIs that exist', async () => {
+  const result = await fellow('docs:check', '--framework')
+  expect(result.result.diagnostics).toEqual([])
+  const skills = await fellow('skills')
+  expect(skills.result.data.skills.map((skill: { name: string }) => skill.name)).toEqual(['fellow-feature', 'fellow-fix', 'fellow-migration', 'fellow-page', 'fellow-review'])
+})

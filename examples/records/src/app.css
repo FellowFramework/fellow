@@ -1,0 +1,24 @@
+:root {
+  color-scheme: light dark;
+  --fg: #1c1c1c;
+  --muted: #6b7280;
+  --bg: #fafaf8;
+  --card: #ffffff;
+  --line: #e5e5e0;
+  --accent: #2f5d50;
+  --danger: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #ececea; --muted: #9ca3af; --bg: #151514; --card: #1e1e1c; --line: #33332f; --accent: #7fb8a4; --danger: #f97066; }
+}
+body { margin: 0; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+.page { max-width: 48rem; margin: 8vh auto; padding: 0 1rem; }
+.page.narrow { max-width: 24rem; }
+.card { display: grid; gap: 0.75rem; padding: 1rem; margin: 1rem 0; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+label { display: grid; gap: 0.25rem; }
+input, textarea, button { font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+button { cursor: pointer; background: var(--accent); color: var(--card); border-color: var(--accent); }
+button:disabled { opacity: 0.5; cursor: default; }
+.error { color: var(--danger); }
+.list { padding-left: 1.25rem; }
+.pager { display: flex; gap: 0.75rem; align-items: center; }

@@ -1,0 +1,9 @@
+{
+  "id": "01-archive-document",
+  "title": "Archive a document",
+  "request": "Allow archiving a records document. Create the route POST /api/records/documents/:id/archive with route id and permission records.document.archive. It changes the document status to 'archived' and returns the updated document (status 200). Archiving a document that is already archived responds 409 with code records.document.already_archived. A document that does not exist or belongs to another tenant responds 404 with records.document.not_found. Without the permission, 403.",
+  "allowedPaths": ["modules/records/", "src/fellow.gen.ts"],
+  "acceptance": "acceptance.ts",
+  "acceptanceTarget": "modules/records/tests/__acceptance__.test.ts",
+  "timeoutSeconds": 1800
+}
