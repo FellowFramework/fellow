@@ -1,7 +1,7 @@
 /**
  * Browser-safe entry point: schemas, entity and event declarations, error types.
  * Entity schemas can be shared between server and Vue (shared validation).
- * Browser code must import from `@fellow/core/contracts`, never from `@fellow/core`.
+ * Browser code must import from `@fellowframework/core/contracts`, never from `@fellowframework/core`.
  */
 export { z } from 'zod'
 export { defineEntity, type EntityDefinition } from './entity'

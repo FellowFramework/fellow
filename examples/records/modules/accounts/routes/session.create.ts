@@ -1,4 +1,4 @@
-import { defineRoute, rateLimit, startSession, z } from '@fellow/core'
+import { defineRoute, rateLimit, startSession, z } from '@fellowframework/core'
 import { authenticate } from '../services/accounts'
 
 export default defineRoute({

@@ -4,7 +4,7 @@
 
 AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run
 
-Version **1.0.0-alpha.1** (first pre-release; not on npm yet). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.2** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
 
 ## What works today
 
@@ -26,7 +26,7 @@ Version **1.0.0-alpha.1** (first pre-release; not on npm yet). The public launch
 
 Requirements: Bun ≥ 1.3 and PostgreSQL with a role that is **not** a superuser.
 
-New application: `bun packages/cli/src/bin.ts new my-app --template saas` (see `fellow docs getting-started`).
+New application: `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
 
 ```bash
 bun install
@@ -74,11 +74,11 @@ curl -X POST localhost:3000/api/records/documents \
 
 | Path | Contents |
 |---|---|
-| `packages/core` | `@fellow/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
-| `packages/vue` | `@fellow/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
+| `packages/core` | `@fellowframework/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
+| `packages/vue` | `@fellowframework/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
 | `packages/core/docs` | Documentation versioned with the code, read by `fellow docs` and `fellow context` |
-| `packages/cli` | `@fellow/cli`: the `fellow` command |
-| `packages/build` | `@fellow/build`: client build, dev server with HMR and Nitro build, all on Bun |
+| `packages/cli` | `@fellowframework/cli`: the `fellow` command |
+| `packages/build` | `@fellowframework/build`: client build, dev server with HMR and Nitro build, all on Bun |
 | `examples/records` | Reference application |
 | `packages/core/docs/adr` | Architecture decisions (shipped with the package; `fellow docs adr/0001-...`) |
 | `benchmarks/agent` | Agent task benchmark (hidden acceptance tests, metrics from the CLI logs) |
@@ -95,7 +95,7 @@ curl -X POST localhost:3000/api/records/documents \
 | Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
 | Business modules | Done: full manifest (events, navigation, requirements, update policy, retention), dependencies and graph, Lifecycle Manager (installation recorded by `migrate`, upgrade, deactivation, uninstall with approval), per-tenant activation without rebuild, Entitlement Engine with expiry, events that respect activation, signed packages (Ed25519) with per-file integrity and contract versioning |
 | Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, backup/verify/restore with approval. **Missing:** web operations dashboard |
-| Ecosystem | Done: `web`, `saas` and `module` templates; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, npm publication of the packages, key revocation |
+| Ecosystem | Done: `web`, `saas` and `module` templates; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
 
 ## Known limitations
 

@@ -2,7 +2,7 @@
 
 ## The framework
 
-`@fellow/core`, `@fellow/vue` and `@fellow/cli` are released together with the same version and follow semantic
+`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build` and `@fellowframework/cli` are released together with the same version and follow semantic
 versioning. From 1.0.0 on only major releases break and a patch never changes behaviour except to fix a bug. Every breaking change is listed in `fellow docs upgrading` and in `fellow upgrade:check`, together with
 its automatic codemod when one is possible. Deprecated APIs keep working for at least one minor release and are
 reported by `fellow check` before they are removed.
@@ -26,17 +26,24 @@ not accept pre-releases.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org), in English: `feat:` is a minor change,
 `fix:` a patch, `feat!:` or a `BREAKING CHANGE:` footer a major change (during pre-releases they only advance the
-pre-release number). All `@fellow/*` packages share one version, set in their `package.json`. Tags and GitHub
+pre-release number). All `@fellowframework/*` packages share one version, set in their `package.json`. Tags and GitHub
 releases are never made by hand: on every push to `main`, the `release` workflow (`.github/workflows/release.yml`)
 runs the type check and the tests on the pinned Bun and, when `v<version>` does not exist yet, creates the tag and
 the release with the notes of that version from `CHANGELOG.md` (a pre-release when the version has a label such as
-`-alpha.1`). To release, bump the version in every package and add its `CHANGELOG.md` section in the same commit.
+`-alpha.1`). To release, bump the version in every package (and `FELLOW_VERSION` in `packages/core/src/version.ts`) and add its
+`CHANGELOG.md` section in the same commit.
+
+The packages are on npm under the `@fellowframework` scope. `bun run publish:npm` publishes the four of them in
+dependency order with `bun publish`, which replaces `workspace:*` with the released version (`npm publish` does
+not). Each pre-release goes to its channel dist-tag (`alpha`, `beta`, `rc`, from `publishConfig.tag`); until 1.0.0
+`latest` points at the newest pre-release so that `bunx @fellowframework/cli new` works. The documentation at
+https://fellow.run/docs is built from the `docs/` directory of the published `@fellowframework/core`.
 
 ## What is part of the public contract
 
 | Surface | Stability rule |
 |---|---|
-| Exports of `@fellow/core`, `@fellow/core/*` subpaths and `@fellow/vue` | Semver; internal files are not public |
+| Exports of `@fellowframework/core`, `@fellowframework/core/*` subpaths and `@fellowframework/vue` | Semver; internal files are not public |
 | CLI command names, options and exit codes | Semver; new options are additive |
 | JSON output (`--json`) of every command | Fields are only added in minors; removing or renaming one is breaking |
 | Diagnostic ids (`FW-…`) | Never reused for another meaning; retired ids stay documented |

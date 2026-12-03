@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, useAuth } from '@fellow/vue'
+import { Head, useAuth } from '@fellowframework/vue'
 
 defineProps<{ app: string }>()
 const { auth } = useAuth()

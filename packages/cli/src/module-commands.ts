@@ -17,8 +17,8 @@ import {
   moduleManifestSchema,
   toJsonSchema,
   type Tenant,
-} from '@fellow/core'
-import { loadProject, migrate, validateProject } from '@fellow/core/project'
+} from '@fellowframework/core'
+import { loadProject, migrate, validateProject } from '@fellowframework/core/project'
 import { findApproval, targetDigest } from './agent/approvals'
 import { contractsOf } from './agent/snapshot'
 import { bumpOf, bumpSatisfies, contractDelta, generateSigningKey, gitProvenance, installPackage, isDirectory, packModule, readPackageManifest, trustedKeys, verifyPackage } from './packages'

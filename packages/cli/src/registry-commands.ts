@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { FELLOW_VERSION, FellowError, type Diagnostic } from '@fellow/core'
-import { loadProject, validateProject } from '@fellow/core/project'
+import { FELLOW_VERSION, FellowError, type Diagnostic } from '@fellowframework/core'
+import { loadProject, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { installPackage, keyFingerprint, trustedKeys, verifyPackage } from './packages'
 import {

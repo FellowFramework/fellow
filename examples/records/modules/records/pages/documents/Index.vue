@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, useAuth, useForm, usePagination } from '@fellow/vue'
+import { Head, useAuth, useForm, usePagination } from '@fellowframework/vue'
 import { documentInputSchema } from '~/modules/records/entities/document'
 import { api } from '~/src/fellow.gen'
 

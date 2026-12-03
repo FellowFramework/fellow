@@ -1,5 +1,5 @@
 # Tags and GitHub releases are made here, never by hand: on every push to main, the version in package.json
-# (all @fellow/* packages share it) is released once, after typecheck and tests pass on the pinned Bun.
+# (all @fellowframework/* packages share it) is released once, after typecheck and tests pass on the pinned Bun.
 # A version with a pre-release label (1.0.0-alpha.1) becomes a GitHub pre-release. Notes come from CHANGELOG.md.
 name: release
 

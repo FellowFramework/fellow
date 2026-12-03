@@ -12,7 +12,7 @@ Jobs live in `modules/<module>/jobs/` and are named `<module>.<...>` (FW-JOB-001
 `fellow make:job records.document.index`.
 
 ```ts
-import { defineJob, dispatch, transaction, z } from '@fellow/core'
+import { defineJob, dispatch, transaction, z } from '@fellowframework/core'
 
 export const indexDocument = defineJob({
   name: 'records.document.index',
@@ -45,7 +45,7 @@ Listeners are inline by default. A durable consumer is recorded with the transac
 once per consumer, with retries:
 
 ```ts
-import { onEvent, once } from '@fellow/core'
+import { onEvent, once } from '@fellowframework/core'
 import { documentCreated } from '../events/document.created'
 
 onEvent(documentCreated, async ({ id }) => {
@@ -62,7 +62,7 @@ A workflow is a function whose steps survive restarts. Each `ctx.step` result is
 function is replayed from the start and completed steps return their stored result instead of running again.
 
 ```ts
-import { defineWorkflow, startWorkflow, signalWorkflow, z } from '@fellow/core'
+import { defineWorkflow, startWorkflow, signalWorkflow, z } from '@fellowframework/core'
 
 export const routing = defineWorkflow({
   name: 'records.document.routing',
@@ -99,7 +99,7 @@ The example application routes documents this way: `examples/records/modules/rec
 ## Schedules
 
 ```ts
-import { defineSchedule } from '@fellow/core'
+import { defineSchedule } from '@fellowframework/core'
 import reminder from '../jobs/routing-reminder'
 
 export default defineSchedule({ name: 'records.routing-reminder', cron: '0 11 * * 1-5', job: reminder, payload: { days: 3 } })
@@ -138,17 +138,17 @@ makes the header mandatory; `ttlHours` sets how long responses are replayed (def
 
 ```ts
 // modules/records/channels/documents.ts
-import { defineChannel } from '@fellow/core'
+import { defineChannel } from '@fellowframework/core'
 export default defineChannel({ name: 'records.documents', permission: 'records.document.read' })
 
 // in a service
-import { broadcast } from '@fellow/core'
+import { broadcast } from '@fellowframework/core'
 await broadcast('records.documents', 'document.moved', { id, to: 'archived' })
 ```
 
 ```ts
 // in a Vue page
-import { subscribeChannel } from '@fellow/vue'
+import { subscribeChannel } from '@fellowframework/vue'
 subscribeChannel('records.documents', (message) => reload(), { onReconnect: reload })
 ```
 
@@ -179,7 +179,7 @@ bun add @opentelemetry/sdk-node @opentelemetry/exporter-trace-otlp-http @opentel
 
 ```ts
 // app.ts
-import { startTelemetry } from '@fellow/core/otel'
+import { startTelemetry } from '@fellowframework/core/otel'
 export default defineApp({ boot: async () => void (await startTelemetry({ serviceName: 'records' })) })
 ```
 

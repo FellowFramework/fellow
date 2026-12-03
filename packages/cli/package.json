@@ -1,16 +1,37 @@
 {
-  "name": "@fellow/cli",
-  "version": "1.0.0-alpha.1",
+  "name": "@fellowframework/cli",
+  "version": "1.0.0-alpha.2",
   "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
   "license": "MIT",
+  "homepage": "https://fellow.run/docs",
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "nitro",
+    "vue",
+    "multi-tenant",
+    "ai-first",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "type": "module",
   "bin": {
     "fellow": "./src/bin.ts"
   },
-  "files": ["src", "skills"],
+  "files": [
+    "src",
+    "skills"
+  ],
   "dependencies": {
-    "@fellow/build": "workspace:*",
-    "@fellow/core": "workspace:*",
+    "@fellowframework/build": "workspace:*",
+    "@fellowframework/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
   }
 }

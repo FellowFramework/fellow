@@ -1,4 +1,4 @@
-import { errors, sql, useTenant } from '@fellow/core'
+import { errors, sql, useTenant } from '@fellowframework/core'
 import type { Document, DocumentInput } from '../entities/document'
 
 // Every query is scoped twice: explicitly by tenant_id and by row-level security in the database.

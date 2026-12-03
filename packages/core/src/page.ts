@@ -71,7 +71,7 @@ export interface PageObject {
 const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>'
 let shellLoader: (request: Request) => Promise<string> = async () => DEFAULT_SHELL
 
-/** Sets how the HTML document is obtained for first visits (the Nitro boot plugin uses the shell built by @fellow/build). */
+/** Sets how the HTML document is obtained for first visits (the Nitro boot plugin uses the shell built by @fellowframework/build). */
 export function setPageShell(loader: (request: Request) => Promise<string>): void {
   shellLoader = loader
 }

@@ -31,7 +31,7 @@ test('every template scaffolds an application that passes check (rules and types
     const check = await fellow(dir, 'check')
     expect({ template, diagnostics: check.result.diagnostics }).toEqual({ template, diagnostics: [] })
   }
-  // The scaffolded app builds with @fellow/build alone (Bun.build + Nitro), no Vite.
+  // The scaffolded app builds with @fellowframework/build alone (Bun.build + Nitro), no Vite.
   const built = await fellow(join(base, 'web'), 'build')
   expect({ exitCode: built.exitCode, diagnostics: built.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
   expect(existsSync(join(base, 'web/.output/server/index.mjs'))).toBe(true)

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { closeDb, getEnv, type Diagnostic } from '@fellow/core'
-import { CLIENT_TYPES_FILE, generateClientTypes, migrationStatus, type Project } from '@fellow/core/project'
+import { closeDb, getEnv, type Diagnostic } from '@fellowframework/core'
+import { CLIENT_TYPES_FILE, generateClientTypes, migrationStatus, type Project } from '@fellowframework/core/project'
 import type { PlannedFile } from '../plan'
 import type { CommandContext } from '../runtime'
 
@@ -93,17 +93,17 @@ export async function planFixes(context: CommandContext, project: Project, diagn
           break
         }
         const code = current(diagnostic.file)
-        const pattern = /import\s+(type\s+)?\{([^}]*)\}\s+from\s+['"]@fellow\/core['"]/g
+        const pattern = /import\s+(type\s+)?\{([^}]*)\}\s+from\s+['"]@fellowframework\/core['"]/g
         let changed = code
         let unsafe = false
         for (const match of code.matchAll(pattern)) {
           const names = match[2]!.split(',').map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0]!).filter(Boolean)
-          if (names.every((name) => CONTRACT_EXPORTS.has(name))) changed = changed.replace(match[0], match[0].replace('@fellow/core', '@fellow/core/contracts'))
+          if (names.every((name) => CONTRACT_EXPORTS.has(name))) changed = changed.replace(match[0], match[0].replace('@fellowframework/core', '@fellowframework/core/contracts'))
           else unsafe = true
         }
         if (changed !== code && !unsafe) {
           write(diagnostic.file, changed)
-          fixed("Import from '@fellow/core/contracts' (browser-safe).")
+          fixed("Import from '@fellowframework/core/contracts' (browser-safe).")
         } else skip('The component uses server-only APIs; call the server through `api` from src/fellow.gen.ts instead.')
         break
       }

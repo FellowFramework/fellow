@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
-import { FELLOW_VERSION, z } from '@fellow/core'
+import { FELLOW_VERSION, z } from '@fellowframework/core'
 import type { Command } from '../runtime'
 import { listSkills, readSkill } from './skills'
 

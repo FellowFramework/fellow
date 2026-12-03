@@ -1,8 +1,23 @@
 {
-  "name": "@fellow/core",
-  "version": "1.0.0-alpha.1",
+  "name": "@fellowframework/core",
+  "version": "1.0.0-alpha.2",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun.",
   "license": "MIT",
+  "homepage": "https://fellow.run/docs",
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "nitro",
+    "vue",
+    "multi-tenant",
+    "ai-first",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -33,5 +48,8 @@
   },
   "devDependencies": {
     "@types/nodemailer": "^8.0.2"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
   }
 }

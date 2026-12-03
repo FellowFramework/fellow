@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { analyzeMigration } from '@fellow/core/project'
+import { analyzeMigration } from '@fellowframework/core/project'
 import type { ContractChange, FileChanges } from './snapshot'
 import { hashContent } from './snapshot'
 

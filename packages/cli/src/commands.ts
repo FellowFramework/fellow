@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { compileOutput } from './compile'
-import { FELLOW_VERSION, FellowError, type RouteAccess, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellow/core'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellow/core/project'
+import { FELLOW_VERSION, FellowError, type RouteAccess, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { runTests, type TestSummary } from './agent/tests'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
@@ -161,7 +161,7 @@ export const projectCommands: Command[] = [
             ? { name: 'modules', status: 'fail', message: `${project.modules.length} module(s), ${errorCount} architecture error(s).`, suggestion: 'Run `fellow check`.' }
             : { name: 'modules', status: 'ok', message: `${project.modules.length} module(s), architecture valid.` },
       )
-      for (const pkg of ['nitro/builder', '@fellow/build']) {
+      for (const pkg of ['nitro/builder', '@fellowframework/build']) {
         let found = false
         try {
           Bun.resolveSync(pkg, context.root)
@@ -434,7 +434,7 @@ export const projectCommands: Command[] = [
     ],
     async run(context) {
       writeClientTypes(context, await loadProject(context.root))
-      const { startDev } = await import('@fellow/build')
+      const { startDev } = await import('@fellowframework/build')
       const dev = await startDev(context.root, {
         port: Number(context.flags.port ?? process.env.PORT ?? 3000),
         hostname: String(context.flags.host ?? 'localhost'),
@@ -465,7 +465,7 @@ export const projectCommands: Command[] = [
       const target = context.flags.target ? String(context.flags.target) : undefined
       if (!['production', 'compiled'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled.`)
       writeClientTypes(context, await loadProject(context.root))
-      const { buildApp } = await import('@fellow/build')
+      const { buildApp } = await import('@fellowframework/build')
       try {
         await buildApp(context.root, { preset: context.flags.preset ? String(context.flags.preset) : undefined, logLevel: context.json ? 1 : 3 })
       } catch (cause) {

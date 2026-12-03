@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { Diagnostic } from '@fellow/core'
+import type { Diagnostic } from '@fellowframework/core'
 import { EXIT, paint, type CommandContext, type CommandResult } from './runtime'
 
 export interface PlannedFile {

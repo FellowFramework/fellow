@@ -1,4 +1,4 @@
-import { definePage, z } from '@fellow/core'
+import { definePage, z } from '@fellowframework/core'
 
 // Only same-site relative paths are accepted, so the login page cannot be used as an open redirect.
 const safeRedirect = z

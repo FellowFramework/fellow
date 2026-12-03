@@ -32,7 +32,7 @@ An MCP server with the same operations: `bun fellow mcp` (stdio).
 - Tables with `tenant_id` must enable and force row-level security.
 - Applied migrations are immutable. Destructive migrations need human approval (`--allow-destructive`).
 - Pages (`definePage`) declare a `props` schema; their component lives in `modules/<module>/pages/`.
-- Vue components never import server code; share schemas through `@fellow/core/contracts`.
+- Vue components never import server code; share schemas through `@fellowframework/core/contracts`.
 - Roles and permissions are declared in the manifest; per-record rules go in policies (`make:policy`).
 - The UI calls routes only through `api` from `src/fellow.gen.ts` (regenerate with `bun fellow types`).
 - Keep behaviour local and explicit: small single-purpose files, no decorators or DI containers, no barrels outside `public.ts`, every service reached by a test (`bun fellow docs principles`).

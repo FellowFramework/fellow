@@ -1,4 +1,4 @@
-import { definePage, z } from '@fellow/core'
+import { definePage, z } from '@fellowframework/core'
 
 export default definePage({
   id: 'records.documents.index',

@@ -13,7 +13,7 @@ set `app.tenant_id` for the transaction, and the RLS policies read it.
 Background work carries the context explicitly:
 
 ```ts
-import { captureContext, runWithEnvelope } from '@fellow/core'
+import { captureContext, runWithEnvelope } from '@fellowframework/core'
 
 const envelope = captureContext() // { tenantId, subject, roles, requestId }
 // ... later, in a worker:
@@ -52,7 +52,7 @@ Status is cached for 30 seconds per process.
 ## Audit log
 
 ```ts
-import { audit } from '@fellow/core'
+import { audit } from '@fellowframework/core'
 
 await audit('records.document.archived', { resource: { type: 'records.document', id }, data: { reason } })
 ```
@@ -83,7 +83,7 @@ Returning false answers 403 and is audited. Policies (`definePolicy`) remain the
 ## Quotas
 
 ```ts
-import { consumeQuota, defineQuota } from '@fellow/core'
+import { consumeQuota, defineQuota } from '@fellowframework/core'
 
 export const documents = defineQuota({ name: 'records.documents', description: 'Documents per month', limit: 1000, period: 'month' })
 
@@ -97,7 +97,7 @@ never resets; give units back with `releaseQuota`. Rate limits per tenant: `rate
 ## Feature flags
 
 ```ts
-import { defineFlag, isEnabled } from '@fellow/core'
+import { defineFlag, isEnabled } from '@fellowframework/core'
 
 export const signature = defineFlag({ name: 'records.digital_signature', description: 'Digital signature', default: false })
 if (await isEnabled(signature.name)) { /* ... */ }

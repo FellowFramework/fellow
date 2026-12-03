@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, router, useForm } from '@fellow/vue'
+import { Head, router, useForm } from '@fellowframework/vue'
 import { api } from '~/src/fellow.gen'
 
 const props = defineProps<{ redirect: string }>()

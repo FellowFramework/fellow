@@ -1,4 +1,4 @@
-import { parseCron } from '@fellow/core'
+import { parseCron } from '@fellowframework/core'
 import { GENERATOR_OPTIONS, requireModule } from './generators'
 import { assertIdentifier, camel, words } from './names'
 import { executePlan } from './plan'
@@ -27,7 +27,7 @@ export const opsGeneratorCommands: Command[] = [
       return executePlan(context, [
         {
           path: `modules/${module}/jobs/${rest.join('.')}.ts`,
-          content: `import { defineJob, z } from '@fellow/core'
+          content: `import { defineJob, z } from '@fellowframework/core'
 
 /**
  * ${words(rest.join('_'))}. Dispatch with \`await dispatch(${camel(rest.join('_'))}Job, { ... })\`: inside a transaction
@@ -64,7 +64,7 @@ export default ${camel(rest.join('_'))}Job
       return executePlan(context, [
         {
           path: `modules/${module}/workflows/${rest.join('.')}.ts`,
-          content: `import { defineWorkflow, z } from '@fellow/core'
+          content: `import { defineWorkflow, z } from '@fellowframework/core'
 
 /**
  * ${words(rest.join('_'))}. Start with \`startWorkflow(${camel(rest.join('_'))}, input, { idempotencyKey })\`.
@@ -116,7 +116,7 @@ export default ${camel(rest.join('_'))}
       return executePlan(context, [
         {
           path: `modules/${module}/schedules/${rest.join('-')}.ts`,
-          content: `import { defineSchedule } from '@fellow/core'
+          content: `import { defineSchedule } from '@fellowframework/core'
 import job from '../jobs/${jobRest.join('.')}'
 
 /** ${words(rest.join('_'))}: '${cron}' (UTC), for each active tenant. \`payload\` is checked against the job payload schema. */
@@ -138,7 +138,7 @@ export default defineSchedule({ name: '${module}.${rest.join('-')}', cron: '${cr
       return executePlan(context, [
         {
           path: `modules/${module}/channels/${rest.join('.')}.ts`,
-          content: `import { defineChannel } from '@fellow/core'
+          content: `import { defineChannel } from '@fellowframework/core'
 
 /** Live ${words(rest.join('_'))} updates. Publish with \`broadcast('${name}', 'event', data)\`; listen with subscribeChannel('${name}', ...). */
 export default defineChannel({ name: '${name}'${permission ? `, permission: '${permission}'` : ''} })

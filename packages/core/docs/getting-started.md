@@ -1,7 +1,7 @@
 # Getting started
 
 ```bash
-bunx @fellow/cli new records                    # web template (default)
+bunx @fellowframework/cli new records                    # web template (default)
 cd records && bun install && cp .env.example .env
 fellow migrate && fellow dev
 ```

@@ -7,7 +7,7 @@ The framework runs on Bun.SQL (ADR 0002). Choosing a driver by preference or per
 keeping it required proof of compatibility, features, stability and performance against postgres.js.
 
 ## Decision
-Keep Bun.SQL. The access layer stays behind `@fellow/core` (`sql`, `query`, `transaction`, `afterCommit`,
+Keep Bun.SQL. The access layer stays behind `@fellowframework/core` (`sql`, `query`, `transaction`, `afterCommit`,
 `dbHealth`, `closeDb`), so the driver remains replaceable without touching modules.
 
 ## Evidence (evaluation suite run on Bun 1.4.4 and PostgreSQL 16 with no Node.js process; the suite is not shipped)

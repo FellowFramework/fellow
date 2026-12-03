@@ -26,8 +26,8 @@ import {
   type ErrorGroup,
   type JobRow,
   type WorkflowStatus,
-} from '@fellow/core'
-import { bootProject, buildIntelligence, loadProject, migrationStatus } from '@fellow/core/project'
+} from '@fellowframework/core'
+import { bootProject, buildIntelligence, loadProject, migrationStatus } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { buildItems, search } from './agent/search'
 import { EXIT, UsageError, paint, requireArg, type Command, type CommandResult } from './runtime'

@@ -90,9 +90,9 @@ for (const task of tasks) {
     const created = await exec(['bun', BIN, 'new', 'bench', '--workspace', '--dir', dir, '--json'], REPO, { FELLOW_INVOKER: 'bench' })
     if (created.exitCode !== 0) throw new Error(`fellow new failed: ${created.stdout}${created.stderr}`)
     // Link the framework packages from this repository, as `bun install` would in a workspace.
-    mkdirSync(join(dir, 'node_modules', '@fellow'), { recursive: true })
+    mkdirSync(join(dir, 'node_modules', '@fellowframework'), { recursive: true })
     mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true })
-    for (const name of ['core', 'cli', 'vue']) symlinkSync(join(REPO, 'packages', name), join(dir, 'node_modules', '@fellow', name))
+    for (const name of ['core', 'cli', 'vue']) symlinkSync(join(REPO, 'packages', name), join(dir, 'node_modules', '@fellowframework', name))
     symlinkSync(BIN, join(dir, 'node_modules', '.bin', 'fellow'))
     writeFileSync(join(dir, '.env'), Object.entries(appEnv).map(([key, value]) => `${key}=${value}`).join('\n'))
     for (const step of base.setup) {

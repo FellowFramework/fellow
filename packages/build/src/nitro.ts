@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { fellowNitro } from '@fellow/core/nitro'
+import { fellowNitro } from '@fellowframework/core/nitro'
 import { SHELL_FILE } from './shell'
 
 export const COMPATIBILITY_DATE = '2026-12-03'

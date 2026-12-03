@@ -2,11 +2,15 @@
   "name": "fellow-monorepo",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "examples/*"],
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
   "scripts": {
     "test": "bun test packages",
     "typecheck": "bun --bun tsc --noEmit -p tsconfig.json",
-    "fellow": "bun packages/cli/src/bin.ts"
+    "fellow": "bun packages/cli/src/bin.ts",
+    "publish:npm": "bun scripts/publish-npm.ts"
   },
   "devDependencies": {
     "@types/bun": "latest",

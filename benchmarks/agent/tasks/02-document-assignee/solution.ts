@@ -33,7 +33,7 @@ export default async function solve(ctx: SolverContext, request: string) {
   await ctx.fellow('make:event', 'records.document.assigned')
   ctx.edit('modules/records/events/document.assigned.ts', '    id: z.uuid(),', '    document_id: z.uuid(),\n    assignee_id: z.uuid().nullable(),')
   ctx.edit('modules/records/entities/document.ts', '  status: z.string().min(1).max(255),\n  created_at', '  status: z.string().min(1).max(255),\n  assignee_id: z.uuid().nullable(),\n  created_at')
-  ctx.edit('modules/records/services/documents.ts', "import { errors, sql, useTenant } from '@fellow/core'", "import { emitEvent, errors, sql, useTenant } from '@fellow/core'\nimport documentAssigned from '../events/document.assigned'")
+  ctx.edit('modules/records/services/documents.ts', "import { errors, sql, useTenant } from '@fellowframework/core'", "import { emitEvent, errors, sql, useTenant } from '@fellowframework/core'\nimport documentAssigned from '../events/document.assigned'")
   ctx.edit(
     'modules/records/services/documents.ts',
     'export async function getDocument',
@@ -51,7 +51,7 @@ export async function getDocument`,
   )
   ctx.write(
     'modules/records/routes/document.assign.ts',
-    `import { defineRoute, z } from '@fellow/core'
+    `import { defineRoute, z } from '@fellowframework/core'
 import { documentSchema } from '../entities/document'
 import { assignDocument } from '../services/documents'
 
@@ -72,8 +72,8 @@ export default defineRoute({
   ctx.write(
     'modules/records/tests/document.assign.test.ts',
     `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { onEvent } from '@fellow/core'
-import { createTestApp, testIdentity, type TestApp } from '@fellow/core/testing'
+import { onEvent } from '@fellowframework/core'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 import documentAssigned from '../events/document.assigned'
 
 let app: TestApp

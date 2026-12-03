@@ -1,4 +1,4 @@
-import { defineWorkflow, z } from '@fellow/core'
+import { defineWorkflow, z } from '@fellowframework/core'
 import { moveDocument } from '../services/routing'
 
 /**

@@ -1,4 +1,4 @@
-import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellow/core'
+import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellowframework/core'
 
 export interface User {
   id: string

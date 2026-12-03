@@ -25,7 +25,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ARCH-001 | error | Import of another module's internals |
 | FW-ARCH-002 | error | Use of another module without declaring the dependency |
 | FW-ARCH-003 | error | Reference to a table owned by another module |
-| FW-ARCH-004 | error | Vue component imports server code (`@fellow/core`, `/nitro`, `/project`, `/testing`); use `@fellow/core/contracts` |
+| FW-ARCH-004 | error | Vue component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`); use `@fellowframework/core/contracts` |
 | FW-ROUTE-001 | error | Route id not prefixed with the module id |
 | FW-ROUTE-002 | error | Duplicate route id |
 | FW-ROUTE-003 | error | Duplicate method and path |
