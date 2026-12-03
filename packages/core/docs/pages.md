@@ -67,7 +67,7 @@ links: there is no server to answer Inertia navigations.
 
 ## Vue side: `@fellowframework/vue`
 
-The full guide is `fellow docs vue`; React and Astro are covered in `fellow docs react` and `fellow docs astro`.
+The full guide is `fellow docs vue`; Astro and React are covered in `fellow docs astro` and `fellow docs react`.
 
 ```ts
 // src/main.ts — `pages` comes from the generated src/fellow.gen.ts (one lazy import per page component)

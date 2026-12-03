@@ -1,6 +1,6 @@
 # Vue
 
-Vue 3 is Fellow's first-class front end. `@fellowframework/vue` renders pages over the
+Vue 3 is the front end of Fellow applications. `@fellowframework/vue` renders pages over the
 [Inertia](https://inertiajs.com) protocol and gives components a client typed from the server contracts.
 `@fellowframework/build` compiles single-file components with `Bun.build`: no Vite, no Node.js, no Nuxt.
 

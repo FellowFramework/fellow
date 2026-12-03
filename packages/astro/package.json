@@ -1,0 +1,35 @@
+{
+  "name": "@fellowframework/astro",
+  "version": "1.0.0-alpha.3",
+  "description": "Fellow Framework Astro integration: the framework documentation as a content collection, Fellow routes as Astro endpoints.",
+  "license": "MIT",
+  "homepage": "https://fellow.run/docs/astro",
+  "keywords": ["fellow", "framework", "bun", "astro", "astro-integration", "withastro", "content-loader", "docs"],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./docs": "./src/docs.ts"
+  },
+  "files": ["src"],
+  "engines": {
+    "bun": ">=1.4.4"
+  },
+  "dependencies": {
+    "@fellowframework/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "astro": ">=5.0.0"
+  },
+  "peerDependenciesMeta": {
+    "astro": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "astro": "^7.4.14"
+  }
+}

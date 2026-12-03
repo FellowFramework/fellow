@@ -2,7 +2,8 @@
 
 ## The framework
 
-`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build` and `@fellowframework/cli` are released together with the same version and follow semantic
+`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build`, `@fellowframework/cli` and
+`@fellowframework/astro` are released together with the same version and follow semantic
 versioning. From 1.0.0 on only major releases break and a patch never changes behaviour except to fix a bug. Every breaking change is listed in `fellow docs upgrading` and in `fellow upgrade:check`, together with
 its automatic codemod when one is possible. Deprecated APIs keep working for at least one minor release and are
 reported by `fellow check` before they are removed.
@@ -33,11 +34,12 @@ the release with the notes of that version from `CHANGELOG.md` (a pre-release wh
 `-alpha.1`). To release, bump the version in every package (and `FELLOW_VERSION` in `packages/core/src/version.ts`) and add its
 `CHANGELOG.md` section in the same commit.
 
-The packages are on npm under the `@fellowframework` scope. `bun run publish:npm` publishes the four of them in
+The packages are on npm under the `@fellowframework` scope. `bun run publish:npm` publishes them in
 dependency order with `bun publish`, which replaces `workspace:*` with the released version (`npm publish` does
 not). Each pre-release goes to its channel dist-tag (`alpha`, `beta`, `rc`, from `publishConfig.tag`); until 1.0.0
 `latest` points at the newest pre-release so that `bunx @fellowframework/cli new` works. The documentation at
-https://fellow.run/docs is built from the `docs/` directory of the published `@fellowframework/core`.
+https://fellow.run/docs is built from the `docs/` directory of the published `@fellowframework/core`
+(`fellow docs astro`).
 
 ## What is part of the public contract
 
