@@ -26,7 +26,8 @@ export default defineConfig({ integrations: [fellowAstro()] })
 ```
 
 It adds the virtual module `virtual:fellow`, which exports `version`: the installed `@fellowframework/core`.
-For its types, reference `@fellowframework/astro/src/virtual.d.ts` from `src/env.d.ts`.
+For its types, add `/// <reference types="@fellowframework/astro/virtual" />` to `src/env.d.ts` (from
+1.0.0-alpha.4; before that, declare the module there yourself).
 
 ## The documentation as a content collection
 
