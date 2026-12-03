@@ -18,6 +18,9 @@ server side is the same: `defineRoute` contracts, tenant isolation, permissions,
 | Server-to-server calls | `Authorization: Bearer <token>` from `signToken`; bearer requests are exempt from CSRF |
 | Errors | JSON body with a stable `code`, `message`, `requestId` and field issues on 422 (see `fellow docs routes`) |
 
+`<fellow-ask>` from `@fellowframework/ask` is a custom element, so it works in React as it is: import
+`@fellowframework/ask/element` in a client component and write the tag (`fellow docs knowledge`).
+
 Constraints to plan for:
 
 - **Same origin.** Fellow ships no CORS middleware, and the session cookie is `SameSite=Lax`. Serve the React

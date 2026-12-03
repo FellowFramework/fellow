@@ -61,6 +61,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     ({ query, pack, budget, limit }) => run('fellow_context', ['context', query, ...(pack ? ['--pack'] : []), ...(budget ? ['--budget', String(budget)] : []), ...(limit ? ['--limit', String(limit)] : [])]),
   )
   server.registerTool('fellow_docs', { title: 'Framework docs', description: 'Documentation of the installed Fellow version. Without topic, lists topics.', inputSchema: { topic: z.string().optional() }, annotations: readOnly }, ({ topic }) => run('fellow_docs', ['docs', ...(topic ? [topic] : [])]))
+  server.registerTool('fellow_knowledge', { title: 'Application knowledge', description: 'What the application says about itself, as titled sections: its docs/ folder and, from the contracts, every route and page with who may use it, inputs and outputs.', inputSchema: { source: z.enum(['docs', 'contracts']).optional() }, annotations: readOnly }, ({ source }) => run('fellow_knowledge', ['knowledge', ...(source ? ['--source', source] : [])]))
   server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: {}, annotations: readOnly }, () => run('fellow_doctor', ['doctor']))
   server.registerTool(
     'fellow_check',

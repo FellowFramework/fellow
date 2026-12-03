@@ -3,6 +3,23 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.4 (2026-12-03)
+
+### Features
+
+- **Knowledge:** an application says what it knows about itself, from `docs/` and from the contracts, in one
+  Markdown format. `fellow knowledge` and the MCP tool `fellow_knowledge` give it to agents; `knowledge` in
+  `defineApp` serves it at `/__fellow/knowledge.txt` behind the access you choose (`fellow docs knowledge`).
+- **`@fellowframework/ask`:** `<fellow-ask>`, a custom element for any front end. It answers questions from that
+  text on the user's device (the browser's built-in model, or the matching sections where there is none), offers
+  the same search to browser agents through WebMCP, and translates pages with the Translator API. Ships compiled
+  JavaScript.
+- **build:** `fellow-*` tags in Vue templates are custom elements.
+
+### Bug Fixes
+
+- **astro:** the types of `virtual:fellow` are exported as `@fellowframework/astro/virtual`.
+
 ## 1.0.0-alpha.3 (2026-12-03)
 
 ### Features

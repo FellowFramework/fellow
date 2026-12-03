@@ -76,7 +76,7 @@ control and an audit trail, not a security boundary against someone with shell a
 ## MCP
 
 `fellow mcp` starts a Model Context Protocol server on stdio. Configure your client with the command
-`bun fellow mcp` in the project directory. Tools: `fellow_intel`, `fellow_context`, `fellow_docs`, `fellow_doctor`,
+`bun fellow mcp` in the project directory. Tools: `fellow_intel`, `fellow_context`, `fellow_docs`, `fellow_knowledge`, `fellow_doctor`,
 `fellow_check`, `fellow_test`, `fellow_generate` (plan unless `apply`), `fellow_migrate` (non-destructive only),
 `fellow_fix`, `fellow_task_new`, `fellow_task_check`, `fellow_task_evidence`. The skills are offered as prompts.
 Approvals, tokens, destructive migrations and forced overwrites are not exposed. Every call is logged to

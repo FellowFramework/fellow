@@ -8,4 +8,7 @@ export default defineApp({
   tenancy: { verifyStatus: true },
   // Non-core modules serve only tenants where they are active: `fellow module:activate records --tenant <t>`.
   moduleActivation: true,
+  // What the application says about itself (docs/ and the contracts), for <fellow-ask> and for agents:
+  // GET /__fellow/knowledge.txt, here for anyone who may read documents. See `fellow docs knowledge`.
+  knowledge: { sources: ['docs', 'contracts'], access: { permission: 'records.document.read' } },
 })

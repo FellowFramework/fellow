@@ -1,6 +1,8 @@
 import { compileScript, compileStyle, compileTemplate, parse } from 'vue/compiler-sfc'
 
 const transpiler = new Bun.Transpiler({ loader: 'ts' })
+// Tags of custom elements (<fellow-ask> from @fellowframework/ask) are left to the browser, not resolved as Vue components.
+const CUSTOM_ELEMENTS = { isCustomElement: (tag: string) => tag.startsWith('fellow-') }
 const hash = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex').slice(0, 8)
 
 export interface CompiledSfc {
@@ -46,7 +48,7 @@ export function compileSfc(filename: string, source: string, options: CompileOpt
     if (descriptor.template) {
       const template = compileTemplate({
         id, filename, source: descriptor.template.content, scoped, isProd, ssr: false,
-        compilerOptions: { scopeId, bindingMetadata: script?.bindings, expressionPlugins: script?.lang === 'ts' ? ['typescript'] : [] },
+        compilerOptions: { ...CUSTOM_ELEMENTS, scopeId, bindingMetadata: script?.bindings, expressionPlugins: script?.lang === 'ts' ? ['typescript'] : [] },
       })
       if (template.errors.length) throw new Error(`${filename}: ${template.errors.map(String).join('; ')}`)
       code += `\n${template.code.replace(/export function (ssrRender|render)/, 'function render')}\n__sfc__.render = render`
@@ -54,13 +56,13 @@ export function compileSfc(filename: string, source: string, options: CompileOpt
   } else if (hasScript) {
     const script = compileScript(descriptor, {
       id, inlineTemplate: true, isProd,
-      templateOptions: { ssr: !!options.ssr, ssrCssVars: [], compilerOptions: { scopeId } },
+      templateOptions: { ssr: !!options.ssr, ssrCssVars: [], compilerOptions: { ...CUSTOM_ELEMENTS, scopeId } },
     })
     code = script.content.replace(/export default\s*/, 'const __sfc__ = ')
   } else {
     code = 'const __sfc__ = {}'
     if (descriptor.template) {
-      const template = compileTemplate({ id, filename, source: descriptor.template.content, scoped, isProd, ssr: !!options.ssr, compilerOptions: { scopeId } })
+      const template = compileTemplate({ id, filename, source: descriptor.template.content, scoped, isProd, ssr: !!options.ssr, compilerOptions: { ...CUSTOM_ELEMENTS, scopeId } })
       code += `\n${template.code.replace(/export function (ssrRender|render)/, 'function render')}\n__sfc__.${options.ssr ? 'ssrRender' : 'render'} = render`
     }
   }

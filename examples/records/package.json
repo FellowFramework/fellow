@@ -11,6 +11,7 @@
     "fellow": "fellow"
   },
   "dependencies": {
+    "@fellowframework/ask": "workspace:*",
     "@fellowframework/core": "workspace:*",
     "@fellowframework/vue": "workspace:*",
     "@inertiajs/vue3": "^3.11.0",

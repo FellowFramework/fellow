@@ -1,0 +1,48 @@
+{
+  "name": "@fellowframework/ask",
+  "version": "1.0.0-alpha.4",
+  "description": "Ask an application about itself, on the user's device: section search, the browser's built-in model, page translation and WebMCP tools. One custom element, <fellow-ask>, for any front end.",
+  "license": "MIT",
+  "homepage": "https://fellow.run/docs/knowledge",
+  "keywords": [
+    "fellow",
+    "framework",
+    "web-component",
+    "on-device-ai",
+    "prompt-api",
+    "webmcp",
+    "llms-txt",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "type": "module",
+  "sideEffects": [
+    "./src/element.ts",
+    "./dist/element.js"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "bun": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./element": {
+      "types": "./src/element.ts",
+      "bun": "./src/element.ts",
+      "default": "./dist/element.js"
+    }
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "bun build src/index.ts src/element.ts --outdir dist --target browser --format esm --splitting --minify-syntax"
+  },
+  "devDependencies": {
+    "@fellowframework/core": "workspace:*"
+  }
+}

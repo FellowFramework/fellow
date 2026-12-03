@@ -26,8 +26,7 @@ export default defineConfig({ integrations: [fellowAstro()] })
 ```
 
 It adds the virtual module `virtual:fellow`, which exports `version`: the installed `@fellowframework/core`.
-For its types, add `/// <reference types="@fellowframework/astro/virtual" />` to `src/env.d.ts` (from
-1.0.0-alpha.4; before that, declare the module there yourself).
+For its types, add `/// <reference types="@fellowframework/astro/virtual" />` to `src/env.d.ts`.
 
 ## The documentation as a content collection
 
@@ -69,6 +68,12 @@ export const GET = fellowEndpoint(listDocuments)
 The route runs through the whole Fellow pipeline: identity, permission, tenant, input and output validation
 (see `fellow docs routes`). Path parameters come from Astro's `params`; the file name decides the URL, so keep it
 equal to the contract's `path`.
+
+## Ask and search on the site
+
+`<fellow-ask>` from `@fellowframework/ask` works in an Astro page: import `@fellowframework/ask/element` from a
+`<script>` and point `source` at a Markdown file of the site (fellow.run uses its `/llms-full.txt`). See
+`fellow docs knowledge`.
 
 ## Limits
 

@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
 const dryRun = process.argv.includes('--dry-run')
-const order = ['core', 'build', 'vue', 'cli', 'astro']
+const order = ['core', 'build', 'vue', 'cli', 'astro', 'ask']
 const version: string = (await Bun.file(join(root, 'packages/core/package.json')).json()).version
 
 for (const name of order) {
@@ -24,6 +24,11 @@ for (const name of order) {
   if (published.stdout.toString().trim() === version) {
     console.log(`@fellowframework/${name}@${version} is already on npm, skipping.`)
     continue
+  }
+  // @fellowframework/ask is used outside Bun, so it ships compiled JavaScript (dist/ is not in git).
+  if (name === 'ask') {
+    await $`bun run build`.cwd(cwd)
+    if (!(await Bun.file(join(cwd, 'dist/element.js')).exists())) throw new Error('packages/ask/dist was not built')
   }
   await $`bun publish --access public ${dryRun ? ['--dry-run'] : []}`.cwd(cwd)
 }
