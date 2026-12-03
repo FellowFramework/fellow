@@ -12,7 +12,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./docs": "./src/docs.ts"
+    "./docs": "./src/docs.ts",
+    "./virtual": { "types": "./src/virtual.d.ts" }
   },
   "files": ["src"],
   "engines": {
