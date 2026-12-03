@@ -26,9 +26,11 @@ not accept pre-releases.
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org), in English: `feat:` is a minor change,
 `fix:` a patch, `feat!:` or a `BREAKING CHANGE:` footer a major change (during pre-releases they only advance the
-pre-release number). Releases are computed from the commits by semantic-release: branch `main` publishes stable
-versions, branches `alpha`, `beta` and `rc` publish pre-releases under the npm dist-tags of the same name. The three
-packages always share one version.
+pre-release number). All `@fellow/*` packages share one version, set in their `package.json`. Tags and GitHub
+releases are never made by hand: on every push to `main`, the `release` workflow (`.github/workflows/release.yml`)
+runs the type check and the tests on the pinned Bun and, when `v<version>` does not exist yet, creates the tag and
+the release with the notes of that version from `CHANGELOG.md` (a pre-release when the version has a label such as
+`-alpha.1`). To release, bump the version in every package and add its `CHANGELOG.md` section in the same commit.
 
 ## What is part of the public contract
 

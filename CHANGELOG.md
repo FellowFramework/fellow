@@ -1,7 +1,7 @@
 # Changelog
 
-All notable changes to Fellow Framework are recorded here. From the first published pre-release on, entries are
-generated from [Conventional Commits](https://www.conventionalcommits.org) by semantic-release.
+All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
+release, created by the `release` workflow when the version reaches `main`.
 
 ## 1.0.0-alpha.1 (2026-12-03)
 
