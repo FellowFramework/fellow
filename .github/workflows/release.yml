@@ -1,0 +1,78 @@
+# Tags and GitHub releases are made here, never by hand: on every push to main, the version in package.json
+# (all @fellow/* packages share it) is released once, after typecheck and tests pass on the pinned Bun.
+# A version with a pre-release label (1.0.0-alpha.1) becomes a GitHub pre-release. Notes come from CHANGELOG.md.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      exists: ${{ steps.read.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version packages/core/package.json)
+          for pkg in packages/*/package.json; do
+            [ "$(jq -r .version "$pkg")" = "$version" ] || { echo "::error file=$pkg::version differs from $version"; exit 1; }
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --silent 2>/dev/null; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "v$version is already released."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  verify:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      # Database tests are skipped without DATABASE_URL; browser tests are skipped without Playwright.
+      - run: bun test packages
+        env:
+          FELLOW_NO_LOG: '1'
+
+  release:
+    needs: [version, verify]
+    if: needs.version.outputs.exists == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          awk -v v="$VERSION" '
+            index($0, "## " v " ") == 1 || $0 == "## " v { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error file=CHANGELOG.md::no section for $VERSION"; exit 1; }
+          flags=()
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Fellow Framework $VERSION" --notes-file notes.md "${flags[@]}"
