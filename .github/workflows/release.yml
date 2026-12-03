@@ -90,4 +90,4 @@ jobs:
           [ -s notes.md ] || { echo "::error file=CHANGELOG.md::no section for $VERSION"; exit 1; }
           flags=()
           case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Fellow Framework $VERSION" --notes-file notes.md "${flags[@]}"
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Fellow Framework $VERSION" --notes-file notes.md "${flags[@]}"
