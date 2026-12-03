@@ -1,6 +1,6 @@
 # Fellow Framework — guide for coding agents working on the framework itself
 
-- Runtime: Bun. Install with `bun install`. Never use npm or node to run code here.
+- Runtime: Bun only (`bun install`, `bun run`, `bunx`); there is no Node.js step.
 - Verify every change with `bun run typecheck` and `bun test packages`. Database tests need `DATABASE_URL` in `.env` (non-superuser role); without it they are skipped, so say so in your report.
 - After changing generators or the app template, regenerate and verify the reference app:
   `cd examples/records && bun fellow check --tests && bun fellow build`.
