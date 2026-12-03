@@ -13,6 +13,15 @@ First release on npm.
   `@fellowframework/cli` (were `@fellow/*`, a scope the project does not own on npm). Replace the scope in
   `package.json` and in imports. The `fellow` command and the `fellow:` ranges do not change.
 
+### Features
+
+- **Pages readable without JavaScript:** `definePage({ document })` puts a title, head tags and body HTML in
+  the first response, from the validated props. `escapeHtml` is exported for it.
+- **Static export:** `fellow build --preset static` writes every public page as an HTML file into
+  `.output/public` and follows their links, for documentation and landing pages on a static host.
+- **Guides:** `fellow docs vue`, `fellow docs react` and `fellow docs astro` (what works today for each front
+  end; only Vue is first-class).
+
 ### Distribution
 
 - Published on npm under the `alpha` dist-tag, which `latest` follows until 1.0.0:

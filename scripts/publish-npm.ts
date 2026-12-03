@@ -26,5 +26,13 @@ for (const name of order) {
     continue
   }
   await $`bun publish --access public ${dryRun ? ['--dry-run'] : []}`.cwd(cwd)
-  if (!dryRun && version.includes('-')) await $`npm dist-tag add @fellowframework/${name}@${version} latest`.nothrow()
+}
+
+// After every package is out (so a 2FA prompt here cannot interrupt the publishes): `latest` follows pre-releases.
+if (!dryRun && version.includes('-')) {
+  for (const name of order) {
+    const tags = (await $`npm view @fellowframework/${name} dist-tags --json`.quiet().nothrow()).stdout.toString()
+    if (tags.includes(`"latest": "${version}"`) || tags.includes(`"latest":"${version}"`)) continue
+    await $`npm dist-tag add @fellowframework/${name}@${version} latest`
+  }
 }

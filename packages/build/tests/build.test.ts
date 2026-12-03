@@ -3,6 +3,8 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compileSfc, readTemplate, renderShell } from '../src'
 import { bundleDependencies, depId } from '../src/dev'
+import { appNitroConfig } from '../src/nitro'
+import { prerenderRoutes } from '@fellowframework/core/nitro'
 
 const SFC = `<script setup lang="ts">
 import { ref } from 'vue'
@@ -63,4 +65,13 @@ test('dependencies are pre-bundled once with shared chunks (one Vue instance for
   expect(outputs.get('not-installed-pkg.js')).toContain('cannot resolve dependency "not-installed-pkg"')
   // Development build: Vue's HMR runtime is present.
   expect([...outputs.values()].join('\n')).toContain('__VUE_HMR_RUNTIME__')
+})
+
+test('a static build prerenders the public pages that have no tenant and no path parameters', async () => {
+  const routes = await prerenderRoutes(join(import.meta.dir, '../../../examples/records'))
+  expect(routes).toContain('/')
+  expect(routes.every((route) => !/[:*]/.test(route) && !route.startsWith('/api/'))).toBe(true)
+  const config = await appNitroConfig(join(import.meta.dir, '../../../examples/records'), { dev: false, preset: 'static' })
+  expect((config as { prerender?: { routes: string[]; crawlLinks: boolean } }).prerender).toMatchObject({ routes, crawlLinks: true, autoSubfolderIndex: false })
+  expect('prerender' in (await appNitroConfig(join(import.meta.dir, '../../../examples/records'), { dev: false }))).toBe(false)
 })

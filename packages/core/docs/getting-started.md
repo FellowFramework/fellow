@@ -25,5 +25,5 @@ Every template passes `fellow check` as generated and ships with `src/fellow.gen
 2. `fellow make:resource <module>.<entity> --fields ...` for the first feature, then `fellow check --tests`.
 3. `fellow tenant:create <slug> --name ...` and `fellow token --tenant <uuid> --permission <p>` to call the API.
 
-Read next: `fellow docs modules`, `fellow docs routes`, `fellow docs pages`, `fellow docs tenancy`, and
+Read next: `fellow docs modules`, `fellow docs routes`, `fellow docs pages`, `fellow docs vue`, `fellow docs tenancy`, and
 `fellow docs publishing` for module authors. `fellow docs deployment` covers production.

@@ -7,6 +7,7 @@
 | development | `fellow dev` | Nitro dev server + Fellow module server on Bun, state-preserving HMR ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | Local work |
 | production | `fellow build` | `.output/` (Nitro server + `public/`), run with `bun .output/server/index.mjs` | Containers, VMs, PaaS — the default |
 | compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Hosts without Bun, single-file delivery |
+| static | `fellow build --preset static` | `.output/public/`: one HTML file per public page (`/docs/vue` → `docs/vue.html`), plus `public/` | Documentation and landing pages on a static host; no server, no database (see `fellow docs pages`) |
 
 The compiled profile builds the production output and then runs `bun build --compile` on it. Copy the executable and
 the `public/` directory next to it together; static assets are served from there. Cross-compile with

@@ -1,10 +1,8 @@
 import { join } from 'node:path'
-import { fellowNitro } from '@fellowframework/core/nitro'
+import { fellowNitro, prerenderRoutes } from '@fellowframework/core/nitro'
 import { SHELL_FILE } from './shell'
 
 export const COMPATIBILITY_DATE = '2026-12-03'
-
-
 
 export interface AppNitroOptions {
   dev: boolean
@@ -22,6 +20,14 @@ export interface AppNitroOptions {
  */
 export async function appNitroConfig(root: string, options: AppNitroOptions) {
   const fellow = await fellowNitro(root)
+  // A static build has no server: every public page becomes an HTML file, and the links in what the pages render
+  // on the server (`document` in definePage) lead to the pages with parameters. `/docs/vue` is written as
+  // `docs/vue.html`, not `docs/vue/index.html`: hosts serve the first at the page's own path, and redirect the
+  // second to `/docs/vue/`, which is no longer the URL the application links to.
+  const prerender =
+    !options.dev && options.preset === 'static'
+      ? { prerender: { routes: await prerenderRoutes(root), crawlLinks: true, failOnError: true, autoSubfolderIndex: false } }
+      : {}
   return {
     rootDir: root,
     dev: options.dev,
@@ -34,9 +40,11 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     // URLs without a route still boot the client, which shows the not-found page.
     renderer: { template: join(root, SHELL_FILE) },
     ...fellow,
-    // The dev worker runs inside Bun too. With Nitro's default `node` target for the nitro-dev preset, Bun.build
-    // emits `import ... from "node:bun"` for `bun` (nitrojs/nitro#4999, fixed on main by #5043, unreleased).
-    ...(options.dev ? { bunConfig: { target: 'bun' as const } } : {}),
+    ...prerender,
+    // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target
+    // for those presets, Bun.build emits `import ... from "node:bun"` for `bun` (nitrojs/nitro#4999, fixed on main
+    // by #5043, unreleased).
+    ...(options.dev || options.preset === 'static' ? { bunConfig: { target: 'bun' as const } } : {}),
     ...(options.dev && options.modulePort ? { devProxy: { '/_fellow/dev/**': { target: `http://127.0.0.1:${options.modulePort}` } } } : {}),
   }
 }

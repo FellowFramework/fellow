@@ -85,6 +85,19 @@ function pageShell(root: string): string {
   return existsSync(file) ? readFileSync(file, 'utf8') : DEFAULT_SHELL
 }
 
+/**
+ * Paths that a static build (`fellow build --preset static`) renders to HTML files: public pages without a
+ * tenant and without path parameters. Pages with parameters are found by following the links of these.
+ */
+export async function prerenderRoutes(root = process.cwd()): Promise<string[]> {
+  const project = await loadChecked(root)
+  return project.modules
+    .flatMap((module) => module.routes.map((route) => route.contract as { kind?: string; path: string; access: unknown; tenant: string }))
+    .filter((contract) => contract.kind === 'page' && contract.access === 'public' && contract.tenant === 'none' && !/[:*]/.test(contract.path))
+    .map((contract) => contract.path)
+    .sort()
+}
+
 /** Route handlers only. Prefer `fellowNitro()`, which also boots the application. */
 export async function fellowHandlers(root = process.cwd()): Promise<NitroHandlerEntry[]> {
   return handlersOf(await loadChecked(root))

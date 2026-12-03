@@ -49,6 +49,12 @@ export interface PageContract<
   audit?: boolean | string
   /** Feature flag that must be on for the tenant; otherwise the page answers 404. */
   flag?: string
+  /**
+   * Server-rendered parts of the HTML document of a first visit, from the validated props: what crawlers, agents
+   * and browsers without JavaScript read. The client replaces `body` when it mounts (there is no hydration), so
+   * render the same content the component shows. Not called for Inertia (JSON) visits.
+   */
+  document?: (args: { props: z.output<S>; request: Request }) => PageDocument | Promise<PageDocument>
   handler: (args: { input: { params: Infer<P>; query: Infer<Q> }; identity: Identity | null; request: Request }) =>
     | Promise<PropsInput<S>>
     | PropsInput<S>
@@ -58,6 +64,22 @@ export interface FellowPage<P = unknown, Q = unknown, S = unknown> {
   (event: { req: Request & { ip?: string }; context?: { params?: Record<string, string> } }): Promise<Response>
   contract: PageContract & { method: 'GET'; kind: 'page' }
   readonly __types?: { params: P; query: Q; props: S extends z.ZodType ? z.output<S> : never }
+}
+
+export interface PageDocument {
+  /** Replaces the shell's `<title>`. Plain text: escaped by the framework. */
+  title?: string
+  /** HTML appended to `<head>` (meta, canonical, JSON-LD). Trusted: escape values with `escapeHtml`. */
+  head?: string
+  /** HTML placed inside `<div id="app">` until the client mounts. Trusted: escape values with `escapeHtml`. */
+  body?: string
+}
+
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+
+/** Escapes text for HTML content and attribute values. */
+export function escapeHtml(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]!)
 }
 
 export interface PageObject {
@@ -80,10 +102,18 @@ function escapeJson(page: PageObject): string {
   return JSON.stringify(page).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028|\u2029/g, '')
 }
 
-async function renderHtml(request: Request, page: PageObject, status = 200): Promise<Response> {
-  const shell = await shellLoader(request)
+async function renderHtml(request: Request, page: PageObject, status = 200, document: PageDocument = {}): Promise<Response> {
+  let shell = await shellLoader(request)
+  // Replacement functions keep `$` sequences in the content literal.
+  if (document.title !== undefined) {
+    const title = `<title>${escapeHtml(document.title)}</title>`
+    shell = /<title>[\s\S]*?<\/title>/i.test(shell) ? shell.replace(/<title>[\s\S]*?<\/title>/i, () => title) : shell.replace('</head>', () => `${title}</head>`)
+  }
+  if (document.head) shell = shell.replace('</head>', () => `${document.head}</head>`)
   const script = `<script data-page="app" type="application/json">${escapeJson(page)}</script>`
-  const html = shell.includes('<div id="app">') ? shell.replace('<div id="app">', `${script}<div id="app">`) : shell.replace('</body>', `${script}</body>`)
+  const html = shell.includes('<div id="app">')
+    ? shell.replace('<div id="app">', () => `${script}<div id="app">${document.body ?? ''}`)
+    : shell.replace('</body>', () => `${script}${document.body ?? ''}</body>`)
   return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', vary: 'X-Inertia' } })
 }
 
@@ -162,7 +192,9 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
         ...(Object.keys(deferredProps).length && { deferredProps }),
       }
       if (inertia) return Response.json(page, { headers: { 'x-inertia': 'true', vary: 'X-Inertia' } })
-      return renderHtml(request, page)
+      // Deferred props are absent on a first visit: `document` sees what the browser receives.
+      const document = contract.document ? await contract.document({ props: parsed.data as never, request }) : undefined
+      return renderHtml(request, page, 200, document)
     },
     onError(error) {
       const loginPath = getApp().loginPath
