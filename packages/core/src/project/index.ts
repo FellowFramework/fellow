@@ -14,6 +14,7 @@ export {
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 export { validateProject } from './validator'
 export { buildIntelligence, buildOpenApi, type Intelligence } from './intelligence'
+export { buildKnowledge, contractsKnowledge, docsKnowledge, documentSections } from './knowledge'
 export { CLIENT_TYPES_FILE, generateClientTypes } from './client-types'
 export { migrate, migrationStatus, orderedMigrations, planModuleChanges, type MigrateResult, type MigrationState, type ModuleChange } from './migrations'
 export { tenantIsolationReport, type IsolationReport, type TableIsolation } from './isolation'

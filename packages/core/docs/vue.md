@@ -58,6 +58,12 @@ const form = useForm(api, 'records.documents.create', { title: '' }, { schema: d
 </script>
 ```
 
+## Help inside the application
+
+`<fellow-ask>` answers questions from the application's own `docs/` and contracts, on the user's device. Import
+`@fellowframework/ask/element` in the page and use the tag; the build leaves `fellow-*` tags to the browser. See
+`fellow docs knowledge`.
+
 ## Rules the validator enforces
 
 - Components import schemas from `@fellowframework/core/contracts` (browser-safe) or from entity files, never

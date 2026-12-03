@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors } from './diagnostics'
 import type { HttpMethod } from './route'
-import { loadProject, validateProject, type Project } from './project'
+import { buildKnowledge, loadProject, validateProject, type Project } from './project'
 
 export interface NitroHandlerEntry {
   route: string
@@ -21,11 +21,12 @@ async function loadChecked(root: string): Promise<Project> {
   return project
 }
 
-/** Framework endpoints: liveness, readiness and the Server-Sent Events stream. */
+/** Framework endpoints: liveness, readiness, the Server-Sent Events stream and the application's knowledge. */
 export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/health', method: 'GET', handler: join(import.meta.dir, 'handlers/health.ts') },
   { route: '/__fellow/ready', method: 'GET', handler: join(import.meta.dir, 'handlers/ready.ts') },
   { route: '/__fellow/events', method: 'GET', handler: join(import.meta.dir, 'handlers/events.ts') },
+  { route: '/__fellow/knowledge.txt', method: 'GET', handler: join(import.meta.dir, 'handlers/knowledge.ts') },
 ]
 
 function handlersOf(project: Project): NitroHandlerEntry[] {
@@ -72,6 +73,8 @@ export async function fellowNitro(root = process.cwd()) {
     virtual: {
       '#fellow/app': () => bootModuleCode(project),
       '#fellow/shell': () => `export default ${JSON.stringify(pageShell(root))}`,
+      // Generated when the server is built: docs/ does not exist in .output, and the contracts are known here.
+      '#fellow/knowledge': () => `export default ${JSON.stringify(buildKnowledge(project))}`,
     },
   }
 }

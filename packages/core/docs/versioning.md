@@ -2,8 +2,8 @@
 
 ## The framework
 
-`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build`, `@fellowframework/cli` and
-`@fellowframework/astro` are released together with the same version and follow semantic
+`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build`, `@fellowframework/cli`,
+`@fellowframework/astro` and `@fellowframework/ask` are released together with the same version and follow semantic
 versioning. From 1.0.0 on only major releases break and a patch never changes behaviour except to fix a bug. Every breaking change is listed in `fellow docs upgrading` and in `fellow upgrade:check`, together with
 its automatic codemod when one is possible. Deprecated APIs keep working for at least one minor release and are
 reported by `fellow check` before they are removed.

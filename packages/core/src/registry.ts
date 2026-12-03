@@ -1,3 +1,4 @@
+import type { KnowledgeOptions } from './knowledge'
 import { setRoleExpander, type Identity } from './context'
 import type { Middleware } from './middleware'
 import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
@@ -28,6 +29,11 @@ export interface AppDefinition {
   moduleActivation?: boolean
   /** Record every 403 of an identity bound to a tenant in the audit log (`access.denied`). Default: true. */
   auditDenials?: boolean
+  /**
+   * Serve what the application knows about itself (`docs/` and the contracts) at `/__fellow/knowledge.txt`, for
+   * `<fellow-ask>` and for agents. Off unless set. See `fellow docs knowledge`.
+   */
+  knowledge?: KnowledgeOptions
   /** Called for every unexpected (5xx) error, after it was logged. */
   onError?: (error: unknown, details: { requestId: string; route?: string }) => void
 }

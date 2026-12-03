@@ -12,6 +12,7 @@
     "examples/records": {
       "name": "records",
       "dependencies": {
+        "@fellowframework/ask": "workspace:*",
         "@fellowframework/core": "workspace:*",
         "@fellowframework/vue": "workspace:*",
         "@inertiajs/vue3": "^3.11.0",
@@ -25,9 +26,16 @@
         "typescript": "^5.9.0",
       },
     },
+    "packages/ask": {
+      "name": "@fellowframework/ask",
+      "version": "1.0.0-alpha.4",
+      "devDependencies": {
+        "@fellowframework/core": "workspace:*",
+      },
+    },
     "packages/astro": {
       "name": "@fellowframework/astro",
-      "version": "1.0.0-alpha.3",
+      "version": "1.0.0-alpha.4",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -43,7 +51,7 @@
     },
     "packages/build": {
       "name": "@fellowframework/build",
-      "version": "1.0.0-alpha.3",
+      "version": "1.0.0-alpha.4",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -62,7 +70,7 @@
     },
     "packages/cli": {
       "name": "@fellowframework/cli",
-      "version": "1.0.0-alpha.3",
+      "version": "1.0.0-alpha.4",
       "bin": {
         "fellow": "./src/bin.ts",
       },
@@ -74,7 +82,7 @@
     },
     "packages/core": {
       "name": "@fellowframework/core",
-      "version": "1.0.0-alpha.3",
+      "version": "1.0.0-alpha.4",
       "dependencies": {
         "@opentelemetry/api": "^1.9.0",
         "jose": "^6.0.0",
@@ -94,7 +102,7 @@
     },
     "packages/vue": {
       "name": "@fellowframework/vue",
-      "version": "1.0.0-alpha.3",
+      "version": "1.0.0-alpha.4",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -186,6 +194,8 @@
     "@emnapi/runtime": ["@emnapi/runtime@1.11.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA=="],
 
     "@emnapi/wasi-threads": ["@emnapi/wasi-threads@1.2.3", "", { "dependencies": { "tslib": "^2.4.0" } }, "sha512-ELEBe8PsLvvJ6QMr0zLt8ffvOHW/dc1m3CEzNMg7aJUv3bMaoDtw2TXyDAwkYBuroxxuHEwhRTLJSe5sya547g=="],
+
+    "@fellowframework/ask": ["@fellowframework/ask@workspace:packages/ask"],
 
     "@fellowframework/astro": ["@fellowframework/astro@workspace:packages/astro"],
 

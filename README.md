@@ -4,7 +4,7 @@
 
 AI-first engineering platform for modular, secure, multi-tenant applications, on **Nitro 3, Bun, Vue 3 and PostgreSQL**. https://fellow.run · Docs: https://fellow.run/docs
 
-Version **1.0.0-alpha.3** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.4** (pre-release, on npm as `@fellowframework/*`). The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md), [CHANGELOG](CHANGELOG.md)). What does not exist yet is listed under [Status](#status).
 
 ## What works today
 
@@ -77,6 +77,7 @@ curl -X POST localhost:3000/api/records/documents \
 | `packages/core` | `@fellowframework/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
 | `packages/vue` | `@fellowframework/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
 | `packages/astro` | `@fellowframework/astro`: Astro integration (docs as a content collection, routes as endpoints); https://fellow.run uses it |
+| `packages/ask` | `@fellowframework/ask`: `<fellow-ask>`, questions answered on the user's device from the application's docs and contracts; search for browser agents (WebMCP) |
 | `packages/core/docs` | Documentation versioned with the code, read by `fellow docs` and `fellow context` |
 | `packages/cli` | `@fellowframework/cli`: the `fellow` command |
 | `packages/build` | `@fellowframework/build`: client build, dev server with HMR and Nitro build, all on Bun |

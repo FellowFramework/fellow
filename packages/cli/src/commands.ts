@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { compileOutput } from './compile'
-import { FELLOW_VERSION, FellowError, type RouteAccess, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
+import { FELLOW_VERSION, FellowError, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { runTests, type TestSummary } from './agent/tests'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
@@ -372,6 +372,22 @@ export const projectCommands: Command[] = [
       const pkg = JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string; version?: string }
       const document = buildOpenApi(project, { title: pkg.name ?? 'Fellow application', version: pkg.version ?? '0.0.0' })
       return { data: document, text: JSON.stringify(document, null, 2) }
+    },
+  },
+  {
+    name: 'knowledge',
+    summary: 'Print what the application knows about itself (docs/ and the contracts) as Markdown sections.',
+    usage: 'fellow knowledge [--source docs|contracts]',
+    options: [{ name: 'source', type: 'string', description: 'Only one source: docs or contracts. Default: both.' }],
+    async run(context) {
+      const source = context.flags.source as string | undefined
+      if (source !== undefined && source !== 'docs' && source !== 'contracts') throw new UsageError('--source must be docs or contracts.')
+      const project = await loadProject(context.root)
+      const parts = buildKnowledge(project)
+      const sources: KnowledgeSource[] = source ? [source] : ['docs', 'contracts']
+      const text = knowledgeText(parts, sources)
+      const sections = text.split(/\n(?=## )/).slice(1).map((section) => ({ title: section.slice(3, section.indexOf('\n') === -1 ? undefined : section.indexOf('\n')).trim(), body: section.replace(/^## .+\n?/, '').trim() }))
+      return { data: { title: parts.title, sources, sections }, text }
     },
   },
   {

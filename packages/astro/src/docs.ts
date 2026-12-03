@@ -32,7 +32,7 @@ export interface DocsOptions {
 /** Reading order. A guide that is not listed still appears, under "More": new docs need no change here. */
 export const DOCS_GROUPS: [label: string, slugs: string[]][] = [
   ['Start', ['getting-started', 'conventions', 'principles']],
-  ['Build', ['modules', 'routes', 'pages', 'database', 'services', 'auth', 'tenancy', 'testing']],
+  ['Build', ['modules', 'routes', 'pages', 'database', 'services', 'auth', 'tenancy', 'knowledge', 'testing']],
   ['Front ends', ['vue', 'react', 'astro']],
   ['Agents and CLI', ['agents', 'cli', 'diagnostics']],
   ['Operate', ['operations', 'deployment', 'dependencies']],
