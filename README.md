@@ -16,7 +16,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748B?style=flat-square" alt="MIT license"></a>
 </p>
 
-**Fellow is an AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications. It runs on Bun, Nitro 3, Vue 3 and PostgreSQL, and it is built so that coding agents and people can work on the same codebase safely.**
+**Fellow is an AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications. It runs on Bun, Nitro 3 and PostgreSQL, with Vue 3, Astro or React on the front end, and it is built so that coding agents and people can work on the same codebase safely.**
 
 Every command speaks JSON with stable exit codes, every change carries evidence, and the risky ones wait for a person.
 
@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.5**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.6**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -61,7 +61,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 
 ## What works today
 
-- **Schemas your way**: contracts are Zod by default (compiled on the server for speed) and accept any Standard Schema, such as ArkType or Valibot ([ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md)).
+- **Schemas your way**: contracts are Zod by default, compiled on the server (a route about 33% faster) and the language coding agents know best; they also accept any Standard Schema, such as ArkType or Valibot ([ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md)).
 - **Contract routes** (`defineRoute`): authentication, permission, tenant, input and output validation enforced by the pipeline. Nitro still does the routing.
 - **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
@@ -164,10 +164,16 @@ curl -X POST localhost:3000/api/records/documents \
 ## FAQ
 
 ### What is Fellow Framework?
-An open-source, MIT-licensed TypeScript framework for modular, multi-tenant business applications on Bun, Nitro 3, Vue 3 and PostgreSQL. It is designed so that AI coding agents and people work on the same codebase safely: contracts declare what the application does, and the framework enforces authentication, permissions, tenant isolation and validation.
+An open-source, MIT-licensed TypeScript framework for modular, multi-tenant business applications on Bun, Nitro 3 and PostgreSQL, with Vue 3 pages, Astro sites or a React app on its API. It is designed so that AI coding agents and people work on the same codebase safely: contracts declare what the application does, and the framework enforces authentication, permissions, tenant isolation and validation.
 
 ### How is Fellow different from Nuxt, Next.js or Laravel?
 Those frameworks are built for people writing code. Fellow is built for people and agents operating a codebase together: every CLI command has `--json` and stable exit codes, the project describes itself (`fellow intel`, `fellow knowledge`, OpenAPI), an MCP server ships in the CLI, and risky steps such as destructive migrations need a human approval bound to the exact content. It also enforces multi-tenancy in the database with row-level security, which none of them do by default.
+
+### Which front ends does Fellow support?
+Three, each with a guide that says plainly what exists. **Vue 3** is the first-class one: pages over the Inertia protocol, a generated typed client, forms and queries ([guide](https://fellow.run/docs/vue)). **Astro** has an integration that reads the docs as a content collection and serves routes as endpoints; https://fellow.run is built with it ([guide](https://fellow.run/docs/astro)). **React** works today as a client of a Fellow API, with types from OpenAPI and the same Zod schemas; a React page adapter does not exist yet ([guide](https://fellow.run/docs/react)).
+
+### Why does Fellow use Zod for contracts?
+For performance and for compatibility with AI tooling. Compiled on the server with `z.compile`, Zod makes a Fellow route about 33% faster and lands within about 15% of ArkType, the fastest library measured, while being the cheapest for the type checker that runs on every agent iteration (0.3 s for 150 schemas, against 1.4 s for ArkType and 0.9 s for Valibot). Zod is also what agents know best (about 438 M weekly npm downloads, against 34.5 M for Valibot and 3.1 M for ArkType), what the MCP SDK takes, and it emits JSON Schema natively for OpenAPI and MCP tools. Contracts still accept any Standard Schema, so a route can use ArkType or Valibot. Numbers and method: [ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md).
 
 ### Does Fellow run on Node.js?
 No. Fellow runs on Bun only (≥ 1.4.4): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.

@@ -45,8 +45,30 @@ route rounds varied by up to ±40%, which is why the median is reported.
   output) dominates, and a real request adds the database, which costs far more than any of them.
 - ArkType and Valibot are faster on invalid input and at boot. Valibot is much smaller in the browser; ArkType
   without its build-time precompilation (`@ark/aot`) is much larger.
-- ArkType costs about 4× Zod's type-check time and 13× its type instantiations; Valibot about 3× and 5×. `fellow
-  check` runs `tsc` on every agent iteration, and agents know Zod best.
+- ArkType costs about 4× Zod's type-check time and 13× its type instantiations; Valibot about 3× and 5×.
+
+## Why Zod stays the default
+Two reasons, performance and compatibility with AI tooling, each measured where it could be.
+
+**Performance where Fellow pays for it.**
+- In a route, compiled Zod serves 99 k requests/s with a valid body: ahead of Valibot (87 k) and about 14% behind
+  ArkType (115 k). Once the database is part of the request, that gap is noise.
+- In the type checker, Zod is the cheapest of the three: 0.3 s for 150 schemas, against 1.4 s for ArkType and 0.9 s
+  for Valibot. `fellow check` runs `tsc` on every agent iteration, so this is the cost an agent pays on each
+  change, not once per deploy.
+- Where Zod loses, it loses openly: ArkType and Valibot are faster on invalid input and at boot, and Valibot ships
+  far less to the browser. An application that needs that can switch per route without forking Fellow.
+
+**Compatibility with AI tooling.**
+- **Adoption.** On npm, Zod had 438 M downloads in the week of 2026-11-26 to 2026-12-02, against 34.5 M for Valibot
+  and 3.1 M for ArkType. Coding agents have seen far more Zod in training and in the docs they read, so Zod is
+  what they write by default. Fellow has not measured agent error rates per library; the agent benchmark
+  (`benchmarks/agent`) can measure them.
+- **MCP.** `fellow mcp` uses the official MCP TypeScript SDK 1.x, which takes Zod schemas for tools (its peer
+  dependency is `zod ^3.25 || ^4.0`). The SDK's v2 accepts any Standard Schema, so this is a reason today, not a
+  lock-in.
+- **JSON Schema without extra packages.** OpenAPI, MCP tools and agent context consume JSON Schema. Zod 4 emits it
+  natively (`z.toJSONSchema`), and so does ArkType; Valibot needs `@valibot/to-json-schema`.
 
 ## Consequences
 - An application can use ArkType or Valibot for its routes and forms without forking Fellow, and Zod applications
