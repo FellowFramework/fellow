@@ -56,8 +56,9 @@ unless the application is public. For public help, serve only `docs`: `{ sources
 
 ## `<fellow-ask>`
 
-`@fellowframework/ask` is a browser package with no dependencies. It ships compiled JavaScript, so it works in
-any front end and bundler, or straight from a `<script type="module">`.
+`@fellowframework/ask` is a browser package: the element and the root entry have no dependencies (only its
+`/mcp` entry, for servers, uses the MCP SDK). It ships compiled JavaScript, so it works in any front end and bundler,
+or straight from a `<script type="module">`.
 
 ```bash
 bun add @fellowframework/ask
@@ -121,6 +122,46 @@ if (await translator.available()) await translator.translate()       // translat
 
 `source` may be any Markdown text with `## ` sections, not only the one Fellow generates: an `llms-full.txt`, a
 handbook, a changelog.
+
+## Agent tools: WebMCP and an MCP endpoint
+
+A tool for agents is written once, as plain data and a function, and offered two ways
+([ADR 0020](adr/0020-agent-tools-webmcp-and-mcp-endpoint.md)):
+
+```ts
+// tools.ts: shared by the page and the server
+import { defineTool, searchTool, createIndex } from '@fellowframework/ask'
+
+export const status = defineTool({
+  name: 'shop_status',
+  description: 'Returns the version and what is not built yet.',
+  inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true },
+  run: () => ({ version: '1.2.0', notYet: ['refunds by bank transfer'] }), // an object: text and structuredContent
+})
+```
+
+```ts
+// In the page: WebMCP, where the browser has it (returns the names registered, none elsewhere)
+import { registerTools } from '@fellowframework/ask'
+await registerTools([status], { onUse: (name) => console.info('an agent used', name) })
+```
+
+```ts
+// On the server (Cloudflare Workers, Bun, Deno): an MCP endpoint over Streamable HTTP
+import { createMcpEndpoint } from '@fellowframework/ask/mcp'
+const mcp = createMcpEndpoint({ name: 'shop-docs', version: '1.2.0', tools: [status, searchTool(index)] })
+export default { fetch: (request: Request) => (new URL(request.url).pathname === '/mcp' ? mcp.fetch(request) : new Response('Not found', { status: 404 })) }
+```
+
+- `inputSchema` is JSON Schema; the endpoint validates every call against it and refuses what does not match.
+  Throw an `Error` in `run` to report a failure.
+- `searchTool(index, { name, source, maxLimit })` searches the `## ` sections of a text: a `SectionIndex` from
+  `createIndex(text)`, an `Ask`, or any object with `search(query, limit)`. `<fellow-ask>` registers one for its text.
+- The endpoint is stateless and public: it does no authentication or rate limiting (put the platform's limiter in
+  front of it) and sends CORS headers for any origin unless `origin` says otherwise.
+- https://fellow.run is the reference: one module of tools, registered on its pages and served at
+  https://fellow.run/mcp.
 
 ## Limits
 

@@ -115,7 +115,8 @@ Every call is logged to `.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/
 disables it).
 
 **Before a project exists: `https://fellow.run/mcp`**, a public, read-only server over Streamable HTTP, with no
-sign-in. It searches and serves this documentation for the version published on the site and gives the commands to
+sign-in, built with `createMcpEndpoint` from `@fellowframework/ask/mcp` (an application can serve its own the same
+way: `fellow docs knowledge`). It searches and serves this documentation for the version published on the site and gives the commands to
 start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_plan_resource`,
 `fellow_explain_exit_code`, `fellow_get_status`. In Claude Code:
 

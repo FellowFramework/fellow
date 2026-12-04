@@ -75,6 +75,11 @@ equal to the contract's `path`.
 `<script>` and point `source` at a Markdown file of the site (fellow.run uses its `/llms-full.txt`). See
 `fellow docs knowledge`.
 
+Tools for agents work the same way: write them once with `defineTool`, register them on a page with
+`registerTools` (WebMCP), and serve them at `/mcp` with `createMcpEndpoint` from `@fellowframework/ask/mcp`. The
+endpoint is a `fetch` handler, so it also runs in the Cloudflare Worker that serves a static Astro site; fellow.run
+does exactly that.
+
 ## Limits
 
 - **Endpoints need Bun.** `fellowEndpoint` runs `@fellowframework/core`, which uses Bun APIs: it works when the

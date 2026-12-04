@@ -1,5 +1,5 @@
 export { createAsk, DEFAULT_SOURCE, type Ask, type AskOptions, type AskResult, type AskStatus } from './ask'
 export { createIndex, parseSections, tokenize, type Hit, type SearchOptions, type Section, type SectionIndex } from './search'
 export { createPageTranslator, type PageTranslator, type PageTranslatorOptions } from './translate'
-export { registerSearchTool, type SearchToolOptions } from './tools'
+export { defineTool, hasWebMcp, registerSearchTool, registerTools, searchTool, toolText, type AgentTool, type RegisterToolsOptions, type Searchable, type SearchToolOptions } from './tools'
 export { LABELS, labelsFor, type AskLabels } from './labels'

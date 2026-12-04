@@ -2,6 +2,7 @@
 
 `<fellow-ask>`: a question box answered on the user's device, from a Markdown text. Part of
 [Fellow Framework](https://fellow.run), usable anywhere: it is a custom element with no dependencies.
+The same package turns tools for agents into WebMCP tools on a page and into an MCP endpoint on a server.
 
 ```html
 <script type="module">import '@fellowframework/ask/element'</script>
@@ -30,6 +31,16 @@ written answer. The question is not sent to a server: search and answer run on t
 ### What does an agent see?
 Where the browser ships WebMCP (still a proposal), the same search is registered as a tool, `search_knowledge` by
 default. Elsewhere it is ignored.
+
+### Can my site offer its own tools to agents?
+Yes. Write each tool once with `defineTool` (a JSON Schema for the arguments and a `run` function), register them on
+a page with `registerTools`, and serve the same list at `/mcp` with `createMcpEndpoint` from
+`@fellowframework/ask/mcp`, a `fetch` handler for Cloudflare Workers, Bun or Deno built on the official MCP SDK.
+https://fellow.run/mcp is built this way. Guide: https://fellow.run/docs/knowledge
+
+### Does the MCP endpoint add weight to the element?
+No. Only `@fellowframework/ask/mcp` uses `@modelcontextprotocol/server`; the element and the root entry import
+nothing.
 
 ## Version and source
 

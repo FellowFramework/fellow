@@ -29,8 +29,12 @@
     "packages/ask": {
       "name": "@fellowframework/ask",
       "version": "1.0.0-alpha.9",
+      "dependencies": {
+        "@modelcontextprotocol/server": "^2.4.0",
+      },
       "devDependencies": {
         "@fellowframework/core": "workspace:*",
+        "@modelcontextprotocol/client": "^2.4.0",
       },
     },
     "packages/astro": {
