@@ -97,7 +97,8 @@ test('a call past the timeout is stopped and reported, also for a tool without p
   }
 })
 
-test('a cancelled call stops its whole process tree', async () => {
+// `fellow test` only starts `bun test` when the example application can reach its database.
+test.skipIf(!process.env.DATABASE_URL)('a cancelled call stops its whole process tree', async () => {
   const grandchildren = () =>
     Bun.spawnSync(['ps', '-eo', 'args']).stdout.toString().split('\n').filter((line) => /^\S*bun test --reporter=junit .*documents\.test\.ts/.test(line.trim()))
   const controller = new AbortController()
