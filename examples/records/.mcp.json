@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "fellow": {
+      "command": "bun",
+      "args": [
+        "fellow",
+        "mcp"
+      ]
+    }
+  }
+}

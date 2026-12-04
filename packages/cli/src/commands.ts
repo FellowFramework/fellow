@@ -334,8 +334,11 @@ export const projectCommands: Command[] = [
   {
     name: 'intel',
     summary: 'Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.',
-    usage: 'fellow intel [--write]',
-    options: [{ name: 'write', type: 'boolean', description: 'Also write the map to .fellow/intelligence.json.' }],
+    usage: 'fellow intel [--module <id>] [--write]',
+    options: [
+      { name: 'module', type: 'string', description: 'Only this module (the map of a large application can be long).' },
+      { name: 'write', type: 'boolean', description: 'Also write the whole map to .fellow/intelligence.json.' },
+    ],
     async run(context) {
       const project = await loadProject(context.root)
       const intel = buildIntelligence(project)
@@ -343,6 +346,11 @@ export const projectCommands: Command[] = [
         mkdirSync(join(context.root, '.fellow'), { recursive: true })
         writeFileSync(join(context.root, '.fellow', 'intelligence.json'), `${JSON.stringify(intel, null, 2)}\n`)
       }
+      const only = context.flags.module === undefined ? null : String(context.flags.module)
+      if (only !== null && !intel.modules.some((module) => module.id === only)) {
+        throw new UsageError(`Unknown module "${only}". Modules: ${intel.modules.map((module) => module.id).join(', ') || 'none'}.`)
+      }
+      if (only !== null) intel.modules = intel.modules.filter((module) => module.id === only)
       const { diagnostics, ...data } = intel
       return {
         data,

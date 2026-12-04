@@ -29,7 +29,7 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 | `fellow doctor` | Diagnose runtime, configuration, database, tenant isolation and migrations |
 | `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
 | `fellow migrate:status` | State of every migration |
-| `fellow intel [--write]` | Project Intelligence map |
+| `fellow intel [--module <id>] [--write]` | Project Intelligence map; `--module` limits it to one module |
 | `fellow openapi` | OpenAPI 3.1 document from the route contracts |
 | `fellow knowledge [--source docs\|contracts]` | What the application says about itself (`docs/` and the contracts) as Markdown sections; see `fellow docs knowledge` |
 | `fellow context <terms> [--pack] [--budget n]` | Ranked context; `--pack` gives excerpts with origin within a token budget |

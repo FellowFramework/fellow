@@ -43,7 +43,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 | What is it for? | Business applications with several customers (tenants) in one database, built from modules |
 | What does it run on? | [Bun](https://bun.sh) only (no Node.js), [Nitro 3](https://nitro.build), PostgreSQL through Bun.SQL |
 | Which front ends? | Vue 3 pages over Inertia ([guide](https://fellow.run/docs/vue)), Astro sites ([guide](https://fellow.run/docs/astro)), any other as an API client ([React](https://fellow.run/docs/react)) |
-| How do agents use it? | A CLI with `--json` on every command, an MCP server, versioned docs and skills ([guide](https://fellow.run/docs/agents)) |
+| How do agents use it? | A CLI with `--json` on every command, an MCP server in each project (`.mcp.json`), a public docs MCP server at https://fellow.run/mcp, versioned docs and skills ([guide](https://fellow.run/docs/agents)) |
 | How are tenants kept apart? | Explicit scoping in queries plus row-level security forced in PostgreSQL ([guide](https://fellow.run/docs/tenancy)) |
 | Is it production ready? | Not yet: it is an alpha. APIs may change before 1.0.0 |
 | License | MIT |
@@ -179,7 +179,7 @@ For performance and for compatibility with AI tooling. Compiled on the server wi
 No. Fellow runs on Bun only (≥ 1.4.4): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.
 
 ### How do AI agents use a Fellow project?
-Through `bun fellow mcp` (tools for the project map, ranked context, docs, knowledge, checks and tests), through the CLI with `--json`, and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), which is the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt.
+Through `bun fellow mcp` (tools for the project map, ranked context, docs, knowledge, checks and tests), which new applications declare in `.mcp.json`; through the CLI with `--json`; and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt. Before there is a project, the public MCP server at https://fellow.run/mcp searches the docs and gives the commands to start (`claude mcp add --transport http fellow-docs https://fellow.run/mcp`).
 
 ### How does Fellow keep tenants apart?
 Twice: queries are scoped by the tenant of the verified identity, and PostgreSQL row-level security is forced on every tenant table, so a forgotten filter still returns nothing from another tenant. `fellow doctor` verifies the policies against the database catalog. See the [tenancy guide](https://fellow.run/docs/tenancy).

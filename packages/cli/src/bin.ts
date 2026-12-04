@@ -100,22 +100,27 @@ function commandHelp(command: Command): CommandResult {
 }
 
 async function main(raw: string[]): Promise<number> {
-  // Global options are accepted anywhere, including before the command name.
-  const json = raw.includes('--json')
+  // Global options are accepted anywhere before `--`, including before the command name. After `--`
+  // everything is a positional argument, so free text such as a search query can never become an option.
+  const end = raw.indexOf('--')
+  const head = end === -1 ? raw : raw.slice(0, end)
+  const tail = end === -1 ? [] : raw.slice(end)
+  const json = head.includes('--json')
   let cwd: string | undefined
-  const argv: string[] = []
-  for (let index = 0; index < raw.length; index++) {
-    const arg = raw[index]!
+  const options: string[] = []
+  for (let index = 0; index < head.length; index++) {
+    const arg = head[index]!
     if (arg === '--json') continue
-    if (arg === '--cwd') cwd = raw[++index]
+    if (arg === '--cwd') cwd = head[++index]
     else if (arg.startsWith('--cwd=')) cwd = arg.slice(6)
-    else argv.push(arg)
+    else options.push(arg)
   }
-  const name = argv.find((arg) => !arg.startsWith('-')) ?? 'help'
+  const argv = [...options, ...tail]
+  const name = options.find((arg) => !arg.startsWith('-')) ?? 'help'
   const started = performance.now()
   const finish = (result: CommandResult): number => {
     const exitCode = result.exitCode ?? EXIT.OK
-    logInvocation(cwd ? resolve(cwd) : null, name, argv, exitCode, performance.now() - started)
+    logInvocation(cwd ? resolve(cwd) : null, name, options, exitCode, performance.now() - started)
     if (json) {
       console.log(JSON.stringify({ ok: exitCode === EXIT.OK, command: name, exitCode, data: result.data ?? null, diagnostics: result.diagnostics ?? [] }, null, 2))
     } else {
@@ -129,7 +134,7 @@ async function main(raw: string[]): Promise<number> {
     finish({ exitCode, data, diagnostics: [{ id, severity: 'error', rule: 'cli', message, suggestion }] })
 
   try {
-    if (name === 'version' || argv.includes('--version')) return finish({ data: { version: FELLOW_VERSION }, text: FELLOW_VERSION })
+    if (name === 'version' || options.includes('--version')) return finish({ data: { version: FELLOW_VERSION }, text: FELLOW_VERSION })
     const rest = argv.slice(argv.indexOf(name) + 1)
     if (name === 'help' || argv.length === 0) {
       const target = rest.find((arg) => !arg.startsWith('-'))
@@ -139,7 +144,7 @@ async function main(raw: string[]): Promise<number> {
     }
     const command = commands.find((entry) => entry.name === name)
     if (!command) throw new UsageError(`Unknown command "${name}". Run \`fellow help\`.`)
-    if (argv.includes('--help') || argv.includes('-h')) return finish(commandHelp(command))
+    if (options.includes('--help') || options.includes('-h')) return finish(commandHelp(command))
 
     const specs = command.options ?? []
     const parsed = parseArgs({
