@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.6 (2026-12-04)
+
+### Documentation
+
+- **Why Zod stays the default:** ADR 0019 now gives the two reasons with their evidence. Performance: compiled Zod
+  is within about 15% of ArkType in a Fellow route and the cheapest library for `tsc`, which `fellow check` runs on
+  every agent iteration. Compatibility with AI tooling: adoption on npm, the MCP SDK's Zod schemas and native JSON
+  Schema. The routes guide and the README link to it.
+- **Front ends:** the README names the three front ends (Vue 3, Astro, React) and says what each one has today.
+
 ## 1.0.0-alpha.5 (2026-12-04)
 
 ### Features

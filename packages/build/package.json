@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/build",
-  "version": "1.0.0-alpha.5",
+  "version": "1.0.0-alpha.6",
   "description": "Fellow Framework build and dev pipeline on Bun and Nitro: Vue compilation, client bundles, state-preserving HMR. No Vite, no Node.js.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
