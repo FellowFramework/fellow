@@ -33,6 +33,7 @@ default. Elsewhere it is ignored.
 
 ## Version and source
 
-Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. Versions follow the framework's and are listed in the
-[CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
-[packages/ask](https://github.com/FellowFramework/fellow/tree/main/packages/ask). MIT.
+Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
+listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+[packages/ask](https://github.com/FellowFramework/fellow/tree/main/packages/ask). Issues:
+https://github.com/FellowFramework/fellow/issues. MIT.
