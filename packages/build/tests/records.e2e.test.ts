@@ -67,6 +67,9 @@ const markerKept = () => `typeof ${marker} !== 'undefined'`
 describe.skipIf(!chromium)('examples/records without Vite', () => {
   let browser: Browser
   beforeAll(async () => {
+    // The example's pages import @fellowframework/ask, whose browser entry is its compiled dist/ (not in git).
+    const ask = join(repo, 'packages', 'ask')
+    if (!existsSync(join(ask, 'dist', 'element.js'))) expect(Bun.spawnSync(['bun', 'run', 'build'], { cwd: ask }).exitCode).toBe(0)
     browser = await chromium!.launch()
   })
   afterAll(async () => {
