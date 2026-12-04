@@ -1,13 +1,43 @@
 # @fellowframework/astro
 
 Astro integration of [Fellow Framework](https://fellow.run): the framework documentation as a content
-collection (`fellowDocs`) and Fellow routes as Astro endpoints (`fellowEndpoint`).
+collection (`fellowDocs`) and Fellow routes as Astro endpoints (`fellowEndpoint`). Astro renders the pages; Fellow
+keeps the contracts.
 
 ```bash
 bun add @fellowframework/astro @fellowframework/core
 ```
 
-Runs on Bun (`bunx --bun astro build`). Guide: https://fellow.run/docs/astro. Reference example:
-https://github.com/FellowFramework/fellow.run, the source of fellow.run.
+```ts
+// astro.config.ts
+import fellowAstro from '@fellowframework/astro'
+import { defineConfig } from 'astro/config'
 
-Pre-release: APIs may change before 1.0.0. MIT.
+export default defineConfig({ integrations: [fellowAstro()] })
+```
+
+The reference example is https://fellow.run itself (source:
+https://github.com/FellowFramework/fellow.run): its `/docs` pages come from the `docs/` directory of the installed
+`@fellowframework/core`.
+
+## FAQ
+
+### Does it run on Node.js?
+Run Astro on Bun (`bunx --bun astro dev`, `bunx --bun astro build`). Endpoints need the Astro server on Bun; a
+static site built with the documentation collection can be hosted anywhere.
+
+### Can `definePage` render Astro pages?
+No. `definePage` renders Vue components. In an Astro site, write `.astro` pages and call Fellow routes; islands use
+`fetch` and can share Zod schemas from `@fellowframework/core/contracts`.
+
+### Can I add questions answered from the docs?
+Yes: `<fellow-ask>` from `@fellowframework/ask` is a custom element; fellow.run uses it on its home page.
+
+Guide: https://fellow.run/docs/astro
+
+## Version and source
+
+Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
+listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+[packages/astro](https://github.com/FellowFramework/fellow/tree/main/packages/astro). Issues:
+https://github.com/FellowFramework/fellow/issues. MIT.
