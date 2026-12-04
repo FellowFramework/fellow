@@ -1,5 +1,5 @@
 export { ApiError, createClient, setCsrfSource, type CallArgs, type Client, type ClientOptions, type RouteShape, type RouteTable } from './client'
-export { useForm, type ClientSchema, type Form } from './form'
+export { clientIssues, useForm, type ClientSchema, type Form } from './form'
 export { usePagination, useQuery, type QueryState } from './query'
 export { createFellowApp, useAuth, type AuthProps, type SharedProps } from './app'
 export { Head, Link, router, usePage } from '@inertiajs/vue3'
