@@ -12,6 +12,8 @@ release, created by the `release` workflow when the version reaches `main`.
   every agent iteration. Compatibility with AI tooling: adoption on npm, the MCP SDK's Zod schemas and native JSON
   Schema. The routes guide and the README link to it.
 - **Front ends:** the README names the three front ends (Vue 3, Astro, React) and says what each one has today.
+- **npm pages:** every package links to its folder in the repository and to the issue tracker (`repository`,
+  `bugs`), and the `@fellowframework/ask` README answers common questions and points to the CHANGELOG.
 
 ## 1.0.0-alpha.5 (2026-12-04)
 

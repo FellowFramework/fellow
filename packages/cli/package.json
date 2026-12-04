@@ -4,6 +4,12 @@
   "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FellowFramework/fellow.git",
+    "directory": "packages/cli"
+  },
+  "bugs": "https://github.com/FellowFramework/fellow/issues",
   "keywords": [
     "fellow",
     "framework",

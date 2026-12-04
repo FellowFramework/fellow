@@ -4,6 +4,12 @@
   "description": "Fellow Framework Astro integration: the framework documentation as a content collection, Fellow routes as Astro endpoints.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/astro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FellowFramework/fellow.git",
+    "directory": "packages/astro"
+  },
+  "bugs": "https://github.com/FellowFramework/fellow/issues",
   "keywords": ["fellow", "framework", "bun", "astro", "astro-integration", "withastro", "content-loader", "docs"],
   "publishConfig": {
     "access": "public",

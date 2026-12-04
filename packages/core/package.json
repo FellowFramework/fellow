@@ -4,6 +4,12 @@
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FellowFramework/fellow.git",
+    "directory": "packages/core"
+  },
+  "bugs": "https://github.com/FellowFramework/fellow/issues",
   "keywords": [
     "fellow",
     "framework",
