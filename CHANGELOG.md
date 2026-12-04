@@ -3,6 +3,13 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.12 (2026-12-04)
+
+### Documentation
+
+- Renamed `fellow docs pages` from "Pages and Vue" to "Pages", removed the duplicated Vue section and replaced it
+  with a concise Front ends overview linking to `fellow docs vue`, `fellow docs astro` and `fellow docs react`.
+
 ## 1.0.0-alpha.11 (2026-12-04)
 
 ### Features
