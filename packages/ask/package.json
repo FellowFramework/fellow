@@ -1,7 +1,7 @@
 {
   "name": "@fellowframework/ask",
   "version": "1.0.0-alpha.9",
-  "description": "Ask an application about itself, on the user's device: section search, the browser's built-in model, page translation and WebMCP tools. One custom element, <fellow-ask>, for any front end.",
+  "description": "Ask an application about itself: section search, the browser's built-in model, page translation, and agent tools offered through WebMCP and an MCP endpoint. One custom element, <fellow-ask>, for any front end.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",
   "repository": {
@@ -39,6 +39,11 @@
       "types": "./src/element.ts",
       "bun": "./src/element.ts",
       "default": "./dist/element.js"
+    },
+    "./mcp": {
+      "types": "./src/mcp.ts",
+      "bun": "./src/mcp.ts",
+      "default": "./dist/mcp.js"
     }
   },
   "files": [
@@ -46,9 +51,13 @@
     "dist"
   ],
   "scripts": {
-    "build": "bun build src/index.ts src/element.ts --outdir dist --target browser --format esm --splitting --minify-syntax"
+    "build": "rm -rf dist && bun build src/index.ts src/element.ts --outdir dist --target browser --format esm --splitting --minify-syntax && bun build src/mcp.ts --outdir dist --target browser --format esm --minify-syntax --external '@modelcontextprotocol/server'"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "^2.4.0"
   },
   "devDependencies": {
-    "@fellowframework/core": "workspace:*"
+    "@fellowframework/core": "workspace:*",
+    "@modelcontextprotocol/client": "^2.4.0"
   }
 }

@@ -28,7 +28,9 @@ for (const name of order) {
   // @fellowframework/ask is used outside Bun, so it ships compiled JavaScript (dist/ is not in git).
   if (name === 'ask') {
     await $`bun run build`.cwd(cwd)
-    if (!(await Bun.file(join(cwd, 'dist/element.js')).exists())) throw new Error('packages/ask/dist was not built')
+    for (const file of ['dist/index.js', 'dist/element.js', 'dist/mcp.js']) {
+      if (!(await Bun.file(join(cwd, file)).exists())) throw new Error(`packages/ask/${file} was not built`)
+    }
   }
   await $`bun publish --access public ${dryRun ? ['--dry-run'] : []}`.cwd(cwd)
 }
