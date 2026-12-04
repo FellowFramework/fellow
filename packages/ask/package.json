@@ -4,6 +4,12 @@
   "description": "Ask an application about itself, on the user's device: section search, the browser's built-in model, page translation and WebMCP tools. One custom element, <fellow-ask>, for any front end.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FellowFramework/fellow.git",
+    "directory": "packages/ask"
+  },
+  "bugs": "https://github.com/FellowFramework/fellow/issues",
   "keywords": [
     "fellow",
     "framework",
