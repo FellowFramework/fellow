@@ -130,7 +130,7 @@ A tool for agents is written once, as plain data and a function, and offered two
 
 ```ts
 // tools.ts: shared by the page and the server
-import { defineTool, searchTool, createIndex } from '@fellowframework/ask'
+import { defineTool } from '@fellowframework/ask'
 
 export const status = defineTool({
   name: 'shop_status',
@@ -149,8 +149,10 @@ await registerTools([status], { onUse: (name) => console.info('an agent used', n
 
 ```ts
 // On the server (Cloudflare Workers, Bun, Deno): an MCP endpoint over Streamable HTTP
+import { createIndex, searchTool } from '@fellowframework/ask'
 import { createMcpEndpoint } from '@fellowframework/ask/mcp'
-const mcp = createMcpEndpoint({ name: 'shop-docs', version: '1.2.0', tools: [status, searchTool(index)] })
+import handbook from './handbook.md' with { type: 'text' } // any Markdown text with ## sections
+const mcp = createMcpEndpoint({ name: 'shop-docs', version: '1.2.0', tools: [status, searchTool(createIndex(handbook))] })
 export default { fetch: (request: Request) => (new URL(request.url).pathname === '/mcp' ? mcp.fetch(request) : new Response('Not found', { status: 404 })) }
 ```
 
