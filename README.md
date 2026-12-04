@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.10**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.11**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 

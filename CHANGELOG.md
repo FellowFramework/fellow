@@ -3,6 +3,35 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.11 (2026-12-04)
+
+### Features
+
+- **Framework manifest** ([ADR 0021](packages/core/docs/adr/0021-framework-manifest-and-astro-agent-routes.md)):
+  `@fellowframework/core` ships `manifest.json` and exports `FELLOW_MANIFEST`, `quickstartCommands` and
+  `explainExitCode` from `@fellowframework/core/manifest` (also re-exported from the root and `/contracts` entries).
+  It carries version, release stage, packages, requirements, exit codes, templates, quickstart commands, `fellow mcp`
+  tools, Architecture Validator rule count, approval actions and the `notYet` list; tests keep it synchronized with
+  the CLI, MCP server and validator.
+- **Generated Astro agent routes and `Link` headers** ([ADR 0021](packages/core/docs/adr/0021-framework-manifest-and-astro-agent-routes.md)):
+  `fellow(options)` from `@fellowframework/astro` now exposes `manifest` and `fill(template, extra?)` alongside
+  `version` in `virtual:fellow`, injects `/llms.txt`, `/llms-full.txt`, `<base>/[...slug].md`, `/docs.json` (now
+  including `manifest`), `/sitemap.xml` and optional `/index.md` (without shadowing existing files in `src/pages/`),
+  and adds Markdown `Link` header middleware plus static `_headers` generation (`headers: true`). The new edge-safe
+  entry `@fellowframework/astro/headers` exports `agentLinkHeaders` and `applyAgentHeaders` for Cloudflare Workers and
+  other edge runtimes.
+- **Browser capability probe (`capabilities()`):** `@fellowframework/ask` exports `capabilities()` to probe WebMCP,
+  `LanguageModel`, `Translator`, `Summarizer` and `LanguageDetector` with timeouts and safe fallbacks.
+- **Typo-tolerant section search:** `createIndex` in `@fellowframework/ask` now tolerates typos, transpositions
+  (Damerau-Levenshtein) and prefixes by default (`fuzzy: false` disables it), splits hyphenated sub-tokens and accepts
+  either Markdown or `Section[]`.
+- **`fellow docs:check [paths...]`:** accepts explicit Markdown, plain text and HTML files or directories so sites can
+  verify commands, options, `FW-*` diagnostic ids and `@fellowframework/*` imports during their build.
+
+### Documentation
+
+- Updated `fellow docs astro`, `fellow docs knowledge` and `fellow docs cli`; added ADR 0021.
+
 ## 1.0.0-alpha.10 (2026-12-04)
 
 ### Features
