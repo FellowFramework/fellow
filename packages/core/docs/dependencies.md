@@ -15,7 +15,7 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 | nodemailer | `@fellowframework/core` | SMTP mail channel | MIT-0 | The mailer is an interface; HTTP mail APIs |
 | openid-client | `@fellowframework/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |
 | `@opentelemetry/api` | `@fellowframework/core` | Neutral tracing/metrics API (no-op without an SDK) | Apache-2.0 | Removing it disables telemetry only |
-| `@modelcontextprotocol/sdk` | `@fellowframework/cli` | MCP server for agents | MIT | The tools are CLI commands; another MCP implementation |
+| `@modelcontextprotocol/server` (official SDK v2) | `@fellowframework/cli` | MCP server for agents (`fellow mcp`) | Apache-2.0 | The tools are CLI commands; another MCP implementation |
 | TypeScript | development | Type checking (`fellow check`) | Apache-2.0 | `tsgo` when stable |
 
 Optional, installed by the application only when used: the OpenTelemetry SDK and exporters (`fellow docs operations`).

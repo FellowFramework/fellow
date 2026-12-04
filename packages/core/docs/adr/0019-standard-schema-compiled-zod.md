@@ -64,9 +64,10 @@ Two reasons, performance and compatibility with AI tooling, each measured where 
   and 3.1 M for ArkType. Coding agents have seen far more Zod in training and in the docs they read, so Zod is
   what they write by default. Fellow has not measured agent error rates per library; the agent benchmark
   (`benchmarks/agent`) can measure them.
-- **MCP.** `fellow mcp` uses the official MCP TypeScript SDK 1.x, which takes Zod schemas for tools (its peer
-  dependency is `zod ^3.25 || ^4.0`). The SDK's v2 accepts any Standard Schema, so this is a reason today, not a
-  lock-in.
+- **MCP.** `fellow mcp` uses the official MCP TypeScript SDK v2 (`@modelcontextprotocol/server`). Its tools take
+  any Standard Schema that also implements Standard JSON Schema: Zod 4 and ArkType natively, Valibot through
+  `@valibot/to-json-schema`. The SDK itself depends on Zod 4, so with Zod the CLI installs one schema library, not
+  two, and the schemas of a contract and of an MCP tool are written the same way. A convenience, not a lock-in.
 - **JSON Schema without extra packages.** OpenAPI, MCP tools and agent context consume JSON Schema. Zod 4 emits it
   natively (`z.toJSONSchema`), and so does ArkType; Valibot needs `@valibot/to-json-schema`.
 

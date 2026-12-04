@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/cli",
-  "version": "1.0.0-alpha.8",
+  "version": "1.0.0-alpha.9",
   "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
@@ -35,9 +35,12 @@
   "dependencies": {
     "@fellowframework/build": "workspace:*",
     "@fellowframework/core": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/server": "^2.4.0"
   },
   "engines": {
     "bun": ">=1.4.4"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "^2.4.0"
   }
 }
