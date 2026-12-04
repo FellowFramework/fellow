@@ -8,7 +8,12 @@ present, says what a framework change owes the site.
 ## Database tests
 Without `DATABASE_URL` in `.env`, the database tests are skipped and the suite still reports success. To run them
 all, use a PostgreSQL 16 role that is not a superuser, and apply the migrations to that same database with
-`cd examples/records && bun fellow migrate` (its `.env` pointing at it).
+`cd examples/records && bun fellow migrate` (its `.env` pointing at it). A disposable `postgres:16-alpine` container
+with a `NOSUPERUSER NOBYPASSRLS` role is enough.
+
+Tests that spawn the CLI in `examples/records` read that app's `.env`, so they can pass here and fail in CI, which has
+none. To reproduce CI, move `examples/records/.env` away and run `bun --no-env-file test packages`; a test that needs
+the database there must `skipIf(!process.env.DATABASE_URL)`.
 
 ## Releasing to npm
 Rules in `fellow docs versioning`; `bun run publish:npm` publishes and can be rerun, since it skips what is
