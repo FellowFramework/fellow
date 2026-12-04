@@ -12,11 +12,12 @@ all, use a PostgreSQL 16 role that is not a superuser, and apply the migrations 
 
 ## Releasing to npm
 Rules in `fellow docs versioning`; `bun run publish:npm` publishes and can be rerun, since it skips what is
-already on npm. npm asks for 2FA through an `npmjs.com/auth/cli/...` link that expires in about five minutes: run
-the script in the background, open the link in the maintainer's browser while they are at the keyboard, and ask
-them to tick "do not challenge for 5 minutes". The `latest` dist-tag needs a second round of 2FA that a
-background run cannot answer; the script prints the commands left, which the maintainer runs in a terminal.
-Afterwards read `npm view @fellowframework/<package> dist-tags` for every package.
+already on npm. Publish only with the maintainer's OK, and before pushing the version (the push creates the tag).
+With a granular token that bypasses 2FA in `~/.npmrc`, the script publishes and moves `latest` on its own;
+without one, npm asks for 2FA through an `npmjs.com/auth/cli/...` link (about five minutes) and the script prints
+the `latest` commands left for the maintainer. Afterwards read `npm view @fellowframework/<package> dist-tags` for
+every package: after two releases in a row npm may apply the `latest` moves out of order, so re-run
+`npm dist-tag add @fellowframework/<package>@<version> latest` where it lags.
 
 ## Traps
 - Nitro with `builder: 'bun'` targets `node` outside the `bun` preset: dev and the `static` preset need
