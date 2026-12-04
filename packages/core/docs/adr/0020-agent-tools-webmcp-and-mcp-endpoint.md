@@ -28,7 +28,8 @@ keep the two lists from drifting. Each application that wanted the same would ha
 ## Consequences
 - `@fellowframework/ask` gains a dependency, `@modelcontextprotocol/server`, used only by the `/mcp` entry. The
   element and the root entry still have no dependencies and do not grow by it; the compiled `dist/mcp.js` leaves the
-  SDK external, so each runtime resolves its own build of it (the Workers one avoids `eval`).
+  SDK external, so each runtime resolves its own build of it; in Cloudflare's workerd the SDK validates arguments
+  from the JSON Schema without extra configuration (no `nodejs_compat`).
 - Clients of the 2025 protocol revisions get each answer as a one-event stream (`text/event-stream`) and must accept
   both `application/json` and `text/event-stream`, as the protocol requires.
 - The endpoint does no authentication and no rate limiting: put it behind the platform's limiter (fellow.run uses a
