@@ -65,6 +65,7 @@ export {
 } from './notification'
 export { defineFactory, type Factory, type FactoryContext } from './factory'
 export { FELLOW_VERSION } from './version'
+export { FELLOW_MANIFEST, explainExitCode, quickstartCommands, type ExitCodeInfo, type FrameworkManifest, type FrameworkPackage, type FrameworkTemplate } from './manifest'
 export { hasErrors, type Diagnostic, type Severity } from './diagnostics'
 export { captureContext, runWithEnvelope, type ContextEnvelope } from './context'
 export { configureLogger, log, redact, type LogSink } from './logger'

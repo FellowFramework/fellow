@@ -1,0 +1,157 @@
+{
+  "stage": "alpha",
+  "stageSummary": "alpha: APIs, diagnostics and CLI output may still change before 1.0.0",
+  "onNpm": true,
+  "license": "MIT",
+  "repository": "https://github.com/FellowFramework/fellow",
+  "homepage": "https://fellow.run",
+  "packages": [
+    {
+      "name": "@fellowframework/core",
+      "description": "Contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun."
+    },
+    {
+      "name": "@fellowframework/vue",
+      "description": "Vue 3 client over Inertia: typed route caller, useForm, useQuery, usePagination and useAuth."
+    },
+    {
+      "name": "@fellowframework/build",
+      "description": "Bun.build client bundler, Vue SFC compiler, state-preserving HMR and Nitro v3 server build without Vite."
+    },
+    {
+      "name": "@fellowframework/cli",
+      "description": "CLI and stdio MCP server: generators, architecture validator, task plans, Evidence Reports and skills."
+    },
+    {
+      "name": "@fellowframework/astro",
+      "description": "Astro integration: framework documentation collection, generated agent routes and Fellow routes as Astro endpoints."
+    },
+    {
+      "name": "@fellowframework/ask",
+      "description": "Section search, <fellow-ask>, browser capabilities probe, page translation, WebMCP and an HTTP MCP endpoint."
+    }
+  ],
+  "requirements": {
+    "bun": ">=1.4.4",
+    "postgresql": "16",
+    "nitro": "3.0.261103-rc",
+    "list": [
+      "Bun >= 1.4.4",
+      "PostgreSQL 16",
+      "a PostgreSQL role that is not a superuser"
+    ]
+  },
+  "exitCodes": [
+    {
+      "code": 0,
+      "name": "OK",
+      "summary": "Success",
+      "detail": "Success."
+    },
+    {
+      "code": 1,
+      "name": "FAILED",
+      "summary": "Problems found: diagnostics, failing tests, generator conflicts",
+      "detail": "Problems found: diagnostics, failing tests or generator conflicts. Read the diagnostics (FW-* ids) and fix the code."
+    },
+    {
+      "code": 2,
+      "name": "USAGE",
+      "summary": "Invalid usage",
+      "detail": "Invalid usage: a wrong command, argument or option. Check `fellow help <command> --json`."
+    },
+    {
+      "code": 3,
+      "name": "ENVIRONMENT",
+      "summary": "Environment not ready: variables, database, missing tools",
+      "detail": "Environment not ready: variables, database or missing tools. Run `fellow doctor`. Test failures of category environment or infrastructure also exit 3."
+    },
+    {
+      "code": 70,
+      "name": "INTERNAL",
+      "summary": "Internal error, a bug in Fellow",
+      "detail": "Internal error: a bug in Fellow itself. Report it with the command and output."
+    }
+  ],
+  "templates": [
+    {
+      "name": "web",
+      "description": "Vue application with a home module (the default)."
+    },
+    {
+      "name": "saas",
+      "description": "Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation."
+    },
+    {
+      "name": "module",
+      "description": "Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry."
+    }
+  ],
+  "quickstart": {
+    "defaultTemplate": "saas",
+    "defaultName": "my-app",
+    "create": "bunx @fellowframework/cli new {name} --template {template}",
+    "steps": [
+      "cd {name}",
+      "bun install",
+      "cp .env.example .env",
+      "bun fellow skills:install",
+      "bun fellow doctor",
+      "bun fellow migrate",
+      "bun fellow check --tests",
+      "bun fellow dev"
+    ]
+  },
+  "mcp": {
+    "tools": [
+      "fellow_intel",
+      "fellow_context",
+      "fellow_docs",
+      "fellow_knowledge",
+      "fellow_doctor",
+      "fellow_check",
+      "fellow_test",
+      "fellow_generate",
+      "fellow_migrate",
+      "fellow_fix",
+      "fellow_task_new",
+      "fellow_task_check",
+      "fellow_task_evidence",
+      "fellow_errors",
+      "fellow_diagnose",
+      "fellow_queue_status"
+    ],
+    "neverExposed": [
+      "approvals",
+      "tokens",
+      "destructive migrations",
+      "forced overwrites"
+    ],
+    "logFile": ".fellow/logs/mcp.jsonl"
+  },
+  "validator": {
+    "rules": 53
+  },
+  "approvals": {
+    "actions": [
+      "migration.destructive",
+      "auth.change",
+      "entitlement.change",
+      "module.publish",
+      "module.uninstall",
+      "deploy.production",
+      "tenant.cross",
+      "secrets",
+      "backup.restore"
+    ]
+  },
+  "notYet": [
+    "Server-side rendering of Vue components with hydration",
+    "A React adapter",
+    "Semantic search with embeddings",
+    "Measurement with real agents",
+    "Web operations dashboard",
+    "Hosted public module registry",
+    "Key revocation"
+  ]
+}

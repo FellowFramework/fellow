@@ -1,7 +1,29 @@
 import { expect, test } from 'bun:test'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defineRoute, z } from '@fellowframework/core'
-import fellow, { docsNavigation, docsTopics, fellowDocs, fellowEndpoint, frameworkVersion, linkTopic, readTopic } from '../src'
+import { defineRoute, FELLOW_MANIFEST, z } from '@fellowframework/core'
+import fellow, {
+  agentLinkHeaders,
+  applyAgentHeaders,
+  docsNavigation,
+  docsTopics,
+  fellowDocs,
+  fellowEndpoint,
+  fillTemplate,
+  frameworkManifest,
+  frameworkVersion,
+  htmlPathForMarkdown,
+  linkTopic,
+  markdownPathForHtml,
+  readTopic,
+  renderDocsJson,
+  renderIndexMarkdown,
+  renderLlmsFullTxt,
+  renderLlmsTxt,
+  renderSitemapXml,
+  renderStaticHeaders,
+} from '../src'
 
 // In the monorepo, node_modules/@fellowframework/core is the workspace package itself.
 const root = join(import.meta.dir, '..')
@@ -60,11 +82,122 @@ test('fellowEndpoint runs a Fellow route with the parameters and address Astro p
   expect((await GET(prerendering)).status).toBe(200)
 })
 
-test('the integration exposes the framework version as virtual:fellow', () => {
+test('the integration exposes version, manifest and fill as virtual:fellow and injects the agent routes', () => {
   let vite: { plugins: { resolveId(source: string): string | undefined; load(id: string): string | undefined }[] } | undefined
-  const hook = fellow().hooks['astro:config:setup'] as unknown as (options: unknown) => void
-  hook({ config: { root: new URL(`file://${root}/`) }, updateConfig: (config: { vite: typeof vite }) => (vite = config.vite) })
+  const injected: { pattern: string; entrypoint: string | URL; prerender?: boolean }[] = []
+  const middlewares: { order: string; entrypoint: string | URL }[] = []
+  const hook = fellow({ indexMarkdown: '# Home {{version}}\n' }).hooks['astro:config:setup'] as unknown as (options: unknown) => void
+  hook({
+    config: { root: new URL(`file://${root}/`), site: 'https://fellow.run' },
+    updateConfig: (config: { vite: typeof vite }) => (vite = config.vite),
+    injectRoute: (route: (typeof injected)[number]) => injected.push(route),
+    addMiddleware: (mid: (typeof middlewares)[number]) => middlewares.push(mid),
+  })
   const plugin = vite!.plugins[0]!
-  expect(plugin.load(plugin.resolveId('virtual:fellow')!)).toBe(`export const version = ${JSON.stringify(frameworkVersion(root))}`)
+  const virtualCode = plugin.load(plugin.resolveId('virtual:fellow')!)!
+  expect(virtualCode).toContain(`export const version = ${JSON.stringify(frameworkVersion(root))}`)
+  expect(virtualCode).toContain('export const manifest =')
+  expect(virtualCode).toContain('export const fill =')
+  expect(plugin.load(plugin.resolveId('virtual:fellow:options')!)).toContain('"base":"/docs"')
   expect(plugin.resolveId('vue')).toBeUndefined()
+  expect(injected.map((route) => route.pattern)).toEqual(['/llms.txt', '/llms-full.txt', '/docs/[...slug].md', '/docs.json', '/sitemap.xml', '/index.md'])
+  expect(injected.every((route) => route.prerender === true)).toBe(true)
+  expect(middlewares).toHaveLength(1)
+})
+
+test('routes: false disables injected routes and middleware; user routes in src/pages are never shadowed', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'fellow-astro-'))
+  try {
+    mkdirSync(join(scratch, 'src/pages'), { recursive: true })
+    writeFileSync(join(scratch, 'src/pages/sitemap.xml.ts'), 'export const GET = () => new Response("")\n')
+
+    const injected: string[] = []
+    const middlewares: unknown[] = []
+    const hook = fellow({ root }).hooks['astro:config:setup'] as unknown as (options: unknown) => void
+    hook({
+      config: { root: new URL(`file://${scratch}/`) },
+      updateConfig() {},
+      injectRoute: (route: { pattern: string }) => injected.push(route.pattern),
+      addMiddleware: (mid: unknown) => middlewares.push(mid),
+    })
+    // User's own src/pages/sitemap.xml.ts is respected and not shadowed by an injected route.
+    expect(injected).toContain('/llms.txt')
+    expect(injected).not.toContain('/sitemap.xml')
+    expect(middlewares).toHaveLength(1)
+
+    const disabled: string[] = []
+    const offHook = fellow({ root, routes: false }).hooks['astro:config:setup'] as unknown as (options: unknown) => void
+    offHook({
+      config: { root: new URL(`file://${root}/`) },
+      updateConfig() {},
+      injectRoute: (route: { pattern: string }) => disabled.push(route.pattern),
+      addMiddleware: () => disabled.push('middleware'),
+    })
+    expect(disabled).toEqual([])
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('frameworkManifest, fillTemplate and agent route renderers derive everything from installed core', () => {
+  const manifest = frameworkManifest(root)
+  expect(manifest).toEqual(FELLOW_MANIFEST)
+
+  const filled = fillTemplate('v{{version}} · {{mcpToolCount}} tools · {{validatorRuleCount}} rules · {{unknown}}', manifest)
+  expect(filled).toBe(`v${manifest.version} · ${manifest.mcp.tools.length} tools · ${manifest.validator.rules} rules · {{unknown}}`)
+
+  const llms = renderLlmsTxt({ root, site: 'https://fellow.run' })
+  expect(llms).toContain(manifest.version)
+  expect(llms).toContain('https://fellow.run/docs/astro.md')
+
+  const full = renderLlmsFullTxt({ root, site: 'https://fellow.run' })
+  expect(full).toContain('## Astro')
+  expect(full).toContain('Source: https://fellow.run/docs/astro')
+  expect(full).toContain('## Astro — The integration')
+
+  const docsJson = JSON.parse(renderDocsJson({ root })) as { version: string; manifest: typeof manifest; pages: { id: string }[] }
+  expect(docsJson.version).toBe(manifest.version)
+  expect(docsJson.manifest.mcp.tools).toEqual(manifest.mcp.tools)
+  expect(docsJson.pages.length).toBe(docsTopics(root).length)
+
+  const sitemap = renderSitemapXml({ root, site: 'https://fellow.run', include: ['/about'], exclude: ['/docs/astro'] })
+  expect(sitemap).toContain('<loc>https://fellow.run/</loc>')
+  expect(sitemap).toContain('<loc>https://fellow.run/about</loc>')
+  expect(sitemap).not.toContain('<loc>https://fellow.run/docs/astro</loc>')
+
+  expect(renderIndexMarkdown({ root, template: 'Version {{version}} ({{mcpToolCount}} MCP tools)' })).toBe(`Version ${manifest.version} (${manifest.mcp.tools.length} MCP tools)`)
+
+  const headers = renderStaticHeaders({ root, site: 'https://fellow.run', indexMarkdown: true })
+  expect(headers).toContain('Link: </index.md>; rel="alternate"; type="text/markdown"')
+  expect(headers).toContain('/docs/astro\n  Link: </docs/astro.md>; rel="alternate"; type="text/markdown"')
+  expect(headers).toContain('/docs/astro.md\n  Link: <https://fellow.run/docs/astro>; rel="canonical"')
+})
+
+test('agentLinkHeaders and applyAgentHeaders attach alternate Markdown and canonical links without duplicates', () => {
+  expect(htmlPathForMarkdown('/docs/adr/0001-x.md')).toBe('/docs/adr/0001-x')
+  expect(htmlPathForMarkdown('/index.md')).toBe('/')
+  expect(htmlPathForMarkdown('/llms.txt')).toBeNull()
+  expect(markdownPathForHtml('/docs/routes')).toBe('/docs/routes.md')
+  expect(markdownPathForHtml('/', { indexMarkdown: true })).toBe('/index.md')
+  expect(markdownPathForHtml('/docs')).toBeNull()
+
+  expect(agentLinkHeaders('/docs/routes', { site: 'https://fellow.run' })).toEqual([
+    '</llms.txt>; rel="alternate"; type="text/plain"; title="llms.txt"',
+    '</docs/routes.md>; rel="alternate"; type="text/markdown"',
+  ])
+  expect(agentLinkHeaders('/docs/routes.md', { site: 'https://fellow.run' })).toEqual(['<https://fellow.run/docs/routes>; rel="canonical"'])
+  expect(agentLinkHeaders('/assets/site.css')).toEqual([])
+
+  const existing = new Response('<html></html>', { headers: { link: '</llms.txt>; rel="alternate"; type="text/plain"' } })
+  const updated = applyAgentHeaders(existing, '/docs/routes', { site: 'https://fellow.run' })
+  const link = updated.headers.get('link') ?? ''
+  expect(link.match(/<\/llms\.txt>/g)).toHaveLength(1)
+  expect(link).toContain('</docs/routes.md>; rel="alternate"; type="text/markdown"')
+  expect(applyAgentHeaders(new Response('not found', { status: 404 }), '/docs/missing').headers.get('link')).toBeNull()
+})
+
+test('headers.ts bundles for edge/browser runtimes without Node or Bun imports', async () => {
+  const result = await Bun.build({ entrypoints: [join(import.meta.dir, '../src/headers.ts')], target: 'browser' })
+  expect(result.success).toBe(true)
+  expect(readFileSync(join(import.meta.dir, '../src/headers.ts'), 'utf8')).not.toContain('node:')
 })

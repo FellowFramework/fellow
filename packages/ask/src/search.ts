@@ -15,6 +15,8 @@ export interface SearchOptions {
   stopWords?: Iterable<string>
   /** Query expansion: a word, and the words it should also match (`{ price: 'pricing plan' }`). */
   synonyms?: Record<string, string>
+  /** Tolerate typos (edit distance) and prefixes when a word has no exact match. Default: `true`. */
+  fuzzy?: boolean
 }
 
 export interface SectionIndex {
@@ -27,13 +29,22 @@ const STOP_WORDS =
   'o os as um uma uns umas de do da dos das e em no na nos nas para por com como que qual quais quando onde quem se eu meu minha seu sua ser esta este isso ' +
   'el la los las un una y en con que cual cuando donde quien es su del al'
 
+const stem = (word: string) => (word.length > 4 && word.endsWith('s') ? word.slice(0, -1) : word)
+
 export function tokenize(text: string, options: SearchOptions = {}, stop: ReadonlySet<string> = new Set(options.stopWords ?? STOP_WORDS.split(' '))): string[] {
-  const words = text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').match(/[a-z0-9-]+/g) ?? []
+  const words = text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9-]+/g) ?? []
   return words.flatMap((word) => {
     if (stop.has(word)) return []
-    const base = word.length > 4 && word.endsWith('s') ? word.slice(0, -1) : word
+    const base = stem(word)
+    const tokens = [base]
+    if (word.includes('-')) {
+      for (const part of word.split('-')) {
+        if (part.length >= 2 && !stop.has(part)) tokens.push(stem(part))
+      }
+    }
     const more = options.synonyms?.[word]
-    return more ? [base, ...more.split(' ')] : [base]
+    if (more) tokens.push(...more.split(' '))
+    return tokens
   })
 }
 
@@ -49,29 +60,100 @@ export function parseSections(text: string): Section[] {
     })
 }
 
-export function createIndex(text: string, options: SearchOptions = {}): SectionIndex {
+/**
+ * Bounded Damerau-Levenshtein distance (insert, delete, substitute, adjacent transposition).
+ * Returns a value greater than `max` as soon as the strings cannot be within `max` edits.
+ */
+function editDistance(a: string, b: string, max: number): number {
+  const m = a.length
+  const n = b.length
+  if (Math.abs(m - n) > max) return max + 1
+  if (a === b) return 0
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0))
+  for (let i = 0; i <= m; i++) dp[i]![0] = i
+  for (let j = 0; j <= n; j++) dp[0]![j] = j
+  for (let i = 1; i <= m; i++) {
+    let rowMin = max + 1
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1
+      let cell = Math.min(dp[i - 1]![j]! + 1, dp[i]![j - 1]! + 1, dp[i - 1]![j - 1]! + cost)
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        cell = Math.min(cell, dp[i - 2]![j - 2]! + 1)
+      }
+      dp[i]![j] = cell
+      if (cell < rowMin) rowMin = cell
+    }
+    if (rowMin > max) return max + 1
+  }
+  return dp[m]![n]!
+}
+
+interface Candidate {
+  term: string
+  weight: number
+}
+
+function expandTerm(term: string, frequency: ReadonlyMap<string, number>, vocabulary: readonly string[], fuzzy: boolean): Candidate[] {
+  if (frequency.has(term)) return [{ term, weight: 1 }]
+  if (!fuzzy || term.length < 3) return []
+  const close: Candidate[] = []
+  const distant: Candidate[] = []
+  for (const candidate of vocabulary) {
+    if (candidate.length >= 3 && (candidate.startsWith(term) || (candidate.length >= 5 && term.length - candidate.length <= 3 && term.startsWith(candidate)))) {
+      close.push({ term: candidate, weight: 0.7 })
+      continue
+    }
+    if (term.length < 4) continue
+    const d1 = editDistance(term, candidate, 1)
+    if (d1 === 1) {
+      close.push({ term: candidate, weight: 0.6 })
+      continue
+    }
+    if (close.length === 0 && term.length >= 6 && candidate.length >= 6 && editDistance(term, candidate, 2) === 2) {
+      distant.push({ term: candidate, weight: 0.3 })
+    }
+  }
+  return close.length > 0 ? close : distant
+}
+
+export function createIndex(source: string | Section[], options: SearchOptions = {}): SectionIndex {
   const stop = new Set(options.stopWords ?? STOP_WORDS.split(' '))
-  const sections = parseSections(text)
+  const fuzzy = options.fuzzy ?? true
+  const sections = typeof source === 'string' ? parseSections(source) : source
   // The title counts twice: a section named after the question is the best answer.
   const terms = sections.map((section) => tokenize(`${section.title} ${section.title} ${section.body}`, options, stop))
   const frequency = new Map<string, number>()
-  for (const list of terms) for (const term of new Set(list)) frequency.set(term, (frequency.get(term) ?? 0) + 1)
+  const counts = terms.map((list) => {
+    const map = new Map<string, number>()
+    for (const term of list) map.set(term, (map.get(term) ?? 0) + 1)
+    for (const term of map.keys()) frequency.set(term, (frequency.get(term) ?? 0) + 1)
+    return map
+  })
+  const vocabulary = [...frequency.keys()]
   const count = sections.length
   const average = terms.reduce((sum, list) => sum + list.length, 0) / (count || 1)
   return {
     sections,
     search(query, limit = 3) {
       const wanted = [...new Set(tokenize(query, options, stop))]
+      const expanded = wanted.map((term) => expandTerm(term, frequency, vocabulary, fuzzy)).filter((candidates) => candidates.length > 0)
+      if (expanded.length === 0) return []
       return sections
         .map((section, index) => {
           const list = terms[index]!
+          const freq = counts[index]!
           let score = 0
-          for (const term of wanted) {
-            const found = list.reduce((sum, value) => sum + (value === term ? 1 : 0), 0)
-            if (!found) continue
-            const documents = frequency.get(term) ?? 0
-            const idf = Math.log(1 + (count - documents + 0.5) / (documents + 0.5))
-            score += (idf * (found * 2.2)) / (found + 1.2 * (0.25 + (0.75 * list.length) / average))
+          for (const candidates of expanded) {
+            let best = 0
+            for (const { term, weight } of candidates) {
+              const found = freq.get(term) ?? 0
+              if (!found) continue
+              const documents = frequency.get(term) ?? 0
+              const idf = Math.log(1 + (count - documents + 0.5) / (documents + 0.5))
+              const termScore = ((idf * (found * 2.2)) / (found + 1.2 * (0.25 + (0.75 * list.length) / average))) * weight
+              if (termScore > best) best = termScore
+            }
+            score += best
           }
           return { ...section, score }
         })

@@ -4,7 +4,11 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FELLOW_MANIFEST } from '@fellowframework/core'
+import { APPROVAL_ACTIONS } from '../src/agent/approvals'
 import { redact, truncate } from '../src/agent/mcp'
+import { EXIT } from '../src/runtime'
+import { TEMPLATES } from '../src/scaffold'
 
 const root = join(import.meta.dir, '../../../examples/records')
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -31,13 +35,19 @@ const call = async (name: string, args: Record<string, unknown> = {}, on = clien
 test('exposes scoped tools and the skills as prompts, and nothing that needs a human', async () => {
   const { tools } = await client.listTools()
   const names = tools.map((tool) => tool.name)
-  expect(names).toContain('fellow_context')
-  expect(names).toContain('fellow_task_evidence')
-  expect(names).toEqual(expect.arrayContaining(['fellow_diagnose', 'fellow_errors', 'fellow_queue_status']))
+  expect(names).toEqual(FELLOW_MANIFEST.mcp.tools)
   expect(names.some((name) => /restore|backup/.test(name))).toBe(false)
   expect(names.some((name) => /approve|token/.test(name))).toBe(false)
   const { prompts } = await client.listPrompts()
   expect(prompts.map((prompt) => prompt.name)).toContain('fellow-feature')
+})
+
+test('FELLOW_MANIFEST matches the CLI exit codes, templates, approval actions and pinned Nitro', () => {
+  expect(FELLOW_MANIFEST.exitCodes.map((entry) => entry.code)).toEqual(Object.values(EXIT))
+  expect(FELLOW_MANIFEST.templates.map((entry): string => entry.name)).toEqual(Object.keys(TEMPLATES))
+  expect(FELLOW_MANIFEST.approvals.actions).toEqual(Object.keys(APPROVAL_ACTIONS))
+  const scaffold = readFileSync(join(import.meta.dir, '../src/scaffold.ts'), 'utf8')
+  expect(scaffold).toContain(`nitro: '${FELLOW_MANIFEST.requirements.nitro}'`)
 })
 
 test('tools return the CLI JSON result and are logged', async () => {

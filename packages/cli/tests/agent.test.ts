@@ -167,3 +167,26 @@ test('framework documentation and official skills only reference commands, optio
   const skills = await fellow('skills')
   expect(skills.result.data.skills.map((skill: { name: string }) => skill.name)).toEqual(['fellow-feature', 'fellow-fix', 'fellow-migration', 'fellow-page', 'fellow-review'])
 })
+
+test('docs:check inspects explicit Markdown, text and HTML files for drifted commands, options, diagnostics and imports', async () => {
+  const okHtml = join(root, 'site-ok.html')
+  writeFileSync(
+    okHtml,
+    `<p>Fellow is great.</p><code class="cmd">fellow doctor &amp;&amp; bun fellow migrate</code><pre><code>import { defineRoute } from '@fellowframework/core'</code></pre><span class="mono">FW-TASK-001</span>\n`,
+  )
+  const clean = await fellow('docs:check', 'site-ok.html')
+  expect(clean.exitCode).toBe(0)
+  expect(clean.result.diagnostics).toEqual([])
+
+  const badHtml = join(root, 'site-bad.html')
+  writeFileSync(
+    badHtml,
+    `<code class="cmd">fellow nonexistent --bogus</code><span class="mono">fellow check --not-a-flag</span><p>See FW-FAKE-999</p><pre><code>import { doesNotExist } from '@fellowframework/core'</code></pre>\n`,
+  )
+  const broken = await fellow('docs:check', 'site-bad.html')
+  expect(broken.exitCode).toBe(1)
+  expect(broken.result.diagnostics.map((d) => d.id)).toEqual(expect.arrayContaining(['FW-DOCS-001', 'FW-DOCS-002', 'FW-DOCS-003', 'FW-DOCS-004']))
+
+  const missing = await fellow('docs:check', 'does-not-exist.md')
+  expect(missing.exitCode).toBe(2)
+})

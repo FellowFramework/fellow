@@ -1,8 +1,8 @@
 # Astro
 
 `@fellowframework/astro` connects an [Astro](https://astro.build) site to Fellow: the framework documentation
-becomes a content collection, and Fellow routes can be served from Astro endpoints. Astro renders the pages;
-Fellow keeps the contracts.
+becomes a content collection, the standard agent routes are generated from it, and Fellow routes can be served
+from Astro endpoints. Astro renders the pages; Fellow keeps the contracts.
 
 ```bash
 bun add @fellowframework/astro @fellowframework/core
@@ -12,7 +12,7 @@ Run Astro on Bun (`bunx --bun astro dev`, `bunx --bun astro build`): the Fellow 
 not run on Node.js.
 
 **The reference example is https://fellow.run itself** (source: https://github.com/FellowFramework/fellow.run):
-an Astro site whose `/docs` pages come from the `docs/` directory of the installed `@fellowframework/core`,
+an Astro site whose `/docs` pages, manifest facts and agent routes come from the installed `@fellowframework/core`,
 deployed as static files on Cloudflare Workers.
 
 ## The integration
@@ -22,11 +22,58 @@ deployed as static files on Cloudflare Workers.
 import fellowAstro from '@fellowframework/astro'
 import { defineConfig } from 'astro/config'
 
-export default defineConfig({ integrations: [fellowAstro()] })
+export default defineConfig({
+  site: 'https://example.com',
+  integrations: [
+    fellowAstro({
+      llms: 'content/llms.md',
+      llmsFull: 'content/llms-full.md',
+      indexMarkdown: 'content/index.md',
+    }),
+  ],
+})
 ```
 
-It adds the virtual module `virtual:fellow`, which exports `version`: the installed `@fellowframework/core`.
+It adds the virtual module `virtual:fellow`, which exports:
+
+- `version`: the version of the installed `@fellowframework/core`;
+- `manifest`: the `FrameworkManifest` shipped inside `@fellowframework/core` (packages, requirements, exit codes,
+  templates, quickstart commands, `fellow mcp` tools, validator rule count, approval actions and what is not built
+  yet — the same data exported from `@fellowframework/core/manifest`);
+- `fill(template, extra?)`: replaces `{{version}}`, `{{mcpToolCount}}`, `{{exitCodes}}`, `{{packages}}`,
+  `{{requirements}}`, `{{notYet}}`, `{{quickstart}}`, `{{validatorRuleCount}}` and other manifest placeholders.
+
 For its types, add `/// <reference types="@fellowframework/astro/virtual" />` to `src/env.d.ts`.
+
+## Agent routes and Markdown headers
+
+By default, `fellow()` generates the routes an agent-first documentation site needs ([ADR 0021](adr/0021-framework-manifest-and-astro-agent-routes.md)):
+
+| Route | Content |
+|---|---|
+| `/llms.txt` | Index of every documentation page as Markdown; reads the `llms` template (or a built-in default) and replaces `{{docs}}` and manifest placeholders |
+| `/llms-full.txt` | Optional `llmsFull` preamble plus every documentation page, with document titles carried into `## ` headings for search |
+| `/docs/[...slug].md` | Plain Markdown copy of every documentation page (under `base`) |
+| `/docs.json` | Machine-readable JSON index: installed `version`, `manifest` and every page (`id`, `title`, `description`, `group`) |
+| `/sitemap.xml` | XML sitemap of HTML pages (`/`, `base`, every `<base>/<slug>`, plus `sitemap.include` minus `sitemap.exclude`) |
+| `/index.md` | Home page as Markdown, generated when `indexMarkdown` is passed |
+
+It also registers an Astro middleware that appends HTTP `Link` headers pointing HTML pages at `/llms.txt` and their
+`.md` copy (`rel="alternate"; type="text/markdown"`), and pointing `.md` copies back to their HTML page as
+`rel="canonical"`.
+
+- Any file already present in `src/pages/` (for example `src/pages/sitemap.xml.ts`) is left untouched rather than
+  shadowed. Pass `routes: false` or `routes: { sitemap: false }` to turn routes off explicitly.
+- For static hosts that read `_headers` (Cloudflare Pages, Netlify), pass `headers: true` to emit static rules in
+  the build output. For a Cloudflare Worker serving static assets, import `applyAgentHeaders` or `agentLinkHeaders`
+  from `@fellowframework/astro/headers` (zero Node or Bun imports).
+
+```ts
+// Cloudflare Worker serving dist/
+import { applyAgentHeaders } from '@fellowframework/astro/headers'
+
+const response = applyAgentHeaders(asset, url.pathname, { site: 'https://example.com', indexMarkdown: true })
+```
 
 ## The documentation as a content collection
 
@@ -50,9 +97,13 @@ Each entry is one document of the installed version:
 
 `fellowDocs({ base, repository, root })`: `base` is the URL prefix of the pages (default `/docs`), `repository`
 is where links to files outside `docs/` point, `root` is where `node_modules` is looked up (default: the Astro
-project). Upgrading `@fellowframework/core` is what updates the pages; a new document appears without any change
-in the site. `@fellowframework/astro/docs` exports the same data without Astro (`docsTopics`, `docsNavigation`,
-`readTopic`, `linkTopic`, `frameworkVersion`) for scripts.
+project). Upgrading `@fellowframework/core` is what updates the pages and the manifest; a new document appears
+without any change in the site. `@fellowframework/astro/docs` exports the same helpers without Astro
+(`docsTopics`, `docsNavigation`, `readTopic`, `linkTopic`, `frameworkVersion`, `frameworkManifest`, `fillTemplate`)
+for scripts.
+
+Verify built site pages against the installed CLI with `fellow docs:check dist/index.html dist/llms-full.txt`: it
+checks commands, options, `FW-*` diagnostic ids and `@fellowframework/*` imports in Markdown, text and HTML.
 
 ## Fellow routes as Astro endpoints
 
@@ -72,8 +123,9 @@ equal to the contract's `path`.
 ## Ask and search on the site
 
 `<fellow-ask>` from `@fellowframework/ask` works in an Astro page: import `@fellowframework/ask/element` from a
-`<script>` and point `source` at a Markdown file of the site (fellow.run uses its `/llms-full.txt`). See
-`fellow docs knowledge`.
+`<script>` and point `source` at a Markdown file of the site (fellow.run uses its `/llms-full.txt`). Use
+`capabilities()` to inspect WebMCP and the browser's built-in AI APIs without touching browser globals directly.
+See `fellow docs knowledge`.
 
 Tools for agents work the same way: write them once with `defineTool`, register them on a page with
 `registerTools` (WebMCP), and serve them at `/mcp` with `createMcpEndpoint` from `@fellowframework/ask/mcp`. The
@@ -84,7 +136,7 @@ does exactly that.
 
 - **Endpoints need Bun.** `fellowEndpoint` runs `@fellowframework/core`, which uses Bun APIs: it works when the
   Astro server runs on Bun, not on Node.js adapters and not inside Cloudflare Workers. A static Astro site
-  (the documentation collection, prerendered pages) can be hosted anywhere.
+  (the documentation collection, generated agent routes, prerendered pages) can be hosted anywhere.
 - **No Astro pages from `definePage`.** Pages declared with `definePage` render Vue components
   (`fellow docs vue`); in an Astro site, write `.astro` pages and call routes.
 - **No generated client for islands yet.** The typed client of `src/fellow.gen.ts` targets

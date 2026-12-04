@@ -1,8 +1,9 @@
 # @fellowframework/astro
 
 Astro integration of [Fellow Framework](https://fellow.run): the framework documentation as a content
-collection (`fellowDocs`) and Fellow routes as Astro endpoints (`fellowEndpoint`). Astro renders the pages; Fellow
-keeps the contracts.
+collection (`fellowDocs`), generated agent routes (`/llms.txt`, `/llms-full.txt`, `.md` copies, `/docs.json`,
+`/sitemap.xml` and Markdown `Link` headers), the release manifest in `virtual:fellow`, and Fellow routes as Astro
+endpoints (`fellowEndpoint`). Astro renders the pages; Fellow keeps the contracts.
 
 ```bash
 bun add @fellowframework/astro @fellowframework/core

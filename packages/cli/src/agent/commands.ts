@@ -90,10 +90,14 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'docs:check',
       summary: 'Detect outdated documentation: unknown commands, options, diagnostic ids, imports and paths.',
-      usage: 'fellow docs:check [--framework]',
+      usage: 'fellow docs:check [paths...] [--framework]',
       options: [{ name: 'framework', type: 'boolean', description: 'Check the framework documentation and skills instead of the project docs.' }],
       async run(context) {
-        const result = checkDocs(context.root, deps.commands(), context.flags.framework ? 'framework' : 'project')
+        for (const entry of context.args) {
+          const target = entry.startsWith('/') ? entry : join(context.root, entry)
+          if (!existsSync(target)) throw new UsageError(`Path "${entry}" does not exist.`)
+        }
+        const result = checkDocs(context.root, deps.commands(), context.flags.framework ? 'framework' : 'project', context.args)
         return { exitCode: hasErrors(result.diagnostics) ? EXIT.FAILED : EXIT.OK, data: { files: result.files }, diagnostics: result.diagnostics, text: renderDiagnostics(result.diagnostics) || paint.green(`${result.files} document(s) checked, no problems.`) }
       },
     },
