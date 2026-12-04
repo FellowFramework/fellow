@@ -1,0 +1,256 @@
+{
+  "date": "2026-12-04T10:52:24.996Z",
+  "bun": "1.4.4",
+  "platform": "linux-x64",
+  "quick": false,
+  "rounds": 5,
+  "versions": {
+    "zod": "4.6.7",
+    "arktype": "3.0.2",
+    "valibot": "1.6.0"
+  },
+  "results": {
+    "zod": {
+      "define300Ms": 47.4,
+      "firstValidate300Ms": 182.3,
+      "issues": 5,
+      "validOps": 820786,
+      "invalidOps": 194213,
+      "routeValidRps": 74672,
+      "routeInvalidRps": 52072,
+      "bundleGzip": 24738,
+      "bundleMinified": 87113,
+      "checkSeconds": 0.32,
+      "instantiations": 30393
+    },
+    "zod-compiled": {
+      "define300Ms": 42.8,
+      "firstValidate300Ms": 156.2,
+      "issues": 5,
+      "validOps": 5227031,
+      "invalidOps": 208514,
+      "routeValidRps": 99410,
+      "routeInvalidRps": 46950,
+      "bundleGzip": 24738,
+      "bundleMinified": 87113,
+      "checkSeconds": 0.32,
+      "instantiations": 30393
+    },
+    "arktype": {
+      "define300Ms": 13.1,
+      "firstValidate300Ms": 81.3,
+      "issues": 5,
+      "validOps": 7413722,
+      "invalidOps": 485461,
+      "routeValidRps": 115155,
+      "routeInvalidRps": 60205,
+      "bundleGzip": 122969,
+      "bundleMinified": 376951,
+      "checkSeconds": 1.44,
+      "instantiations": 413374
+    },
+    "valibot": {
+      "define300Ms": 7.2,
+      "firstValidate300Ms": 6.3,
+      "issues": 5,
+      "validOps": 1409875,
+      "invalidOps": 537241,
+      "routeValidRps": 87412,
+      "routeInvalidRps": 74582,
+      "bundleGzip": 1948,
+      "bundleMinified": 6003,
+      "checkSeconds": 0.87,
+      "instantiations": 150378
+    }
+  },
+  "samples": {
+    "zod": [
+      {
+        "define300Ms": 43.8,
+        "firstValidate300Ms": 211.7,
+        "issues": 5,
+        "validOps": 944725,
+        "invalidOps": 211647,
+        "routeValidRps": 82329,
+        "routeInvalidRps": 56287
+      },
+      {
+        "define300Ms": 35,
+        "firstValidate300Ms": 124.7,
+        "issues": 5,
+        "validOps": 940055,
+        "invalidOps": 186249,
+        "routeValidRps": 48056,
+        "routeInvalidRps": 48813
+      },
+      {
+        "define300Ms": 47.4,
+        "firstValidate300Ms": 205.2,
+        "issues": 5,
+        "validOps": 811960,
+        "invalidOps": 194213,
+        "routeValidRps": 74672,
+        "routeInvalidRps": 54269
+      },
+      {
+        "define300Ms": 60.9,
+        "firstValidate300Ms": 182.3,
+        "issues": 5,
+        "validOps": 820786,
+        "invalidOps": 176553,
+        "routeValidRps": 96300,
+        "routeInvalidRps": 46389
+      },
+      {
+        "define300Ms": 55.3,
+        "firstValidate300Ms": 179.1,
+        "issues": 5,
+        "validOps": 790235,
+        "invalidOps": 217690,
+        "routeValidRps": 54565,
+        "routeInvalidRps": 52072
+      }
+    ],
+    "zod-compiled": [
+      {
+        "define300Ms": 41.1,
+        "firstValidate300Ms": 181.7,
+        "issues": 5,
+        "validOps": 5255078,
+        "invalidOps": 208514,
+        "routeValidRps": 100172,
+        "routeInvalidRps": 50752
+      },
+      {
+        "define300Ms": 32.4,
+        "firstValidate300Ms": 124.5,
+        "issues": 5,
+        "validOps": 5194044,
+        "invalidOps": 230025,
+        "routeValidRps": 97585,
+        "routeInvalidRps": 53764
+      },
+      {
+        "define300Ms": 45.3,
+        "firstValidate300Ms": 157.4,
+        "issues": 5,
+        "validOps": 5227031,
+        "invalidOps": 170460,
+        "routeValidRps": 96822,
+        "routeInvalidRps": 39421
+      },
+      {
+        "define300Ms": 42.8,
+        "firstValidate300Ms": 145.2,
+        "issues": 5,
+        "validOps": 4426405,
+        "invalidOps": 194994,
+        "routeValidRps": 101858,
+        "routeInvalidRps": 46950
+      },
+      {
+        "define300Ms": 44.7,
+        "firstValidate300Ms": 156.2,
+        "issues": 5,
+        "validOps": 5402670,
+        "invalidOps": 218720,
+        "routeValidRps": 99410,
+        "routeInvalidRps": 28895
+      }
+    ],
+    "arktype": [
+      {
+        "define300Ms": 10.7,
+        "firstValidate300Ms": 71.9,
+        "issues": 5,
+        "validOps": 7281630,
+        "invalidOps": 485461,
+        "routeValidRps": 121250,
+        "routeInvalidRps": 76041
+      },
+      {
+        "define300Ms": 14.5,
+        "firstValidate300Ms": 86.7,
+        "issues": 5,
+        "validOps": 7571434,
+        "invalidOps": 432922,
+        "routeValidRps": 83795,
+        "routeInvalidRps": 60205
+      },
+      {
+        "define300Ms": 9.7,
+        "firstValidate300Ms": 59.7,
+        "issues": 5,
+        "validOps": 7271886,
+        "invalidOps": 461335,
+        "routeValidRps": 125313,
+        "routeInvalidRps": 62433
+      },
+      {
+        "define300Ms": 13.7,
+        "firstValidate300Ms": 81.3,
+        "issues": 5,
+        "validOps": 7413722,
+        "invalidOps": 502606,
+        "routeValidRps": 93662,
+        "routeInvalidRps": 55911
+      },
+      {
+        "define300Ms": 13.1,
+        "firstValidate300Ms": 96.1,
+        "issues": 5,
+        "validOps": 8020104,
+        "invalidOps": 488518,
+        "routeValidRps": 115155,
+        "routeInvalidRps": 51344
+      }
+    ],
+    "valibot": [
+      {
+        "define300Ms": 7,
+        "firstValidate300Ms": 5.8,
+        "issues": 5,
+        "validOps": 1526950,
+        "invalidOps": 537241,
+        "routeValidRps": 78016,
+        "routeInvalidRps": 80453
+      },
+      {
+        "define300Ms": 7.2,
+        "firstValidate300Ms": 6.3,
+        "issues": 5,
+        "validOps": 1558013,
+        "invalidOps": 484798,
+        "routeValidRps": 80109,
+        "routeInvalidRps": 51659
+      },
+      {
+        "define300Ms": 6.5,
+        "firstValidate300Ms": 6.9,
+        "issues": 5,
+        "validOps": 1409875,
+        "invalidOps": 615131,
+        "routeValidRps": 87412,
+        "routeInvalidRps": 45515
+      },
+      {
+        "define300Ms": 7.3,
+        "firstValidate300Ms": 4.5,
+        "issues": 5,
+        "validOps": 1362002,
+        "invalidOps": 518208,
+        "routeValidRps": 96321,
+        "routeInvalidRps": 83643
+      },
+      {
+        "define300Ms": 7.9,
+        "firstValidate300Ms": 11.9,
+        "issues": 5,
+        "validOps": 1399342,
+        "invalidOps": 604240,
+        "routeValidRps": 91643,
+        "routeInvalidRps": 74582
+      }
+    ]
+  }
+}
