@@ -6,8 +6,9 @@ import { runPipeline, type ExecuteOptions, type RouteAccess } from './pipeline'
 import { getApp } from './registry'
 import { csrfToken } from './session'
 import { activeModules } from './lifecycle'
+import { validate, type InferOutput, type Schema } from './validation'
 
-type Infer<S> = S extends z.ZodType ? z.output<S> : undefined
+type Infer<S> = InferOutput<S>
 
 const DEFERRED = Symbol('fellow.deferred')
 
@@ -27,8 +28,8 @@ const isDeferred = (value: unknown): value is Deferred<unknown> => typeof value 
 type PropsInput<S extends z.ZodType> = { [K in keyof z.input<S>]: z.input<S>[K] | Deferred<z.input<S>[K]> }
 
 export interface PageContract<
-  P extends z.ZodType | undefined = z.ZodType | undefined,
-  Q extends z.ZodType | undefined = z.ZodType | undefined,
+  P extends Schema | undefined = Schema | undefined,
+  Q extends Schema | undefined = Schema | undefined,
   S extends z.ZodObject = z.ZodObject,
 > {
   /** `<module>.<resource>.<page>`. */
@@ -39,7 +40,7 @@ export interface PageContract<
   component: string
   summary?: string
   input?: { params?: P; query?: Q }
-  /** Props schema. Props outside it never reach the browser. */
+  /** Props schema (a Zod object: partial reloads validate a subset of it). Props outside it never reach the browser. */
   props: S
   access: RouteAccess
   tenant: 'required' | 'none'
@@ -144,13 +145,21 @@ async function navigation(identity: Identity | null): Promise<{ module: string; 
  * Declares a page: a GET route that speaks the Inertia protocol, so `@inertiajs/vue3`
  * handles navigation on the client. Same pipeline as routes (auth, tenant, middleware, validation).
  */
-export function definePage<P extends z.ZodType | undefined = undefined, Q extends z.ZodType | undefined = undefined, S extends z.ZodObject = z.ZodObject>(
+export function definePage<P extends Schema | undefined = undefined, Q extends Schema | undefined = undefined, S extends z.ZodObject = z.ZodObject>(
   contract: PageContract<P, Q, S>,
 ): FellowPage<P, Q, S> {
   const full = { ...(contract as unknown as PageContract), method: 'GET' as const, kind: 'page' as const }
   const handler = ((event) => executePage(full, event.req, { params: event.context?.params, ip: event.req.ip })) as FellowPage<P, Q, S>
   handler.contract = full
   return handler
+}
+
+// One partial schema per page, so its compiled fast path is built once and reused.
+const partials = new WeakMap<z.ZodObject, z.ZodObject>()
+function partialProps(props: z.ZodObject): z.ZodObject {
+  let partial = partials.get(props)
+  if (!partial) partials.set(props, (partial = props.partial()))
+  return partial
 }
 
 export function executePage(contract: FellowPage['contract'], request: Request, options: ExecuteOptions = {}): Promise<Response> {
@@ -179,21 +188,21 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
         } else props[key] = value
       }
       // Validate only what is sent: partial responses and deferred props carry a subset.
-      const schema = partial || Object.keys(deferredProps).length ? contract.props.partial() : contract.props
-      const parsed = schema.safeParse(props)
-      if (!parsed.success) {
-        throw new FellowError('contract.output_invalid', 'The page produced props that violate its contract.', { cause: parsed.error })
+      const schema = partial || Object.keys(deferredProps).length ? partialProps(contract.props) : contract.props
+      const parsed = validate(schema, props)
+      if (!parsed.ok) {
+        throw new FellowError('contract.output_invalid', 'The page produced props that violate its contract.', { cause: parsed.issues })
       }
       const page: PageObject = {
         component: contract.component,
-        props: { ...(await sharedProps(identity, request)), ...(parsed.data as Record<string, unknown>) },
+        props: { ...(await sharedProps(identity, request)), ...(parsed.value as Record<string, unknown>) },
         url: pageUrl,
         version: version(),
         ...(Object.keys(deferredProps).length && { deferredProps }),
       }
       if (inertia) return Response.json(page, { headers: { 'x-inertia': 'true', vary: 'X-Inertia' } })
       // Deferred props are absent on a first visit: `document` sees what the browser receives.
-      const document = contract.document ? await contract.document({ props: parsed.data as never, request }) : undefined
+      const document = contract.document ? await contract.document({ props: parsed.value as never, request }) : undefined
       return renderHtml(request, page, 200, document)
     },
     onError(error) {

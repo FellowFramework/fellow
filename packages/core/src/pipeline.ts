@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { validate, type Schema } from './validation'
 import { audit } from './audit'
 import { resolveAuth } from './auth'
 import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
@@ -23,9 +23,9 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 export type RouteAccess = 'public' | 'authenticated' | { permission: string }
 
 export interface InputSchemas {
-  params?: z.ZodType
-  query?: z.ZodType
-  body?: z.ZodType
+  params?: Schema
+  query?: Schema
+  body?: Schema
 }
 
 /** What every executable contract (route or page) shares. */
@@ -69,16 +69,11 @@ export interface Prepared {
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 
-export function parseInput(schema: z.ZodType | undefined, value: unknown, source: string): unknown {
+export function parseInput(schema: Schema | undefined, value: unknown, source: string): unknown {
   if (!schema) return undefined
-  const result = schema.safeParse(value)
-  if (!result.success) {
-    throw errors.validation(
-      source,
-      result.error.issues.map((issue) => ({ path: issue.path.join('.'), code: issue.code, message: issue.message })),
-    )
-  }
-  return result.data
+  const result = validate(schema, value)
+  if (!result.ok) throw errors.validation(source, result.issues)
+  return result.value
 }
 
 async function readBody(request: Request, limit?: number): Promise<unknown> {

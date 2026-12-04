@@ -1,12 +1,12 @@
-import type { z } from 'zod'
+import type { Schema } from '../validation'
 import type { Diagnostic } from '../diagnostics'
-import { toJsonSchema } from '../schema'
+import { toJsonSchema } from '../validation'
 import { FELLOW_VERSION } from '../version'
 import { isPage, lineOf, sortModules, type Project } from './discovery'
 import type { RouteContract } from '../route'
 import { validateProject } from './validator'
 
-const schemaOf = (schema: z.ZodType | undefined, io: 'input' | 'output') => (schema ? toJsonSchema(schema, io) : null)
+const schemaOf = (schema: Schema | undefined, io: 'input' | 'output') => (schema ? toJsonSchema(schema, io) : null)
 
 /**
  * Project Intelligence: a machine-readable map of the application, generated

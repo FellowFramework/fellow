@@ -22,7 +22,7 @@ export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, ty
 export { defineApp, type AppSetup } from './app'
 export { defineMiddleware, rateLimit, SECURITY_HEADERS, type Middleware, type MiddlewareContext, type Next, type RateLimitOptions } from './middleware'
 export { definePolicy, type Ability, type Policy, type PolicyDefinition } from './policy'
-export { toJsonSchema } from './schema'
+export { toJsonSchema, validate, setZodCompile, type Schema, type StandardSchemaV1, type InferInput, type InferOutput, type ValidationIssue, type ValidationResult } from './validation'
 export { KNOWLEDGE_PATH, knowledgeHandler, knowledgeText, setKnowledge, type KnowledgeOptions, type KnowledgeParts, type KnowledgeSource } from './knowledge'
 export type { BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
 export { defineRoute, executeRoute, type FellowRoute, type RouteContract, type RouteTypes } from './route'

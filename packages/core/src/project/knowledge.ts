@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { z } from 'zod'
+import type { Schema } from '../validation'
 import type { KnowledgeParts } from '../knowledge'
 import type { RouteAccess } from '../pipeline'
 import { toJsonSchema } from '../schema'
@@ -55,7 +55,7 @@ function typeOf(schema: JsonSchema): string {
   return schema.format ? `${type}, ${schema.format}` : type
 }
 
-function fields(schema: z.ZodType | undefined, io: 'input' | 'output'): string | null {
+function fields(schema: Schema | undefined, io: 'input' | 'output'): string | null {
   if (!schema) return null
   const json = toJsonSchema(schema, io) as JsonSchema
   if (!json.properties) return typeOf(json)
@@ -99,7 +99,7 @@ export function contractsKnowledge(project: Project): string {
         `- Who may use it: ${accessOf(contract.access)}`,
         `- Tenant: ${contract.tenant === 'required' ? 'runs inside the tenant of the signed-in user' : 'not bound to a tenant'}`,
       ]
-      const input = contract.input as { params?: z.ZodType; query?: z.ZodType; body?: z.ZodType } | undefined
+      const input = contract.input as { params?: Schema; query?: Schema; body?: Schema } | undefined
       for (const [label, schema] of [['Path parameters', input?.params], ['Query', input?.query], ['Body', input?.body]] as const) {
         const text = fields(schema, 'input')
         if (text) lines.push(`- ${label}: ${text}`)
