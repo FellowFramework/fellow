@@ -36,6 +36,8 @@ jobs:
           for pkg in packages/*/package.json; do
             [ "$(jq -r .version "$pkg")" = "$version" ] || { echo "::error file=$pkg::version differs from $version"; exit 1; }
           done
+          grep -q "FELLOW_VERSION = '$version'" packages/core/src/version.ts || { echo "::error file=packages/core/src/version.ts::FELLOW_VERSION differs from $version"; exit 1; }
+          grep -q "^## $version " CHANGELOG.md || { echo "::error file=CHANGELOG.md::no section for $version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --silent 2>/dev/null; then
             echo "exists=true" >> "$GITHUB_OUTPUT"

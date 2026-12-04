@@ -3,6 +3,31 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.5 (2026-12-04)
+
+### Features
+
+- **Schemas:** route and page contracts (`input.params`, `input.query`, `input.body`, route `output`) and
+  `useForm` accept any [Standard Schema](https://standardschema.dev): Zod, ArkType, Valibot and others. Zod stays
+  the default in generators, docs and skills. JSON Schema for OpenAPI, MCP and agent context comes from Zod or from
+  the Standard JSON Schema extension (ArkType; Valibot through `@valibot/to-json-schema`). `validate`, `Schema`,
+  `StandardSchemaV1`, `InferInput`, `InferOutput` and `ValidationIssue` are exported from `@fellowframework/core`
+  ([ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md)).
+- **Compiled Zod:** on the server, Zod schemas are compiled on their first use with `z.compile`, with the same
+  results as the runtime parser: valid-input validation about 6× faster and a whole route about 33% faster in
+  `benchmarks/schemas` (median of 5 rounds). `FELLOW_ZOD_COMPILE=0` or `setZodCompile(false)` turns it off.
+- **Benchmark:** `bun benchmarks/schemas/run.ts` compares Zod, compiled Zod, ArkType and Valibot alone and through
+  Fellow's pipeline: validation, routes, boot, browser bundle and type-check cost.
+
+### Changes
+
+- A route whose output violates its contract reports the validation issues as the cause of
+  `contract.output_invalid`, instead of a ZodError.
+
+### Tests
+
+- The `examples/records` end-to-end test builds the `@fellowframework/ask` browser entry when it is missing.
+
 ## 1.0.0-alpha.4 (2026-12-03)
 
 ### Features

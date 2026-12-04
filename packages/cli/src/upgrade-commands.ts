@@ -14,6 +14,15 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
   {
+    version: '1.0.0-alpha.5',
+    changes: [
+      'Route and page contracts and `useForm` accept any Standard Schema (Zod, ArkType, Valibot); Zod stays the default (ADR 0019).',
+      'Zod schemas are compiled on the server on first use (`z.compile`): same results, faster. `FELLOW_ZOD_COMPILE=0` turns it off.',
+      'A route whose output mismatches its contract reports the validation issues as the error cause instead of a ZodError.',
+    ],
+    actions: ['bun fellow upgrade'],
+  },
+  {
     version: '1.0.0-alpha.2',
     changes: [
       'First release on npm. The packages moved to the `@fellowframework` scope: `@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build` and `@fellowframework/cli`.',
