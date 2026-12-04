@@ -3,6 +3,29 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.10 (2026-12-04)
+
+### Features
+
+- **Agent tools written once** ([ADR 0020](packages/core/docs/adr/0020-agent-tools-webmcp-and-mcp-endpoint.md)):
+  `@fellowframework/ask` gains `defineTool` (a JSON Schema for the arguments and a `run` function), `registerTools`
+  for WebMCP in the browser, and `searchTool` for a search over the sections of a text. `<fellow-ask>` and
+  `registerSearchTool` are built on them.
+- **`createMcpEndpoint`** from the new entry `@fellowframework/ask/mcp`: the same tools as an MCP server over
+  Streamable HTTP, a `fetch` handler for Cloudflare Workers, Bun or Deno, on the official MCP TypeScript SDK v2.
+  Stateless, with CORS; arguments are validated against each schema and object results also go out as
+  `structuredContent`. https://fellow.run/mcp is built with it.
+
+### Changes
+
+- `@fellowframework/ask` depends on `@modelcontextprotocol/server`, used only by its `/mcp` entry; the element and
+  the root entry still import nothing. The search tool asks for at least 2 characters.
+
+### Documentation
+
+- `fellow docs knowledge` shows the tools on a page and at `/mcp`; `fellow docs astro` and `fellow docs agents` point
+  to it; `fellow docs dependencies` lists the SDK for `ask`.
+
 ## 1.0.0-alpha.9 (2026-12-04)
 
 ### Changes

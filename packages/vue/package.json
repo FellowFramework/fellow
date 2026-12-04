@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/vue",
-  "version": "1.0.0-alpha.9",
+  "version": "1.0.0-alpha.10",
   "description": "Fellow Framework Vue 3 integration: typed client, forms with shared validation, pages over Inertia.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
