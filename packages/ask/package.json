@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/ask",
-  "version": "1.0.0-alpha.7",
+  "version": "1.0.0-alpha.8",
   "description": "Ask an application about itself, on the user's device: section search, the browser's built-in model, page translation and WebMCP tools. One custom element, <fellow-ask>, for any front end.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",

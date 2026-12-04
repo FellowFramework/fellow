@@ -3,6 +3,31 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.8 (2026-12-04)
+
+### Features
+
+- **`.mcp.json`:** new applications declare `fellow mcp` for MCP clients such as Claude Code; `fellow upgrade` adds
+  the file to applications that have none and leaves an existing one alone.
+- **Safer `fellow mcp`:** every tool call runs the CLI in its own process group and is stopped, with what it started,
+  when it passes `FELLOW_MCP_TIMEOUT_MS` (default 10 minutes) or the client cancels it (`FW-MCP-001`). A result
+  longer than `FELLOW_MCP_MAX_CHARS` (default 80000) becomes valid JSON with `truncated`, a `preview` and a `hint`.
+  When the CLI fails before writing its result, the end of its output comes back, with credentials in URLs masked.
+  Tool annotations now say which tools write files or the database.
+- **`fellow intel --module <id>`**, and `module` in the `fellow_intel` tool, to map one module of a large application.
+- **Public docs server:** the documentation is also served by a read-only MCP server at https://fellow.run/mcp
+  (`fellow docs agents`).
+
+### Changes
+
+- After `--`, every CLI argument is positional, including `--json`, `--cwd` and `--help`. `fellow mcp` passes free
+  text (queries, requests, ids) there, so it can never be read as an option.
+
+### Documentation
+
+- `fellow docs agents` lists the 16 MCP tools and what each one may change; `FW-MCP-001` is in `fellow docs
+  diagnostics`.
+
 ## 1.0.0-alpha.7 (2026-12-04)
 
 ### Documentation

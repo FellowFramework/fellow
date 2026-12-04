@@ -28,14 +28,14 @@
     },
     "packages/ask": {
       "name": "@fellowframework/ask",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "devDependencies": {
         "@fellowframework/core": "workspace:*",
       },
     },
     "packages/astro": {
       "name": "@fellowframework/astro",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -51,7 +51,7 @@
     },
     "packages/build": {
       "name": "@fellowframework/build",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -70,7 +70,7 @@
     },
     "packages/cli": {
       "name": "@fellowframework/cli",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "bin": {
         "fellow": "./src/bin.ts",
       },
@@ -82,7 +82,7 @@
     },
     "packages/core": {
       "name": "@fellowframework/core",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "dependencies": {
         "@opentelemetry/api": "^1.9.0",
         "jose": "^6.0.0",
@@ -105,7 +105,7 @@
     },
     "packages/vue": {
       "name": "@fellowframework/vue",
-      "version": "1.0.0-alpha.7",
+      "version": "1.0.0-alpha.8",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
