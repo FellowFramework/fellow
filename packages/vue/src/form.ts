@@ -1,9 +1,28 @@
 import { computed, reactive, ref, toRaw, type ComputedRef, type Ref } from 'vue'
 import { ApiError, type Client, type RouteShape } from './client'
 
-/** Anything with Zod-like `safeParse`: the same schema used on the server. */
-export interface ClientSchema {
-  safeParse(value: unknown): { success: true; data: unknown } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } }
+type IssuePath = ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>
+
+/**
+ * The schema used on the server, run in the browser before submitting: any Standard Schema (Zod, ArkType,
+ * Valibot...) or anything with Zod-like `safeParse`. Must validate synchronously.
+ */
+export type ClientSchema =
+  | { readonly '~standard': { validate(value: unknown): { issues?: ReadonlyArray<{ message: string; path?: IssuePath }> } | Promise<unknown> } }
+  | { safeParse(value: unknown): { success: true; data: unknown } | { success: false; error: { issues: { path: PropertyKey[]; message: string }[] } } }
+
+const segment = (part: PropertyKey | { readonly key: PropertyKey }) => String(typeof part === 'object' && part !== null ? part.key : part)
+
+/** Issues of a client-side validation, or null when the value is valid. */
+export function clientIssues(schema: ClientSchema, value: unknown): { path: string; message: string }[] | null {
+  if ('~standard' in schema) {
+    const result = schema['~standard'].validate(value)
+    if (result instanceof Promise) throw new TypeError('useForm needs a schema that validates synchronously.')
+    const issues = (result as { issues?: ReadonlyArray<{ message: string; path?: IssuePath }> }).issues
+    return issues ? issues.map((issue) => ({ path: (issue.path ?? []).map(segment).join('.'), message: issue.message })) : null
+  }
+  const parsed = schema.safeParse(value)
+  return parsed.success ? null : parsed.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))
 }
 
 export interface Form<T extends Record<string, unknown>, O> {
@@ -43,9 +62,9 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   const validate = () => {
     clearErrors()
     if (!options.schema) return true
-    const parsed = options.schema.safeParse(toRaw(data))
-    if (parsed.success) return true
-    for (const issue of parsed.error.issues) errors[issue.path.map(String).join('.') || '_'] ??= issue.message
+    const issues = clientIssues(options.schema, toRaw(data))
+    if (!issues) return true
+    for (const issue of issues) errors[issue.path || '_'] ??= issue.message
     return false
   }
   return {
