@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.4",
+  "version": "1.0.0-alpha.5",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
