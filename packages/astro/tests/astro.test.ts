@@ -59,7 +59,7 @@ test('fellowDocs fills the collection store with linked Markdown and rendered HT
     config: { root: new URL(`file://${root}/`) },
   } as never)
   expect(entries.size).toBe(docsTopics(root).length)
-  expect(entries.get('pages')!.data).toMatchObject({ title: 'Pages and Vue', group: 'Build' })
+  expect(entries.get('pages')!.data).toMatchObject({ title: 'Pages', group: 'Build' })
   expect(entries.get('pages')!.rendered!.html).toContain('<a href="/docs/vue"><code>fellow docs vue</code></a>')
 })
 
