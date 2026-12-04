@@ -3,6 +3,15 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.7 (2026-12-04)
+
+### Documentation
+
+- **npm pages:** the READMEs of `core`, `cli`, `build`, `vue` and `astro` show real usage and answer common
+  questions (Bun only, Zod or Standard Schema, tenants, templates, MCP, exit codes, rendering, other front ends), and
+  every package README points to the CHANGELOG, its source folder and the issues.
+- The `0.0.0-stage` placeholders left on npm by a staged-publishing test are deprecated.
+
 ## 1.0.0-alpha.6 (2026-12-04)
 
 ### Documentation
