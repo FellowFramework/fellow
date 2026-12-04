@@ -1,14 +1,15 @@
-# Pages and Vue
+# Pages
 
-Fellow speaks the [Inertia](https://inertiajs.com) protocol: a page is a server contract that renders a Vue
-component with typed props. There is no separate API for screens, and no client-side router to keep in sync.
+Fellow speaks the [Inertia](https://inertiajs.com) protocol: a page is a server contract (`definePage`) that validates
+its props and renders a component on the client. There is no separate API for screens, and no client-side router to
+keep in sync.
 
 ```ts
 // modules/records/routes/documents.index.page.ts
 export default definePage({
   id: 'records.documents.index',
   path: '/records/documents',
-  component: 'records/documents/Index',      // modules/records/pages/documents/Index.vue
+  component: 'records/documents/Index',      // resolved by the front-end adapter
   props: z.object({ documents: z.array(documentSchema), stats: statsSchema }),
   access: { permission: 'records.document.read' },
   tenant: 'required',
@@ -53,7 +54,7 @@ export default definePage({
 
 - `head` and `body` are trusted HTML: escape every value with `escapeHtml`. `title` is escaped for you.
 - There is no hydration: the component replaces `body` when it mounts. Render the same content in both, for
-  example by passing the HTML as a prop and showing it with `v-html`.
+  example by passing the rendered HTML as a prop.
 - `document` runs only on first visits, never on Inertia navigations, and does not see deferred props.
 
 ### Static export
@@ -65,30 +66,16 @@ the build. `/docs/vue` is written as `docs/vue.html`, so the host must serve `x.
 Netlify and GitHub Pages do; nginx needs `try_files $uri $uri.html`). In a static site use plain `<a href>`
 links: there is no server to answer Inertia navigations.
 
-## Vue side: `@fellowframework/vue`
+## Front ends
 
-The full guide is `fellow docs vue`; Astro and React are covered in `fellow docs astro` and `fellow docs react`.
+The server side of `definePage` speaks the Inertia protocol and is independent of the UI library. How each front
+end integrates with Fellow today:
 
-```ts
-// src/main.ts — `pages` comes from the generated src/fellow.gen.ts (one lazy import per page component)
-import { pages } from './fellow.gen'
-createFellowApp({ pages, title: (t) => `${t} · App` })
-```
+| Front end | Today | Guide |
+|---|---|---|
+| **Vue 3** | First-class page adapter (`@fellowframework/vue`, `@fellowframework/build`): compiles `modules/*/pages/*.vue`, generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `useForm`, `useQuery`, `usePagination`, `useAuth` | `fellow docs vue` |
+| **Astro** | Static and Bun-hosted Astro sites (`@fellowframework/astro`): write `.astro` pages, call Fellow routes with `fellowEndpoint`, load framework docs and generate agent routes | `fellow docs astro` |
+| **React** | Uses Fellow as the API (`defineRoute`, OpenAPI 3.1, browser-safe `@fellowframework/core/contracts`, `<fellow-ask>`). A `@fellowframework/react` adapter for `definePage` over `@inertiajs/react` is not built yet | `fellow docs react` |
 
-```vue
-<script setup lang="ts">
-import { useForm, usePagination, useAuth, Head } from '@fellowframework/vue'
-import { api } from '~/src/fellow.gen'
-import { documentSchema } from '~/modules/records/entities/document'
-
-const { can } = useAuth()
-const list = usePagination(api, 'records.documents.list', { limit: 20 })
-const form = useForm(api, 'records.documents.create', { title: '' }, { schema: documentSchema.pick({ title: true }), onSuccess: () => list.refresh() })
-</script>
-```
-
-- `src/fellow.gen.ts` (`fellow types`, also run by `dev`/`build`, checked by `fellow check` as FW-GEN-003)
-  types every route's params, query, body and response from the server contracts.
-- `useForm` validates with the same schema as the server (Zod, or any Standard Schema such as ArkType or Valibot) and maps server 422 issues to fields.
-- `api.call(id, args)` throws `ApiError` with `code`, `status`, `requestId` and `fieldErrors`.
-- Components may import schemas from `@fellowframework/core/contracts` (browser-safe) and never server code (FW-ARCH-004).
+In every front end, browser code may import schemas from `@fellowframework/core/contracts` (browser-safe) and never
+server code (FW-ARCH-004).
