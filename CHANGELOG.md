@@ -3,6 +3,22 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.9 (2026-12-04)
+
+### Changes
+
+- **`fellow mcp` on the official MCP TypeScript SDK v2** (`@modelcontextprotocol/server`, replacing
+  `@modelcontextprotocol/sdk` 1.x). Clients of both SDK generations are tested against it.
+- **Structured results:** every tool returns the CLI's JSON object also as `structuredContent` and declares its shape
+  in `outputSchema` (`ok`, `command`, `exitCode`, then what the command returns), including truncated results,
+  `FW-MCP-001` and failures before the CLI wrote its result.
+
+### Documentation
+
+- ADR 0019, `fellow docs routes` and the README: with SDK v2, MCP tools take any Standard Schema that emits JSON
+  Schema; the SDK is built on Zod 4, so with Zod the CLI installs one schema library. `fellow docs dependencies`
+  lists the new package and its license (Apache-2.0).
+
 ## 1.0.0-alpha.8 (2026-12-04)
 
 ### Features

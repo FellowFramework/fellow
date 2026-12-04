@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
-import { existsSync, readFileSync } from 'node:fs'
+import { Client } from '@modelcontextprotocol/client'
+import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { redact, truncate } from '../src/agent/mcp'
 
@@ -15,9 +16,16 @@ beforeAll(async () => {
 })
 afterAll(() => client.close())
 
-const call = async (name: string, args: Record<string, unknown> = {}) => {
-  const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean }
-  return { isError: !!result.isError, body: JSON.parse(result.content[0]!.text) }
+type ToolResult = { content: { text: string }[]; structuredContent?: unknown; isError?: boolean }
+/** The text and the structured result must be the same object, in every outcome. */
+const bodyOf = (result: ToolResult) => {
+  const body = JSON.parse(result.content[0]!.text)
+  expect(result.structuredContent).toEqual(body)
+  return body
+}
+const call = async (name: string, args: Record<string, unknown> = {}, on = client) => {
+  const result = (await on.callTool({ name, arguments: args })) as ToolResult
+  return { isError: !!result.isError, body: bodyOf(result), text: result.content[0]!.text }
 }
 
 test('exposes scoped tools and the skills as prompts, and nothing that needs a human', async () => {
@@ -71,10 +79,8 @@ async function limitedClient(env: Record<string, string>) {
 test('a result over the limit becomes valid JSON with a preview and how to narrow the call', async () => {
   const limited = await limitedClient({ FELLOW_MCP_MAX_CHARS: '3000' })
   try {
-    const result = (await limited.callTool({ name: 'fellow_intel', arguments: {} })) as { content: { text: string }[] }
-    const text = result.content[0]!.text
+    const { body, text } = await call('fellow_intel', {}, limited)
     expect(text.length).toBeLessThanOrEqual(3000)
-    const body = JSON.parse(text)
     expect(body).toMatchObject({ truncated: true, command: 'intel', limit: 3000 })
     expect(body.chars).toBeGreaterThan(3000)
     expect(body.hint).toContain('module')
@@ -88,14 +94,33 @@ test('a call past the timeout is stopped and reported, also for a tool without p
   const limited = await limitedClient({ FELLOW_MCP_TIMEOUT_MS: '20' })
   try {
     // fellow_doctor has no parameters: its handler still receives the request context.
-    const doctor = (await limited.callTool({ name: 'fellow_doctor', arguments: {} })) as { content: { text: string }[]; isError?: boolean }
-    const body = JSON.parse(doctor.content[0]!.text)
-    expect(doctor.isError).toBe(true)
+    const { body, isError } = await call('fellow_doctor', {}, limited)
+    expect(isError).toBe(true)
     expect(body).toMatchObject({ ok: false, command: 'doctor', exitCode: 3 })
     expect(body.diagnostics[0].id).toBe('FW-MCP-001')
   } finally {
     await limited.close()
   }
+})
+
+test('a CLI that fails before its JSON result returns what it printed, without credentials', async () => {
+  // A preload that makes only the tool's subprocess (FELLOW_INVOKER=mcp) crash, not the server.
+  const preload = join(mkdtempSync(join(tmpdir(), 'fellow-mcp-')), 'crash.ts')
+  writeFileSync(preload, "if (process.env.FELLOW_INVOKER === 'mcp') { console.log('cannot reach postgres://app:s3cret@db/app'); console.error('fatal: boom'); process.exit(70) }\n")
+  const limited = await limitedClient({ BUN_OPTIONS: `--preload ${preload}` })
+  try {
+    const { body, isError, text } = await call('fellow_doctor', {}, limited)
+    expect(isError).toBe(true)
+    expect(body).toMatchObject({ ok: false, command: 'doctor', exitCode: 70, output: 'cannot reach postgres://***@db/app', stderr: 'fatal: boom' })
+    expect(text).not.toContain('s3cret')
+  } finally {
+    await limited.close()
+  }
+})
+
+test('every tool declares the shape of its structured result', async () => {
+  const { tools } = await client.listTools()
+  for (const tool of tools) expect({ name: tool.name, required: tool.outputSchema?.required }).toEqual({ name: tool.name, required: ['ok', 'command', 'exitCode'] })
 })
 
 // `fellow test` only starts `bun test` when the example application can reach its database.
@@ -104,7 +129,7 @@ test.skipIf(!process.env.DATABASE_URL)('a cancelled call stops its whole process
     Bun.spawnSync(['ps', '-eo', 'args']).stdout.toString().split('\n').filter((line) => /^\S*bun test --reporter=junit .*documents\.test\.ts/.test(line.trim()))
   const controller = new AbortController()
   // fellow_test starts `bun test` as a grandchild: cancel once it runs, then it must be gone.
-  const pending = client.callTool({ name: 'fellow_test', arguments: { files: ['modules/records/tests/documents.test.ts'] } }, undefined, { signal: controller.signal }).catch((error: Error) => error)
+  const pending = client.callTool({ name: 'fellow_test', arguments: { files: ['modules/records/tests/documents.test.ts'] } }, { signal: controller.signal }).catch((error: Error) => error)
   const deadline = Date.now() + 10_000
   while (grandchildren().length === 0 && Date.now() < deadline) await Bun.sleep(25)
   expect(grandchildren().length).toBeGreaterThan(0)

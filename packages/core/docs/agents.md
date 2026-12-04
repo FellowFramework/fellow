@@ -106,6 +106,11 @@ exposed. Every tool runs the CLI in its own process group:
   `preview` and a `hint` on how to narrow the call;
 - when the CLI fails before writing its result, the end of its output comes back with credentials in URLs masked.
 
+Every result is the CLI's JSON object twice: as text, and as `structuredContent` for clients that read structured
+results. Each tool declares it in `outputSchema`: always `ok`, `command` and `exitCode`, then what the command
+returns (`data`, `diagnostics`, or `truncated` and `preview`). The server uses the official MCP TypeScript SDK v2;
+Fellow's tests drive it with clients of both SDK 1.x and 2.x (protocol 2025-11-25).
+
 Every call is logged to `.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1`
 disables it).
 
