@@ -10,7 +10,7 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 | `@fellowframework/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Client build, dev module server with HMR, Nitro build and dev server, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
 | Vue 3 | `@fellowframework/vue` (peer) | Page components | MIT | Pages are a protocol (Inertia); another adapter can render them |
 | `@inertiajs/vue3` | `@fellowframework/vue` (peer) | Client side of the page protocol | MIT | The protocol is small and documented; a local client |
-| Zod 4 | `@fellowframework/core` | Contracts, validation, JSON Schema | MIT | Contracts go through `toJSONSchema`; Standard Schema libraries |
+| Zod 4 | `@fellowframework/core` | Default contract library: validation (compiled with `z.compile` on the server), JSON Schema | MIT | Already replaceable per route: contracts accept any Standard Schema (ArkType, Valibot), [ADR 0019](adr/0019-standard-schema-compiled-zod.md) |
 | jose | `@fellowframework/core` | JWT/JWS for tokens | MIT | WebCrypto directly |
 | nodemailer | `@fellowframework/core` | SMTP mail channel | MIT-0 | The mailer is an interface; HTTP mail APIs |
 | openid-client | `@fellowframework/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |

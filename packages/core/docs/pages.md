@@ -16,7 +16,7 @@ export default definePage({
 })
 ```
 
-- Props are parsed through `props`: fields outside the schema never reach the browser.
+- Props are parsed through `props`, a Zod object (partial reloads validate a subset of it): fields outside the schema never reach the browser. `input.params` and `input.query` accept any Standard Schema, as in routes.
 - `defer(fn, group?)` props load after the first paint, in a second request.
 - Partial reloads (`router.reload({ only: ['stats'] })`) run only the requested props.
 - Every page receives `auth` (subject, name, tenant, permissions, roles), `csrfToken`, `errors` and what `app.ts`'s `share()` returns.
@@ -89,6 +89,6 @@ const form = useForm(api, 'records.documents.create', { title: '' }, { schema: d
 
 - `src/fellow.gen.ts` (`fellow types`, also run by `dev`/`build`, checked by `fellow check` as FW-GEN-003)
   types every route's params, query, body and response from the server contracts.
-- `useForm` validates with the same Zod schema as the server and maps server 422 issues to fields.
+- `useForm` validates with the same schema as the server (Zod, or any Standard Schema such as ArkType or Valibot) and maps server 422 issues to fields.
 - `api.call(id, args)` throws `ApiError` with `code`, `status`, `requestId` and `fieldErrors`.
 - Components may import schemas from `@fellowframework/core/contracts` (browser-safe) and never server code (FW-ARCH-004).

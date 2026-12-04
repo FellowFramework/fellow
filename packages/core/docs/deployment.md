@@ -42,6 +42,7 @@ of rotation through `/__fellow/ready` first (see `fellow docs operations`).
 | `FELLOW_STORAGE=s3` | optional | Object storage instead of `FELLOW_STORAGE_PATH` on local disk |
 | `FELLOW_TRUST_PROXY=true` | behind a proxy | Client IP from `X-Forwarded-For` (rate limits, audit) |
 | `FELLOW_LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, `error` |
+| `FELLOW_ZOD_COMPILE=0` | optional | Use Zod's runtime parser instead of the compiled fast path (diagnosis only; results are the same) |
 | `FELLOW_SLOW_QUERY_MS` | optional | Slow query threshold (default 500) |
 | `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows and audit entries |
 | `FELLOW_BACKUP_DATABASE_URL` | for backups | Separate `BYPASSRLS` role used only by `fellow backup` / `fellow restore` |

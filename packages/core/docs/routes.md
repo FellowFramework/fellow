@@ -28,9 +28,34 @@ For every request, in this order:
 4. `access`: `'public'`, `'authenticated'` (any identity) or `{ permission }`. No identity → 401 `auth.unauthenticated`. Missing permission → 403 `auth.forbidden`.
 5. `tenant: 'required'` takes the tenant from the verified identity → otherwise 403 `tenant.required`. The tenant is never read from headers, query or body.
 6. CSRF: requests authenticated by a session cookie with a method other than GET/HEAD/OPTIONS need `x-csrf-token` → otherwise 403 `auth.csrf_mismatch`. Bearer tokens are exempt.
-7. `input.params`, `input.query` and `input.body` are parsed → otherwise 422 `validation.failed`. Bodies are JSON or `multipart/form-data` (files arrive as `File`; use `z.file()`). Bodies over `maxBodyBytes` (default 1 MiB for JSON, 10 MiB for multipart) → 413.
+7. `input.params`, `input.query` and `input.body` are parsed (any Standard Schema, see below) → otherwise 422 `validation.failed`. Bodies are JSON or `multipart/form-data` (files arrive as `File`; use `z.file()`). Bodies over `maxBodyBytes` (default 1 MiB for JSON, 10 MiB for multipart) → 413.
 8. The handler runs inside the execution context (`useTenant()`, `useIdentity()`, `sql`).
 9. The result is parsed through `output`. Fields not in the schema are dropped; a mismatch is a 500 `contract.output_invalid`. `status: 204` sends no body.
+
+## Schemas: Zod by default, any Standard Schema accepted
+
+Generators and examples write Zod. `input.params`, `input.query`, `input.body` and `output` accept any
+[Standard Schema](https://standardschema.dev) that validates synchronously, so ArkType or Valibot work too
+([ADR 0019](adr/0019-standard-schema-compiled-zod.md)):
+
+```ts
+import { type } from 'arktype'
+
+export default defineRoute({
+  // ...
+  input: { body: type({ title: '1 <= string <= 200' }) },
+  output: type({ id: 'string.uuid', title: 'string', '+': 'delete' }), // '+': 'delete' drops undeclared keys
+})
+```
+
+- On the server, Zod schemas are compiled on their first use (`z.compile`): same results, several times faster.
+  `FELLOW_ZOD_COMPILE=0` turns it off.
+- Validation issues keep Fellow's shape (`path`, `code`, `message`); `code` is the library's own.
+- OpenAPI and agent context need JSON Schema: Zod and ArkType provide it; wrap Valibot schemas with
+  `toStandardJsonSchema` from `@valibot/to-json-schema`. Otherwise the schema is documented as `{}` (any value).
+- Make an ArkType `output` drop undeclared keys (`'+': 'delete'`) and a Valibot one use `v.object` (which strips)
+  rather than `v.looseObject`, so fields outside the contract never leave the server.
+- `validate(schema, value)` from `@fellowframework/core` runs any of them with the same rules.
 
 Every response carries `x-request-id` and the security headers (`x-content-type-options: nosniff`,
 `x-frame-options: SAMEORIGIN`, `referrer-policy: strict-origin-when-cross-origin`).

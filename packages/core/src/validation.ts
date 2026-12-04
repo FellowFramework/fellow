@@ -1,4 +1,4 @@
-// Schema-library-neutral validation (ADR 0018). Contracts accept any Standard Schema (https://standardschema.dev):
+// Schema-library-neutral validation (ADR 0019). Contracts accept any Standard Schema (https://standardschema.dev):
 // Zod (the default, used by generators and docs), ArkType, Valibot and others. Zod schemas get a compiled fast path.
 import { z } from 'zod'
 
