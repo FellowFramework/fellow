@@ -1,4 +1,4 @@
-// Standard Schema support and the compiled Zod fast path (ADR 0018).
+// Standard Schema support and the compiled Zod fast path (ADR 0019).
 import { afterAll, expect, test } from 'bun:test'
 import { toStandardJsonSchema } from '@valibot/to-json-schema'
 import { type } from 'arktype'

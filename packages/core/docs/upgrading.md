@@ -24,6 +24,15 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.5
+
+- route and page contracts and `useForm` accept any Standard Schema (Zod, ArkType, Valibot); Zod stays the default
+  ([ADR 0019](adr/0019-standard-schema-compiled-zod.md));
+- Zod schemas are compiled on the server on first use (`z.compile`): same results, faster. `FELLOW_ZOD_COMPILE=0`
+  turns it off;
+- a route whose `output` mismatches now reports the validation issues as the error cause instead of a ZodError;
+- run `fellow upgrade`.
+
 ## 1.0.0-alpha.2
 
 First release on npm. The packages moved from `@fellow/*` to the `@fellowframework` scope:

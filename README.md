@@ -61,6 +61,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 
 ## What works today
 
+- **Schemas your way**: contracts are Zod by default (compiled on the server for speed) and accept any Standard Schema, such as ArkType or Valibot ([ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md)).
 - **Contract routes** (`defineRoute`): authentication, permission, tenant, input and output validation enforced by the pipeline. Nitro still does the routing.
 - **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
@@ -138,6 +139,7 @@ curl -X POST localhost:3000/api/records/documents \
 | `packages/core/docs/adr` | Architecture decisions (shipped with the package; `fellow docs adr/0001-...`) |
 | `benchmarks/agent` | Agent task benchmark (hidden acceptance tests, metrics from the CLI logs) |
 | `benchmarks/profiles` | Production vs compiled profile comparison |
+| `benchmarks/schemas` | Zod, compiled Zod, ArkType and Valibot, alone and through Fellow's pipeline |
 
 ## Status
 

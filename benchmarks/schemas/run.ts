@@ -1,5 +1,5 @@
 /**
- * Schema libraries in Fellow (ADR 0018): Zod (runtime parser), Zod compiled (Fellow's default fast path), ArkType and
+ * Schema libraries in Fellow (ADR 0019): Zod (runtime parser), Zod compiled (Fellow's default fast path), ArkType and
  * Valibot, all through Standard Schema. Measures what matters to a Fellow app:
  *   - validation alone (valid input; invalid input with the issues built as Fellow's 422 response does),
  *   - a whole route through Fellow's pipeline (`executeRoute`: request, JSON body, validation, handler, output),
