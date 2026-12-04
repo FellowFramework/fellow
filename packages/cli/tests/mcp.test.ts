@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { redact, truncate } from '../src/agent/mcp'
 
 const root = join(import.meta.dir, '../../../examples/records')
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -113,3 +114,26 @@ test.skipIf(!process.env.DATABASE_URL)('a cancelled call stops its whole process
   while (grandchildren().length > 0 && Date.now() < gone) await Bun.sleep(50)
   expect(grandchildren()).toEqual([])
 }, 20_000)
+
+test('credentials in URLs are masked, and truncation keeps valid JSON within the limit', () => {
+  expect(redact('connect postgres://fellow:s3cret@127.0.0.1:5432/app failed; redis://:pw@cache:6379')).toBe('connect postgres://***@127.0.0.1:5432/app failed; redis://***@cache:6379')
+  expect(redact('https://fellow.run/docs')).toBe('https://fellow.run/docs')
+  const long = JSON.stringify({ ok: true, exitCode: 0, data: { text: '"quoted"\n'.repeat(5000) }, diagnostics: [] })
+  const cut = truncate(long, 'intel', 'fellow_intel', 2000)
+  expect(cut.length).toBeLessThanOrEqual(2000)
+  expect(JSON.parse(cut)).toMatchObject({ ok: true, truncated: true, command: 'intel', limit: 2000 })
+})
+
+// Every tool must answer with the CLI's JSON result: an extra line on stdout would turn it into a false failure.
+test.skipIf(!process.env.DATABASE_URL)('every tool returns the CLI JSON result, never a raw-output fallback', async () => {
+  const calls: [string, Record<string, unknown>][] = [
+    ['fellow_intel', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
+    ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
+    ['fellow_migrate', {}], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
+    ['fellow_task_check', { id: 'no-such-task' }], ['fellow_task_evidence', { id: 'no-such-task', tests: false }],
+  ]
+  for (const [name, args] of calls) {
+    const { body } = await call(name, args)
+    expect({ name, command: typeof body.command, output: 'output' in body, stderr: 'stderr' in body }).toEqual({ name, command: 'string', output: false, stderr: false })
+  }
+}, 120_000)
