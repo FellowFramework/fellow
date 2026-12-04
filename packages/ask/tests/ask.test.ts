@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import { knowledgeText } from '@fellowframework/core'
 import { buildKnowledge, documentSections, loadProject } from '@fellowframework/core/project'
-import { createAsk, createIndex, labelsFor, parseSections } from '../src/index'
+import { capabilities, createAsk, createIndex, labelsFor, parseSections } from '../src/index'
 
 const text = `# Shop
 
@@ -21,6 +21,11 @@ Orders leave the warehouse the next morning.
 
 afterEach(() => {
   delete (globalThis as { LanguageModel?: unknown }).LanguageModel
+  delete (globalThis as { Translator?: unknown }).Translator
+  delete (globalThis as { Summarizer?: unknown }).Summarizer
+  delete (globalThis as { LanguageDetector?: unknown }).LanguageDetector
+  delete (globalThis as { document?: unknown }).document
+  delete (globalThis as { navigator?: unknown }).navigator
 })
 
 test('sections are split on ## and found by meaning words, accents and plurals aside', () => {
@@ -30,6 +35,81 @@ test('sections are split on ## and found by meaning words, accents and plurals a
   expect(index.search('quem aprova o refund?')[0]?.title).toBe('Refunds — Who approves')
   expect(index.search('weather')).toEqual([])
   expect(createIndex(text, { synonyms: { reembolso: 'refund' } }).search('reembolso')[0]?.title).toStartWith('Refunds')
+})
+
+test('createIndex tolerates typos, transpositions and prefixes while ranking exact matches higher', () => {
+  const docs = `# Fellow
+
+## Tenancy
+
+Row-level security isolates every tenant in PostgreSQL.
+
+## Routes
+
+Contract routes declare access and validation schemas.
+
+## Migrations
+
+Immutable SQL migrations run in module dependency order.
+`
+  const index = createIndex(docs)
+  expect(index.search('tenency')[0]?.title).toBe('Tenancy')
+  expect(index.search('tennacy')[0]?.title).toBe('Tenancy')
+  expect(index.search('routs')[0]?.title).toBe('Routes')
+  expect(index.search('migratoin')[0]?.title).toBe('Migrations')
+  expect(index.search('tenan')[0]?.title).toBe('Tenancy')
+  expect(index.search('row level')[0]?.title).toBe('Tenancy')
+  expect(index.search('weather')).toEqual([])
+  // A short word ("now") must not false-match an unrelated longer word ("nowhere").
+  expect(createIndex('## Status\n\nAvailable for now.\n').search('nowhere')).toEqual([])
+
+  // Exact matches beat fuzzy matches.
+  const exactScore = index.search('tenancy')[0]!.score
+  const fuzzyScore = index.search('tenency')[0]!.score
+  expect(exactScore).toBeGreaterThan(fuzzyScore)
+
+  // Fuzzy matching can be disabled, and Section[] can be indexed directly.
+  expect(createIndex(docs, { fuzzy: false }).search('tenency')).toEqual([])
+  const fromSections = createIndex([
+    { title: '/docs/tenancy', body: 'Tenancy isolation guide' },
+    { title: '/docs/routes', body: 'Contract routes guide' },
+  ])
+  expect(fromSections.search('/docs/tenency')[0]?.title).toBe('/docs/tenancy')
+})
+
+test('capabilities probes WebMCP and built-in browser AI APIs safely with timeout and fallback', async () => {
+  expect(await capabilities()).toEqual({
+    webmcp: false,
+    prompt: 'missing',
+    translator: 'missing',
+    summarizer: 'missing',
+    detector: 'missing',
+  })
+
+  let seenTranslatorOpts: unknown
+  ;(globalThis as { document?: unknown }).document = {
+    documentElement: { lang: 'en' },
+    modelContext: { registerTool() {} },
+  }
+  ;(globalThis as { navigator?: unknown }).navigator = { language: 'pt-BR' }
+  ;(globalThis as { LanguageModel?: unknown }).LanguageModel = { availability: async () => 'available' }
+  ;(globalThis as { Translator?: unknown }).Translator = {
+    availability: async (opts: unknown) => {
+      seenTranslatorOpts = opts
+      return 'downloadable'
+    },
+  }
+  ;(globalThis as { Summarizer?: unknown }).Summarizer = { availability: async () => { throw new Error('denied') } }
+  ;(globalThis as { LanguageDetector?: unknown }).LanguageDetector = { availability: () => new Promise(() => {}) }
+
+  expect(await capabilities({ timeoutMs: 25 })).toEqual({
+    webmcp: true,
+    prompt: 'available',
+    translator: 'downloadable',
+    summarizer: 'unavailable',
+    detector: 'unknown',
+  })
+  expect(seenTranslatorOpts).toEqual({ sourceLanguage: 'en', targetLanguage: 'pt' })
 })
 
 test('without a built-in model the sections are the answer; a missing source is reported, not thrown', async () => {

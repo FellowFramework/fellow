@@ -109,19 +109,27 @@ https://fellow.run uses it on its home page, with `source="/llms-full.txt"`.
 ## Without the element
 
 ```ts
-import { createAsk, createPageTranslator, registerSearchTool } from '@fellowframework/ask'
+import { capabilities, createAsk, createIndex, createPageTranslator, registerSearchTool } from '@fellowframework/ask'
 
 const ask = createAsk({ source: '/__fellow/knowledge.txt', subject: 'the records application', languages: ['pt'] })
 const hits = await ask.search('who approves a document?')            // [{ title, body, score }]
 const result = await ask.ask('who approves a document?', (status) => {}) // { mode, text, hits }
 await registerSearchTool(ask)                                        // WebMCP, where the browser has it
 
+const caps = await capabilities()                                    // { webmcp, prompt, translator, summarizer, detector }
+
 const translator = createPageTranslator()                            // <html lang> → the browser's language
 if (await translator.available()) await translator.translate()       // translator.restore() puts the text back
+
+const index = createIndex([{ title: '/docs/tenancy', body: 'Row-level security' }])
+index.search('tenency')                                              // typo-tolerant by default (fuzzy: false to disable)
 ```
 
 `source` may be any Markdown text with `## ` sections, not only the one Fellow generates: an `llms-full.txt`, a
-handbook, a changelog.
+handbook, a changelog. `createIndex` also accepts an array of `{ title, body }` sections directly, and tolerates
+typos, transpositions and prefixes by default (exact matches still rank higher; pass `{ fuzzy: false }` for exact
+terms only). `capabilities({ from, to, languages, timeoutMs })` checks WebMCP and the browser's built-in AI APIs
+(`LanguageModel`, `Translator`, `Summarizer`, `LanguageDetector`) without throwing or hanging on a stalled API.
 
 ## Agent tools: WebMCP and an MCP endpoint
 

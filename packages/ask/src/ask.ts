@@ -1,3 +1,4 @@
+import { within } from './capabilities'
 import { createIndex, type Hit, type SearchOptions, type SectionIndex } from './search'
 
 // The built-in AI APIs of the browser (Chrome): https://developer.chrome.com/docs/ai/built-in-apis
@@ -53,10 +54,6 @@ export interface Ask {
 export const DEFAULT_SOURCE = '/__fellow/knowledge.txt'
 
 const builtIn = (): LanguageModelApi | undefined => (globalThis as { LanguageModel?: LanguageModelApi }).LanguageModel
-
-/** A browser API that never answers must not block the page. */
-const within = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> =>
-  Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))])
 
 export function createAsk(options: AskOptions = {}): Ask {
   const source = options.source ?? DEFAULT_SOURCE

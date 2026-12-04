@@ -9,9 +9,10 @@ The same package turns tools for agents into WebMCP tools on a page and into an 
 <fellow-ask source="/llms-full.txt" subject="my product"></fellow-ask>
 ```
 
-- Finds the sections (`## ` headings) that match the question, in the browser.
+- Finds the sections (`## ` headings) that match the question, in the browser, with typo tolerance.
 - Answers with the browser's built-in model where there is one; shows the sections where there is none.
 - Offers the same search to browser agents through WebMCP.
+- `capabilities()` checks WebMCP and the browser's built-in AI APIs (`LanguageModel`, `Translator`, `Summarizer`, `LanguageDetector`).
 - `createPageTranslator()` translates the page with the on-device Translator API.
 
 In a Fellow application the text comes from the application itself, its `docs/` folder and its contracts, at

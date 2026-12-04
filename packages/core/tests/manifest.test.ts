@@ -1,0 +1,44 @@
+import { expect, test } from 'bun:test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { FELLOW_MANIFEST, FELLOW_VERSION, explainExitCode, quickstartCommands } from '../src/index'
+
+const packagesDir = join(import.meta.dir, '../..')
+
+test('FELLOW_MANIFEST stays in sync with core version, packages, requirements and validator rules', () => {
+  expect(FELLOW_MANIFEST.version).toBe(FELLOW_VERSION)
+
+  const corePkg = JSON.parse(readFileSync(join(packagesDir, 'core/package.json'), 'utf8')) as { version: string; engines: { bun: string } }
+  expect(FELLOW_MANIFEST.version).toBe(corePkg.version)
+  expect(FELLOW_MANIFEST.requirements.bun).toBe(corePkg.engines.bun)
+
+  const actualPackages = readdirSync(packagesDir)
+    .map((dir) => (JSON.parse(readFileSync(join(packagesDir, dir, 'package.json'), 'utf8')) as { name: string }).name)
+    .sort()
+  expect(FELLOW_MANIFEST.packages.map((entry) => entry.name).sort()).toEqual(actualPackages)
+
+  const validatorFiles = ['validator.ts', 'code-shape.ts'].map((file) => readFileSync(join(packagesDir, 'core/src/project', file), 'utf8')).join('\n')
+  const ruleIds = new Set([...validatorFiles.matchAll(/id:\s*'(FW-[A-Z]+-\d{3})'/g)].map((match) => match[1]!))
+  expect(FELLOW_MANIFEST.validator.rules).toBe(ruleIds.size)
+})
+
+test('manifest bundles cleanly for browsers without server code', async () => {
+  const result = await Bun.build({ entrypoints: [join(import.meta.dir, '../src/manifest.ts')], target: 'browser' })
+  expect(result.success).toBe(true)
+  const code = await result.outputs[0]!.text()
+  expect(code).toContain(FELLOW_VERSION)
+  expect(code).not.toContain('getPool')
+})
+
+test('quickstartCommands and explainExitCode derive from the manifest', () => {
+  expect(quickstartCommands(FELLOW_MANIFEST, 'web', 'shop')).toMatchObject({
+    template: 'web',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new shop --template web', 'cd shop']),
+  })
+  expect(quickstartCommands(FELLOW_MANIFEST, 'unknown', 'Bad Name')).toMatchObject({
+    template: 'saas',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new my-app --template saas']),
+  })
+  expect(explainExitCode(FELLOW_MANIFEST, 3)).toContain('Environment not ready')
+  expect(explainExitCode(FELLOW_MANIFEST, 99)).toContain('Defined codes: 0, 1, 2, 3, 70.')
+})

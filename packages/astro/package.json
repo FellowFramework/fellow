@@ -19,6 +19,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./docs": "./src/docs.ts",
+    "./headers": "./src/headers.ts",
+    "./template": "./src/template.ts",
     "./virtual": { "types": "./src/virtual.d.ts" }
   },
   "files": ["src"],

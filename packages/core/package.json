@@ -31,11 +31,14 @@
     "./testing": "./src/testing.ts",
     "./project": "./src/project/index.ts",
     "./contracts": "./src/contracts.ts",
+    "./manifest": "./src/manifest.ts",
+    "./manifest.json": "./manifest.json",
     "./otel": "./src/otel.ts"
   },
   "files": [
     "src",
-    "docs"
+    "docs",
+    "manifest.json"
   ],
   "dependencies": {
     "@opentelemetry/api": "^1.9.0",
