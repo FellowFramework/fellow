@@ -21,7 +21,8 @@ fellow new billing --template module --module billing
 
 Every template passes `fellow check` as generated and ships with `src/fellow.gen.ts`. Next steps:
 
-1. `fellow skills:install` so coding agents learn the conventions (see `fellow docs agents`).
+1. `fellow skills:install` so coding agents learn the conventions (see `fellow docs agents`). The generated `.mcp.json`
+   already points MCP clients, such as Claude Code, at `fellow mcp`.
 2. `fellow make:resource <module>.<entity> --fields ...` for the first feature, then `fellow check --tests`.
 3. `fellow tenant:create <slug> --name ...` and `fellow token --tenant <uuid> --permission <p>` to call the API.
 

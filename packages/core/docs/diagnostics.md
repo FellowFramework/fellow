@@ -91,6 +91,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-UPG-001 | error | A module does not support the installed Fellow version and cannot be upgraded automatically |
 | FW-UPG-002 | warning | Files can be upgraded automatically (`fellow upgrade`) |
 | FW-CLI-001 | error | Invalid command usage |
+| FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |
 | TS#### | error | Type checker error |
 
 ## How the static rules work

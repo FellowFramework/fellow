@@ -13,7 +13,7 @@ bun fellow docs agents                       # how tasks, evidence and approvals
 bun fellow skills                            # official workflows (fellow-feature, fellow-fix, ...)
 ```
 
-An MCP server with the same operations: `bun fellow mcp` (stdio).
+An MCP server with the same operations: `bun fellow mcp` (stdio), already declared in `.mcp.json` for clients that read it.
 
 ## Workflow for any change (skill `fellow-feature`)
 

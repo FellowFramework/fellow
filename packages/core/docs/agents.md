@@ -75,12 +75,48 @@ control and an audit trail, not a security boundary against someone with shell a
 
 ## MCP
 
-`fellow mcp` starts a Model Context Protocol server on stdio. Configure your client with the command
-`bun fellow mcp` in the project directory. Tools: `fellow_intel`, `fellow_context`, `fellow_docs`, `fellow_knowledge`, `fellow_doctor`,
-`fellow_check`, `fellow_test`, `fellow_generate` (plan unless `apply`), `fellow_migrate` (non-destructive only),
-`fellow_fix`, `fellow_task_new`, `fellow_task_check`, `fellow_task_evidence`. The skills are offered as prompts.
-Approvals, tokens, destructive migrations and forced overwrites are not exposed. Every call is logged to
-`.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1` disables it).
+Two servers, for two moments.
+
+**In an application: `fellow mcp`**, a Model Context Protocol server on stdio, run from the project directory. New
+applications declare it in `.mcp.json`, which Claude Code and other clients read; `fellow upgrade` adds the file to
+older ones. By hand: `bun fellow mcp` as the command, in the project directory.
+
+| Tool | Does | Effect |
+|---|---|---|
+| `fellow_intel` | Project map; `module` limits it to one module | read |
+| `fellow_context` | Ranked search; `pack` returns excerpts with origin within `budget` | read |
+| `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
+| `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
+| `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |
+| `fellow_check` | Validator, types and, with `tests`, the test suite | writes to the test database |
+| `fellow_test` | Tests: `affected`, `failed`, `task`, files | writes to the test database |
+| `fellow_generate` | A `make:*` generator; only the plan unless `apply` | writes files |
+| `fellow_migrate` | Pending migrations, non-destructive only; plan unless `apply` | writes to the database |
+| `fellow_fix` | Mechanical fixes; plan unless `apply` | writes files |
+| `fellow_task_new`, `fellow_task_check`, `fellow_task_evidence` | Task plan and Evidence Report | writes `.fellow/tasks` |
+| `fellow_errors`, `fellow_diagnose`, `fellow_queue_status` | Error groups, one failure explained, queues and workers | read |
+
+The skills are offered as prompts. Approvals, tokens, backups, destructive migrations and forced overwrites are not
+exposed. Every tool runs the CLI in its own process group:
+
+- free text (queries, requests, ids) is passed after `--`, so it is never read as an option;
+- a call that runs past `FELLOW_MCP_TIMEOUT_MS` (default 600000) or that the client cancels is stopped with what it
+  started, and reported as `FW-MCP-001`;
+- a result longer than `FELLOW_MCP_MAX_CHARS` (default 80000) is replaced by valid JSON with `truncated: true`, a
+  `preview` and a `hint` on how to narrow the call;
+- when the CLI fails before writing its result, the end of its output comes back with credentials in URLs masked.
+
+Every call is logged to `.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1`
+disables it).
+
+**Before a project exists: `https://fellow.run/mcp`**, a public, read-only server over Streamable HTTP, with no
+sign-in. It searches and serves this documentation for the version published on the site and gives the commands to
+start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_plan_resource`,
+`fellow_explain_exit_code`, `fellow_get_status`. In Claude Code:
+
+```bash
+claude mcp add --transport http fellow-docs https://fellow.run/mcp
+```
 
 ## Documentation drift
 

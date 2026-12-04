@@ -8,6 +8,7 @@ import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
 import { loadProject } from '@fellowframework/core/project'
 import { writeClientTypes } from './commands'
+import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 
 const AGENTS = (name: string) => `# ${name} — guide for coding agents
 
@@ -24,7 +25,7 @@ bun fellow docs agents                       # how tasks, evidence and approvals
 bun fellow skills                            # official workflows (fellow-feature, fellow-fix, ...)
 \`\`\`
 
-An MCP server with the same operations: \`bun fellow mcp\` (stdio).
+An MCP server with the same operations: \`bun fellow mcp\` (stdio), already declared in \`.mcp.json\` for clients that read it.
 
 ## Workflow for any change (skill \`fellow-feature\`)
 
@@ -123,6 +124,7 @@ FELLOW_SECRET=
     },
     { path: '.gitignore', content: 'node_modules\n.output\n.nitro\ndist\n.env\nstorage\npublic/_fellow\n# Keep task plans, evidence and approvals; ignore logs and caches.\n.fellow/*\n!.fellow/tasks/\n!.fellow/approvals.json\n!.fellow/trust/\n' },
     { path: 'AGENTS.md', content: AGENTS(name) },
+    { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
     {
       path: 'README.md',
       content: `# ${name}

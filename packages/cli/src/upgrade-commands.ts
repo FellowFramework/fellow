@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { loadProject } from '@fellowframework/core/project'
+import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
 import { FELLOW_RANGE } from './generators'
 import { executePlan, type PlannedFile } from './plan'
@@ -13,6 +14,16 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-alpha.8',
+    changes: [
+      'New applications have `.mcp.json`, declaring `fellow mcp` for MCP clients; `fellow upgrade` adds it to older ones.',
+      '`fellow mcp` stops calls past `FELLOW_MCP_TIMEOUT_MS` or cancelled (FW-MCP-001), returns long results as JSON with a preview (`FELLOW_MCP_MAX_CHARS`), passes free text after `--` and returns the cause when the CLI fails.',
+      '`fellow intel --module <id>` maps one module. After `--`, every CLI argument is positional.',
+      'The documentation is also served by a public MCP server at https://fellow.run/mcp.',
+    ],
+    actions: ['bun fellow upgrade'],
+  },
   {
     version: '1.0.0-alpha.5',
     changes: [
@@ -101,6 +112,9 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
       if (readFileSync(target, 'utf8') !== current) plan.push({ path, content: current, intent: 'update', reason: `skill ${skill.name} → ${FELLOW_VERSION}` })
     }
   }
+
+  // Applications created before 1.0.0-alpha.8 have no MCP client configuration; an existing one is the owner's.
+  if (!existsSync(join(context.root, MCP_CONFIG_FILE))) plan.push({ path: MCP_CONFIG_FILE, content: MCP_CONFIG, intent: 'create', reason: 'declare the fellow MCP server for MCP clients' })
 
   const from = seen.sort(Bun.semver.order)[0] ?? null
   const notes = UPGRADE_NOTES.filter((entry) => (from ? Bun.semver.order(entry.version, from) > 0 : false) && Bun.semver.order(entry.version, FELLOW_VERSION) <= 0)
