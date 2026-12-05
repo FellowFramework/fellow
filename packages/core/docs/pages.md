@@ -75,7 +75,7 @@ end integrates with Fellow today:
 |---|---|---|
 | **Vue 3** | First-class page adapter (`@fellowframework/vue`, `@fellowframework/build`): compiles `modules/*/pages/*.vue`, generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `useForm`, `useQuery`, `usePagination`, `useAuth` | `fellow docs vue` |
 | **Astro** | Static and Bun-hosted Astro sites (`@fellowframework/astro`): write `.astro` pages, call Fellow routes with `fellowEndpoint`, load framework docs and generate agent routes | `fellow docs astro` |
-| **React** | Uses Fellow as the API (`defineRoute`, OpenAPI 3.1, browser-safe `@fellowframework/core/contracts`, `<fellow-ask>`). A `@fellowframework/react` adapter for `definePage` over `@inertiajs/react` is not built yet | `fellow docs react` |
+| **React** | Single-origin React 19 SPA (`fellow new <name> --template react`, built by `Bun.build` with typed `routes`/`Routes` in `src/fellow.gen.ts`) or separate React app over Fellow's API (`defineRoute`, OpenAPI 3.1, `@fellowframework/core/contracts`, `<fellow-ask>`). A `@fellowframework/react` adapter for `definePage` over `@inertiajs/react` is not built yet | `fellow docs react` |
 
 In every front end, browser code may import schemas from `@fellowframework/core/contracts` (browser-safe) and never
 server code (FW-ARCH-004).

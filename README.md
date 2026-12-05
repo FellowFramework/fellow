@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.12**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.13**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -74,13 +74,13 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Module platform**: lifecycle, per-tenant activation, entitlements and signed packages (`fellow docs modules`).
 - **Multi-tenant platform**: tenant registry, immutable and verifiable audit log, quotas, feature flags, retention and export (`fellow docs tenancy`).
 - **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose` and backups (`fellow docs operations`).
-- **Ecosystem**: `web`/`saas`/`module` templates, a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
+- **Ecosystem**: `web`/`saas`/`astro`/`react`/`api`/`module` templates, Stack Advisor (`fellow stack`), assistant-aware instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`), a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
 
 ## Try it
 
-Requirements: Bun ≥ 1.4.4 and PostgreSQL with a role that is **not** a superuser.
+Requirements: Bun ≥ 1.4.4 and PostgreSQL 19 with a role that is **not** a superuser.
 
-New application: `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
+New application: `bunx @fellowframework/cli stack` (guided) or `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
 
 ```bash
 bun install
@@ -152,7 +152,7 @@ curl -X POST localhost:3000/api/records/documents \
 | Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
 | Business modules | Done: full manifest (events, navigation, requirements, update policy, retention), dependencies and graph, Lifecycle Manager (installation recorded by `migrate`, upgrade, deactivation, uninstall with approval), per-tenant activation without rebuild, Entitlement Engine with expiry, events that respect activation, signed packages (Ed25519) with per-file integrity and contract versioning |
 | Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, backup/verify/restore with approval. **Missing:** web operations dashboard |
-| Ecosystem | Done: `web`, `saas` and `module` templates; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
+| Ecosystem | Done: `web`, `saas`, `astro`, `react`, `api` and `module` templates; Stack Advisor (`fellow stack`, `fellow_plan_stack`) and lean assistant instruction files; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
 
 ## Known limitations
 

@@ -140,12 +140,38 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       'fellow_intel',
       {
         title: 'Project map',
-        description: 'Modules, routes, pages, schemas, permissions, roles, entities, events, tables and tests of the application. In a large application, pass module to get one module at a time.',
+        description: 'Active stack, modules, routes, pages, schemas, permissions, roles, entities, events, tables and tests of the application. In a large application, pass module to get one module at a time.',
         inputSchema: z.object({ module: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional() }),
         annotations: readOnly,
         ...tool,
       },
       ({ module }, ctx) => run('fellow_intel', ['intel', ...(module ? ['--module', module] : [])], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_plan_stack',
+      {
+        title: 'Plan or evolve stack',
+        description:
+          'Interactive Fellow Stack Advisor. Pass partial answers (kind, frontend, database, tenancy, auth, cache, storage, notifications, operations, ask, deploy, scale) to receive plain-language follow-up questions, FW-STACK-* validation diagnostics, a complete StackBlueprint and (inside an existing project) an incremental evolution diff.',
+        inputSchema: z.object({
+          answers: z.record(z.string(), z.unknown()).optional(),
+          useDefaults: z.boolean().default(false),
+          fresh: z.boolean().default(false),
+        }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ answers, useDefaults, fresh }, ctx) =>
+        run(
+          'fellow_plan_stack',
+          [
+            'stack',
+            ...(answers ? ['--answers', JSON.stringify(answers)] : []),
+            ...(useDefaults ? ['--defaults'] : []),
+            ...(fresh ? ['--fresh'] : []),
+          ],
+          { signal: ctx.mcpReq.signal },
+        ),
     )
     server.registerTool(
       'fellow_context',

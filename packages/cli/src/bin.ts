@@ -10,6 +10,7 @@ import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
 import { EXIT, UsageError, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
 import { scaffoldCommands } from './scaffold'
+import { stackCommands } from './stack-commands'
 import { tenancyCommands } from './tenancy-commands'
 import { moduleCommands } from './module-commands'
 import { opsCommands } from './ops-commands'
@@ -19,6 +20,7 @@ import { upgradeCommands } from './upgrade-commands'
 
 const commands: Command[] = [
   ...scaffoldCommands,
+  ...stackCommands,
   ...projectCommands,
   ...agentCommands({ commands: () => commands, typecheck }),
   ...tenancyCommands,

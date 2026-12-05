@@ -3,6 +3,44 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.13 (2026-12-05)
+
+### Features
+
+- **Stack Advisor & Blueprint Engine** ([ADR 0022](packages/core/docs/adr/0022-stack-advisor-and-blueprints.md)):
+  - New pure, browser/Worker-safe entry `@fellowframework/core/stack` exporting `stackQuestions`, `resolveStackAnswers`,
+    `parseStackAnswers`, `planStack`, `renderStackAdr` and `renderInstructionFiles` with diagnostics `FW-STACK-001` through `FW-STACK-007`.
+  - New CLI command `fellow stack` (interactive TTY wizard or `--json` for AI coding agents) and MCP tool `fellow_plan_stack`
+    in `fellow mcp` (17 tools total). Detects an existing project's stack automatically and computes an incremental
+    `StackEvolutionDiff` (packages, env vars, app changes, generator commands).
+  - `fellow intel --json` now includes the detected active `stack` (reconciling `.fellow/stack.json` with files on disk and reporting drift).
+  - `fellow new --stack <file-or-json>` materializes any validated blueprint: `.fellow/stack.json`, `docs/adr/0001-stack.md`,
+    tailored `app.ts` and `.env.example`, and an RLS-safe `docker-compose.yml` (`postgres:19-alpine` with a `NOSUPERUSER NOBYPASSRLS`
+    init script, plus optional Redis and MinIO).
+- **New `astro`, `react` and `api` templates:**
+  - `astro`: Astro site wired to `@fellowframework/astro`, `virtual:fellow`, docs collection, `/llms.txt` and optional `<fellow-ask>`.
+  - `react`: Single-origin React 19 SPA compiled by `Bun.build` over Fellow's typed API (no Vite); `generateClientTypes` now
+    emits pure zero-Vue `routes` and `Routes` in `src/fellow.gen.ts` for non-Vue front ends.
+  - `api`: Headless typed API without Vue or `index.html`; `@fellowframework/build` skips client bundling and HMR cleanly when
+    `index.html` is absent.
+- **Lean, assistant-aware permanent instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`):**
+  - `fellow new` and `fellow stack` accept `--assistants claude,codex,qwen,gemini|all|none` and auto-detect the active coding
+    assistant from the environment, emitting concise (<30 line), stack-specific instruction files built around progressive disclosure
+    (`fellow intel`, `fellow context`, `fellow docs`, `fellow mcp`) and `@<file>` imports for multi-assistant teams.
+  - New official skill `fellow-architect` guides AI coding agents through plain-language stack interviews and keeping instruction
+    files aligned with current context-engineering practices.
+- **Stack-aware `fellow doctor`:** exits `0` cleanly for no-database / public apps without `DATABASE_URL` or `FELLOW_SECRET`,
+  validates Astro dependencies on Astro projects, and warns when stack-declared Redis or S3 variables are missing.
+
+### Changes
+
+- **PostgreSQL 19 default:** updated `FELLOW_MANIFEST.requirements.postgresql`, Stack Advisor defaults/messages, generated
+  `docker-compose.yml` (`postgres:19-alpine`) and framework documentation to PostgreSQL 19.
+
+### Documentation
+
+- Added ADR 0022 and `fellow-architect` skill; updated `getting-started`, `cli`, `agents`, `diagnostics`, `database`, `pages`, `react` and `fellow-feature` skill.
+
 ## 1.0.0-alpha.12 (2026-12-04)
 
 ### Documentation

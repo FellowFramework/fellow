@@ -1,21 +1,22 @@
 import { build, copyPublicAssets, createNitro, prepare, prerender } from 'nitro/builder'
 import { buildClient, type ClientManifest } from './client'
 import { appNitroConfig } from './nitro'
+import { hasClientEntry } from './shell'
 
 export interface BuildResult {
   output: string
-  client: ClientManifest
+  client: ClientManifest | null
   clientMs: number
   totalMs: number
 }
 
 /**
- * Production build: the client with Bun.build, then the server with Nitro's Bun builder, both in this Bun
- * process. Output: .output/ (start with `bun .output/server/index.mjs`).
+ * Production build: the client with Bun.build (when `index.html` exists), then the server with Nitro's Bun builder,
+ * both in this Bun process. Output: .output/ (start with `bun .output/server/index.mjs`).
  */
 export async function buildApp(root: string, options: { preset?: string; logLevel?: number } = {}): Promise<BuildResult> {
   const started = performance.now()
-  const client = await buildClient(root, { production: true })
+  const client = hasClientEntry(root) ? await buildClient(root, { production: true }) : { manifest: null, ms: 0 }
   const nitro = await createNitro(await appNitroConfig(root, { dev: false, preset: options.preset, logLevel: options.logLevel }) as never)
   try {
     await prepare(nitro)

@@ -18,6 +18,19 @@ No AI provider is required or assumed.
 The workflows are written down as versioned skills: `fellow skills`, `fellow skills <name>`,
 `fellow skills:install --target .claude/skills`.
 
+## Permanent instruction files
+
+`fellow new` and `fellow stack` generate lean, stack-tailored permanent instruction files matching the AI coding assistant(s) in use (auto-detected from the environment or chosen via `--assistants`):
+
+| Tool | File | Role |
+|---|---|---|
+| Claude Code | `CLAUDE.md` | Permanent project instructions |
+| Qwen Code | `QWEN.md` | Permanent project instructions |
+| OpenAI Codex (and universal standard) | `AGENTS.md` | Permanent project instructions |
+| Gemini CLI / Antigravity | `GEMINI.md` | Permanent project instructions |
+
+Files stay deliberately short (under ~30 lines) following modern context-engineering rules: exact runtime/stack facts, operational commands, progressive disclosure pointers (`fellow intel --json`, `fellow context --pack --json`, `fellow docs`, `fellow mcp`), and human approval boundaries — never repeating rules that `fellow check` enforces mechanically. When multiple assistants are selected, one canonical file holds the body and the others import it with `@<file>`.
+
 ## Task plan
 
 `.fellow/tasks/<id>/plan.json`, written by the agent after `task:new`:
@@ -83,7 +96,8 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 
 | Tool | Does | Effect |
 |---|---|---|
-| `fellow_intel` | Project map; `module` limits it to one module | read |
+| `fellow_intel` | Active stack and project map; `module` limits it to one module | read |
+| `fellow_plan_stack` | Interactive Stack Advisor: plain-language questions, `FW-STACK-*` validation, blueprint and evolution diff | read |
 | `fellow_context` | Ranked search; `pack` returns excerpts with origin within `budget` | read |
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
@@ -116,8 +130,8 @@ disables it).
 
 **Before a project exists: `https://fellow.run/mcp`**, a public, read-only server over Streamable HTTP, with no
 sign-in, built with `createMcpEndpoint` from `@fellowframework/ask/mcp` (an application can serve its own the same
-way: `fellow docs knowledge`). It searches and serves this documentation for the version published on the site and gives the commands to
-start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_plan_resource`,
+way: `fellow docs knowledge`). It searches and serves this documentation for the version published on the site, plans stacks and gives the commands to
+start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_plan_stack`, `fellow_plan_resource`,
 `fellow_explain_exit_code`, `fellow_get_status`. In Claude Code:
 
 ```bash

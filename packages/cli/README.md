@@ -31,7 +31,7 @@ Before a project exists, https://fellow.run/mcp serves the docs over MCP ([agent
 environment not ready, `70` internal error. They are public API and never renumbered.
 
 ### What does it need?
-Bun >= 1.4.4 and PostgreSQL 16 with a role that is not a superuser. Reference: https://fellow.run/docs/cli
+Bun >= 1.4.4 and PostgreSQL 19 with a role that is not a superuser. Reference: https://fellow.run/docs/cli
 
 ## Version and source
 

@@ -1,61 +1,58 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
+import {
+  planStack,
+  renderInstructionFiles,
+  renderStackAdr,
+  type StackAnswers,
+  type StackAssistant,
+  type StackBlueprint,
+} from '@fellowframework/core/stack'
+import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
 import { DEFAULT_APP, authFiles } from './generators-app'
 import { FELLOW_RANGE, moduleFiles } from './generators'
 import { assertIdentifier } from './names'
 import { executePlan, type PlannedFile } from './plan'
-import { UsageError, requireArg, type Command } from './runtime'
-import { loadProject } from '@fellowframework/core/project'
+import { EXIT, UsageError, renderDiagnostics, requireArg, type Command } from './runtime'
+import { detectActiveAssistants, loadStackInput, parseAssistantsFlag } from './stack-commands'
 import { writeClientTypes } from './commands'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 
-const AGENTS = (name: string) => `# ${name} — guide for coding agents
-
-This is a [Fellow Framework](https://fellow.run) application (Nitro + Bun + Vue + PostgreSQL).
-Do not guess conventions: ask the CLI. Every command accepts \`--json\` and has stable exit codes.
-
-## Start here
-
-\`\`\`bash
-bun fellow help --json                       # every command, argument and option
-bun fellow intel --json                      # map of the app: modules, routes, schemas, permissions, tables, tests
-bun fellow context "<terms>" --pack --json   # minimal context for a task, with file and line origins
-bun fellow docs agents                       # how tasks, evidence and approvals work
-bun fellow skills                            # official workflows (fellow-feature, fellow-fix, ...)
-\`\`\`
-
-An MCP server with the same operations: \`bun fellow mcp\` (stdio), already declared in \`.mcp.json\` for clients that read it.
-
-## Workflow for any change (skill \`fellow-feature\`)
-
-1. \`bun fellow task:new "<request>"\` — records a baseline and writes \`.fellow/tasks/<id>/plan.json\` with relevant context.
-2. Fill in the plan: requirements, ambiguities (ask, then record the answer), scope, acceptance criteria with the tests that prove them. \`bun fellow task:check <id>\` until it is valid.
-3. Generate, do not hand-write boilerplate: \`bun fellow make:resource <module>.<entity> --fields ... --dry-run\`, review, then run without \`--dry-run\`.
-4. Business rules go in \`modules/<module>/services\`. Routes stay thin. Write the tests named in the plan, including negative cases.
-5. \`bun fellow migrate\`, \`bun fellow fix --dry-run\`, \`bun fellow check --tests\`. Fix every error diagnostic.
-6. \`bun fellow task:evidence <id>\` — report its status and \`evidence.md\`. A task is not done because code was written.
-
-## Rules the validator enforces
-
-- A module owns its tables (\`<module>_\` prefix) and migrations. Never query another module's tables.
-- Import other modules only through \`modules/<id>/public.ts\`, and declare the dependency in the manifest.
-- Every route declares \`access\` (a permission, \`'authenticated'\` or \`'public'\`), \`tenant\`, input schemas and an \`output\` schema.
-- Tables with \`tenant_id\` must enable and force row-level security.
-- Applied migrations are immutable. Destructive migrations need human approval (\`--allow-destructive\`).
-- Pages (\`definePage\`) declare a \`props\` schema; their component lives in \`modules/<module>/pages/\`.
-- Vue components never import server code; share schemas through \`@fellowframework/core/contracts\`.
-- Roles and permissions are declared in the manifest; per-record rules go in policies (\`make:policy\`).
-- The UI calls routes only through \`api\` from \`src/fellow.gen.ts\` (regenerate with \`bun fellow types\`).
-- Keep behaviour local and explicit: small single-purpose files, no decorators or DI containers, no barrels outside \`public.ts\`, every service reached by a test (\`bun fellow docs principles\`).
-
-## Requires human approval
-
-A person records approvals with \`fellow approve\`; never try to approve or work around it.
-
-Destructive data or schema changes, authentication/authorization changes, production deploys,
-cross-tenant operations and anything touching secrets. Stop and ask.
+const GITIGNORE = `node_modules
+.output
+.nitro
+dist
+.env
+storage
+public/_fellow
+# Keep stack blueprint, task plans, evidence and approvals; ignore logs and caches.
+.fellow/*
+!.fellow/stack.json
+!.fellow/tasks/
+!.fellow/approvals.json
+!.fellow/trust/
 `
+
+function defaultAnswersForTemplate(name: string, template: TemplateName, assistants?: StackAssistant[]): StackAnswers {
+  const projectName = name.replaceAll('_', '-')
+  const base: StackAnswers = { projectName, ...(assistants !== undefined ? { assistants } : {}) }
+  switch (template) {
+    case 'saas':
+      return { ...base, kind: 'saas', frontend: 'vue', database: 'postgres', tenancy: 'multi', auth: 'sessions' }
+    case 'astro':
+      return { ...base, kind: 'site', frontend: 'astro', database: 'none', deploy: 'cloudflare-static', ask: false }
+    case 'react':
+      return { ...base, kind: 'web-app', frontend: 'react', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
+    case 'api':
+      return { ...base, kind: 'api', frontend: 'none', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
+    case 'module':
+      return { ...base, kind: 'module', frontend: 'vue', database: 'postgres' }
+    case 'web':
+    default:
+      return { ...base, kind: 'web-app', frontend: 'vue', database: 'postgres' }
+  }
+}
 
 function appFiles(name: string, workspace: boolean): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
@@ -115,15 +112,14 @@ function appFiles(name: string, workspace: boolean): PlannedFile[] {
     },
     {
       path: '.env.example',
-      content: `# PostgreSQL connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
+      content: `# PostgreSQL 19 connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
 DATABASE_URL=postgres://${name}:${name}@localhost:5432/${name}
 
 # Secret used to sign access tokens. At least 32 characters. Generate with: openssl rand -hex 32
 FELLOW_SECRET=
 `,
     },
-    { path: '.gitignore', content: 'node_modules\n.output\n.nitro\ndist\n.env\nstorage\npublic/_fellow\n# Keep task plans, evidence and approvals; ignore logs and caches.\n.fellow/*\n!.fellow/tasks/\n!.fellow/approvals.json\n!.fellow/trust/\n' },
-    { path: 'AGENTS.md', content: AGENTS(name) },
+    { path: '.gitignore', content: GITIGNORE },
     { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
     {
       path: 'README.md',
@@ -280,10 +276,598 @@ button:disabled { opacity: 0.5; cursor: default; }
   ]
 }
 
+function healthModuleFiles(name: string): PlannedFile[] {
+  return [
+    {
+      path: 'modules/health/module.ts',
+      content: `import { defineModule } from '@fellowframework/core'
+
+export default defineModule({
+  id: 'health',
+  version: '0.1.0',
+  core: true,
+  name: 'Health',
+  description: 'Public API status route.',
+  fellow: '${FELLOW_RANGE}',
+  dependencies: {},
+  permissions: {},
+})
+`,
+    },
+    { path: 'modules/health/public.ts', content: 'export {}\n' },
+    {
+      path: 'modules/health/routes/status.get.ts',
+      content: `import { defineRoute, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'health.status.get',
+  method: 'GET',
+  path: '/api/status',
+  summary: 'Return service status.',
+  access: 'public',
+  tenant: 'none',
+  output: z.object({ app: z.string(), status: z.literal('ok') }),
+  handler: () => ({ app: '${name}', status: 'ok' as const }),
+})
+`,
+    },
+    {
+      path: 'modules/health/tests/status.test.ts',
+      content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('health.status.get returns ok', async () => {
+  const response = await app.call('health.status.get')
+  expect(response.status).toBe(200)
+  expect(response.body).toEqual({ app: '${name}', status: 'ok' })
+})
+`,
+    },
+  ]
+}
+
+function apiFiles(name: string, workspace: boolean): PlannedFile[] {
+  const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  return [
+    {
+      path: 'package.json',
+      content: `${JSON.stringify(
+        {
+          name,
+          private: true,
+          type: 'module',
+          scripts: {
+            dev: 'fellow dev',
+            build: 'fellow build',
+            start: 'bun .output/server/index.mjs',
+            test: 'fellow test',
+            check: 'fellow check --tests',
+            openapi: 'fellow openapi',
+            fellow: 'fellow',
+          },
+          dependencies: { '@fellowframework/core': version },
+          devDependencies: {
+            '@fellowframework/build': version,
+            '@fellowframework/cli': version,
+            '@types/bun': 'latest',
+            nitro: '3.0.261103-rc',
+            typescript: '^5.9.0',
+          },
+          engines: { bun: '>=1.4.4' },
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: 'tsconfig.json',
+      content: `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ESNext',
+            module: 'Preserve',
+            moduleResolution: 'bundler',
+            lib: ['ESNext', 'DOM', 'DOM.Iterable'],
+            strict: true,
+            noUncheckedIndexedAccess: true,
+            skipLibCheck: true,
+            noEmit: true,
+            allowImportingTsExtensions: true,
+            verbatimModuleSyntax: true,
+            types: ['bun'],
+            paths: { '~/*': ['./*'] },
+          },
+          include: ['modules', 'app.ts'],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
+    { path: '.gitignore', content: GITIGNORE },
+    { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
+    {
+      path: 'README.md',
+      content: `# ${name}
+
+Headless API built with [Fellow Framework](https://fellow.run) (Nitro + Bun, no Vue).
+
+\`\`\`bash
+bun install
+bun fellow doctor           # verify the environment
+bun fellow check --tests    # architecture rules, types and tests
+bun fellow openapi          # inspect the OpenAPI 3.1 contract
+bun fellow dev              # start the API server
+bun fellow build            # build .output/server/index.mjs
+\`\`\`
+`,
+    },
+    {
+      path: 'app.ts',
+      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({})\n`,
+    },
+    ...healthModuleFiles(name),
+  ]
+}
+
+function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile[] {
+  const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  return [
+    {
+      path: 'package.json',
+      content: `${JSON.stringify(
+        {
+          name,
+          private: true,
+          type: 'module',
+          scripts: {
+            dev: 'fellow dev',
+            build: 'fellow build',
+            start: 'bun .output/server/index.mjs',
+            test: 'fellow test',
+            check: 'fellow check --tests',
+            openapi: 'fellow openapi',
+            fellow: 'fellow',
+          },
+          dependencies: {
+            '@fellowframework/core': version,
+            ...(ask ? { '@fellowframework/ask': version } : {}),
+            react: '^19.0.0',
+            'react-dom': '^19.0.0',
+          },
+          devDependencies: {
+            '@fellowframework/build': version,
+            '@fellowframework/cli': version,
+            '@types/bun': 'latest',
+            '@types/react': '^19.0.0',
+            '@types/react-dom': '^19.0.0',
+            nitro: '3.0.261103-rc',
+            typescript: '^5.9.0',
+          },
+          engines: { bun: '>=1.4.4' },
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: 'tsconfig.json',
+      content: `${JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ESNext',
+            module: 'Preserve',
+            moduleResolution: 'bundler',
+            lib: ['ESNext', 'DOM', 'DOM.Iterable'],
+            jsx: 'react-jsx',
+            strict: true,
+            noUncheckedIndexedAccess: true,
+            skipLibCheck: true,
+            noEmit: true,
+            allowImportingTsExtensions: true,
+            verbatimModuleSyntax: true,
+            types: ['bun'],
+            paths: { '~/*': ['./*'] },
+          },
+          include: ['modules', 'src', 'app.ts'],
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
+    { path: '.gitignore', content: GITIGNORE },
+    { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
+    {
+      path: 'README.md',
+      content: `# ${name}
+
+React 19 SPA paired with a [Fellow Framework](https://fellow.run) typed API in one Bun process (Bun.build + Nitro 3, no Vite).
+
+\`\`\`bash
+bun install
+bun fellow types            # generate src/fellow.gen.ts route table & types
+bun fellow doctor           # verify the environment
+bun fellow check --tests    # architecture rules, types and tests
+bun fellow dev              # start React client + Fellow API on the same origin
+bun fellow build            # build .output/ (client + server)
+\`\`\`
+
+> Note: Fellow's \`definePage\` Inertia adapter is Vue-only today; this template uses React over Fellow's typed API (\`defineRoute\`, OpenAPI 3.1, browser-safe \`@fellowframework/core/contracts\`). See \`bun fellow docs react\`.
+`,
+    },
+    {
+      path: 'index.html',
+      content: `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${name}</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`,
+    },
+    {
+      path: 'src/main.tsx',
+      content: `import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import { App } from './App'
+import './app.css'
+${ask ? "import '@fellowframework/ask/element'\n" : ''}
+createRoot(document.getElementById('app')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
+`,
+    },
+    {
+      path: 'src/App.tsx',
+      content: `import { useEffect, useState } from 'react'
+import { routes, type Routes } from './fellow.gen'
+
+type StatusResponse = Routes['health.status.get']['output']
+
+export function App() {
+  const [status, setStatus] = useState<StatusResponse | null>(null)
+
+  useEffect(() => {
+    void fetch(routes['health.status.get'].path)
+      .then((res) => res.json() as Promise<StatusResponse>)
+      .then(setStatus)
+  }, [])
+
+  return (
+    <main className="page">
+      <h1>${name}</h1>
+      <p>React 19 SPA talking to the Fellow typed API on the same origin (Bun.build + Nitro 3, no Vite).</p>
+      <p>API status: <code>{status ? \`\${status.status} (\${status.app})\` : 'loading…'}</code></p>
+    </main>
+  )
+}
+`,
+    },
+    {
+      path: 'src/app.css',
+      content: `:root {
+  color-scheme: light dark;
+  --fg: #1c1c1c;
+  --bg: #fafaf8;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #ececea; --bg: #151514; }
+}
+body { margin: 0; font-family: system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+.page { max-width: 48rem; margin: 8vh auto; padding: 0 1rem; }
+`,
+    },
+    {
+      path: 'app.ts',
+      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({})\n`,
+    },
+    ...healthModuleFiles(name),
+  ]
+}
+
+function astroFiles(name: string, workspace: boolean, ask: boolean): PlannedFile[] {
+  const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  const dependencies: Record<string, string> = {
+    '@fellowframework/astro': version,
+    '@fellowframework/core': version,
+    ...(ask ? { '@fellowframework/ask': version } : {}),
+    astro: '^6.0.0',
+  }
+  return [
+    {
+      path: 'package.json',
+      content: `${JSON.stringify(
+        {
+          name,
+          private: true,
+          type: 'module',
+          scripts: {
+            dev: 'astro dev',
+            build: 'astro build',
+            preview: 'astro preview',
+            check: 'fellow docs:check dist',
+            fellow: 'fellow',
+          },
+          dependencies,
+          devDependencies: {
+            '@fellowframework/cli': version,
+            '@types/bun': 'latest',
+            typescript: '^5.9.0',
+          },
+          engines: { bun: '>=1.4.4' },
+        },
+        null,
+        2,
+      )}\n`,
+    },
+    {
+      path: 'tsconfig.json',
+      content: `${JSON.stringify({ extends: 'astro/tsconfigs/strict', include: ['.astro/types.d.ts', '**/*'], exclude: ['dist'] }, null, 2)}\n`,
+    },
+    {
+      path: 'astro.config.ts',
+      content: `import { defineConfig } from 'astro/config'
+import fellow from '@fellowframework/astro'
+
+export default defineConfig({
+  integrations: [fellow({ headers: true })],
+})
+`,
+    },
+    { path: '.gitignore', content: `${GITIGNORE}.astro\n` },
+    { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
+    {
+      path: 'README.md',
+      content: `# ${name}
+
+Built with Astro and [\`@fellowframework/astro\`](https://fellow.run/docs/astro).
+
+\`\`\`bash
+bun install
+bun run dev       # start Astro dev server
+bun run build     # build static HTML + /llms.txt + /docs.json + /sitemap.xml
+bun run check     # verify built HTML and Markdown against the Fellow release
+\`\`\`
+`,
+    },
+    {
+      path: 'src/env.d.ts',
+      content: `/// <reference types="astro/client" />\n/// <reference types="@fellowframework/astro/virtual" />\n`,
+    },
+    {
+      path: 'src/content.config.ts',
+      content: `import { defineCollection } from 'astro:content'
+import { fellowDocs } from '@fellowframework/astro'
+
+export const collections = {
+  docs: defineCollection({ loader: fellowDocs() }),
+}
+`,
+    },
+    {
+      path: 'src/pages/index.astro',
+      content: `---
+import { version } from 'virtual:fellow'
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${name}</title>
+  </head>
+  <body>
+    <main style="max-width: 48rem; margin: 4rem auto; padding: 0 1rem; font-family: system-ui, sans-serif;">
+      <h1>${name}</h1>
+      <p>Astro site powered by Fellow Framework <code>{version}</code>.</p>
+      <p><a href="/docs">Read documentation</a> · <a href="/llms.txt">llms.txt</a></p>${ask ? '\n      <fellow-ask src="/llms-full.txt" placeholder="Ask about this site"></fellow-ask>\n      <script>import "@fellowframework/ask"</script>' : ''}
+    </main>
+  </body>
+</html>
+`,
+    },
+    {
+      path: 'src/pages/docs/index.astro',
+      content: `---
+import { getCollection } from 'astro:content'
+const entries = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order)
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Docs · ${name}</title>
+  </head>
+  <body>
+    <main style="max-width: 48rem; margin: 4rem auto; padding: 0 1rem; font-family: system-ui, sans-serif;">
+      <h1>Documentation</h1>
+      <ul>
+        {entries.map((entry) => (
+          <li><a href={\`/docs/\${entry.id}\`}>{entry.data.title}</a> — {entry.data.description}</li>
+        ))}
+      </ul>
+    </main>
+  </body>
+</html>
+`,
+    },
+    {
+      path: 'src/pages/docs/[...slug].astro',
+      content: `---
+import { getCollection, render } from 'astro:content'
+
+export async function getStaticPaths() {
+  const entries = await getCollection('docs')
+  return entries.map((entry) => ({ params: { slug: entry.id }, props: { entry } }))
+}
+
+const { entry } = Astro.props
+const { Content } = await render(entry)
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>{entry.data.title} · ${name}</title>
+  </head>
+  <body>
+    <main style="max-width: 48rem; margin: 4rem auto; padding: 0 1rem; font-family: system-ui, sans-serif;">
+      <p><a href="/docs">← All docs</a></p>
+      <Content />
+    </main>
+  </body>
+</html>
+`,
+    },
+  ]
+}
+
+function renderEnvExample(blueprint: StackBlueprint): string {
+  if (blueprint.env.length === 0) {
+    return '# No required environment variables for this stack.\n'
+  }
+  return `${blueprint.env.map((v) => `# ${v.description}\n${v.name}=${v.example}`).join('\n\n')}\n`
+}
+
+function renderAppTs(blueprint: StackBlueprint): string {
+  const { answers } = blueprint
+  const isVue = blueprint.template === 'web' || blueprint.template === 'saas' || blueprint.template === 'module'
+  const imports = ['defineApp']
+  const bootLines: string[] = []
+
+  if (answers.notifications.length > 0) {
+    imports.push('configureNotifications')
+    const entries: string[] = []
+    if (answers.notifications.includes('database')) {
+      imports.push('databaseChannel')
+      entries.push('      database: databaseChannel(),')
+    }
+    if (answers.notifications.includes('smtp')) {
+      imports.push('smtpChannel')
+      entries.push("      ...(process.env.SMTP_URL ? { mail: smtpChannel({ url: process.env.SMTP_URL, from: process.env.MAIL_FROM ?? 'no-reply@example.com' }) } : {}),")
+    }
+    if (answers.notifications.includes('webhook')) {
+      imports.push('webhookChannel')
+      entries.push('      ...(process.env.NOTIFICATION_WEBHOOK_URL ? { sms: webhookChannel({ url: process.env.NOTIFICATION_WEBHOOK_URL }) } : {}),')
+    }
+    bootLines.push('    configureNotifications({', ...entries, '    })')
+  }
+
+  const body: string[] = []
+  if (isVue && (blueprint.template === 'saas' || answers.auth === 'sessions')) {
+    body.push('  // Unauthenticated page visits are redirected here (see modules/accounts).', "  loginPath: '/login',")
+  }
+  if (answers.tenancy === 'multi') {
+    body.push(
+      '  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.',
+      '  tenancy: { verifyStatus: true },',
+      '  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.',
+      '  moduleActivation: true,',
+    )
+  }
+  if (answers.knowledge !== 'none') {
+    const sources = answers.knowledge === 'docs' ? "['docs']" : "['docs', 'contracts']"
+    const access = answers.auth === 'none' ? "'public'" : "'authenticated'"
+    body.push(`  knowledge: { sources: ${sources}, access: ${access} },`)
+  }
+  if (bootLines.length > 0) {
+    body.push('  boot() {', ...bootLines, '  },')
+  }
+
+  return `import { ${imports.join(', ')} } from '@fellowframework/core'\n\n// Application-level configuration: global middleware, shared page props, notification channels.\nexport default defineApp({\n${body.join('\n')}${body.length ? '\n' : ''}})\n`
+}
+
+function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
+  const { answers } = blueprint
+  const needsPg = answers.database === 'postgres'
+  const needsRedis = answers.cache === 'redis'
+  const needsS3 = answers.storage === 's3'
+  if (!answers.docker || (!needsPg && !needsRedis && !needsS3)) return []
+
+  const dbIdent = blueprint.name.replaceAll('-', '_')
+  const services: string[] = []
+  const volumes: string[] = []
+
+  if (needsPg) {
+    services.push(`  postgres:
+    image: postgres:19-alpine
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ${blueprint.name}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-fellow-role.sql:ro`)
+    volumes.push('  pgdata:')
+  }
+  if (needsRedis) {
+    services.push(`  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"`)
+  }
+  if (needsS3) {
+    services.push(`  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data`)
+    volumes.push('  miniodata:')
+  }
+
+  const compose = `# Local development services for ${blueprint.name} (generated by Fellow Stack Advisor).
+# Start with: docker compose up -d
+services:
+${services.join('\n\n')}
+${volumes.length ? `\nvolumes:\n${volumes.join('\n')}\n` : ''}`
+
+  const files: PlannedFile[] = [{ path: 'docker-compose.yml', content: compose }]
+  if (needsPg) {
+    files.push({
+      path: 'docker/postgres-init.sql',
+      content: `-- Creates a non-superuser role so PostgreSQL 19 enforces row-level security (required by \`fellow doctor\`).
+CREATE ROLE "${blueprint.name}" LOGIN PASSWORD '${blueprint.name}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+GRANT ALL PRIVILEGES ON DATABASE "${blueprint.name}" TO "${blueprint.name}";
+GRANT ALL ON SCHEMA public TO "${blueprint.name}";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "${blueprint.name}";
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "${blueprint.name}";
+-- Identifier alias when connecting with underscores (${dbIdent}).
+`,
+    })
+  }
+  return files
+}
+
 /** Application templates. Each is the base app plus the output of the generators it names. */
 export const TEMPLATES = {
   web: 'Vue application with a home module (the default).',
   saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation.',
+  astro: 'Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>.',
+  react: 'React 19 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite).',
+  api: 'Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services).',
   module: 'Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry.',
 } as const
 export type TemplateName = keyof typeof TEMPLATES
@@ -304,11 +888,40 @@ Consumers trust your public key (\`.fellow/trust/\`) and run \`bun fellow module
 See \`bun fellow docs publishing\`.
 `
 
+function headlessAuthFiles(root: string, notes: Diagnostic[]): PlannedFile[] {
+  return authFiles({ root }, notes)
+    .filter((file) => !file.path.endsWith('/pages/Login.vue') && !file.path.endsWith('/routes/login.page.ts') && file.path !== 'app.ts')
+    .map((file) => {
+      let content = file.content.replace('__RANGE__', FELLOW_RANGE)
+      if (file.path.endsWith('/tests/accounts.test.ts')) {
+        content = content.replace(/\ntest\('accounts\.login\.show[\s\S]*$/, '\n')
+      }
+      return { path: file.path, content }
+    })
+}
+
 /** Files of a template. Later entries replace earlier ones with the same path. */
-export function templateFiles(name: string, template: TemplateName, options: { workspace: boolean; module?: string; root: string }): { files: PlannedFile[]; notes: Diagnostic[] } {
+export function templateFiles(
+  name: string,
+  template: TemplateName,
+  options: { workspace: boolean; module?: string; root: string; blueprint?: StackBlueprint; assistants?: StackAssistant[] },
+): { files: PlannedFile[]; notes: Diagnostic[] } {
   const notes: Diagnostic[] = []
-  const files = new Map(appFiles(name, options.workspace).map((file) => [file.path, file]))
+  const bp = options.blueprint
+  const version = options.workspace ? 'workspace:*' : FELLOW_RANGE
+
+  const base =
+    template === 'astro'
+      ? astroFiles(name, options.workspace, Boolean(bp?.answers.ask))
+      : template === 'react'
+        ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask))
+        : template === 'api'
+          ? apiFiles(name, options.workspace)
+          : appFiles(name, options.workspace)
+
+  const files = new Map(base.map((file) => [file.path, file]))
   const add = (entries: PlannedFile[]) => entries.forEach((file) => files.set(file.path, { path: file.path, content: file.content }))
+
   if (template === 'saas') {
     add(authFiles({ root: options.root }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
     const app = files.get('app.ts')!
@@ -322,6 +935,45 @@ export function templateFiles(name: string, template: TemplateName, options: { w
       { path: 'fellow.json', content: `${JSON.stringify({ registries: { local: './registry' } }, null, 2)}\n` },
     ])
   }
+
+  // Generate lean, stack-tailored AI instruction files (CLAUDE.md, AGENTS.md, QWEN.md, GEMINI.md)
+  // for the chosen assistant(s), following 2026 context-engineering practices.
+  const effectiveBlueprint =
+    bp ??
+    planStack({
+      answers: defaultAnswersForTemplate(name, template, options.assistants),
+      useDefaults: true,
+    }).blueprint!
+  add(renderInstructionFiles(effectiveBlueprint))
+
+  if (bp) {
+    // Sync @fellowframework/ask into package.json when enabled in the blueprint.
+    const pkgFile = files.get('package.json')
+    if (pkgFile && bp.answers.ask) {
+      const pkg = JSON.parse(pkgFile.content) as { dependencies?: Record<string, string> }
+      pkg.dependencies = { ...(pkg.dependencies ?? {}), '@fellowframework/ask': version }
+      files.set('package.json', { path: 'package.json', content: `${JSON.stringify(pkg, null, 2)}\n` })
+    }
+
+    if (template !== 'astro') {
+      // Include accounts module when session auth was requested on web, react or api templates.
+      if (bp.answers.auth === 'sessions' && !files.has('modules/accounts/module.ts')) {
+        if (template === 'api' || template === 'react') add(headlessAuthFiles(options.root, notes))
+        else add(authFiles({ root: options.root }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+      }
+      files.set('app.ts', { path: 'app.ts', content: renderAppTs(bp) })
+      files.set('.env.example', { path: '.env.example', content: renderEnvExample(bp) })
+    } else if (bp.env.length > 0) {
+      files.set('.env.example', { path: '.env.example', content: renderEnvExample(bp) })
+    }
+
+    add([
+      { path: STACK_BLUEPRINT_FILE, content: `${JSON.stringify(bp, null, 2)}\n` },
+      { path: 'docs/adr/0001-stack.md', content: renderStackAdr(bp) },
+      ...renderDockerFiles(bp),
+    ])
+  }
+
   return { files: [...files.values()], notes }
 }
 
@@ -329,9 +981,11 @@ export const scaffoldCommands: Command[] = [
   {
     name: 'new',
     summary: 'Create a new Fellow application.',
-    usage: 'fellow new <name> [--template web|saas|module] [--module <id>] [--dir <path>]',
+    usage: 'fellow new <name> [--template web|saas|astro|react|api|module] [--stack <file-or-json>] [--assistants claude,codex,qwen,gemini] [--module <id>] [--dir <path>]',
     options: [
-      { name: 'template', type: 'string', description: `Application template: ${Object.keys(TEMPLATES).join(', ')}. Default: web.` },
+      { name: 'template', type: 'string', description: `Application template: ${Object.keys(TEMPLATES).join(', ')}. Default: web (or inferred from --stack).` },
+      { name: 'stack', type: 'string', description: 'Path to a blueprint JSON file (from `fellow stack --write`) or inline StackAnswers JSON.' },
+      { name: 'assistants', type: 'string', description: 'AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.' },
       { name: 'module', type: 'string', description: 'Module id for --template module. Default: the application name.' },
       { name: 'dir', type: 'string', description: 'Target directory. Default: ./<name>.' },
       { name: 'workspace', type: 'boolean', description: 'Depend on Fellow through workspace:* (developing Fellow itself).' },
@@ -346,15 +1000,48 @@ export const scaffoldCommands: Command[] = [
       if (existsSync(root) && readdirSync(root).length > 0 && !context.flags.force && !existsSync(join(root, 'index.html'))) {
         throw new UsageError(`Directory ${root} is not empty. Use --force to scaffold into it.`)
       }
-      const template = String(context.flags.template ?? 'web') as TemplateName
-      if (!(template in TEMPLATES)) throw new UsageError(`Unknown template "${template}". Templates: ${Object.entries(TEMPLATES).map(([key, value]) => `${key} (${value})`).join('; ')}`)
+
+      const explicitAssistants = parseAssistantsFlag(context.flags.assistants)
+      const activeAssistants = explicitAssistants ?? detectActiveAssistants()
+
+      let blueprint: StackBlueprint | undefined
+      if (context.flags.stack) {
+        const answers = loadStackInput(String(context.flags.stack), process.cwd())
+        const assistants = explicitAssistants ?? answers.assistants ?? activeAssistants
+        const planned = planStack({
+          answers: { ...answers, projectName: name.replaceAll('_', '-'), ...(assistants !== undefined ? { assistants } : {}) },
+          useDefaults: true,
+        })
+        if (planned.status === 'invalid' || !planned.blueprint) {
+          return {
+            exitCode: EXIT.FAILED,
+            data: planned,
+            diagnostics: planned.diagnostics,
+            text: renderDiagnostics(planned.diagnostics),
+          }
+        }
+        blueprint = planned.blueprint
+      }
+
+      const template = String(context.flags.template ?? blueprint?.template ?? 'web') as TemplateName
+      if (!(template in TEMPLATES)) {
+        throw new UsageError(`Unknown template "${template}". Templates: ${Object.entries(TEMPLATES).map(([key, value]) => `${key} (${value})`).join('; ')}`)
+      }
       const moduleId = context.flags.module ? assertIdentifier(String(context.flags.module), 'Module') : undefined
       if (template === 'module' && !moduleId) assertIdentifier(name.replaceAll('-', '_'), 'Module')
-      const { files, notes } = templateFiles(name, template, { workspace: !!context.flags.workspace, module: moduleId, root })
+
+      const { files, notes } = templateFiles(name, template, {
+        workspace: !!context.flags.workspace,
+        module: moduleId,
+        root,
+        blueprint,
+        assistants: activeAssistants,
+      })
       const result = executePlan({ ...context, root }, files, notes)
+
       // The typed client needs the modules to load, which needs @fellowframework/core: possible once dependencies resolve.
       let types = false
-      if (result.exitCode === 0 && !context.flags['dry-run']) {
+      if (result.exitCode === 0 && !context.flags['dry-run'] && template !== 'astro' && template !== 'api') {
         try {
           const project = await loadProject(root)
           if (project.diagnostics.length === 0) types = !!writeClientTypes({ ...context, root }, project)
@@ -362,10 +1049,21 @@ export const scaffoldCommands: Command[] = [
           // Dependencies not installed yet: `bun fellow types` (or `fellow dev`) generates it later.
         }
       }
+
+      const nextSteps = blueprint
+        ? [...blueprint.commands.setup, ...blueprint.commands.verify]
+        : template === 'astro'
+          ? [`cd ${root}`, 'bun install', 'bun run dev', 'bun run build']
+          : template === 'api'
+            ? [`cd ${root}`, 'bun install', 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
+            : template === 'react'
+              ? [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
+              : [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'cp .env.example .env', 'bun fellow doctor']
+
       return {
         ...result,
-        data: { ...(result.data as object), root, template },
-        text: `${result.text}\n\nNext:\n  cd ${root}\n  bun install\n${types ? '' : '  bun fellow types\n'}  cp .env.example .env\n  bun fellow doctor`,
+        data: { ...(result.data as object), root, template, ...(blueprint ? { stack: blueprint } : {}) },
+        text: `${result.text}\n\nNext:\n${nextSteps.map((line) => `  ${line}`).join('\n')}`,
       }
     },
   },

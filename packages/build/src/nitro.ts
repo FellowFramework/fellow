@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { fellowNitro, prerenderRoutes } from '@fellowframework/core/nitro'
 import { SHELL_FILE } from './shell'
@@ -28,6 +29,7 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     !options.dev && options.preset === 'static'
       ? { prerender: { routes: await prerenderRoutes(root), crawlLinks: true, failOnError: true, autoSubfolderIndex: false } }
       : {}
+  const shellPath = join(root, SHELL_FILE)
   return {
     rootDir: root,
     dev: options.dev,
@@ -36,9 +38,9 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     compatibilityDate: COMPATIBILITY_DATE,
     logLevel: options.logLevel ?? 3,
     alias: { '~': root },
-    // Nitro would pick index.html (with the unbuilt /src/main.ts) as its catch-all renderer; use the built shell, so
-    // URLs without a route still boot the client, which shows the not-found page.
-    renderer: { template: join(root, SHELL_FILE) },
+    // Nitro would pick index.html (with the unbuilt /src/main.ts) as its catch-all renderer; use the built shell when
+    // present so URLs without a route still boot the client, while headless API-only apps build cleanly without one.
+    ...(existsSync(shellPath) ? { renderer: { template: shellPath } } : {}),
     ...fellow,
     ...prerender,
     // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target

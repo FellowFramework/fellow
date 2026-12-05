@@ -9,12 +9,19 @@ const bin = join(import.meta.dir, '../src/bin.ts')
 // its installed node_modules stands in for `bun install` (the scaffolded app lives outside the workspace globs).
 const installed = join(import.meta.dir, '../../../examples/records/node_modules')
 
-async function fellow(cwd: string | null, ...args: string[]) {
-  const child = Bun.spawn(['bun', bin, ...args, '--json', ...(cwd ? ['--cwd', cwd] : [])], { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' } })
+async function fellowWithEnv(cwd: string | null, extraEnv: Record<string, string | undefined>, ...args: string[]) {
+  const env: Record<string, string | undefined> = { ...process.env, FELLOW_NO_LOG: '1' }
+  for (const key of ['DATABASE_URL', 'FELLOW_SECRET', 'CLAUDECODE', 'CLAUDE_CODE', 'CLAUDE_CODE_ENTRYPOINT', 'CODEX_CLI', 'CODEX_SANDBOX', 'OPENAI_CODEX', 'QWEN_CODE', 'QWEN_CLI', 'GEMINI_CLI', 'ANTIGRAVITY_AGENT', 'ANTIGRAVITY_CLI', 'ANTIGRAVITY']) {
+    delete env[key]
+  }
+  Object.assign(env, extraEnv)
+  const child = Bun.spawn(['bun', bin, ...args, '--json', ...(cwd ? ['--cwd', cwd] : [])], { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe', env })
   const stdout = await new Response(child.stdout).text()
   const exitCode = await child.exited
   return { exitCode, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; message: string }[] } }
 }
+
+const fellow = (cwd: string | null, ...args: string[]) => fellowWithEnv(cwd, {}, ...args)
 
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
@@ -36,8 +43,116 @@ test('every template scaffolds an application that passes check (rules and types
   expect({ exitCode: built.exitCode, diagnostics: built.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
   expect(existsSync(join(base, 'web/.output/server/index.mjs'))).toBe(true)
   expect(readFileSync(join(base, 'web/.fellow/shell.html'), 'utf8')).toMatch(/\/_fellow\/main-\w+\.js/)
+  expect(existsSync(join(base, 'web/CLAUDE.md'))).toBe(true)
   expect(existsSync(join(base, 'saas/modules/accounts/module.ts'))).toBe(true)
   expect(readFileSync(join(base, 'saas/app.ts'), 'utf8')).toContain('moduleActivation: true')
+
+  // Headless API template: no Vue, no index.html, passes check, tests, doctor (without DATABASE_URL) and build!
+  const apiDir = join(base, 'api')
+  const createdApi = await fellow(null, 'new', 'demo_api', '--template', 'api', '--workspace', '--dir', apiDir)
+  expect(createdApi.exitCode).toBe(0)
+  expect(existsSync(join(apiDir, 'index.html'))).toBe(false)
+  expect(existsSync(join(apiDir, 'src/fellow.gen.ts'))).toBe(false)
+  expect(existsSync(join(apiDir, 'CLAUDE.md'))).toBe(true)
+  expect(readFileSync(join(apiDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
+  symlinkSync(installed, join(apiDir, 'node_modules'), 'dir')
+  const apiCheck = await fellow(apiDir, 'check', '--tests')
+  expect({ exitCode: apiCheck.exitCode, diagnostics: apiCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  const apiDoctor = await fellow(apiDir, 'doctor')
+  expect({ exitCode: apiDoctor.exitCode, checks: apiDoctor.result.data.checks }).toMatchObject({ exitCode: 0 })
+  const apiBuilt = await fellow(apiDir, 'build')
+  expect({ exitCode: apiBuilt.exitCode, diagnostics: apiBuilt.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  expect(existsSync(join(apiDir, '.output/server/index.mjs'))).toBe(true)
+
+  // Astro template + --stack with @fellowframework/ask
+  const astroDir = join(base, 'astro')
+  const createdAstro = await fellow(
+    null,
+    'new',
+    'demo_astro',
+    '--stack',
+    JSON.stringify({ kind: 'site', frontend: 'astro', database: 'none', ask: true, deploy: 'cloudflare-static' }),
+    '--workspace',
+    '--dir',
+    astroDir,
+  )
+  expect(createdAstro.exitCode).toBe(0)
+  expect(createdAstro.result.data.template).toBe('astro')
+  expect(existsSync(join(astroDir, 'astro.config.ts'))).toBe(true)
+  expect(existsSync(join(astroDir, '.fellow/stack.json'))).toBe(true)
+  expect(existsSync(join(astroDir, 'docs/adr/0001-stack.md'))).toBe(true)
+  expect(readFileSync(join(astroDir, 'src/pages/index.astro'), 'utf8')).toContain('<fellow-ask')
+  expect(readFileSync(join(astroDir, 'package.json'), 'utf8')).toContain('@fellowframework/ask')
+
+  // React 19 SPA + Fellow API template: zero Vue, typed routes in src/fellow.gen.ts, passes validator/tests/doctor
+  const reactDir = join(base, 'react')
+  const createdReact = await fellow(null, 'new', 'demo_react', '--template', 'react', '--assistants', 'qwen', '--workspace', '--dir', reactDir)
+  expect(createdReact.exitCode).toBe(0)
+  expect(createdReact.result.data.template).toBe('react')
+  expect(existsSync(join(reactDir, 'src/main.tsx'))).toBe(true)
+  expect(existsSync(join(reactDir, 'src/App.tsx'))).toBe(true)
+  expect(existsSync(join(reactDir, 'QWEN.md'))).toBe(true)
+  expect(existsSync(join(reactDir, 'CLAUDE.md'))).toBe(false)
+  expect(existsSync(join(reactDir, 'AGENTS.md'))).toBe(false)
+  expect(readFileSync(join(reactDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
+  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).not.toContain('@fellowframework/vue')
+  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("'health.status.get'")
+  symlinkSync(installed, join(reactDir, 'node_modules'), 'dir')
+  const reactCheck = await fellow(reactDir, 'check', '--no-types', '--tests')
+  expect({ exitCode: reactCheck.exitCode, diagnostics: reactCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  const reactDoctor = await fellow(reactDir, 'doctor')
+  expect(reactDoctor.exitCode).toBe(0)
+
+  // Auto-detection of active coding assistant from environment (e.g. QWEN_CODE=1 → QWEN.md, CLAUDECODE=1 → CLAUDE.md)
+  const autoQwenDir = join(base, 'auto-qwen')
+  expect((await fellowWithEnv(null, { QWEN_CODE: '1' }, 'new', 'auto_qwen', '--template', 'api', '--workspace', '--dir', autoQwenDir)).exitCode).toBe(0)
+  expect(existsSync(join(autoQwenDir, 'QWEN.md'))).toBe(true)
+  expect(existsSync(join(autoQwenDir, 'CLAUDE.md'))).toBe(false)
+  const autoClaudeDir = join(base, 'auto-claude')
+  expect((await fellowWithEnv(null, { CLAUDECODE: '1' }, 'new', 'auto_claude', '--template', 'api', '--workspace', '--dir', autoClaudeDir)).exitCode).toBe(0)
+  expect(existsSync(join(autoClaudeDir, 'CLAUDE.md'))).toBe(true)
+  expect(existsSync(join(autoClaudeDir, 'AGENTS.md'))).toBe(false)
+
+  // --stack for multi-tenant SaaS with S3, Redis, SMTP, jobs and docker-compose passes check (rules + types)
+  const saasStackDir = join(base, 'saas-stack')
+  const createdSaasStack = await fellow(
+    null,
+    'new',
+    'clinic',
+    '--stack',
+    JSON.stringify({
+      kind: 'saas',
+      frontend: 'vue',
+      storage: 's3',
+      cache: 'redis',
+      notifications: ['smtp', 'database'],
+      operations: ['jobs'],
+      knowledge: 'docs+contracts',
+      docker: true,
+    }),
+    '--workspace',
+    '--dir',
+    saasStackDir,
+  )
+  expect(createdSaasStack.exitCode).toBe(0)
+  expect(existsSync(join(saasStackDir, 'docker-compose.yml'))).toBe(true)
+  expect(existsSync(join(saasStackDir, 'docker/postgres-init.sql'))).toBe(true)
+  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('postgres:19-alpine')
+  expect(readFileSync(join(saasStackDir, 'docker/postgres-init.sql'), 'utf8')).toContain('NOSUPERUSER')
+  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('redis:7-alpine')
+  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('minio/minio')
+  expect(readFileSync(join(saasStackDir, '.env.example'), 'utf8')).toContain('FELLOW_STORAGE=s3')
+  expect(readFileSync(join(saasStackDir, 'app.ts'), 'utf8')).toContain('configureNotifications')
+  symlinkSync(installed, join(saasStackDir, 'node_modules'), 'dir')
+  const saasStackCheck = await fellow(saasStackDir, 'check')
+  expect({ exitCode: saasStackCheck.exitCode, diagnostics: saasStackCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+
+  // Invalid --stack combination fails cleanly before creating files
+  const invalidDir = join(base, 'invalid-stack')
+  const badStack = await fellow(null, 'new', 'bad', '--stack', JSON.stringify({ kind: 'saas', tenancy: 'multi', database: 'none' }), '--dir', invalidDir)
+  expect(badStack.exitCode).toBe(1)
+  expect(badStack.result.diagnostics.map((d) => d.id)).toContain('FW-STACK-001')
+  expect(existsSync(invalidDir)).toBe(false)
 }, 180_000)
 
 test('module template: an external developer builds, checks, signs and publishes a module', async () => {

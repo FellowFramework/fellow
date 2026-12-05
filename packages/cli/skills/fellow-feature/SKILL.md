@@ -12,6 +12,7 @@ Do not edit files before step 3. A task is done when the Evidence Report says `c
 ## 1. Understand
 
 ```bash
+bun fellow intel --module <id> --json
 bun fellow task:new "<the request, verbatim>" --json
 bun fellow context "<key terms>" --pack --json
 ```
