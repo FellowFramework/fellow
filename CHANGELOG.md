@@ -3,6 +3,26 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.14 (2026-12-05)
+
+### Fixes
+
+- **TSX automatic JSX runtime in `fellow dev` (`@fellowframework/build`):** `.tsx` and `.jsx` files now use a
+  dedicated `Bun.Transpiler` configured with `autoImportJSX: true`, so `fellow dev` injects and pre-bundles
+  `react/jsx-dev-runtime` automatically instead of emitting unbound `jsxDEV_*` calls in the browser.
+
+### Changes
+
+- **React 19.3 (`^19.3.1`) validated and set as default in the `react` template:** verified end-to-end in headless
+  Chrome for both `fellow dev` and `fellow build` with `react@19.3.1`, `react-dom@19.3.1`, `@types/react@19.3.3`,
+  `@types/react-dom@19.3.0`, `<ViewTransition>`, `<Fragment ref={...}>`, and shared Zod schemas from
+  `@fellowframework/core/contracts`.
+
+### Documentation
+
+- Updated `fellow docs react`, `fellow docs pages`, `fellow docs getting-started`, ADR 0022 and the `fellow-architect`
+  skill with verified React 19.3 details and `@inertiajs/react@^3.11.0` compatibility notes.
+
 ## 1.0.0-alpha.13 (2026-12-05)
 
 ### Features

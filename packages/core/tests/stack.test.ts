@@ -224,7 +224,7 @@ test('renderInstructionFiles emits lean, stack-tailored files per selected assis
   const qwenBp = planStack({ answers: { projectName: 'studio', kind: 'web-app', frontend: 'react', database: 'none', assistants: ['qwen'] }, useDefaults: true }).blueprint!
   const qwenFiles = renderInstructionFiles(qwenBp)
   expect(qwenFiles.map((f) => f.path)).toEqual(['QWEN.md'])
-  expect(qwenFiles[0]!.content).toContain('React 19 SPA')
+  expect(qwenFiles[0]!.content).toContain('React 19.3 SPA')
   expect(qwenFiles[0]!.content).toContain('no database')
   expect(qwenFiles[0]!.content.split('\n').length).toBeLessThan(35)
 

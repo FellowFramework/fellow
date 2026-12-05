@@ -623,7 +623,7 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
       id: 'FW-STACK-006',
       severity: 'info',
       rule: 'stack-react-api-only',
-      message: 'There is no `@fellowframework/react` Inertia page adapter yet: the `react` template pairs a React 19 SPA (built by `Bun.build` on the same origin) with Fellow’s typed API (`defineRoute`, OpenAPI 3.1, browser-safe `@fellowframework/core/contracts`, `<fellow-ask>`).',
+      message: 'There is no `@fellowframework/react` Inertia page adapter yet: the `react` template pairs a React 19.3 SPA (built by `Bun.build` on the same origin) with Fellow’s typed API (`defineRoute`, OpenAPI 3.1, browser-safe `@fellowframework/core/contracts`, `<fellow-ask>`).',
       suggestion: 'Read `fellow docs react`, or choose `vue` / `astro` if you want integrated Fellow page contracts (`definePage`).',
     })
   }
@@ -662,7 +662,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
     { name: '@fellowframework/core', reason: isAstro ? 'Framework manifest, docs and (when needed) contracts/routes.' : 'Contracts, request pipeline, validation, tenancy, database and services.' },
   ]
   if (isVue) packages.push({ name: '@fellowframework/vue', reason: 'Vue 3 Inertia adapter, typed route client, useForm, useQuery, usePagination and useAuth.' })
-  if (isReact) packages.push({ name: 'react', reason: 'React 19 SPA built by Bun.build on the same origin as the Fellow API (no Vite).' })
+  if (isReact) packages.push({ name: 'react', reason: 'React 19.3 SPA built by Bun.build on the same origin as the Fellow API (no Vite).' })
   if (isAstro) packages.push({ name: '@fellowframework/astro', reason: 'Astro integration: virtual:fellow manifest, docs collection, generated agent routes and fellowEndpoint.' })
   if (answers.ask) packages.push({ name: '@fellowframework/ask', reason: 'On-device <fellow-ask>, capabilities(), page translation, WebMCP tools and HTTP /mcp endpoint.' })
   if (!isAstro) packages.push({ name: '@fellowframework/build', dev: true, reason: 'Bun.build + Nitro v3 server build (and Vue SFC/HMR when using Vue) without Vite.' })
@@ -954,7 +954,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
   const stackParts = [
     'Bun only (no Node.js, no Vite)',
     isAstro ? 'Astro (`@fellowframework/astro`)' : 'Nitro 3',
-    ...(answers.frontend === 'vue' ? ['Vue 3 (Inertia)'] : isReact ? ['React 19 SPA (`Bun.build`, same origin)'] : isApi ? ['headless API'] : []),
+    ...(answers.frontend === 'vue' ? ['Vue 3 (Inertia)'] : isReact ? ['React 19.3 SPA (`Bun.build`, same origin)'] : isApi ? ['headless API'] : []),
     answers.database === 'postgres' ? `${PG} (non-superuser role, RLS)` : 'no database',
     ...(answers.tenancy === 'multi' ? ['multi-tenant'] : []),
     ...(answers.cache === 'redis' ? ['Redis cache'] : []),

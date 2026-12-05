@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/cli",
-  "version": "1.0.0-alpha.13",
+  "version": "1.0.0-alpha.14",
   "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
