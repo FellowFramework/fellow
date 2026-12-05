@@ -586,7 +586,7 @@ function astroFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
     '@fellowframework/astro': version,
     '@fellowframework/core': version,
     ...(ask ? { '@fellowframework/ask': version } : {}),
-    astro: '^6.0.0',
+    astro: '^7.4.14',
   }
   return [
     {
