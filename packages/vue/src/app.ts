@@ -1,5 +1,5 @@
 import { createInertiaApp, router, usePage } from '@inertiajs/vue3'
-import { computed, createApp, h, type Component, type DefineComponent, type Plugin } from 'vue'
+import { computed, createApp, createSSRApp, h, type Component, type DefineComponent, type Plugin } from 'vue'
 import ErrorPage from './Error.vue'
 import { setCsrfSource } from './client'
 
@@ -56,7 +56,8 @@ export function createFellowApp(options: {
     },
     setup({ el, App, props, plugin }) {
       currentProps = props.initialPage.props as Partial<SharedProps>
-      const app = createApp({ render: () => h(App, props) }).use(plugin)
+      const hydrate = el.hasAttribute('data-server-rendered') && el.innerHTML.trim().length > 0
+      const app = (hydrate ? createSSRApp : createApp)({ render: () => h(App, props) }).use(plugin)
       for (const extra of options.plugins ?? []) app.use(extra)
       app.mount(el)
     },

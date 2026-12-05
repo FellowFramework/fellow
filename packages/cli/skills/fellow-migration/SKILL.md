@@ -17,6 +17,7 @@ fellow: ^1.0.0-alpha.0
 ## Steps
 
 ```bash
+bun fellow schema --json
 bun fellow migrate:status --json
 bun fellow make:entity <module>.<entity> --fields ... --dry-run
 bun fellow migrate --dry-run --json

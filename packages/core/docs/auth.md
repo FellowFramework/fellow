@@ -20,8 +20,8 @@ page and tests. It is application code: edit it.
 ## CSRF
 
 Requests authenticated by the session cookie with an unsafe method must send the session's token in
-`x-csrf-token`. Pages receive it as the `csrfToken` prop and `@fellowframework/vue` sends it automatically.
-Bearer tokens are not sent by browsers on their own, so they are exempt.
+`x-csrf-token`. Pages receive it as the `csrfToken` prop and `@fellowframework/vue` and `@fellowframework/react` send it
+automatically. Bearer tokens are not sent by browsers on their own, so they are exempt.
 
 ## Roles and permissions
 

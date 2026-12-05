@@ -12,15 +12,15 @@
     },
     {
       "name": "@fellowframework/vue",
-      "description": "Vue 3 client over Inertia v3: typed route caller, useForm, useQuery, usePagination and useAuth."
+      "description": "Vue 3 client over Inertia v3 with opt-in SSR hydration: typed route caller, useForm, useQuery, usePagination, useAuth and subscribeChannel."
     },
     {
       "name": "@fellowframework/react",
-      "description": "React 19 client over Inertia v3: typed route caller, useForm, useQuery, usePagination, useAuth and useChannel."
+      "description": "React 19 client over Inertia v3 with opt-in SSR hydration: typed route caller, useForm, useQuery, usePagination, useAuth and useChannel."
     },
     {
       "name": "@fellowframework/build",
-      "description": "Bun.build client bundler, Vue SFC compiler, state-preserving HMR and Nitro v3 server build without Vite."
+      "description": "Bun.build bundler for Vue 3 SFC & React 19 TSX, SSR server bundling, state-preserving HMR, dev telemetry and Nitro v3 server build without Vite."
     },
     {
       "name": "@fellowframework/cli",
@@ -32,7 +32,7 @@
     },
     {
       "name": "@fellowframework/ask",
-      "description": "Section search, <fellow-ask>, browser capabilities probe, page translation, WebMCP and an HTTP MCP endpoint."
+      "description": "Multilingual (11 languages) section search, <fellow-ask>, browser capabilities probe, page translation, WebMCP and an HTTP MCP endpoint."
     }
   ],
   "requirements": {
@@ -165,10 +165,8 @@
     ]
   },
   "notYet": [
-    "Server-side rendering of Vue and React components with hydration",
     "Semantic search with embeddings",
     "Measurement with real agents",
-    "Web operations dashboard",
     "Hosted public module registry",
     "Key revocation"
   ]

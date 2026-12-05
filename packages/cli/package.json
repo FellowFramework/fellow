@@ -1,9 +1,9 @@
 {
   "name": "@fellowframework/cli",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework CLI: generators, checks, project intelligence and diagnostics for humans and agents.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework CLI and compact-JSON MCP server: Stack Advisor, generators, native bun check, 11-language context packs, live dev/schema introspection and diagnostics.",
   "license": "MIT",
-  "homepage": "https://fellow.run/docs",
+  "homepage": "https://fellow.run/docs/cli",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FellowFramework/fellow.git",
@@ -16,6 +16,9 @@
     "bun",
     "nitro",
     "vue",
+    "react",
+    "astro",
+    "mcp",
     "multi-tenant",
     "ai-first",
     "agents"

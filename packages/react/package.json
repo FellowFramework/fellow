@@ -1,9 +1,9 @@
 {
   "name": "@fellowframework/react",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework React 19 integration: typed client, forms with shared validation, pages over Inertia v3.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework React 19 integration: typed client, forms with shared validation, pages over Inertia v3 and opt-in SSR hydration.",
   "license": "MIT",
-  "homepage": "https://fellow.run/docs",
+  "homepage": "https://fellow.run/docs/react",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FellowFramework/fellow.git",
@@ -17,6 +17,7 @@
     "nitro",
     "react",
     "inertia",
+    "ssr",
     "multi-tenant",
     "ai-first",
     "agents"
@@ -28,6 +29,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ssr": "./src/ssr.tsx",
     "./Error": "./src/Error.tsx"
   },
   "files": [

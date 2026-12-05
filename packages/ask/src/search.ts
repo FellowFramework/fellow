@@ -27,25 +27,37 @@ export interface SectionIndex {
 const STOP_WORDS =
   'a an and are as at be by can do does for from how i if in is it its of on or so that the this to what when where which who why with you your ' +
   'o os as um uma uns umas de do da dos das e em no na nos nas para por com como que qual quais quando onde quem se eu meu minha seu sua ser esta este isso ' +
-  'el la los las un una y en con que cual cuando donde quien es su del al'
+  'el la los las un una y en con que cual cuando donde quien es su del al ' +
+  'der die das ein eine und oder in im an auf fur mit von zu wie was wer wo wann ist sind ' +
+  'le la les un une des et ou dans sur pour avec par de du qui que quoi ou quand comment est sont ' +
+  'il lo la i gli le un una e o in su per con da di che chi dove quando come sono ' +
+  'и в во не что он на я с со как а то все она так его но да ты к у же вы за бы по только ее мне было вот от меня еще нет о из ему теперь когда'
 
-const stem = (word: string) => (word.length > 4 && word.endsWith('s') ? word.slice(0, -1) : word)
+const CJK_SPAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]+/gu
+const stem = (word: string) => (word.length > 4 && /^[a-z]+s$/.test(word) ? word.slice(0, -1) : word)
 
 export function tokenize(text: string, options: SearchOptions = {}, stop: ReadonlySet<string> = new Set(options.stopWords ?? STOP_WORDS.split(' '))): string[] {
-  const words = text.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').match(/[a-z0-9-]+/g) ?? []
-  return words.flatMap((word) => {
-    if (stop.has(word)) return []
+  const out: string[] = []
+  for (const match of text.matchAll(CJK_SPAN)) {
+    const span = match[0]!
+    if (span.length <= 2) out.push(span)
+    else for (let i = 0; i <= span.length - 2; i++) out.push(span.slice(i, i + 2))
+  }
+  const normalized = text.replace(/ß/g, 'ss').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+  const words = normalized.match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{Script=Devanagari}\p{M}0-9-]+/gu) ?? []
+  for (const word of words) {
+    if (stop.has(word) || word.length === 0) continue
     const base = stem(word)
-    const tokens = [base]
+    out.push(base)
     if (word.includes('-')) {
       for (const part of word.split('-')) {
-        if (part.length >= 2 && !stop.has(part)) tokens.push(stem(part))
+        if (part.length >= 2 && !stop.has(part)) out.push(stem(part))
       }
     }
     const more = options.synonyms?.[word]
-    if (more) tokens.push(...more.split(' '))
-    return tokens
-  })
+    if (more) out.push(...more.split(' '))
+  }
+  return out
 }
 
 /** Splits a Markdown text on its `## ` headings. Text before the first one is not a section. */

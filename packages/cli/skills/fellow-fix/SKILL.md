@@ -10,11 +10,13 @@ fellow: ^1.0.0-alpha.0
 ## 1. Collect
 
 ```bash
-bun fellow check --tests --json
+bun fellow check --tests --affected --json
 ```
 
 Each diagnostic has a stable `id`, `file`, `line`, `message` and `suggestion`. Read the rule with `bun fellow docs diagnostics`.
 Exit code 3 means the environment is not ready: run `bun fellow doctor` and fix the environment, not the code.
+For a live dev server failure (bundling, HMR, server or browser errors), check `bun fellow dev:status --errors --json`;
+for live PostgreSQL 19 tables and RLS policies, inspect `bun fellow schema --json`.
 For a failure in a running application (a request id, an error fingerprint, a dead job or a failed workflow), start with `bun fellow diagnose <id> --json`.
 
 ## 2. Apply mechanical fixes

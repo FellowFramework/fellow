@@ -97,7 +97,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-STACK-003 | error | Static deploy target (`static` / `cloudflare-static`) cannot run PostgreSQL, server routes or background workers |
 | FW-STACK-004 | warning | Multi-instance deployment with in-memory cache/broadcast does not share state across processes (use Redis) |
 | FW-STACK-005 | warning | Multi-instance deployment with local disk storage is not shared across instances (use S3/R2/MinIO) |
-| FW-STACK-006 | info | React 19.3 pages run over Inertia v3 (`@fellowframework/react`) in the browser (no React SSR with hydration yet); declare `document` on public SEO pages |
+| FW-STACK-006 | info | React 19.3 pages run over Inertia v3 (`@fellowframework/react`); set `ssr: true` in `app.ts` to enable server-side rendering with `hydrateRoot` hydration |
 | FW-STACK-007 | info | Astro server endpoints (`fellowEndpoint`) run `@fellowframework/core` and require a Bun server |
 | TS#### | error | Type checker error |
 

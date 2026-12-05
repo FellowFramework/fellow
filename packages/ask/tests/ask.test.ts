@@ -159,10 +159,27 @@ test('with a built-in model, the answer is streamed from the sections found; a f
   expect(await ask.ask('refund')).toMatchObject({ mode: 'passages', reason: 'model-failed' })
 })
 
-test('labels follow the language and accept overrides', () => {
+test('labels follow the language (all 11 major-economy languages) and accept overrides', () => {
+  expect(labelsFor('en').submit).toBe('Ask')
   expect(labelsFor('pt-BR').submit).toBe('Perguntar')
-  expect(labelsFor('de').submit).toBe('Ask')
+  expect(labelsFor('es-MX').submit).toBe('Preguntar')
+  expect(labelsFor('zh-CN').submit).toBe('提问')
+  expect(labelsFor('de-DE').submit).toBe('Fragen')
+  expect(labelsFor('ja-JP').submit).toBe('質問する')
+  expect(labelsFor('hi-IN').submit).toBe('पूछें')
+  expect(labelsFor('fr-FR').submit).toBe('Demander')
+  expect(labelsFor('ru-RU').submit).toBe('Спросить')
+  expect(labelsFor('it-IT').submit).toBe('Chiedi')
+  expect(labelsFor('ko-KR').submit).toBe('질문하기')
+  expect(labelsFor('xx').submit).toBe('Ask')
   expect(labelsFor('pt', { submit: 'Enviar' }).submit).toBe('Enviar')
+
+  const multi = createIndex(`# Docs\n\n## 多租户隔离\n\nPostgreSQL RLS 隔离每个租户。\n\n## テナント認証\n\nセッションと権限を管理します。\n\n## 테넌트 권한\n\n데이터베이스 격리.\n\n## Миграции\n\nБезопасные миграции SQL.\n\n## अनुमति\n\nडेटाबेस सुरक्षा।\n`)
+  expect(multi.search('多租户')[0]?.title).toBe('多租户隔离')
+  expect(multi.search('テナント')[0]?.title).toBe('テナント認証')
+  expect(multi.search('테넌트')[0]?.title).toBe('테넌트 권한')
+  expect(multi.search('миграции')[0]?.title).toBe('Миграции')
+  expect(multi.search('अनुमति')[0]?.title).toBe('अनुमति')
 })
 
 test('what the framework generates is what the search reads: docs and contracts become sections', async () => {

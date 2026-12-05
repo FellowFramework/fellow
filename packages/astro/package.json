@@ -1,7 +1,7 @@
 {
   "name": "@fellowframework/astro",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework Astro integration: the framework documentation as a content collection, Fellow routes as Astro endpoints.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework Astro integration: framework documentation collection, generated agent routes, virtual:fellow manifest and Fellow routes as Astro endpoints.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/astro",
   "repository": {

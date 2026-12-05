@@ -137,9 +137,13 @@ does exactly that.
 - **Endpoints need Bun.** `fellowEndpoint` runs `@fellowframework/core`, which uses Bun APIs: it works when the
   Astro server runs on Bun, not on Node.js adapters and not inside Cloudflare Workers. A static Astro site
   (the documentation collection, generated agent routes, prerendered pages) can be hosted anywhere.
-- **No Astro pages from `definePage`.** Pages declared with `definePage` render Vue components
-  (`fellow docs vue`); in an Astro site, write `.astro` pages and call routes.
-- **No generated client for islands yet.** The typed client of `src/fellow.gen.ts` targets
-  `@fellowframework/vue`; from an island, call the endpoints with `fetch` and share Zod schemas through
-  `@fellowframework/core/contracts`.
+- **No Astro pages from `definePage`.** Pages declared with `definePage` render Vue 3 (`.vue`) or React 19 (`.tsx`)
+  components over Inertia v3 (`fellow docs vue`, `fellow docs react`); in an Astro site, write `.astro` pages and call
+  routes.
+- **Islands and typed clients.** `src/fellow.gen.ts` emits framework-neutral `routes` / `Routes` (and `api` / `pages`
+  when `@fellowframework/vue` or `@fellowframework/react` is installed); from an Astro island, call endpoints with
+  `fetch` and share Zod schemas through `@fellowframework/core/contracts`.
+- **Astro 7 & TypeScript 7.1 content mappers.** Tested on Astro 7 under Bun; if `tsconfig.json` configures
+  `@astrojs/ts-content-mapper` under `contentMappers`, `fellow check` automatically runs
+  `tsc --noEmit --runExternalCode`.
 - **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.

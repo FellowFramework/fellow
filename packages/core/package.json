@@ -1,7 +1,7 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework core: contracts, request pipeline, tenant context, database and migrations on top of Nitro and Bun.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
   "repository": {
@@ -16,6 +16,10 @@
     "bun",
     "nitro",
     "vue",
+    "react",
+    "astro",
+    "ssr",
+    "mcp",
     "multi-tenant",
     "ai-first",
     "agents"

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors } from './diagnostics'
 import type { HttpMethod } from './route'
-import { buildKnowledge, loadProject, validateProject, type Project } from './project'
+import { CLIENT_TYPES_FILE, buildKnowledge, detectClientAdapter, loadProject, validateProject, type Project } from './project'
 
 export interface NitroHandlerEntry {
   route: string
@@ -21,12 +21,14 @@ async function loadChecked(root: string): Promise<Project> {
   return project
 }
 
-/** Framework endpoints: liveness, readiness, the Server-Sent Events stream and the application's knowledge. */
+/** Framework endpoints: liveness, readiness, SSE stream, application knowledge and the Web Operations Dashboard. */
 export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/health', method: 'GET', handler: join(import.meta.dir, 'handlers/health.ts') },
   { route: '/__fellow/ready', method: 'GET', handler: join(import.meta.dir, 'handlers/ready.ts') },
   { route: '/__fellow/events', method: 'GET', handler: join(import.meta.dir, 'handlers/events.ts') },
   { route: '/__fellow/knowledge.txt', method: 'GET', handler: join(import.meta.dir, 'handlers/knowledge.ts') },
+  { route: '/__fellow/ops', method: 'GET', handler: join(import.meta.dir, 'handlers/ops.ts') },
+  { route: '/__fellow/ops.json', method: 'GET', handler: join(import.meta.dir, 'handlers/ops-json.ts') },
 ]
 
 function handlersOf(project: Project): NitroHandlerEntry[] {
@@ -59,6 +61,30 @@ export function bootModuleCode(project: Project): string {
   return lines.join('\n')
 }
 
+/** True when the project opts into SSR via `src/ssr.ts(x)` or `ssr: true` in `app.ts`. */
+export function hasSsrEnabled(root: string): boolean {
+  if (existsSync(join(root, 'src/ssr.tsx')) || existsSync(join(root, 'src/ssr.ts'))) return true
+  const appFile = join(root, 'app.ts')
+  if (!existsSync(appFile)) return false
+  const code = readFileSync(appFile, 'utf8')
+  return /\bssr\s*:\s*(?:true|\{)/.test(code) && !/\bssr\s*:\s*\{[^}]*\benabled\s*:\s*false/.test(code)
+}
+
+/** Generates the virtual `#fellow/ssr` module that registers the Vue 3 or React 19 SSR renderer when enabled. */
+export function ssrModuleCode(root: string, project: Project): string {
+  for (const rel of ['src/ssr.tsx', 'src/ssr.ts']) {
+    const abs = join(root, rel)
+    if (existsSync(abs)) return `export { default } from ${JSON.stringify(abs)}\n`
+  }
+  if (!hasSsrEnabled(root)) return 'export default null\n'
+  const genFile = join(root, CLIENT_TYPES_FILE)
+  if (!existsSync(genFile)) return 'export default null\n'
+  const adapter = detectClientAdapter(project)
+  if (adapter === 'none') return 'export default null\n'
+  const ssrPkg = adapter === 'react' ? '@fellowframework/react/ssr' : '@fellowframework/vue/ssr'
+  return `import { createFellowSsr } from '${ssrPkg}'\nimport { pages } from ${JSON.stringify(genFile)}\nexport default createFellowSsr({ pages })\n`
+}
+
 /**
  * Nitro configuration for a Fellow application: route and page handlers from the module
  * contracts, plus a boot plugin that registers modules, `app.ts`, listeners and the page shell.
@@ -73,6 +99,7 @@ export async function fellowNitro(root = process.cwd()) {
     virtual: {
       '#fellow/app': () => bootModuleCode(project),
       '#fellow/shell': () => `export default ${JSON.stringify(pageShell(root))}`,
+      '#fellow/ssr': () => ssrModuleCode(root, project),
       // Generated when the server is built: docs/ does not exist in .output, and the contracts are known here.
       '#fellow/knowledge': () => `export default ${JSON.stringify(buildKnowledge(project))}`,
     },

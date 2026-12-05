@@ -1,19 +1,20 @@
 # Conventions
 
-A Fellow application is a set of business modules on top of Nitro (server), Bun (runtime), Vue (frontend) and PostgreSQL.
+A Fellow application is a set of business modules on top of Nitro 3 (server), Bun (runtime), PostgreSQL 19, and Vue 3, React 19, Astro or a headless API on the front end.
 
 ## Project layout
 
 ```
-index.html                Page shell template; its module script names the client entry (src/main.ts).
+index.html                Page shell template; its module script names the client entry (src/main.ts or src/main.tsx).
 app.ts                    Application configuration (defineApp).
-src/                      Vue frontend. src/fellow.gen.ts is generated (typed client, pages map).
+src/                      Front-end entry (src/main.ts or src/main.tsx; optional src/ssr.ts or src/ssr.tsx) and generated src/fellow.gen.ts (typed client, pages map).
 modules/<id>/
   module.ts               Manifest: id, version, dependencies, permissions.
   public.ts               The only file other modules may import.
   entities/<entity>.ts    Schema + table mapping (defineEntity).
   services/<name>.ts      Business rules and data access.
-  routes/<name>.ts        HTTP contracts (defineRoute). Thin: validate, authorize, call a service.
+  routes/<name>.ts        HTTP contracts (defineRoute) and page contracts (definePage). Thin: validate, authorize, call a service.
+  pages/<Name>.vue|.tsx   Vue 3 or React 19 page components.
   events/<name>.ts        Typed, versioned events (defineEvent).
   migrations/NNNN_x.sql   SQL migrations owned by the module.
   tests/<name>.test.ts    bun:test tests.

@@ -1,9 +1,9 @@
 {
   "name": "@fellowframework/vue",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework Vue 3 integration: typed client, forms with shared validation, pages over Inertia.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework Vue 3 integration: typed client, forms with shared validation, pages over Inertia v3 and opt-in SSR hydration.",
   "license": "MIT",
-  "homepage": "https://fellow.run/docs",
+  "homepage": "https://fellow.run/docs/vue",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FellowFramework/fellow.git",
@@ -16,6 +16,8 @@
     "bun",
     "nitro",
     "vue",
+    "inertia",
+    "ssr",
     "multi-tenant",
     "ai-first",
     "agents"
@@ -27,6 +29,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./ssr": "./src/ssr.ts",
     "./Error.vue": "./src/Error.vue"
   },
   "files": [

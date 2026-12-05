@@ -73,7 +73,7 @@ bun add @fellowframework/ask
 |---|---|---|
 | `source` | URL of the Markdown text | `/__fellow/knowledge.txt` |
 | `subject` | What the text is about, told to the model | "this application" |
-| `lang` | Language of the text and of the element's own words (`en`, `pt`, `es` built in) | `<html lang>` |
+| `lang` | Language of the text and of the element's own words (11 built in: `en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`, with Unicode script tokenization across Latin, CJK, Hangul, Cyrillic and Devanagari) | `<html lang>` |
 | `suggestions` | Questions offered as buttons, separated by `\|` | none |
 | `placeholder`, `button` | Text of the field and of the button | from `lang` |
 | `limit` | Sections used per answer | 3 |

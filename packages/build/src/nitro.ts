@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { fellowNitro, prerenderRoutes } from '@fellowframework/core/nitro'
+import { fellowNitro, hasSsrEnabled, prerenderRoutes } from '@fellowframework/core/nitro'
+import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
 import { SHELL_FILE } from './shell'
 
 export const COMPATIBILITY_DATE = '2026-12-03'
@@ -30,6 +31,14 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
       ? { prerender: { routes: await prerenderRoutes(root), crawlLinks: true, failOnError: true, autoSubfolderIndex: false } }
       : {}
   const shellPath = join(root, SHELL_FILE)
+  const ssrEnabled = hasSsrEnabled(root)
+  const bunConfig: Record<string, unknown> = {
+    // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target
+    // for those presets, Bun.build emits `import ... from "node:bun"` for `bun` (nitrojs/nitro#4999, fixed on main
+    // by #5043, unreleased).
+    ...(options.dev || options.preset === 'static' ? { target: 'bun' as const } : {}),
+    ...(ssrEnabled ? { plugins: [aliasPlugin(root), vuePlugin({ production: !options.dev, ssr: true }), cssStubPlugin()] } : {}),
+  }
   return {
     rootDir: root,
     dev: options.dev,
@@ -43,10 +52,7 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     ...(existsSync(shellPath) ? { renderer: { template: shellPath } } : {}),
     ...fellow,
     ...prerender,
-    // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target
-    // for those presets, Bun.build emits `import ... from "node:bun"` for `bun` (nitrojs/nitro#4999, fixed on main
-    // by #5043, unreleased).
-    ...(options.dev || options.preset === 'static' ? { bunConfig: { target: 'bun' as const } } : {}),
+    ...(Object.keys(bunConfig).length ? { bunConfig } : {}),
     ...(options.dev && options.modulePort ? { devProxy: { '/_fellow/dev/**': { target: `http://127.0.0.1:${options.modulePort}` } } } : {}),
   }
 }

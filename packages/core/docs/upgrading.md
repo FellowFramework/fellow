@@ -25,6 +25,31 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.16
+
+- opt-in server-side rendering with client hydration (`ssr: true` in `app.ts`, or `src/ssr.ts` / `src/ssr.tsx` via
+  `@fellowframework/vue/ssr` and `@fellowframework/react/ssr`) inside Bun/Nitro 3 with zero Vite or Node.js ([ADR 0024](adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md));
+- opt-in auth-protected Web Operations Dashboard (`opsDashboard: true` in `app.ts` → `/__fellow/ops` and `/__fellow/ops.json`);
+- 11-language (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`) + 1-hop AST import expansion in
+  `fellow context` and `<fellow-ask>`, compact JSON responses in `fellow mcp`, and automatic TypeScript 7.1
+  `contentMappers` detection (`tsc --noEmit --runExternalCode`) in `fellow check`;
+- run `fellow upgrade` to refresh installed skills.
+
+## 1.0.0-alpha.15
+
+- new first-class `@fellowframework/react` Inertia v3 adapter over React 19.3 ([ADR 0023](adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md));
+- `fellow check` now uses Bun's native Go-based `bun check` by default (`FELLOW_TYPECHECKER=tsc` restores `tsc`) and
+  supports `--tests --affected`; add `declare module '*.css' {}` to `src/env.d.ts` if your app imports CSS files directly;
+- live dev server telemetry (`fellow dev:status`, `fellow_dev_status`) and read-only PostgreSQL 19 catalog/RLS
+  introspection (`fellow schema`, `fellow_schema`, 19 MCP tools total);
+- run `fellow upgrade`.
+
+## 1.0.0-alpha.13
+
+- Stack Advisor (`fellow stack`, `fellow_plan_stack`), `astro`/`react`/`api` templates, PostgreSQL 19 default, and lean
+  assistant-aware permanent instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`) ([ADR 0022](adr/0022-stack-advisor-and-blueprints.md));
+- run `fellow upgrade`.
+
 ## 1.0.0-alpha.8
 
 - new applications have `.mcp.json`, declaring `fellow mcp` for MCP clients; `fellow upgrade` adds it to older ones;

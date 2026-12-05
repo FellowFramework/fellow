@@ -11,20 +11,30 @@ export function aliasPlugin(root: string): BunPlugin {
   }
 }
 
-/** Vue SFCs for the browser bundle; their styles join Bun's CSS pipeline as virtual CSS modules. */
-export function vuePlugin(options: { production: boolean }): BunPlugin {
+/** Vue SFCs for browser or SSR bundles; browser styles join Bun's CSS pipeline as virtual CSS modules. */
+export function vuePlugin(options: { production: boolean; ssr?: boolean }): BunPlugin {
   return {
     name: 'fellow:vue',
     setup(build) {
       const styles = new Map<string, string>()
       build.onLoad({ filter: /\.vue$/ }, async ({ path }) => {
-        const { code, css } = compileSfc(path, await Bun.file(path).text(), { production: options.production })
-        if (!css) return { contents: code, loader: 'js' }
+        const { code, css } = compileSfc(path, await Bun.file(path).text(), { production: options.production, ssr: options.ssr })
+        if (!css || options.ssr) return { contents: code, loader: 'js' }
         styles.set(path, css)
         return { contents: `import ${JSON.stringify(`${path}?fellow-style.css`)}\n${code}`, loader: 'js' }
       })
       build.onResolve({ filter: /\?fellow-style\.css$/ }, ({ path }) => ({ path, namespace: 'fellow-style' }))
       build.onLoad({ filter: /.*/, namespace: 'fellow-style' }, ({ path }) => ({ contents: styles.get(path.replace(/\?fellow-style\.css$/, '')) ?? '', loader: 'css' }))
+    },
+  }
+}
+
+/** Stubs stylesheet imports inside SSR server bundles (styles are already served from the browser bundle). */
+export function cssStubPlugin(): BunPlugin {
+  return {
+    name: 'fellow:css-stub',
+    setup(build) {
+      build.onLoad({ filter: /\.(css|s[ac]ss)$/ }, () => ({ contents: 'export default {}', loader: 'js' }))
     },
   }
 }

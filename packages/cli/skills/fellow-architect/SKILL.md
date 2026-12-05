@@ -33,10 +33,10 @@ When `status === "needs-input"`:
 
 Before running any mutating command, summarize the resulting `blueprint`:
 
-- **Template & front end:** `web` (Vue 3), `saas` (Vue 3 + multi-tenant accounts), `astro`, `react` (React 19.3 SPA on `Bun.build` + Fellow typed API), `api` (headless API) or `module`.
+- **Template & front end:** `web` (Vue 3 Inertia v3), `saas` (Vue 3 + multi-tenant accounts), `react` (React 19.3 Inertia v3 via `@fellowframework/react`), `astro`, `api` (headless API) or `module`. Both Vue 3 and React 19 support opt-in SSR with client hydration (`ssr: true` in `app.ts`).
 - **Services & packages:** only what the project actually needs (PostgreSQL 19 or none, memory or Redis cache, local or S3/R2/MinIO storage, SMTP/database/webhook notifications, jobs/workflows/schedules/SSE, `@fellowframework/ask`, optional `docker-compose.yml`).
 - **AI instruction files:** confirm which assistant(s) are in use (`claude` → `CLAUDE.md`, `qwen` → `QWEN.md`, `codex` → `AGENTS.md`, `gemini` → `GEMINI.md`).
-- **Honest limits:** always mention every item in `blueprint.limits` and info/warning diagnostics (`FW-STACK-004`, `FW-STACK-005`, `FW-STACK-006`, `FW-STACK-007`), such as no `@fellowframework/react` Inertia page adapter yet and no Vue SSR with hydration yet.
+- **Honest limits:** always mention every item in `blueprint.limits` and info/warning diagnostics (`FW-STACK-004`, `FW-STACK-005`, `FW-STACK-006`, `FW-STACK-007`), such as opt-in SSR (`ssr: true`), multi-instance Redis/S3 requirements, or Astro server endpoints needing a Bun runtime.
 
 Ask the user to confirm (or adjust any decision) before creating or editing files.
 

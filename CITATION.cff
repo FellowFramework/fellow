@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use Fellow Framework in research or writing, please cite it as below."
 title: "Fellow Framework"
-abstract: "An AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications on Bun, Nitro 3, Vue 3 and PostgreSQL, built so that coding agents and people can change the same codebase safely."
+abstract: "An AI-first, open-source TypeScript framework for modular, secure, multi-tenant applications on Bun, Nitro 3, PostgreSQL 19, Vue 3, React 19 and Astro, built so that coding agents and people can change the same codebase safely."
 type: software
 authors:
   - name: "Softagon Sistemas"
@@ -9,14 +9,18 @@ authors:
 repository-code: "https://github.com/FellowFramework/fellow"
 url: "https://fellow.run"
 license: MIT
-version: "1.0.0-alpha.4"
-date-released: "2026-12-03"
+version: "1.0.0-alpha.16"
+date-released: "2026-12-05"
 keywords:
   - framework
   - typescript
   - bun
   - nitro
   - vue
+  - react
+  - astro
+  - inertia
+  - ssr
   - postgresql
   - multi-tenant
   - row-level-security

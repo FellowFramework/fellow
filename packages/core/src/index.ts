@@ -18,15 +18,39 @@ export { hashPassword, resolveAuth, resolveIdentity, signToken, verifyPassword, 
 export { csrfToken, endSession, endSessionsOf, pruneSessions, resolveSession, startSession, SESSION_COOKIE, type StartSessionInput } from './session'
 export { createOidcClient, type OidcClaims, type OidcOptions } from './oidc'
 export { parseCookies, serializeCookie, type CookieOptions } from './cookies'
-export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ShareContext } from './registry'
+export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ShareContext, type SsrOptions } from './registry'
 export { defineApp, type AppSetup } from './app'
 export { defineMiddleware, rateLimit, SECURITY_HEADERS, type Middleware, type MiddlewareContext, type Next, type RateLimitOptions } from './middleware'
 export { definePolicy, type Ability, type Policy, type PolicyDefinition } from './policy'
 export { toJsonSchema, validate, setZodCompile, type Schema, type StandardSchemaV1, type InferInput, type InferOutput, type ValidationIssue, type ValidationResult } from './validation'
 export { KNOWLEDGE_PATH, knowledgeHandler, knowledgeText, setKnowledge, type KnowledgeOptions, type KnowledgeParts, type KnowledgeSource } from './knowledge'
+export {
+  OPS_DASHBOARD_JSON_PATH,
+  OPS_DASHBOARD_PATH,
+  collectOpsSnapshot,
+  opsDashboardHandler,
+  renderOpsDashboardHtml,
+  type OpsDashboardOptions,
+  type OpsDashboardSnapshot,
+} from './ops-dashboard'
 export type { BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
 export { defineRoute, executeRoute, type FellowRoute, type RouteContract, type RouteTypes } from './route'
-export { defer, definePage, escapeHtml, executePage, setPageShell, type Deferred, type FellowPage, type PageContract, type PageDocument, type PageObject } from './page'
+export {
+  defer,
+  definePage,
+  escapeHtml,
+  executePage,
+  getPageRenderer,
+  setPageRenderer,
+  setPageShell,
+  type Deferred,
+  type FellowPage,
+  type PageContract,
+  type PageDocument,
+  type PageObject,
+  type PageRenderer,
+  type PageSsrResult,
+} from './page'
 export { defineModule, moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
 export { defineEntity, type EntityDefinition } from './entity'
 export { defineEvent, emitEvent, loadModuleListeners, onEvent, type EventDefinition } from './event'

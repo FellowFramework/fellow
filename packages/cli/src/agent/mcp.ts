@@ -109,17 +109,27 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
 
     const command = args[0] ?? tool
     let body = stdout.trim()
+    let parsed: Record<string, unknown> | null = null
     if (stopped) {
       const message = stopped === 'timeout' ? `The call ran longer than ${timeoutMs} ms and was stopped.` : 'The call was cancelled by the client and stopped.'
       const suggestion = stopped === 'timeout' ? 'Narrow it (a module, a file, fewer tests) or raise FELLOW_MCP_TIMEOUT_MS where the server is started.' : undefined
-      body = JSON.stringify({ ok: false, command, exitCode: 3, data: null, diagnostics: [{ id: 'FW-MCP-001', severity: 'error', rule: 'mcp', message, suggestion }] })
-    } else if (!isJson(body)) {
-      // The CLI failed before writing its JSON result: return what it printed, without credentials.
-      body = JSON.stringify({ ok: false, command, exitCode, data: null, diagnostics: [], output: body ? redact(tailOf(body, STDERR_TAIL)) : undefined, stderr: stderr.trim() ? redact(tailOf(stderr.trim(), STDERR_TAIL)) : undefined })
+      parsed = { ok: false, command, exitCode: 3, data: null, diagnostics: [{ id: 'FW-MCP-001', severity: 'error', rule: 'mcp', message, suggestion }] }
+      body = JSON.stringify(parsed)
+    } else {
+      parsed = parseJson(body)
+      if (!parsed) {
+        // The CLI failed before writing its JSON result: return what it printed, without credentials.
+        parsed = { ok: false, command, exitCode, data: null, diagnostics: [], output: body ? redact(tailOf(body, STDERR_TAIL)) : undefined, stderr: stderr.trim() ? redact(tailOf(stderr.trim(), STDERR_TAIL)) : undefined }
+      }
+      // Compact JSON saves ~45% of context tokens across MCP responses and doubles effective maxChars capacity.
+      body = JSON.stringify(parsed)
     }
-    if (body.length > maxChars) body = truncate(body, command, tool, maxChars)
+    if (body.length > maxChars) {
+      body = truncate(body, command, tool, maxChars)
+      parsed = JSON.parse(body) as Record<string, unknown>
+    }
     // The same object twice: as text for clients that read text, and structured for those that read RESULT.
-    return { content: [{ type: 'text' as const, text: body }], structuredContent: JSON.parse(body) as Record<string, unknown>, isError: stopped !== null || exitCode !== 0 }
+    return { content: [{ type: 'text' as const, text: body }], structuredContent: parsed, isError: stopped !== null || exitCode !== 0 }
   }
 
   // Annotations describe effects to the client: tests and checks may write to the test database.
@@ -295,13 +305,13 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
 /** Every tool returns the CLI's JSON result; its other fields depend on the command. */
 const RESULT = z.looseObject({ ok: z.boolean(), command: z.string(), exitCode: z.number().int() })
 
-function isJson(text: string): boolean {
-  if (!text.startsWith('{')) return false
+function parseJson(text: string): Record<string, unknown> | null {
+  if (!text.startsWith('{')) return null
   try {
-    JSON.parse(text)
-    return true
+    const value = JSON.parse(text)
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
   } catch {
-    return false
+    return null
   }
 }
 

@@ -11,7 +11,7 @@ No AI provider is required or assumed.
 | Understand | `fellow context <terms> --pack` | Minimal context with traceable origin (file, line range, hash) within a token budget |
 | Plan | `fellow task:new "<request>"` then `fellow task:check <id>` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
 | Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
-| Verify | `fellow check --tests`, `fellow test --affected` | Architecture, types and tests; failures classified as code, environment or infrastructure |
+| Verify | `fellow check --tests --affected`, `fellow dev:status`, `fellow schema` | Architecture, types, affected tests, live dev errors and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
 | Report | `fellow task:evidence <id>` | Evidence Report built from verifiable facts |
 | Approve | `fellow approve <action> <target>` (a person) | High-risk actions are bound to a human decision |
 
@@ -71,9 +71,10 @@ The status is `complete` only when everything passes, every criterion is verifie
 
 ## Human approval
 
-Actions: `migration.destructive`, `auth.change`, `entitlement.change`, `module.publish`, `deploy.production`,
-`tenant.cross`, `secrets`. Approvals are recorded in `.fellow/approvals.json` (commit it) with the approver, the time,
-the reason and a digest of what was approved: editing an approved migration invalidates the approval.
+Actions: `migration.destructive`, `auth.change`, `entitlement.change`, `module.publish`, `module.uninstall`,
+`deploy.production`, `tenant.cross`, `secrets`, `backup.restore`. Approvals are recorded in `.fellow/approvals.json`
+(commit it) with the approver, the time, the reason and a digest of what was approved: editing an approved migration
+invalidates the approval.
 
 `fellow approve` only works interactively, in a terminal, and never through MCP or `--json`. This is a process
 control and an audit trail, not a security boundary against someone with shell access.
@@ -98,11 +99,11 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 |---|---|---|
 | `fellow_intel` | Active stack and project map; `module` limits it to one module | read |
 | `fellow_plan_stack` | Interactive Stack Advisor: plain-language questions, `FW-STACK-*` validation, blueprint and evolution diff | read |
-| `fellow_context` | Ranked search; `pack` returns excerpts with origin within `budget` | read |
+| `fellow_context` | Multilingual ranked search (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`); `pack` returns excerpts with 1-hop AST import expansion and origin within `budget` | read |
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
 | `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |
-| `fellow_check` | Validator, native `bun check` types and, with `tests` (optionally `affected`), the test suite | writes to the test database |
+| `fellow_check` | Validator, native `bun check` (or TS 7.1 `contentMappers` via `tsc --runExternalCode`) and, with `tests` (optionally `affected`), the test suite | writes to the test database |
 | `fellow_test` | Tests: `affected`, `failed`, `task`, files | writes to the test database |
 | `fellow_generate` | A `make:*` generator; only the plan unless `apply` | writes files |
 | `fellow_migrate` | Pending migrations, non-destructive only; plan unless `apply` | writes to the database |
@@ -122,10 +123,11 @@ exposed. Every tool runs the CLI in its own process group:
   `preview` and a `hint` on how to narrow the call;
 - when the CLI fails before writing its result, the end of its output comes back with credentials in URLs masked.
 
-Every result is the CLI's JSON object twice: as text, and as `structuredContent` for clients that read structured
-results. Each tool declares it in `outputSchema`: always `ok`, `command` and `exitCode`, then what the command
-returns (`data`, `diagnostics`, or `truncated` and `preview`). The server uses the official MCP TypeScript SDK v2;
-Fellow's tests drive it with clients of both SDK 1.x and 2.x (protocol 2025-11-25).
+Every result is the CLI's compact JSON object twice: as text (minified to save ~45% of context tokens), and as
+`structuredContent` for clients that read structured results. Each tool declares it in `outputSchema`: always `ok`,
+`command` and `exitCode`, then what the command returns (`data`, `diagnostics`, or `truncated` and `preview`). The
+server uses the official MCP TypeScript SDK v2; Fellow's tests drive it with clients of both SDK 1.x and 2.x
+(protocol 2025-11-25).
 
 Every call is logged to `.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1`
 disables it).

@@ -43,15 +43,27 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
   }
 }
 
+function hasContentMappers(tsconfigPath: string): boolean {
+  try {
+    const raw = JSON.parse(readFileSync(tsconfigPath, 'utf8')) as { contentMappers?: unknown }
+    return Array.isArray(raw.contentMappers) && raw.contentMappers.length > 0
+  } catch {
+    return false
+  }
+}
+
 /**
- * Runs Bun's native multi-core type checker (`bun check`, ported from TypeScript Go), falling back to
- * `bun --bun tsc --noEmit` when `FELLOW_TYPECHECKER=tsc` or on Bun < 1.4. Never runs on Node.
+ * Runs Bun's native multi-core type checker (`bun check`, ported from TypeScript Go), or Go-native
+ * `tsc --noEmit --runExternalCode` when `tsconfig.json` declares TypeScript 7.1 `contentMappers`
+ * (e.g. `@vue/content-mapper`, `@astrojs/ts-content-mapper`), falling back to `bun --bun tsc --noEmit`
+ * when `FELLOW_TYPECHECKER=tsc` or on Bun < 1.4. Never runs on Node.
  * A failed run that yields no parsable diagnostics is reported as an error: an unrunnable checker must never look green.
  */
 export async function typecheck(context: CommandContext, files: string[] = []): Promise<Diagnostic[]> {
   const tsconfig = join(context.root, 'tsconfig.json')
   if (!existsSync(tsconfig)) return []
-  const preferTsc = process.env.FELLOW_TYPECHECKER === 'tsc'
+  const mappers = hasContentMappers(tsconfig)
+  const preferTsc = process.env.FELLOW_TYPECHECKER === 'tsc' || mappers
   if (!preferTsc && Bun.semver.satisfies(Bun.version, '>=1.4.0')) {
     // Run from filesystem root with an explicit `-p <abs-tsconfig>` so a `"check"` script in the
     // project's package.json (`"check": "fellow check --tests"`) never shadows Bun's built-in `bun check`.
@@ -64,8 +76,9 @@ export async function typecheck(context: CommandContext, files: string[] = []): 
   if (!tsc) {
     return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun install`.' }]
   }
-  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', '--pretty', 'false'], true)
-  return parseTypecheck(exitCode, stdout, stderr, 'bun --bun tsc --noEmit')
+  const extra = mappers ? ['--runExternalCode'] : []
+  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', ...extra, '--pretty', 'false'], true)
+  return parseTypecheck(exitCode, stdout, stderr, mappers ? 'bun --bun tsc --noEmit --runExternalCode' : 'bun --bun tsc --noEmit')
 }
 
 export function parseTypecheck(

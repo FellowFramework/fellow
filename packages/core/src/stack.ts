@@ -622,9 +622,9 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
     diagnostics.push({
       id: 'FW-STACK-006',
       severity: 'info',
-      rule: 'stack-react-client-rendering',
-      message: 'React 19.3 pages run over Inertia v3 (`@fellowframework/react`) in the browser (no React SSR with hydration yet); declare `document` on public SEO pages.',
-      suggestion: 'Read `fellow docs react`, or pair with `astro` if you need static HTML-first marketing/docs pages.',
+      rule: 'stack-react-ssr-opt-in',
+      message: 'React 19.3 pages run over Inertia v3 (`@fellowframework/react`); set `ssr: true` in `app.ts` to enable server-side rendering with `hydrateRoot` hydration.',
+      suggestion: 'Read `fellow docs react`, or pair with `astro` for fully static HTML-first marketing/docs sites.',
     })
   }
 
@@ -790,7 +790,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
   ]
 
   const limits: string[] = diagnostics.filter((d) => d.severity !== 'error').map((d) => d.message)
-  if (isVue) limits.push('Vue pages render in the browser (no Vue SSR with hydration yet); declare `document` on public SEO pages.')
+  if (isVue) limits.push('Vue SSR with hydration is opt-in (`ssr: true` in `app.ts`); declare `document` as well when exporting static HTML (`--preset static`).')
 
   return {
     schemaVersion: 1,

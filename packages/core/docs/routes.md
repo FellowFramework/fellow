@@ -35,7 +35,7 @@ For every request, in this order:
 ## Schemas: Zod by default, any Standard Schema accepted
 
 Generators and examples write Zod: compiled on the server it is within about 15% of the fastest library in a
-route, it is the cheapest for `tsc` (which `fellow check` runs on every agent iteration), coding agents know it best
+route, it is the cheapest for the type checker (which `fellow check` runs on every agent iteration), coding agents know it best
 and the official MCP SDK is built on it ([why Zod stays the default](adr/0019-standard-schema-compiled-zod.md#why-zod-stays-the-default)). `input.params`, `input.query`, `input.body` and `output` accept any
 [Standard Schema](https://standardschema.dev) that validates synchronously, so ArkType or Valibot work too
 ([ADR 0019](adr/0019-standard-schema-compiled-zod.md)):
@@ -99,4 +99,4 @@ Every permission used by a route must be declared in the module manifest.
 
 ## Limitations
 
-- Routes are registered when the server starts: restart `fellow dev` after adding a route file.
+- Adding or removing a route file makes `fellow dev` regenerate `src/fellow.gen.ts` and restart Nitro automatically.

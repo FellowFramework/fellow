@@ -7,16 +7,18 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 |---|---|---|---|---|
 | Bun | runtime | Runtime, PostgreSQL/Redis/S3 clients, test runner, bundler, compiler | MIT | Node.js + `postgres`/`ioredis` adapters behind `db.ts`, `cache.ts`, `storage.ts` |
 | Nitro 3 | `@fellowframework/core` (peer) | HTTP server, routing build, deployment presets | MIT | The pipeline (`runPipeline`) works on `Request`/`Response`; any server that speaks `Request`/`Response` |
-| `@fellowframework/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Client build, dev module server with HMR, Nitro build and dev server, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
-| Vue 3 | `@fellowframework/vue` (peer) | Page components | MIT | Pages are a protocol (Inertia); another adapter can render them |
-| `@inertiajs/vue3` | `@fellowframework/vue` (peer) | Client side of the page protocol | MIT | The protocol is small and documented; a local client |
+| `@fellowframework/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Vue 3 SFC & React 19 `.tsx` client build, SSR server bundling, dev module server with HMR & telemetry, Nitro 3 build, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md), [ADR 0024](adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
+| Vue 3 | `@fellowframework/vue` (peer) | Vue 3 page components & SSR | MIT | Pages are a protocol (Inertia); another adapter can render them |
+| `@inertiajs/vue3` | `@fellowframework/vue` (peer) | Client & SSR side of the Inertia v3 page protocol for Vue | MIT | The protocol is small and documented; a local client |
+| React 19 (`react`, `react-dom`) | `@fellowframework/react` (peer) | React 19 page components & SSR | MIT | Pages are a protocol (Inertia); another adapter can render them |
+| `@inertiajs/react` | `@fellowframework/react` (peer) | Client & SSR side of the Inertia v3 page protocol for React | MIT | The protocol is small and documented; a local client |
 | Zod 4 | `@fellowframework/core` | Default contract library: validation (compiled with `z.compile` on the server), JSON Schema | MIT | Already replaceable per route: contracts accept any Standard Schema (ArkType, Valibot), [ADR 0019](adr/0019-standard-schema-compiled-zod.md) |
 | jose | `@fellowframework/core` | JWT/JWS for tokens | MIT | WebCrypto directly |
 | nodemailer | `@fellowframework/core` | SMTP mail channel | MIT-0 | The mailer is an interface; HTTP mail APIs |
 | openid-client | `@fellowframework/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |
 | `@opentelemetry/api` | `@fellowframework/core` | Neutral tracing/metrics API (no-op without an SDK) | Apache-2.0 | Removing it disables telemetry only |
 | `@modelcontextprotocol/server` (official SDK v2) | `@fellowframework/cli`, `@fellowframework/ask` (`/mcp` entry only) | MCP server for agents (`fellow mcp`) and the MCP endpoint `createMcpEndpoint` | Apache-2.0 | The tools are CLI commands; another MCP implementation |
-| TypeScript | development | Type checking (`fellow check`) | Apache-2.0 | `tsgo` when stable |
+| TypeScript / `bun check` | development | Type checking (`fellow check` runs Bun's native Go-based `bun check` by default, or `tsc --noEmit --runExternalCode` for TS 7.1 `contentMappers`, with `FELLOW_TYPECHECKER=tsc` fallback) | Apache-2.0 | `bun check` or TypeScript 7 (`tsgo`) directly |
 
 Optional, installed by the application only when used: the OpenTelemetry SDK and exporters (`fellow docs operations`).
 

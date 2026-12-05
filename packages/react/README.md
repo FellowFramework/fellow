@@ -33,8 +33,9 @@ Yes: pass the route's body schema as `schema` (Zod by default, or any Standard S
 the browser before sending; the server checks it again, with the same rules.
 
 ### Is there server-side rendering?
-Not of React components with hydration yet. Content that must be readable without JavaScript can declare a
-server-rendered `document` and be exported as static files.
+Yes. Set `ssr: true` in `app.ts` (or export `createFellowSsr` from `src/ssr.tsx` via `@fellowframework/react/ssr`) to
+render first visits on the server in Bun/Nitro 3 and hydrate on the client with `hydrateRoot`. Content that needs
+static HTML without hydration can still declare `document` and export with `--preset static`.
 
 ### Which other front ends are there?
 Vue 3 through `@fellowframework/vue` (also over Inertia v3), and Astro sites through `@fellowframework/astro`. See
