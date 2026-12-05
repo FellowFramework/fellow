@@ -3,6 +3,47 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.16 (2026-12-05)
+
+### Features
+
+- **Opt-in Server-Side Rendering (SSR) with client hydration for both React 19.3 and Vue 3** ([ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)):
+  - Zero Vite, zero Node.js, zero separate SSR daemon: enable `ssr: true` (or `{ enabled: true, strict: true }`) in
+    `app.ts`, or export a custom `createFellowSsr(...)` renderer from `src/ssr.tsx` (`@fellowframework/react/ssr`) or
+    `src/ssr.ts` (`@fellowframework/vue/ssr`).
+  - `@fellowframework/build` compiles Vue 3 SFCs (`@vue/compiler-sfc` with `ssr: true`) and React 19 `.tsx` components
+    directly into the Nitro 3 Bun server bundle (`#fellow/ssr`) with CSS stubbing for server imports.
+  - `createFellowApp` automatically detects `data-server-rendered="true"` and hydrates via `hydrateRoot` (React 19) or
+    `createSSRApp` (Vue 3); SSR errors log `page.ssr.fallback` and fall back gracefully to CSR unless `strict: true`.
+- **11-language & 1-hop AST Context Engine + multilingual `<fellow-ask>`** ([ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)):
+  - Expanded `fellow context` (`CONTEXT_LANGUAGES`) and `@fellowframework/ask` (`LABELS` & Unicode tokenizer) to 11
+    languages covering the world's largest economies: `en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`
+    across 5 scripts (Latin with German `ß`, CJK Han/Hiragana/Katakana + `ー`, Hangul with particle stripping,
+    Cyrillic with inflection matching, and Devanagari).
+  - `fellow context --pack` now scans exported AST symbols and resolves 1-hop local imports via `Bun.Transpiler.scan()`
+    so top-ranked routes pull their imported services and entities with traceable origin (`reason`, `symbols`), and
+    indexes canonical instruction files (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `QWEN.md`).
+- **Auth-protected Web Operations Dashboard (`/__fellow/ops` and `/__fellow/ops.json`)** ([ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)):
+  - Opt-in via `opsDashboard: true` (or `{ permission, hours }`) in `app.ts`. Disabled by default (`404`) and never
+    public (`401` anonymous, `403` audited without permission, default `fellow.ops.view`), with strict CSP
+    (`default-src 'none'; style-src 'unsafe-inline'`) and XSS-escaped HTML.
+  - Displays runtime/PostgreSQL 19 RLS health, queue depths, live workers, dead jobs, workflows, schedules, recent
+    error groups, installed modules and tenant audit hash-chain verification (metadata only, never secrets or payloads).
+- **Automatic TypeScript 7.1 `contentMappers` support in `fellow check`:**
+  - Detects `contentMappers` in `tsconfig.json` (e.g. `@astrojs/ts-content-mapper`, `@vue/content-mapper`) and invokes
+    `bun --bun tsc --noEmit --runExternalCode --pretty false`; continues using native `bun check` otherwise.
+- **Compact JSON over `fellow mcp` (~45% fewer tokens):**
+  - `fellow mcp` now returns minified JSON in both `content[0].text` and `structuredContent`, nearly halving token
+    consumption across all 19 MCP tools and doubling effective `FELLOW_MCP_MAX_CHARS` capacity while preserving
+    human-readable `--json` formatting in the CLI.
+
+### Documentation & Integrity
+
+- Completed a full integrity audit across root `README.md`, `CITATION.cff`, all 7 package READMEs and `package.json`
+  metadata, all 24 framework docs in `packages/core/docs/`, `manifest.json`, `upgrading.md`, all 6 official skills, and
+  `FellowFramework/.github` community/security files — updating stale references to React 19, SSR, Operations
+  Dashboard, 11 languages, 6 templates, 9 approval actions and 19 MCP tools.
+
 ## 1.0.0-alpha.15 (2026-12-05)
 
 ### Features

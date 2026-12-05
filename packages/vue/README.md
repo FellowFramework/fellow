@@ -1,7 +1,8 @@
 # @fellowframework/vue
 
-Vue 3 integration of [Fellow Framework](https://fellow.run): pages over the Inertia protocol, a client typed from
-the server contracts, `useForm` with the server's schemas, `useQuery`, `usePagination` and `useAuth`.
+Vue 3 integration of [Fellow Framework](https://fellow.run): pages over the Inertia v3 protocol (`@inertiajs/vue3`),
+opt-in SSR with `createSSRApp` hydration (`@fellowframework/vue/ssr`), a client typed from the server contracts,
+`useForm` with the server's schemas, `useQuery`, `usePagination`, `useAuth` and `subscribeChannel`.
 
 ```bash
 bunx @fellowframework/cli new my-app        # web template: one module, one page
@@ -31,8 +32,9 @@ Yes: pass the route's body schema as `schema` (Zod by default, or any Standard S
 the browser before sending; the server checks it again, with the same rules.
 
 ### Is there server-side rendering?
-Not of Vue components with hydration yet. Content that must be readable without JavaScript can declare a
-server-rendered `document` and be exported as static files.
+Yes. Set `ssr: true` in `app.ts` (or export `createFellowSsr` from `src/ssr.ts` via `@fellowframework/vue/ssr`) to
+render first visits on the server in Bun/Nitro 3 and hydrate on the client with `createSSRApp`. Content that needs
+static HTML without hydration can still declare `document` and export with `--preset static`.
 
 ### Which other front ends are there?
 React 19 through `@fellowframework/react` (also over Inertia v3), and Astro sites through `@fellowframework/astro`. See

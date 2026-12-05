@@ -1,8 +1,10 @@
 # @fellowframework/core
 
-Core of [Fellow Framework](https://fellow.run): contract routes and pages, the request pipeline, tenant context,
-PostgreSQL through Bun.SQL with row-level security, migrations, queues, workflows and the architecture validator.
-It also carries the framework's documentation, so agents read the docs of the exact version installed.
+Core of [Fellow Framework](https://fellow.run): contract routes and pages (with opt-in SSR hydration), the request
+pipeline, tenant context, PostgreSQL 19 through Bun.SQL with forced row-level security, migrations, queues, workflows,
+the auth-protected Web Operations Dashboard (`/__fellow/ops`), Stack Advisor (`@fellowframework/core/stack`),
+`FELLOW_MANIFEST` (`@fellowframework/core/manifest`), and the architecture validator. It also carries the framework's
+documentation, so agents read the docs of the exact version installed.
 
 ```bash
 bunx @fellowframework/cli new my-app
@@ -45,6 +47,11 @@ every tenant table, so a forgotten filter still returns nothing from another ten
 ### Where is the documentation?
 At https://fellow.run/docs, and inside this package under `docs/`, where `fellow docs <topic>` and
 `fellow context` read it. Both are the same text.
+
+### Does it include server-side rendering and an operations dashboard?
+Yes. Set `ssr: true` in `app.ts` to render Vue 3 or React 19 pages on the server with client hydration in Bun/Nitro 3
+(`fellow docs pages`), and `opsDashboard: true` to serve the auth-protected Web Operations Dashboard at
+`/__fellow/ops` and `/__fellow/ops.json` (`fellow docs operations`).
 
 ## Version and source
 

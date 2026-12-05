@@ -147,7 +147,7 @@ await broadcast('records.documents', 'document.moved', { id, to: 'archived' })
 ```
 
 ```ts
-// in a Vue page
+// in a Vue page (@fellowframework/vue) or React page (@fellowframework/react also offers useChannel)
 import { subscribeChannel } from '@fellowframework/vue'
 subscribeChannel('records.documents', (message) => reload(), { onReconnect: reload })
 ```
@@ -200,6 +200,26 @@ fellow diagnose <id>            # request id, fingerprint, job id or workflow id
 history, the file and line that raised the error, the most relevant project code, known causes for the error
 signature and the next steps. `fellow doctor` also reports ready jobs with no live worker, dead jobs, overdue
 workflows and recent error groups.
+
+## Web Operations Dashboard
+
+Enable the built-in, auth-protected Operations Dashboard in `app.ts`:
+
+```ts
+// app.ts
+import { defineApp } from '@fellowframework/core'
+
+export default defineApp({
+  opsDashboard: true, // or { permission: 'ops.view', hours: 48 }
+})
+```
+
+- Serves HTML at `GET /__fellow/ops` and the exact same structured snapshot as JSON at `GET /__fellow/ops.json`.
+- **Disabled by default (404)** and **never public**: every request requires authentication (`401`) and the configured
+  permission (default `fellow.ops.view`; `403` denials are recorded in the audit log).
+- Displays runtime/PostgreSQL 19 RLS role health, queue depths, live workers, dead jobs, durable workflows, cron
+  schedules, recent error groups, installed modules and (for tenant-scoped viewers) audit hash-chain integrity —
+  strictly operational metadata, never raw job payloads, cookies or secrets.
 
 ## Backups
 

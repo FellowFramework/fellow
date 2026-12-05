@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { hasPermission, type Identity } from './context'
 import { FellowError } from './errors'
+import { log } from './logger'
 import type { Middleware } from './middleware'
 import { runPipeline, type ExecuteOptions, type RouteAccess } from './pipeline'
 import { getApp } from './registry'
@@ -91,26 +92,66 @@ export interface PageObject {
   deferredProps?: Record<string, string[]>
 }
 
+export interface PageSsrResult {
+  /** Tags rendered into `<head>` (for example from Inertia's `<Head>`). */
+  head?: string[]
+  /** Full Inertia SSR payload (`<script data-page="app">...</script><div data-server-rendered="true" id="app">...</div>`). */
+  body: string
+}
+
+export type PageRenderer = (page: PageObject, request: Request) => Promise<PageSsrResult | null> | PageSsrResult | null
+
 const DEFAULT_SHELL = '<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div></body></html>'
 let shellLoader: (request: Request) => Promise<string> = async () => DEFAULT_SHELL
+let pageRenderer: PageRenderer | null = null
 
 /** Sets how the HTML document is obtained for first visits (the Nitro boot plugin uses the shell built by @fellowframework/build). */
 export function setPageShell(loader: (request: Request) => Promise<string>): void {
   shellLoader = loader
 }
 
+/** Sets the server-side page renderer (`@fellowframework/vue/ssr` or `@fellowframework/react/ssr`) used on first visits. */
+export function setPageRenderer(renderer: PageRenderer | null): void {
+  pageRenderer = renderer
+}
+
+/** Returns the active server-side page renderer, or null when client-only rendering is used. */
+export function getPageRenderer(): PageRenderer | null {
+  return pageRenderer
+}
+
 function escapeJson(page: PageObject): string {
   return JSON.stringify(page).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028|\u2029/g, '')
 }
 
-async function renderHtml(request: Request, page: PageObject, status = 200, document: PageDocument = {}): Promise<Response> {
+async function renderHtml(
+  request: Request,
+  page: PageObject,
+  status = 200,
+  document: PageDocument = {},
+  ssr?: PageSsrResult | null,
+): Promise<Response> {
   let shell = await shellLoader(request)
   // Replacement functions keep `$` sequences in the content literal.
+  const ssrHead = ssr?.head?.filter(Boolean) ?? []
+  const ssrTitle = ssrHead.find((tag) => /<title\b/i.test(tag))
+  const ssrOtherHead = ssrHead.filter((tag) => tag !== ssrTitle)
   if (document.title !== undefined) {
     const title = `<title>${escapeHtml(document.title)}</title>`
     shell = /<title>[\s\S]*?<\/title>/i.test(shell) ? shell.replace(/<title>[\s\S]*?<\/title>/i, () => title) : shell.replace('</head>', () => `${title}</head>`)
+  } else if (ssrTitle) {
+    shell = /<title>[\s\S]*?<\/title>/i.test(shell) ? shell.replace(/<title>[\s\S]*?<\/title>/i, () => ssrTitle) : shell.replace('</head>', () => `${ssrTitle}</head>`)
   }
-  if (document.head) shell = shell.replace('</head>', () => `${document.head}</head>`)
+  const extraHead = [...ssrOtherHead, ...(document.head ? [document.head] : [])].join('\n')
+  if (extraHead) shell = shell.replace('</head>', () => `${extraHead}</head>`)
+  if (ssr && !document.body) {
+    const html = /<div\s+id="app">\s*<\/div>/i.test(shell)
+      ? shell.replace(/<div\s+id="app">\s*<\/div>/i, () => ssr.body)
+      : shell.includes('<div id="app">')
+        ? shell.replace('<div id="app">', () => ssr.body)
+        : shell.replace('</body>', () => `${ssr.body}</body>`)
+    return new Response(html, { status, headers: { 'content-type': 'text/html; charset=utf-8', vary: 'X-Inertia' } })
+  }
   const script = `<script data-page="app" type="application/json">${escapeJson(page)}</script>`
   const html = shell.includes('<div id="app">')
     ? shell.replace('<div id="app">', () => `${script}<div id="app">${document.body ?? ''}`)
@@ -201,9 +242,20 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
         ...(Object.keys(deferredProps).length && { deferredProps }),
       }
       if (inertia) return Response.json(page, { headers: { 'x-inertia': 'true', vary: 'X-Inertia' } })
-      // Deferred props are absent on a first visit: `document` sees what the browser receives.
+      // Deferred props are absent on a first visit: `document` and SSR see what the browser receives.
       const document = contract.document ? await contract.document({ props: parsed.value as never, request }) : undefined
-      return renderHtml(request, page, 200, document)
+      let ssr: PageSsrResult | null = null
+      const ssrConfig = getApp().ssr
+      const ssrDisabled = ssrConfig === false || (typeof ssrConfig === 'object' && ssrConfig.enabled === false)
+      if (!document?.body && pageRenderer && !ssrDisabled) {
+        try {
+          ssr = await pageRenderer(page, request)
+        } catch (cause) {
+          if (typeof ssrConfig === 'object' && ssrConfig.strict) throw cause
+          log.warn('page.ssr.fallback', { component: contract.component, url: pageUrl, error: cause instanceof Error ? cause.message : String(cause) })
+        }
+      }
+      return renderHtml(request, page, 200, document, ssr)
     },
     onError(error) {
       const loginPath = getApp().loginPath

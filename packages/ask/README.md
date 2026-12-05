@@ -9,7 +9,7 @@ The same package turns tools for agents into WebMCP tools on a page and into an 
 <fellow-ask source="/llms-full.txt" subject="my product"></fellow-ask>
 ```
 
-- Finds the sections (`## ` headings) that match the question, in the browser, with typo tolerance.
+- Finds the sections (`## ` headings) that match the question, in the browser, with typo tolerance and built-in Unicode tokenization & UI labels in **11 languages** (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es` across Latin, CJK, Hangul, Cyrillic and Devanagari scripts).
 - Answers with the browser's built-in model where there is one; shows the sections where there is none.
 - Offers the same search to browser agents through WebMCP.
 - `capabilities()` checks WebMCP and the browser's built-in AI APIs (`LanguageModel`, `Translator`, `Summarizer`, `LanguageDetector`).
@@ -38,6 +38,9 @@ Yes. Write each tool once with `defineTool` (a JSON Schema for the arguments and
 a page with `registerTools`, and serve the same list at `/mcp` with `createMcpEndpoint` from
 `@fellowframework/ask/mcp`, a `fetch` handler for Cloudflare Workers, Bun or Deno built on the official MCP SDK.
 https://fellow.run/mcp is built this way. Guide: https://fellow.run/docs/knowledge
+
+### Which languages are built in?
+Eleven languages covering the world's largest economies (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`): native UI labels (`LABELS`) and Unicode script-aware tokenization for Latin (with German `ß`), CJK (Han, Hiragana, Katakana with `ー`), Hangul, Cyrillic and Devanagari. Pass `lang` on `<fellow-ask>` or customize any text via `element.labels`.
 
 ### Does the MCP endpoint add weight to the element?
 No. Only `@fellowframework/ask/mcp` uses `@modelcontextprotocol/server`; the element and the root entry import

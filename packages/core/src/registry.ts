@@ -1,4 +1,5 @@
 import type { KnowledgeOptions } from './knowledge'
+import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
 import type { Middleware } from './middleware'
 import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
@@ -7,6 +8,13 @@ import type { TenancyOptions } from './tenants'
 export interface ShareContext {
   identity: Identity | null
   request: Request
+}
+
+export interface SsrOptions {
+  /** Enable server-side rendering of pages on first visit with client hydration. Default: true when object is passed. */
+  enabled?: boolean
+  /** Throw on SSR errors instead of falling back to client-side rendering. Default: false. */
+  strict?: boolean
 }
 
 export interface AppDefinition {
@@ -34,6 +42,16 @@ export interface AppDefinition {
    * `<fellow-ask>` and for agents. Off unless set. See `fellow docs knowledge`.
    */
   knowledge?: KnowledgeOptions
+  /**
+   * Server-side rendering of Vue 3 and React 19 Inertia pages with client hydration (`hydrateRoot` / `createSSRApp`).
+   * Pass `true` (or `{ strict: true }`) to render first visits on the server in Bun/Nitro 3 without Vite.
+   */
+  ssr?: boolean | SsrOptions
+  /**
+   * Built-in auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`
+   * (queues, workers, dead jobs, workflows, schedules, error groups and audit chain). Off unless set.
+   */
+  opsDashboard?: boolean | OpsDashboardOptions
   /** Called for every unexpected (5xx) error, after it was logged. */
   onError?: (error: unknown, details: { requestId: string; route?: string }) => void
 }

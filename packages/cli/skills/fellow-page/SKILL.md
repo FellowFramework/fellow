@@ -1,6 +1,6 @@
 ---
 name: fellow-page
-description: Add a Vue page to a Fellow module — server page contract with typed props, the component, client calls through the generated API, and tests.
+description: Add a Vue 3 or React 19 page to a Fellow module — server page contract with typed props, the component, client calls through the generated API, optional SSR hydration, and tests.
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---
@@ -25,8 +25,9 @@ the component in `modules/<module>/pages/` and a test.
 
 ## 3. Component
 
-- Call the server only through `api` from `~/src/fellow.gen.ts` (`useForm`, `useQuery`, `usePagination` from `@fellowframework/vue`).
+- Call the server only through `api` from `~/src/fellow.gen.ts` (`useForm`, `useQuery`, `usePagination`, `useAuth` from `@fellowframework/vue` for `.vue` or `@fellowframework/react` for `.tsx`).
 - Share validation with the server: import the entity schema through `@fellowframework/core/contracts`, never `@fellowframework/core`.
+- When `ssr: true` is enabled in `app.ts`, keep render code SSR-safe (guard browser globals such as `window`/`document` inside effects or client-only branches).
 - Handle loading, empty and error states.
 
 ## 4. Verify

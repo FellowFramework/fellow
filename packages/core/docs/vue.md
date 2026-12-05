@@ -1,7 +1,7 @@
 # Vue
 
-Vue 3 is the front end of Fellow applications. `@fellowframework/vue` renders pages over the
-[Inertia](https://inertiajs.com) protocol and gives components a client typed from the server contracts.
+Vue 3 is one of Fellow's first-class front ends (alongside React 19 and Astro). `@fellowframework/vue` renders pages
+over the [Inertia](https://inertiajs.com) v3 protocol and gives components a client typed from the server contracts.
 `@fellowframework/build` compiles single-file components with `Bun.build`: no Vite, no Node.js, no Nuxt.
 
 ```bash
@@ -70,11 +70,11 @@ const form = useForm(api, 'records.documents.create', { title: '' }, { schema: d
   server code (FW-ARCH-004).
 - `src/fellow.gen.ts` matches the contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
 
-## Rendering
+## Rendering and SSR with hydration
 
-Pages render in the browser. For content that must be readable without JavaScript (documentation, landing
-pages), a page declares `document` and can be exported as static files with `fellow build --preset static`:
-see `fellow docs pages` and `fellow docs adr/0018-document-and-static-export`. Server-side rendering of Vue
-components with hydration is not available yet.
+By default Vue pages render in the browser. To enable **server-side rendering with Vue 3 `createSSRApp` hydration** on
+first visits, set `ssr: true` in `app.ts` (or export `createFellowSsr({ pages, layout, plugins, title })` from `src/ssr.ts`
+using `@fellowframework/vue/ssr`). For lightweight static HTML without hydration or `--preset static` exports, declare
+`document` on `definePage`: see `fellow docs pages` and `fellow docs adr/0018-document-and-static-export`.
 
 Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`.

@@ -33,4 +33,4 @@ Success, invalid input (422), anonymous (401), missing permission (403) and cros
 
 - `fellow test [bun test args]`: runs tests. Exit 1 means tests failed (code); exit 3 means they could
   not run (environment, e.g. database unreachable).
-- `fellow check --tests`: architecture rules, types and tests in one command.
+- `fellow check --tests`: architecture rules, native `bun check` type checker and tests in one command; add `--affected` during agent iteration loops to run only affected tests.

@@ -25,7 +25,7 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 | `fellow new <name> [--template web\|saas\|astro\|react\|api\|module] [--stack <file-or-json>] [--assistants ...] [--module]` | Create an application from a template or a Stack Advisor blueprint (see `fellow docs getting-started`) |
 | `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (see `fellow docs deployment`) |
 | `fellow types` | Generate `src/fellow.gen.ts`: typed route table, `api` client and lazy `pages` map (Vue or React) |
-| `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` type checker (with `tsc` fallback) and optionally tests |
+| `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` (or `tsc --noEmit --runExternalCode` when `tsconfig.json` uses TS 7.1 `contentMappers`, with `tsc` fallback) and optionally tests |
 | `fellow schema [--table <name>]` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
 | `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |
 | `fellow doctor` | Diagnose runtime, stack, configuration, database (when used), services, tenant isolation and migrations |
@@ -34,7 +34,7 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 | `fellow intel [--module <id>] [--write]` | Project Intelligence map (active stack, modules, routes, schemas, permissions, tables, tests); `--module` limits it to one module |
 | `fellow openapi` | OpenAPI 3.1 document from the route contracts |
 | `fellow knowledge [--source docs\|contracts]` | What the application says about itself (`docs/` and the contracts) as Markdown sections; see `fellow docs knowledge` |
-| `fellow context <terms> [--pack] [--budget n]` | Ranked context; `--pack` gives excerpts with origin within a token budget |
+| `fellow context <terms> [--pack] [--budget n]` | Multilingual (11 languages) ranked context; `--pack` returns excerpts with 1-hop AST import expansion and origin within a token budget |
 | `fellow docs:check [paths...] [--framework]` | Detect outdated documentation (Markdown, text or HTML files) |
 | `fellow fix [--dry-run] [--id]` | Mechanical fixes for diagnostics |
 | `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`) |

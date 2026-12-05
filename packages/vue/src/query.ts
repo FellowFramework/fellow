@@ -34,7 +34,13 @@ export function useQuery<Routes extends Record<string, RouteShape>, K extends ke
       if (current === controller) loading.value = false
     }
   }
-  watch(() => JSON.stringify(toValue(args)), () => void refresh(), { immediate: options.immediate ?? true })
+  watch(
+    () => JSON.stringify(toValue(args)),
+    () => {
+      if (typeof window !== 'undefined') void refresh()
+    },
+    { immediate: options.immediate ?? true },
+  )
   return { data, error, loading, refresh }
 }
 

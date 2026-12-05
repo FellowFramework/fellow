@@ -78,7 +78,7 @@ test('multi-tenant SaaS defaults PostgreSQL, RLS tenancy, sessions and docker co
   const adr = renderStackAdr(bp)
   expect(adr).toContain('# ADR 0001 — Initial stack for clinica')
   expect(adr).toContain('PostgreSQL 19')
-  expect(adr).toContain('no Vue SSR with hydration yet')
+  expect(adr).toContain('Vue SSR with hydration is opt-in')
 })
 
 test('validates all FW-STACK-001 through FW-STACK-007 diagnostics', () => {

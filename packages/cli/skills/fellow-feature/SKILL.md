@@ -61,8 +61,8 @@ Sensitive changes are audited (`audit: true` on the route, or `audit()` in the s
 bun fellow migrate --dry-run
 bun fellow migrate
 bun fellow fix --dry-run
+bun fellow check --tests --affected --json
 bun fellow check --tests --json
-bun fellow test --affected --json
 ```
 
 Apply only the fixes you agree with (`bun fellow fix`). Repeat until `check` reports no errors.

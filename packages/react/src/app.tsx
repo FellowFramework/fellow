@@ -1,6 +1,6 @@
 import { createInertiaApp, router, usePage } from '@inertiajs/react'
 import { StrictMode, useCallback, useMemo, type ComponentType, type ReactNode } from 'react'
-import { createRoot } from 'react-dom/client'
+import { createRoot, hydrateRoot } from 'react-dom/client'
 import ErrorPage from './Error'
 import { setCsrfSource } from './client'
 
@@ -74,7 +74,12 @@ export function createFellowApp(options: FellowReactAppOptions): Promise<unknown
     },
     setup({ el, App, props }) {
       currentProps = props.initialPage.props as Partial<SharedProps>
-      createRoot(el).render(wrapElement(<App {...props} />))
+      const tree = wrapElement(<App {...props} />)
+      if (el.hasAttribute('data-server-rendered') && el.innerHTML.trim().length > 0) {
+        hydrateRoot(el, tree)
+      } else {
+        createRoot(el).render(tree)
+      }
     },
   })
 }

@@ -5,7 +5,7 @@
 | Profile | Command | Output | Use |
 |---|---|---|---|
 | development | `fellow dev` | Nitro dev server + Fellow module server on Bun, state-preserving HMR ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | Local work |
-| production | `fellow build` | `.output/` (Nitro server + `public/`), run with `bun .output/server/index.mjs` | Containers, VMs, PaaS — the default |
+| production | `fellow build` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — plus `public/`), run with `bun .output/server/index.mjs` | Containers, VMs, PaaS — the default |
 | compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Hosts without Bun, single-file delivery |
 | static | `fellow build --preset static` | `.output/public/`: one HTML file per public page (`/docs/vue` → `docs/vue.html`), plus `public/` | Documentation and landing pages on a static host; no server, no database (see `fellow docs pages`) |
 
@@ -53,6 +53,6 @@ of rotation through `/__fellow/ready` first (see `fellow docs operations`).
 1. `fellow check --tests` and `fellow build` in CI; `fellow upgrade:check` when the framework changes.
 2. `fellow doctor` against the production database once (RLS role, migrations, isolation).
 3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`.
-4. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`.
+4. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
 5. At least one `fellow work` process; `fellow queue:status` shows live workers.
 6. Scheduled `fellow backup` with `fellow backup:verify`, and `fellow retention:run`.

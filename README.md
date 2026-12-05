@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.14**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.16**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -42,7 +42,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 |---|---|
 | What is it for? | Business applications with several customers (tenants) in one database, built from modules |
 | What does it run on? | [Bun](https://bun.sh) only (no Node.js), [Nitro 3](https://nitro.build), PostgreSQL through Bun.SQL |
-| Which front ends? | Vue 3 pages over Inertia ([guide](https://fellow.run/docs/vue)), Astro sites ([guide](https://fellow.run/docs/astro)), any other as an API client ([React](https://fellow.run/docs/react)) |
+| Which front ends? | Vue 3 pages over Inertia v3 + SSR with hydration ([guide](https://fellow.run/docs/vue)), React 19 pages over Inertia v3 + SSR with hydration ([guide](https://fellow.run/docs/react)), Astro sites ([guide](https://fellow.run/docs/astro)), or headless API |
 | How do agents use it? | A CLI with `--json` on every command, an MCP server in each project (`.mcp.json`), a public docs MCP server at https://fellow.run/mcp, versioned docs and skills ([guide](https://fellow.run/docs/agents)) |
 | How are tenants kept apart? | Explicit scoping in queries plus row-level security forced in PostgreSQL ([guide](https://fellow.run/docs/tenancy)) |
 | Is it production ready? | Not yet: it is an alpha. APIs may change before 1.0.0 |
@@ -52,12 +52,13 @@ It is called AI-first because the same contracts are readable by machines. An ag
 
 | Package | What it is |
 |---|---|
-| [`@fellowframework/core`](https://www.npmjs.com/package/@fellowframework/core) | Contracts, request pipeline, tenant context, auth, database, migrations, validator, and the documentation |
-| [`@fellowframework/cli`](https://www.npmjs.com/package/@fellowframework/cli) | The `fellow` command: generators, checks, migrations, MCP server |
-| [`@fellowframework/build`](https://www.npmjs.com/package/@fellowframework/build) | Client build, dev server with HMR and Nitro build, all on Bun |
-| [`@fellowframework/vue`](https://www.npmjs.com/package/@fellowframework/vue) | Vue 3 pages, typed client, forms and queries |
-| [`@fellowframework/astro`](https://www.npmjs.com/package/@fellowframework/astro) | Astro integration; [fellow.run](https://github.com/FellowFramework/fellow.run) is the reference example |
-| [`@fellowframework/ask`](https://www.npmjs.com/package/@fellowframework/ask) | `<fellow-ask>`: questions answered on the user's device from the application's own docs and contracts ([guide](https://fellow.run/docs/knowledge)) |
+| [`@fellowframework/core`](https://www.npmjs.com/package/@fellowframework/core) | Contracts, request pipeline, tenant context, auth, database, migrations, validator, SSR runtime, operations dashboard and the documentation |
+| [`@fellowframework/cli`](https://www.npmjs.com/package/@fellowframework/cli) | The `fellow` command: Stack Advisor, generators, native `bun check` + TS 7.1 content mappers, migrations, live dev/schema introspection, MCP server (19 tools) |
+| [`@fellowframework/build`](https://www.npmjs.com/package/@fellowframework/build) | Vue 3 SFC & React 19 `.tsx` build, SSR server bundling, dev server with HMR & runtime telemetry, and Nitro 3 build, all on Bun |
+| [`@fellowframework/vue`](https://www.npmjs.com/package/@fellowframework/vue) | Vue 3 pages over Inertia v3, optional SSR with `createSSRApp` hydration, typed client, forms, queries and SSE channels |
+| [`@fellowframework/react`](https://www.npmjs.com/package/@fellowframework/react) | React 19 pages over Inertia v3, optional SSR with `hydrateRoot` hydration, typed client, forms, queries, hooks and SSE channels |
+| [`@fellowframework/astro`](https://www.npmjs.com/package/@fellowframework/astro) | Astro integration (docs collection, generated agent routes, `virtual:fellow` manifest, routes as endpoints); [fellow.run](https://github.com/FellowFramework/fellow.run) is the reference example |
+| [`@fellowframework/ask`](https://www.npmjs.com/package/@fellowframework/ask) | `<fellow-ask>` (11 languages), on-device Q&A, `capabilities()`, page translation, WebMCP and HTTP `/mcp` endpoints ([guide](https://fellow.run/docs/knowledge)) |
 
 ## What works today
 
@@ -70,10 +71,11 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Project Intelligence** and **OpenAPI 3.1** generated from the code, with no second source of truth.
 - **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
 - **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).
-- **Vue 3 front end without Vite**: `Bun.build` for the client, Nitro v3 for the server, state-preserving HMR, all in one Bun process, without Nuxt ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)).
+- **Vue 3 & React 19 front ends without Vite**: `Bun.build` for client bundles (Vue SFCs and React 19 `.tsx`), Nitro v3 for the server, state-preserving HMR, Inertia v3 pages, and opt-in SSR with client hydration (`ssr: true`, `createSSRApp` / `hydrateRoot`), all in one Bun process without Nuxt, Next.js or Node.js ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md), [ADR 0023](packages/core/docs/adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md), [ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)).
 - **Module platform**: lifecycle, per-tenant activation, entitlements and signed packages (`fellow docs modules`).
 - **Multi-tenant platform**: tenant registry, immutable and verifiable audit log, quotas, feature flags, retention and export (`fellow docs tenancy`).
-- **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose` and backups (`fellow docs operations`).
+- **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose`, auth-protected Web Operations Dashboard (`/__fellow/ops`, `/__fellow/ops.json`) and backups (`fellow docs operations`).
+- **Agent-native loop**: native `bun check` type checking (plus automatic TypeScript 7.1 `contentMappers` support), `--tests --affected`, live dev telemetry (`fellow dev:status`), read-only PostgreSQL 19 catalog + RLS introspection (`fellow schema`), 19 compact-JSON MCP tools, and 11-language + 1-hop AST `fellow context` (`fellow docs agents`).
 - **Ecosystem**: `web`/`saas`/`astro`/`react`/`api`/`module` templates, Stack Advisor (`fellow stack`), assistant-aware instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`), a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
 
 ## Try it
@@ -129,9 +131,10 @@ curl -X POST localhost:3000/api/records/documents \
 | Path | Contents |
 |---|---|
 | `packages/core` | `@fellowframework/core`: contracts, pipeline, context, auth, sessions, pages, cache, storage, notifications, database, migrations, validator, intelligence |
-| `packages/vue` | `@fellowframework/vue`: Inertia app, typed client, `useForm`, `useQuery`, `usePagination`, `useAuth` |
-| `packages/astro` | `@fellowframework/astro`: Astro integration (docs as a content collection, routes as endpoints); https://fellow.run uses it |
-| `packages/ask` | `@fellowframework/ask`: `<fellow-ask>`, questions answered on the user's device from the application's docs and contracts; search for browser agents (WebMCP) |
+| `packages/vue` | `@fellowframework/vue`: Vue 3 Inertia v3 app, SSR (`@fellowframework/vue/ssr`), typed client, `useForm`, `useQuery`, `usePagination`, `useAuth`, `subscribeChannel` |
+| `packages/react` | `@fellowframework/react`: React 19 Inertia v3 app, SSR (`@fellowframework/react/ssr`), typed client, `useForm`, `useQuery`, `usePagination`, `useAuth`, `useChannel` |
+| `packages/astro` | `@fellowframework/astro`: Astro integration (docs collection, generated agent routes, `virtual:fellow`, routes as endpoints); https://fellow.run uses it |
+| `packages/ask` | `@fellowframework/ask`: `<fellow-ask>` (11 languages), questions answered on the user's device from the application's docs and contracts; WebMCP & HTTP `/mcp` |
 | `packages/core/docs` | Documentation versioned with the code, read by `fellow docs` and `fellow context` |
 | `packages/cli` | `@fellowframework/cli`: the `fellow` command |
 | `packages/build` | `@fellowframework/build`: client build, dev server with HMR and Nitro build, all on Bun |
@@ -145,13 +148,13 @@ curl -X POST localhost:3000/api/records/documents \
 
 | Area | Status |
 |---|---|
-| Foundation | Nitro 3 + Bun, Vue SFC on Bun.build without Vite or Node ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md)), Bun.SQL + PostgreSQL, transactions and context: tested; production vs compiled benchmark ([ADR 0012](packages/core/docs/adr/0012-compiled-profile.md)); pages with a server-rendered `document` and static export (`build --preset static`). **Missing:** SSR of Vue components with hydration; a React adapter |
-| Agent-first tooling | CLI, contracts, JSON and exit codes, Project Intelligence, lexical Context Engine, versioned docs, generators, validation, migrations, tests, validator, vertical slice: done |
-| Application core & Vue | Done: routing, middleware, rate limiting, roles and policies, sessions with CSRF, OIDC, `accounts` module (`make:auth`), Vue pages over the Inertia protocol, generated typed client, forms and pagination, cache (memory/Redis), storage (local/S3) with upload validation, notifications (mail, in-app, SMS/WhatsApp via webhook), per-module configuration, factories |
-| Agent-native engineering | Done: Task Planner (`task:new/check`), context packs with traceable origin (BM25 + pt/en synonyms), Evidence Report from verifiable facts, risk-based human approval bound to content, MCP (official SDK), versioned official skills, assisted fixes (`fix`), Test Orchestrator (`--affected`, `--failed`, categories), advanced validator, outdated-docs detection, agent benchmark with reference solutions. **Missing:** semantic search with embeddings; measurement with real agents |
-| Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
+| Foundation | Done: Nitro 3 + Bun, Vue 3 SFC & React 19 `.tsx` on `Bun.build` without Vite or Node ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md), [ADR 0023](packages/core/docs/adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md)), opt-in SSR with client hydration for both Vue 3 (`createSSRApp`) and React 19 (`hydrateRoot`) ([ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)), Bun.SQL + PostgreSQL 19, transactions and context; production vs compiled benchmark ([ADR 0012](packages/core/docs/adr/0012-compiled-profile.md)); pages with server-rendered `document` and static export (`build --preset static`) |
+| Agent-first tooling | Done: CLI, contracts, JSON and exit codes, Project Intelligence, 11-language + 1-hop AST Context Engine, versioned docs, generators, native `bun check` + TS 7.1 `contentMappers`, migrations, tests, validator, vertical slice |
+| Application core, Vue & React | Done: routing, middleware, rate limiting, roles and policies, sessions with CSRF, OIDC, `accounts` module (`make:auth`), Vue 3 & React 19 pages over Inertia v3 with optional SSR hydration, generated typed client, forms and pagination, cache (memory/Redis), storage (local/S3) with upload validation, notifications (mail, in-app, SMS/WhatsApp via webhook), per-module configuration, factories |
+| Agent-native engineering | Done: Task Planner (`task:new/check`), context packs with traceable origin (BM25 across 11 languages + 1-hop AST import expansion), Evidence Report from verifiable facts, risk-based human approval bound to content, compact-JSON MCP server (19 tools including `fellow_dev_status`, `fellow_schema`, `fellow_plan_stack`), versioned official skills, assisted fixes (`fix`), Test Orchestrator (`--affected`, `--failed`, categories), advanced validator, outdated-docs detection, agent benchmark with reference solutions. **Missing:** semantic search with embeddings; measurement with real agents |
+| Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`, `schema`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
 | Business modules | Done: full manifest (events, navigation, requirements, update policy, retention), dependencies and graph, Lifecycle Manager (installation recorded by `migrate`, upgrade, deactivation, uninstall with approval), per-tenant activation without rebuild, Entitlement Engine with expiry, events that respect activation, signed packages (Ed25519) with per-file integrity and contract versioning |
-| Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, backup/verify/restore with approval. **Missing:** web operations dashboard |
+| Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, auth-protected Web Operations Dashboard (`/__fellow/ops`, `/__fellow/ops.json`), backup/verify/restore with approval |
 | Ecosystem | Done: `web`, `saas`, `astro`, `react`, `api` and `module` templates; Stack Advisor (`fellow stack`, `fellow_plan_stack`) and lean assistant instruction files; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
 
 ## Known limitations
@@ -164,13 +167,13 @@ curl -X POST localhost:3000/api/records/documents \
 ## FAQ
 
 ### What is Fellow Framework?
-An open-source, MIT-licensed TypeScript framework for modular, multi-tenant business applications on Bun, Nitro 3 and PostgreSQL, with Vue 3 pages, Astro sites or a React app on its API. It is designed so that AI coding agents and people work on the same codebase safely: contracts declare what the application does, and the framework enforces authentication, permissions, tenant isolation and validation.
+An open-source, MIT-licensed TypeScript framework for modular, multi-tenant business applications on Bun, Nitro 3 and PostgreSQL 19, with Vue 3 pages, React 19 pages (both over Inertia v3 with opt-in SSR hydration), Astro sites or a headless API. It is designed so that AI coding agents and people work on the same codebase safely: contracts declare what the application does, and the framework enforces authentication, permissions, tenant isolation and validation.
 
 ### How is Fellow different from Nuxt, Next.js or Laravel?
 Those frameworks are built for people writing code. Fellow is built for people and agents operating a codebase together: every CLI command has `--json` and stable exit codes, the project describes itself (`fellow intel`, `fellow knowledge`, OpenAPI), an MCP server ships in the CLI, and risky steps such as destructive migrations need a human approval bound to the exact content. It also enforces multi-tenancy in the database with row-level security, which none of them do by default.
 
 ### Which front ends does Fellow support?
-Three, each with a guide that says plainly what exists. **Vue 3** is the first-class one: pages over the Inertia protocol, a generated typed client, forms and queries ([guide](https://fellow.run/docs/vue)). **Astro** has an integration that reads the docs as a content collection and serves routes as endpoints; https://fellow.run is built with it ([guide](https://fellow.run/docs/astro)). **React** works today as a client of a Fellow API, with types from OpenAPI and the same Zod schemas; a React page adapter does not exist yet ([guide](https://fellow.run/docs/react)).
+Three first-class front ends, plus headless APIs. **Vue 3** (`@fellowframework/vue`) and **React 19** (`@fellowframework/react`) both render pages over Inertia v3 with a generated typed client, forms, queries, SSE channels and opt-in SSR with client hydration (`ssr: true`), compiled by `Bun.build` + Nitro 3 without Vite or Node.js ([Vue guide](https://fellow.run/docs/vue), [React guide](https://fellow.run/docs/react)). **Astro** (`@fellowframework/astro`) loads framework docs as a content collection, generates agent routes (`/llms.txt`, `/llms-full.txt`, `.md`, `/docs.json`) and serves Fellow routes as endpoints; https://fellow.run is built with it ([Astro guide](https://fellow.run/docs/astro)).
 
 ### Why does Fellow use Zod for contracts?
 For performance and for compatibility with AI tooling. Compiled on the server with `z.compile`, Zod makes a Fellow route about 33% faster and lands within about 15% of ArkType, the fastest library measured, while being the cheapest for the type checker that runs on every agent iteration (0.3 s for 150 schemas, against 1.4 s for ArkType and 0.9 s for Valibot). Zod is also what agents know best (about 438 M weekly npm downloads, against 34.5 M for Valibot and 3.1 M for ArkType), what the official MCP SDK is built on, and it emits JSON Schema natively for OpenAPI and MCP tools. Contracts still accept any Standard Schema, so a route can use ArkType or Valibot. Numbers and method: [ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md).
@@ -179,7 +182,7 @@ For performance and for compatibility with AI tooling. Compiled on the server wi
 No. Fellow runs on Bun only (≥ 1.4.4): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.
 
 ### How do AI agents use a Fellow project?
-Through `bun fellow mcp` (tools for the project map, ranked context, docs, knowledge, checks and tests), which new applications declare in `.mcp.json`; through the CLI with `--json`; and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt. Before there is a project, the public MCP server at https://fellow.run/mcp searches the docs and gives the commands to start (`claude mcp add --transport http fellow-docs https://fellow.run/mcp`).
+Through `bun fellow mcp` (19 compact-JSON tools for the project map, Stack Advisor, 11-language + 1-hop AST ranked context, live dev server errors via `fellow_dev_status`, read-only PostgreSQL 19 schema/RLS introspection via `fellow_schema`, docs, knowledge, checks and affected tests), already declared in `.mcp.json`; through the CLI with `--json`; and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt. Before there is a project, the public MCP server at https://fellow.run/mcp searches the docs, plans stacks and gives the commands to start (`claude mcp add --transport http fellow-docs https://fellow.run/mcp`).
 
 ### How does Fellow keep tenants apart?
 Twice: queries are scoped by the tenant of the verified identity, and PostgreSQL row-level security is forced on every tenant table, so a forgotten filter still returns nothing from another tenant. `fellow doctor` verifies the policies against the database catalog. See the [tenancy guide](https://fellow.run/docs/tenancy).

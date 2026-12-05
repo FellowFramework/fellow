@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { recordApproval, requiredApprovals } from '../src/agent/approvals'
-import { buildPack, expandQuery, search, tokenize, type SearchItem } from '../src/agent/search'
+import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
 import { parseJunit } from '../src/agent/tests'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
@@ -45,6 +45,41 @@ describe('context engine', () => {
     const roomy = buildPack([{ kind: 'service', name: 'x', file: 'pack-source.ts', source: file, summary: '', text: 'invoice x' }], 'invoice', 5000)
     expect(roomy.entries[0]!.source).toMatchObject({ file: 'pack-source.ts', lines: [1, 51] })
     expect(roomy.entries[0]!.source.sha).toHaveLength(16)
+  })
+
+  test('supports all 11 major-economy languages and expands 1-hop AST local imports in context packs', () => {
+    expect(CONTEXT_LANGUAGES).toEqual(['en', 'zh', 'de', 'ja', 'hi', 'fr', 'ru', 'it', 'pt', 'ko', 'es'])
+    // Chinese, Japanese, Korean (with particles), Russian (with inflections), Hindi, German, French, Italian, Spanish
+    expect(expandQuery('多租户权限隔离')).toEqual(expect.arrayContaining(['tenant', 'rls', 'permission', 'isolation']))
+    expect(expandQuery('認証ページとキュー')).toEqual(expect.arrayContaining(['auth', 'page', 'queue', 'job']))
+    expect(expandQuery('테넌트 권한을 페이지에')).toEqual(expect.arrayContaining(['tenant', 'permission', 'page']))
+    expect(expandQuery('миграции арендатора права')).toEqual(expect.arrayContaining(['migration', 'tenant', 'permission']))
+    expect(expandQuery('किरायेदार अनुमति माइग्रेशन')).toEqual(expect.arrayContaining(['tenant', 'permission', 'migration']))
+    expect(expandQuery('Mandant Berechtigung löschen')).toEqual(expect.arrayContaining(['tenant', 'permission', 'delete']))
+    expect(expandQuery('locataire autorisation créer')).toEqual(expect.arrayContaining(['tenant', 'permission', 'create']))
+    expect(expandQuery('permesso migrazione archiviare')).toEqual(expect.arrayContaining(['permission', 'migration', 'archive']))
+    expect(expandQuery('permiso migracion')).toEqual(expect.arrayContaining(['permission', 'migration']))
+
+    const svcFile = join(root, 'svc.ts')
+    const routeFile = join(root, 'route.ts')
+    writeFileSync(svcFile, 'export function archiveTask(id: string) { return id }\n')
+    writeFileSync(routeFile, "import { archiveTask } from './svc'\nexport const run = () => archiveTask('1')\n")
+    const scannedRoute = scanFileSymbols(root, 'route.ts', readFileSync(routeFile, 'utf8'))
+    const scannedSvc = scanFileSymbols(root, 'svc.ts', readFileSync(svcFile, 'utf8'))
+    expect(scannedRoute.imports).toEqual(['svc.ts'])
+    expect(scannedSvc.symbols).toEqual(['archiveTask'])
+
+    const pack = buildPack(
+      [
+        { kind: 'route', name: 'tasks.task.archive', file: 'route.ts', source: routeFile, imports: scannedRoute.imports, symbols: scannedRoute.symbols, summary: 'POST /archive', text: 'archive task route' },
+        { kind: 'service', name: 'archiveTask', file: 'svc.ts', source: svcFile, symbols: scannedSvc.symbols, summary: 'helper', text: 'unrelated helper' },
+      ],
+      '归档任务',
+      4000,
+    )
+    expect(pack.entries.map((entry) => entry.source.file)).toEqual(['route.ts', 'svc.ts'])
+    expect(pack.entries[1]!.reason).toBe('imported-by tasks.task.archive')
+    expect(pack.entries[1]!.symbols).toEqual(['archiveTask'])
   })
 })
 

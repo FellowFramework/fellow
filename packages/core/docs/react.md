@@ -99,11 +99,13 @@ OpenAPI 3.1 with `fellow openapi`, and host on the same origin (or behind a reve
 - Every `definePage` component exists under `modules/<module>/pages/<Path>.tsx` (FW-PAGE-001).
 - `src/fellow.gen.ts` matches the route and page contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
 
-## Rendering
+## Rendering and SSR with hydration
 
-React pages render in the browser (React 19.3 features including `<ViewTransition>`, `<Fragment ref={...}>`, and Trusted
-Types work in both `fellow dev` and `fellow build`). For public pages that must be readable without JavaScript, declare
-`document` on `definePage` and optionally export static HTML with `fellow build --preset static` (`fellow docs pages`).
-Server-side rendering of React components with hydration is not available yet.
+By default React pages render in the browser (React 19.3 features including `<ViewTransition>`, `<Fragment ref={...}>`,
+and Trusted Types work in both `fellow dev` and `fellow build`).
+
+To enable **server-side rendering with React 19 `hydrateRoot` hydration** on first visits, set `ssr: true` in `app.ts`
+(or export `createFellowSsr({ pages, layout, wrap, title })` from `src/ssr.tsx` using `@fellowframework/react/ssr`).
+For lightweight static HTML without hydration or `--preset static` exports, declare `document` on `definePage` (`fellow docs pages`).
 
 Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`.

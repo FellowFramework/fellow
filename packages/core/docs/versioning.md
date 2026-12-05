@@ -2,9 +2,9 @@
 
 ## The framework
 
-`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/build`, `@fellowframework/cli`,
-`@fellowframework/astro` and `@fellowframework/ask` are released together with the same version and follow semantic
-versioning. From 1.0.0 on only major releases break and a patch never changes behaviour except to fix a bug. Every breaking change is listed in `fellow docs upgrading` and in `fellow upgrade:check`, together with
+`@fellowframework/core`, `@fellowframework/vue`, `@fellowframework/react`, `@fellowframework/build`,
+`@fellowframework/cli`, `@fellowframework/astro` and `@fellowframework/ask` are released together with the same version
+and follow semantic versioning. From 1.0.0 on only major releases break and a patch never changes behaviour except to fix a bug. Every breaking change is listed in `fellow docs upgrading` and in `fellow upgrade:check`, together with
 its automatic codemod when one is possible. Deprecated APIs keep working for at least one minor release and are
 reported by `fellow check` before they are removed.
 
@@ -45,7 +45,7 @@ https://fellow.run/docs is built from the `docs/` directory of the published `@f
 
 | Surface | Stability rule |
 |---|---|
-| Exports of `@fellowframework/core`, `@fellowframework/core/*` subpaths and `@fellowframework/vue` | Semver; internal files are not public |
+| Exports of `@fellowframework/core`, `@fellowframework/core/*` subpaths and all `@fellowframework/*` packages | Semver; internal files are not public |
 | CLI command names, options and exit codes | Semver; new options are additive |
 | JSON output (`--json`) of every command | Fields are only added in minors; removing or renaming one is breaking |
 | Diagnostic ids (`FW-…`) | Never reused for another meaning; retired ids stay documented |

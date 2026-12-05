@@ -51,10 +51,11 @@ test('FELLOW_MANIFEST matches the CLI exit codes, templates, approval actions an
   expect(scaffold).toContain(`nitro: '${FELLOW_MANIFEST.requirements.nitro}'`)
 })
 
-test('tools return the CLI JSON result and are logged', async () => {
+test('tools return compact CLI JSON results and are logged', async () => {
   const context = await call('fellow_context', { query: 'documento' })
   expect(context.isError).toBe(false)
   expect(context.body.data.results.length).toBeGreaterThan(0)
+  expect(context.text).not.toContain('\n  ')
   const log = join(root, '.fellow/logs/mcp.jsonl')
   expect(existsSync(log)).toBe(true)
   expect(readFileSync(log, 'utf8')).toContain('"tool":"fellow_context"')

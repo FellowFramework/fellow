@@ -1,9 +1,9 @@
 {
   "name": "@fellowframework/build",
-  "version": "1.0.0-alpha.15",
-  "description": "Fellow Framework build and dev pipeline on Bun and Nitro: Vue compilation, client bundles, state-preserving HMR. No Vite, no Node.js.",
+  "version": "1.0.0-alpha.16",
+  "description": "Fellow Framework build and dev pipeline on Bun and Nitro 3: Vue 3 SFC & React 19 TSX compilation, opt-in SSR bundling, state-preserving HMR and dev telemetry. No Vite, no Node.js.",
   "license": "MIT",
-  "homepage": "https://fellow.run/docs",
+  "homepage": "https://fellow.run/docs/deployment",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/FellowFramework/fellow.git",
@@ -16,6 +16,9 @@
     "bun",
     "nitro",
     "vue",
+    "react",
+    "inertia",
+    "ssr",
     "multi-tenant",
     "ai-first",
     "agents"

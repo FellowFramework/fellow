@@ -28,8 +28,13 @@ Run Astro on Bun (`bunx --bun astro dev`, `bunx --bun astro build`). Endpoints n
 static site built with the documentation collection can be hosted anywhere.
 
 ### Can `definePage` render Astro pages?
-No. `definePage` renders Vue components. In an Astro site, write `.astro` pages and call Fellow routes; islands use
-`fetch` and can share Zod schemas from `@fellowframework/core/contracts`.
+No. `definePage` renders Vue 3 (`.vue`) and React 19 (`.tsx`) components over Inertia v3 (`fellow docs vue`,
+`fellow docs react`). In an Astro site, write `.astro` pages and call Fellow routes; islands use `fetch` and share Zod
+schemas from `@fellowframework/core/contracts`.
+
+### Does it work with Astro 7 and TypeScript 7.1 content mappers?
+Yes. `@fellowframework/astro` is tested on Astro 7 (`>=5.0.0`) under Bun, and `fellow check` automatically detects
+`contentMappers` (such as `@astrojs/ts-content-mapper`) in `tsconfig.json` and runs `tsc --noEmit --runExternalCode`.
 
 ### Can I add questions answered from the docs?
 Yes: `<fellow-ask>` from `@fellowframework/ask` is a custom element; fellow.run uses it on its home page.

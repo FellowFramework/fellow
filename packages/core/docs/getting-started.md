@@ -22,7 +22,7 @@ fellow migrate && fellow dev
 | `web` | Vue 3 applications | `app.ts`, `index.html` shell, a `home` module with a page, lean AI instruction file(s), tests |
 | `saas` | Multi-tenant Vue 3 products | `web` plus the `accounts` module (users, memberships, sign-in/out, login page) and `moduleActivation: true` |
 | `astro` | Content & documentation sites | Astro integrated with `@fellowframework/astro` (`virtual:fellow`, docs collection, `/llms.txt`, optional `<fellow-ask>`) |
-| `react` | React 19.3 SPAs over a Fellow API | React 19.3 built by `Bun.build` on the same origin as Nitro 3 + Fellow typed API (`src/fellow.gen.ts` routes/types, no Vite) |
+| `react` | React 19.3 applications | React 19.3 over Inertia v3 (`@fellowframework/react`), `.tsx` pages (`definePage`), typed client/hooks, opt-in SSR hydration, `Bun.build` + Nitro 3 (no Vite) |
 | `api` | Headless typed APIs (mobile, services, separate front ends) | Nitro + Bun without Vue or `index.html`: typed routes, OpenAPI 3.1, browser-safe contracts, tests |
 | `module` | Module authors | `web` plus `modules/<id>` with a README, and `fellow.json` pointing at a local registry (`./registry`) |
 

@@ -33,7 +33,8 @@ await notify({ subject: user.id, email: user.email }, assigned, { title })
 Channels: `logChannel` (default), `databaseChannel` (in-app, `fellow_notifications`, tenant-isolated;
 `listNotifications`, `markNotificationRead`), `smtpChannel({ url, from })`, `webhookChannel({ url })` for SMS and
 WhatsApp gateways, `memoryChannel` (tests: `app.notifications`). Configure them in `app.ts`'s `boot` with
-`configureNotifications`. A failing channel does not stop the others. Delivery is synchronous until queues land.
+`configureNotifications`. A failing channel does not stop the others. Notifications run inline by default; dispatch a
+background job (`fellow docs operations`) when mail or webhook delivery should be asynchronous with retries.
 
 ## Module configuration
 

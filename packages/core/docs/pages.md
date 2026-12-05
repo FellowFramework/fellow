@@ -26,6 +26,30 @@ export default definePage({
 - The page object is embedded as JSON in `<script type="application/json">`, escaped against injection.
 - A changed `version` in `app.ts` forces a full reload (409 + `X-Inertia-Location`).
 
+## Server-side rendering with hydration (SSR)
+
+Both Vue 3 (`@fellowframework/vue/ssr`) and React 19 (`@fellowframework/react/ssr`) support server-side rendering with
+client hydration (`createSSRApp` / `hydrateRoot`) inside Bun and Nitro 3 — no Vite, no Node.js, no separate SSR daemon.
+
+```ts
+// app.ts
+import { defineApp } from '@fellowframework/core'
+
+export default defineApp({
+  ssr: true, // or { enabled: true, strict: true }
+})
+```
+
+- When `ssr: true` is set in `app.ts`, Nitro renders first visits on the server using the project's generated `pages`
+  map (`src/fellow.gen.ts`) and injects `<Head>` tags plus `<div data-server-rendered="true" id="app">...</div>`.
+- On the browser, `createFellowApp` automatically detects `data-server-rendered` and hydrates (`createSSRApp` in Vue,
+  `hydrateRoot` in React) instead of replacing the DOM.
+- For custom SSR layouts, plugins or React providers, export a `createFellowSsr({ pages, layout, ... })` renderer from
+  `src/ssr.ts` (Vue) or `src/ssr.tsx` (React).
+- If a component throws during SSR (for example by touching `window`), Fellow logs `page.ssr.fallback` and falls back to
+  client rendering unless `ssr: { strict: true }` is set.
+- `document.body` continues to work for lightweight static-HTML overrides and `--preset static` exports without hydration.
+
 ## Content readable without JavaScript: `document`
 
 Pages render in the browser, so a first visit normally returns the shell and the page object. A page whose
@@ -73,9 +97,9 @@ end integrates with Fellow today:
 
 | Front end | Today | Guide |
 |---|---|---|
-| **Vue 3** | First-class page adapter (`@fellowframework/vue`, `@fellowframework/build`): compiles `modules/*/pages/*.vue`, generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `useForm`, `useQuery`, `usePagination`, `useAuth` | `fellow docs vue` |
+| **Vue 3** | First-class page adapter (`@fellowframework/vue`, `@fellowframework/build`): compiles `modules/*/pages/*.vue`, opt-in SSR with `createSSRApp` hydration (`@fellowframework/vue/ssr`), generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `useForm`, `useQuery`, `usePagination`, `useAuth` and `subscribeChannel` over `@inertiajs/vue3` v3 | `fellow docs vue` |
 | **Astro** | Static and Bun-hosted Astro sites (`@fellowframework/astro`): write `.astro` pages, call Fellow routes with `fellowEndpoint`, load framework docs and generate agent routes | `fellow docs astro` |
-| **React 19** | First-class page adapter (`@fellowframework/react`, `@fellowframework/build`): compiles `modules/*/pages/*.tsx` with `Bun.build` (no Vite), generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `createFellowApp`, `useForm`, `useQuery`, `usePagination`, `useAuth` and `useChannel` over `@inertiajs/react` v3 | `fellow docs react` |
+| **React 19** | First-class page adapter (`@fellowframework/react`, `@fellowframework/build`): compiles `modules/*/pages/*.tsx` with `Bun.build` (no Vite), opt-in SSR with `hydrateRoot` hydration (`@fellowframework/react/ssr`), generates `src/fellow.gen.ts` (`pages` and typed `api`) and provides `createFellowApp`, `useForm`, `useQuery`, `usePagination`, `useAuth` and `useChannel` over `@inertiajs/react` v3 | `fellow docs react` |
 
 In every front end, browser code may import schemas from `@fellowframework/core/contracts` (browser-safe) and never
 server code (FW-ARCH-004).

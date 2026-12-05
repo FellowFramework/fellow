@@ -1,7 +1,10 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
 import { join } from 'node:path'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { definePage, executePage, registerApp, resetApp, setPageRenderer } from '@fellowframework/core'
 import { z } from '@fellowframework/core/contracts'
+import { createFellowSsr } from '../src/ssr'
 import {
   ApiError,
   Deferred,
@@ -138,4 +141,62 @@ test('@fellowframework/react bundles cleanly for browsers without server code', 
   const code = await result.outputs[0]!.text()
   expect(code).not.toContain('getPool')
   expect(code).not.toMatch(/from\s+["'](?:node|bun):/)
+})
+
+afterEach(() => {
+  setPageRenderer(null)
+  resetApp()
+})
+
+test('createFellowSsr renders React 19 Inertia v3 pages with data-server-rendered and Head tags, and falls back gracefully on error', async () => {
+  const Welcome = ({ app }: { app: string }) =>
+    createElement('main', null, createElement(Head, { title: 'Studio' }), createElement('h1', null, `Hello ${app}`))
+
+  registerApp({ ssr: true })
+  setPageRenderer(
+    createFellowSsr({
+      pages: {
+        'home/Welcome': async () => ({ default: Welcome }),
+        'home/Broken': async () => ({
+          default: () => {
+            throw new Error('browser-only global accessed during SSR')
+          },
+        }),
+      },
+      title: (t) => `${t} · Fellow`,
+    }),
+  )
+
+  const okPage = definePage({
+    id: 'home.welcome.show',
+    path: '/',
+    component: 'home/Welcome',
+    props: z.object({ app: z.string() }),
+    access: 'public',
+    tenant: 'none',
+    handler: () => ({ app: 'ReactSSR' }),
+  })
+  const res = await executePage(okPage.contract, new Request('http://localhost/'))
+  expect(res.status).toBe(200)
+  const html = await res.text()
+  expect(html).toContain('data-server-rendered="true"')
+  expect(html).toContain('<h1>Hello ReactSSR</h1>')
+  expect(html).toContain('Studio · Fellow')
+  expect(html).toContain('data-page="app"')
+
+  // Non-strict SSR falls back cleanly to client-side mount when a component throws.
+  const brokenPage = definePage({
+    id: 'home.broken.show',
+    path: '/broken',
+    component: 'home/Broken',
+    props: z.object({}),
+    access: 'public',
+    tenant: 'none',
+    handler: () => ({}),
+  })
+  const fallback = await executePage(brokenPage.contract, new Request('http://localhost/broken'))
+  expect(fallback.status).toBe(200)
+  const fallbackHtml = await fallback.text()
+  expect(fallbackHtml).toContain('data-page="app"')
+  expect(fallbackHtml).not.toContain('data-server-rendered="true"')
 })

@@ -40,7 +40,9 @@ create policy tenant_isolation on records_documents
 ```
 
 `force` matters: without it the table owner bypasses the policy. Superusers and BYPASSRLS roles
-always bypass it, so the application must connect with an ordinary role. `fellow doctor` checks this.
+always bypass it, so the application must connect with an ordinary role. `fellow doctor` verifies the role and
+policies against the catalog, and `fellow schema [--table <name>]` (or the `fellow_schema` MCP tool) lets people and
+agents inspect live tables, columns, indexes, foreign keys and RLS policies read-only without reading application rows.
 
 Outside a request (scripts, jobs, tests) use `runAsTenant(tenantId, fn)`.
 

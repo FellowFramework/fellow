@@ -124,7 +124,8 @@ async function main(raw: string[]): Promise<number> {
     const exitCode = result.exitCode ?? EXIT.OK
     logInvocation(cwd ? resolve(cwd) : null, name, options, exitCode, performance.now() - started)
     if (json) {
-      console.log(JSON.stringify({ ok: exitCode === EXIT.OK, command: name, exitCode, data: result.data ?? null, diagnostics: result.diagnostics ?? [] }, null, 2))
+      const indent = process.env.FELLOW_INVOKER === 'mcp' ? undefined : 2
+      console.log(JSON.stringify({ ok: exitCode === EXIT.OK, command: name, exitCode, data: result.data ?? null, diagnostics: result.diagnostics ?? [] }, null, indent))
     } else {
       if (result.text) console.log(result.text)
       const extra = result.text?.includes('error(s)') ? '' : renderDiagnostics(result.diagnostics ?? [])
