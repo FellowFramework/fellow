@@ -272,7 +272,18 @@ button:disabled { opacity: 0.5; cursor: default; }
 .pager { display: flex; gap: 0.75rem; align-items: center; }
 `,
     },
-    { path: 'src/env.d.ts', content: `declare module '*.vue' {\n  import type { DefineComponent } from 'vue'\n  const component: DefineComponent<any, any, any>\n  export default component\n}\n` },
+    {
+      path: 'src/env.d.ts',
+      content: `declare module '*.vue' {
+  import type { DefineComponent } from 'vue'
+  const component: DefineComponent<any, any, any>
+  export default component
+}
+declare module '*.css' {}
+declare module '*.scss' {}
+declare module '*.sass' {}
+`,
+    },
   ]
 }
 
@@ -437,7 +448,9 @@ function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
           },
           dependencies: {
             '@fellowframework/core': version,
+            '@fellowframework/react': version,
             ...(ask ? { '@fellowframework/ask': version } : {}),
+            '@inertiajs/react': '^3.11.0',
             react: '^19.3.1',
             'react-dom': '^19.3.1',
           },
@@ -488,18 +501,18 @@ function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
       path: 'README.md',
       content: `# ${name}
 
-React 19.3 SPA paired with a [Fellow Framework](https://fellow.run) typed API in one Bun process (Bun.build + Nitro 3, no Vite).
+React 19.3 application built with [Fellow Framework](https://fellow.run) over Inertia v3 (\`@fellowframework/react\`), Bun.build and Nitro 3 (no Vite, no Node.js).
 
 \`\`\`bash
 bun install
-bun fellow types            # generate src/fellow.gen.ts route table & types
+bun fellow types            # generate src/fellow.gen.ts (api client, routes and pages)
 bun fellow doctor           # verify the environment
-bun fellow check --tests    # architecture rules, types and tests
-bun fellow dev              # start React client + Fellow API on the same origin
+bun fellow check --tests    # architecture rules, types (` + '`bun check`' + `) and tests
+bun fellow dev              # start React 19.3 + Inertia v3 + Fellow server on one origin
 bun fellow build            # build .output/ (client + server)
 \`\`\`
 
-> Note: Fellow's \`definePage\` Inertia adapter is Vue-only today; this template uses React over Fellow's typed API (\`defineRoute\`, OpenAPI 3.1, browser-safe \`@fellowframework/core/contracts\`). See \`bun fellow docs react\`.
+Create new React Inertia pages with \`bun fellow make:page home/About\` or a full resource with \`bun fellow make:resource <module>.<entity> --fields title:string --page\`.
 `,
     },
     {
@@ -520,42 +533,14 @@ bun fellow build            # build .output/ (client + server)
     },
     {
       path: 'src/main.tsx',
-      content: `import { StrictMode } from 'react'
-import { createRoot } from 'react-dom/client'
-import { App } from './App'
+      content: `import { createFellowApp } from '@fellowframework/react'
+import { pages } from './fellow.gen'
 import './app.css'
 ${ask ? "import '@fellowframework/ask/element'\n" : ''}
-createRoot(document.getElementById('app')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-)
-`,
-    },
-    {
-      path: 'src/App.tsx',
-      content: `import { useEffect, useState } from 'react'
-import { routes, type Routes } from './fellow.gen'
-
-type StatusResponse = Routes['health.status.get']['output']
-
-export function App() {
-  const [status, setStatus] = useState<StatusResponse | null>(null)
-
-  useEffect(() => {
-    void fetch(routes['health.status.get'].path)
-      .then((res) => res.json() as Promise<StatusResponse>)
-      .then(setStatus)
-  }, [])
-
-  return (
-    <main className="page">
-      <h1>${name}</h1>
-      <p>React 19.3 SPA talking to the Fellow typed API on the same origin (Bun.build + Nitro 3, no Vite).</p>
-      <p>API status: <code>{status ? \`\${status.status} (\${status.app})\` : 'loading…'}</code></p>
-    </main>
-  )
-}
+createFellowApp({
+  pages,
+  title: (title) => (title ? \`\${title} · ${name}\` : '${name}'),
+})
 `,
     },
     {
@@ -573,10 +558,119 @@ body { margin: 0; font-family: system-ui, sans-serif; color: var(--fg); backgrou
 `,
     },
     {
+      path: 'src/env.d.ts',
+      content: `declare module '*.css' {}
+declare module '*.scss' {}
+declare module '*.sass' {}
+`,
+    },
+    {
       path: 'app.ts',
       content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({})\n`,
     },
-    ...healthModuleFiles(name),
+    {
+      path: 'modules/home/module.ts',
+      content: `import { defineModule } from '@fellowframework/core'
+
+export default defineModule({
+  id: 'home',
+  version: '0.1.0',
+  core: true,
+  name: 'Home',
+  description: 'Public landing page and health status endpoint.',
+  fellow: '${FELLOW_RANGE}',
+  dependencies: {},
+  permissions: {},
+})
+`,
+    },
+    { path: 'modules/home/public.ts', content: 'export {}\n' },
+    {
+      path: 'modules/home/routes/welcome.page.ts',
+      content: `import { definePage, z } from '@fellowframework/core'
+
+export default definePage({
+  id: 'home.welcome.show',
+  path: '/',
+  component: 'home/Welcome',
+  summary: 'Public React 19.3 + Inertia v3 landing page',
+  props: z.object({ app: z.string() }),
+  access: 'public',
+  tenant: 'none',
+  handler: () => ({ app: '${name}' }),
+})
+`,
+    },
+    {
+      path: 'modules/home/routes/status.get.ts',
+      content: `import { defineRoute, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'home.status.get',
+  method: 'GET',
+  path: '/api/status',
+  summary: 'Health and status probe',
+  output: z.object({ ok: z.boolean(), app: z.string(), status: z.string() }),
+  access: 'public',
+  tenant: 'none',
+  handler: () => ({ ok: true, app: '${name}', status: 'ok' }),
+})
+`,
+    },
+    {
+      path: 'modules/home/pages/Welcome.tsx',
+      content: `import { Head, useAuth, useQuery } from '@fellowframework/react'
+import { api } from '~/src/fellow.gen'
+
+export default function Welcome({ app }: { app: string }) {
+  const { auth } = useAuth()
+  const status = useQuery(api, 'home.status.get')
+
+  return (
+    <>
+      <Head title="" />
+      <main className="page">
+        <h1>{app}</h1>
+        <p>React 19.3 + Inertia v3 running on Fellow Framework (Bun.build + Nitro 3, no Vite).</p>
+        <p>
+          API status:{' '}
+          <code>{status.data ? \`\${status.data.status} (\${status.data.app})\` : status.error ? status.error.message : 'loading…'}</code>
+        </p>
+        {auth && <p>Signed in as {auth.name ?? auth.subject}.</p>}
+      </main>
+    </>
+  )
+}
+`,
+    },
+    {
+      path: 'modules/home/tests/welcome.test.ts',
+      content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('home.welcome.show renders the React Inertia page as HTML and over Inertia', async () => {
+  const html = await app.call('home.welcome.show')
+  expect(html.status).toBe(200)
+  expect(html.body).toContain('data-page="app"')
+  const page = await app.call('home.welcome.show', { headers: { 'x-inertia': 'true' } })
+  expect(page.status).toBe(200)
+  expect(page.body.component).toBe('home/Welcome')
+  expect(page.body.props.app).toBe('${name}')
+})
+
+test('home.status.get returns ok', async () => {
+  const response = await app.call('home.status.get')
+  expect(response.status).toBe(200)
+  expect(response.body).toEqual({ ok: true, app: '${name}', status: 'ok' })
+})
+`,
+    },
   ]
 }
 
@@ -866,7 +960,7 @@ export const TEMPLATES = {
   web: 'Vue application with a home module (the default).',
   saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation.',
   astro: 'Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>.',
-  react: 'React 19.3 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite).',
+  react: 'React 19.3 application over Inertia v3 (`@fellowframework/react`) with a home module, Bun.build and Nitro 3 (no Vite).',
   api: 'Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services).',
   module: 'Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry.',
 } as const
@@ -958,8 +1052,8 @@ export function templateFiles(
     if (template !== 'astro') {
       // Include accounts module when session auth was requested on web, react or api templates.
       if (bp.answers.auth === 'sessions' && !files.has('modules/accounts/module.ts')) {
-        if (template === 'api' || template === 'react') add(headlessAuthFiles(options.root, notes))
-        else add(authFiles({ root: options.root }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+        if (template === 'api') add(headlessAuthFiles(options.root, notes))
+        else add(authFiles({ root: options.root, frontend: template === 'react' ? 'react' : 'vue' }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
       }
       files.set('app.ts', { path: 'app.ts', content: renderAppTs(bp) })
       files.set('.env.example', { path: '.env.example', content: renderEnvExample(bp) })

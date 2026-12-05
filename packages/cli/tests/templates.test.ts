@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileDigest, recordApproval } from '../src/agent/approvals'
 
@@ -8,6 +8,35 @@ const bin = join(import.meta.dir, '../src/bin.ts')
 // A `--workspace` app depends on Fellow through workspace:*. examples/records declares the same dependency set, so
 // its installed node_modules stands in for `bun install` (the scaffolded app lives outside the workspace globs).
 const installed = join(import.meta.dir, '../../../examples/records/node_modules')
+const reactInstalled = join(import.meta.dir, '../../../packages/react/node_modules')
+const reactPkg = join(import.meta.dir, '../../../packages/react')
+
+/** Builds an offline node_modules directory combining workspace packages with packages/react's React 19 + Inertia deps. */
+function linkReactModules(targetDir: string) {
+  const nm = join(targetDir, 'node_modules')
+  mkdirSync(join(nm, '@fellowframework'), { recursive: true })
+  mkdirSync(join(nm, '@types'), { recursive: true })
+  for (const entry of readdirSync(installed)) {
+    if (entry === '@fellowframework' || entry === '@types') continue
+    symlinkSync(join(installed, entry), join(nm, entry), 'dir')
+  }
+  for (const entry of readdirSync(join(installed, '@fellowframework'))) {
+    symlinkSync(join(installed, '@fellowframework', entry), join(nm, '@fellowframework', entry), 'dir')
+  }
+  symlinkSync(reactPkg, join(nm, '@fellowframework', 'react'), 'dir')
+  for (const entry of readdirSync(join(installed, '@types'))) {
+    symlinkSync(join(installed, '@types', entry), join(nm, '@types', entry), 'dir')
+  }
+  for (const entry of readdirSync(reactInstalled)) {
+    if (entry === '@fellowframework' || entry === '@types') continue
+    if (!existsSync(join(nm, entry))) symlinkSync(join(reactInstalled, entry), join(nm, entry), 'dir')
+  }
+  if (existsSync(join(reactInstalled, '@types'))) {
+    for (const entry of readdirSync(join(reactInstalled, '@types'))) {
+      if (!existsSync(join(nm, '@types', entry))) symlinkSync(join(reactInstalled, '@types', entry), join(nm, '@types', entry), 'dir')
+    }
+  }
+}
 
 async function fellowWithEnv(cwd: string | null, extraEnv: Record<string, string | undefined>, ...args: string[]) {
   const env: Record<string, string | undefined> = { ...process.env, FELLOW_NO_LOG: '1' }
@@ -84,24 +113,37 @@ test('every template scaffolds an application that passes check (rules and types
   expect(readFileSync(join(astroDir, 'src/pages/index.astro'), 'utf8')).toContain('<fellow-ask')
   expect(readFileSync(join(astroDir, 'package.json'), 'utf8')).toContain('@fellowframework/ask')
 
-  // React 19 SPA + Fellow API template: zero Vue, typed routes in src/fellow.gen.ts, passes validator/tests/doctor
+  // React 19.3 + Inertia v3 template (`@fellowframework/react`): zero Vue, typed api + lazy .tsx pages, passes validator, native `bun check`, tests and generators
   const reactDir = join(base, 'react')
   const createdReact = await fellow(null, 'new', 'demo_react', '--template', 'react', '--assistants', 'qwen', '--workspace', '--dir', reactDir)
   expect(createdReact.exitCode).toBe(0)
   expect(createdReact.result.data.template).toBe('react')
   expect(existsSync(join(reactDir, 'src/main.tsx'))).toBe(true)
-  expect(existsSync(join(reactDir, 'src/App.tsx'))).toBe(true)
+  expect(existsSync(join(reactDir, 'modules/home/pages/Welcome.tsx'))).toBe(true)
+  expect(existsSync(join(reactDir, 'modules/home/routes/welcome.page.ts'))).toBe(true)
   expect(existsSync(join(reactDir, 'QWEN.md'))).toBe(true)
   expect(existsSync(join(reactDir, 'CLAUDE.md'))).toBe(false)
   expect(existsSync(join(reactDir, 'AGENTS.md'))).toBe(false)
+  expect(readFileSync(join(reactDir, 'package.json'), 'utf8')).toContain('@fellowframework/react')
   expect(readFileSync(join(reactDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
-  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).not.toContain('@fellowframework/vue')
-  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("'health.status.get'")
-  symlinkSync(installed, join(reactDir, 'node_modules'), 'dir')
-  const reactCheck = await fellow(reactDir, 'check', '--no-types', '--tests')
+  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("from '@fellowframework/react'")
+  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain('Welcome.tsx')
+  expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("'home.status.get'")
+  linkReactModules(reactDir)
+  const reactCheck = await fellow(reactDir, 'check', '--tests')
   expect({ exitCode: reactCheck.exitCode, diagnostics: reactCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
   const reactDoctor = await fellow(reactDir, 'doctor')
   expect(reactDoctor.exitCode).toBe(0)
+  const madePage = await fellow(reactDir, 'make:page', 'home/About')
+  expect(madePage.exitCode).toBe(0)
+  expect(existsSync(join(reactDir, 'modules/home/pages/About.tsx'))).toBe(true)
+  expect(readFileSync(join(reactDir, 'modules/home/pages/About.tsx'), 'utf8')).toContain("from '@fellowframework/react'")
+  expect((await fellow(reactDir, 'types')).exitCode).toBe(0)
+  const afterPageCheck = await fellow(reactDir, 'check')
+  expect({ exitCode: afterPageCheck.exitCode, diagnostics: afterPageCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  const devStatus = await fellow(reactDir, 'dev:status')
+  expect(devStatus.exitCode).toBe(0)
+  expect(devStatus.result.data.running).toBe(false)
 
   // Auto-detection of active coding assistant from environment (e.g. QWEN_CODE=1 → QWEN.md, CLAUDECODE=1 → CLAUDE.md)
   const autoQwenDir = join(base, 'auto-qwen')

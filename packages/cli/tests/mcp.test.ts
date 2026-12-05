@@ -91,6 +91,11 @@ test('free text is never read as an option, and the map can be asked one module 
   expect(evolvedStack.body.data.diff.envToAdd.map((e: { name: string }) => e.name)).toEqual(
     expect.arrayContaining(['FELLOW_CACHE', 'REDIS_URL', 'FELLOW_STORAGE', 'S3_BUCKET']),
   )
+
+  const devStatus = await call('fellow_dev_status', {})
+  expect(devStatus.isError).toBe(false)
+  expect(devStatus.body.command).toBe('dev:status')
+  expect(typeof devStatus.body.data.running).toBe('boolean')
 })
 
 /** A second server with small limits, to exercise truncation and timeouts quickly. */
@@ -179,6 +184,7 @@ test.skipIf(!process.env.DATABASE_URL)('every tool returns the CLI JSON result, 
     ['fellow_intel', {}], ['fellow_plan_stack', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
     ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
     ['fellow_migrate', {}], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
+    ['fellow_dev_status', {}], ['fellow_schema', {}],
     ['fellow_task_check', { id: 'no-such-task' }], ['fellow_task_evidence', { id: 'no-such-task', tests: false }],
   ]
   for (const [name, args] of calls) {

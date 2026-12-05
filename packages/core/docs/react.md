@@ -1,42 +1,109 @@
 # React
 
-**Status: React 19.3 (`^19.3.1`) is validated with the `react` template over Fellow's typed API, and there is no `@fellowframework/react` Inertia page adapter yet.** Fellow's `definePage` Inertia pipeline is Vue-only today (see `fellow docs vue`; for Astro sites there is `fellow docs astro`). This page says what works and is verified for React 19.3 now and what is needed for a first-class Inertia adapter, so nobody builds on something that does not exist.
-
-## What works today: the `react` template (React 19.3) and Fellow as the API
-
-Start a React 19.3 SPA paired with a Fellow typed API in one Bun process (`Bun.build` + Nitro 3, same origin, no Vite):
+React 19.3 (`^19.3.1`) is a first-class front end for Fellow applications. `@fellowframework/react` renders pages over the
+[Inertia](https://inertiajs.com) v3 protocol (`@inertiajs/react@^3.11.0`) and gives React components a client and hooks
+typed directly from the server contracts. `@fellowframework/build` compiles `.tsx` pages and dependencies with `Bun.build`
+and Nitro 3: no Vite, no Node.js, no Next.js.
 
 ```bash
 bunx @fellowframework/cli new studio --template react
+cd studio && bun install
+bun fellow types && bun fellow doctor
+bun fellow check --tests && bun fellow dev
 ```
 
-The `react` template pins `react@^19.3.1`, `react-dom@^19.3.1`, `@types/react@^19.3.0` and `@types/react-dom@^19.3.0` (including the 19.3.1 patch release). Both `fellow dev` (automatic `react/jsx-dev-runtime` transform + pre-bundled shared React chunks) and `fellow build` (`Bun.build` + Nitro 3) are validated with React 19.3.1 in real browsers.
+## How a screen is made
 
-You can also connect any separate React application (Vite, Next.js, React Router) to a headless Fellow API (`fellow new my-api --template api`). Everything on the server side is the same: `defineRoute` contracts, tenant isolation, permissions, validation.
+| Piece | File | Role |
+|---|---|---|
+| Page contract | `modules/<module>/routes/<name>.page.ts` | `definePage`: path, access, tenant, props schema, handler |
+| Component | `modules/<module>/pages/<Name>.tsx` | React 19 component receiving the validated props |
+| Entry | `src/main.tsx` | `createFellowApp({ pages })` boots React 19 over Inertia v3 |
+| Generated | `src/fellow.gen.ts` | `pages` (one lazy `.tsx` import per component) and `api` (typed client) |
 
-| Need | How |
+`fellow make:page <module>/<Path>` (for example `records/documents/Show`), `fellow make:resource ... --page`, and
+`fellow make:auth` automatically generate `.tsx` components wired to `@fellowframework/react` when the project uses React.
+`fellow dev` regenerates `src/fellow.gen.ts` whenever route files change.
+
+```tsx
+// src/main.tsx
+import { createFellowApp } from '@fellowframework/react'
+import { pages } from './fellow.gen'
+
+createFellowApp({ pages, title: (title) => (title ? `${title} · Studio` : 'Studio') })
+```
+
+`createFellowApp` also accepts `layout` (default layout component or callback for every page), `wrap` (wrap the root tree
+with context providers), `strict` (`true` by default for `<StrictMode>`) and `progress` (`false` or `{ color }`).
+
+## What `@fellowframework/react` exports
+
+| Export | Use |
 |---|---|
-| Types for the API | `src/fellow.gen.ts` exports `routes` and `Routes` (zero Vue imports) in the `react` template; or `fellow openapi > openapi.json` with any OpenAPI 3.1 generator (`openapi-typescript`) |
-| Shared validation | Import Zod schemas from `@fellowframework/core/contracts`: it is browser-safe and has no Vue dependency |
-| React 19.3 features | Stable `<ViewTransition>`, `<Fragment ref={...}>`, Trusted Types support and concurrent transitions work out of the box in both `fellow dev` and `fellow build` |
-| Sign-in from the browser | Session cookie (`POST /api/accounts/session` from `fellow make:auth`), same origin |
-| Mutations with the session | Send the session's CSRF token in `x-csrf-token` (see `fellow docs auth`) |
-| Server-to-server calls | `Authorization: Bearer <token>` from `signToken`; bearer requests are exempt from CSRF |
-| Errors | JSON body with a stable `code`, `message`, `requestId` and field issues on 422 (see `fellow docs routes`) |
+| `createFellowApp` | Boot React 19 over Inertia v3 (`createRoot` + CSRF sync + built-in `fellow/Error`) |
+| `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
+| `useForm(api, routeId, initial, { schema, onSuccess })` | Form hook bound to a route: `data`, `setData`, `errors`, `processing`, `submit`, validates with the shared Zod schema and maps 422 issues to fields |
+| `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change, aborting stale requests: `data`, `error`, `loading`, `refresh()` |
+| `usePagination(api, routeId, { limit, query })` | Offset pagination over a list route returning `{ items }`: `items`, `page`, `hasPrevious`, `hasNext`, `next()`, `previous()` |
+| `createClient`, `ApiError` | The typed client behind `api`; `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
+| `useChannel`, `subscribeChannel` | Real-time Server-Sent Events channels (`/__fellow/events`, see `fellow docs operations`) |
+| `ErrorPage` | Built-in error component (`@fellowframework/react/Error`) |
+| `Head`, `Link`, `router`, `usePage`, `Deferred`, `WhenVisible`, `useHttp`, `usePoll`, `usePrefetch`, `useRemember`, `setLayoutProps`, `resetLayoutProps` | Re-exported from `@inertiajs/react` v3 |
 
-`<fellow-ask>` from `@fellowframework/ask` is a custom element, so it works in React 19.3 as it is: import
-`@fellowframework/ask/element` in a client component and write the tag (`fellow docs knowledge`).
+```tsx
+import { Head, useAuth, useForm, usePagination } from '@fellowframework/react'
+import { documentInputSchema } from '~/modules/records/entities/document'
+import { api } from '~/src/fellow.gen'
 
-Constraints to plan for:
+export default function Index({ title }: { title: string }) {
+  const { can } = useAuth()
+  const list = usePagination(api, 'records.documents.list', { limit: 20 })
+  const form = useForm(api, 'records.documents.create', { title: '' }, {
+    schema: documentInputSchema,
+    onSuccess: () => {
+      form.reset()
+      void list.refresh()
+    },
+  })
 
-- **Same origin.** Fellow ships no CORS middleware, and the session cookie is `SameSite=Lax`. The `react` template
-  serves React and the API from one Nitro origin automatically; for an external React app, use a reverse proxy or copy its build into `public/`.
-- **No React form/query hooks yet.** `src/fellow.gen.ts` generates typed `routes` and `Routes` without `@fellowframework/vue`, while `useForm`/`useQuery`/`usePagination` remain Vue-only.
-- **No React Inertia pages (`definePage`).** `definePage` renders Vue components; there is no `@fellowframework/react` adapter yet.
+  return (
+    <>
+      <Head title={title} />
+      <main className="page">
+        <h1>{title}</h1>
+        {can('records.document.create') && (
+          <form onSubmit={(e) => { e.preventDefault(); void form.submit() }}>
+            <input value={form.data.title} onChange={(e) => form.setData('title', e.target.value)} />
+            <button type="submit" disabled={form.processing}>Create</button>
+          </form>
+        )}
+      </main>
+    </>
+  )
+}
+```
 
-## What a first-class adapter needs
+## Using a separate React app (headless API)
 
-The server side is ready for it: pages already speak the Inertia v3 protocol, and `@inertiajs/react@^3.11.0` natively targets React 19+ (`^19.0.0`).
-A `@fellowframework/react` adapter keeps `definePage` contracts unchanged and adds three things: the component named by `component`
-resolved to a `.tsx` file, React page registration in `src/fellow.gen.ts`, and a generated client with the form and query
-helpers as hooks. It is not available yet; the changelog will say when it is.
+You can still connect an external React app (Next.js, React Router, Vite) to a headless Fellow API
+(`fellow new my-api --template api`). Import schemas from `@fellowframework/core/contracts` (browser-safe), generate
+OpenAPI 3.1 with `fellow openapi`, and host on the same origin (or behind a reverse proxy) when using session cookies.
+
+`<fellow-ask>` from `@fellowframework/ask` is a custom element and works directly inside React 19.3: import
+`@fellowframework/ask/element` and render `<fellow-ask>` (`fellow docs knowledge`).
+
+## Rules the validator enforces
+
+- `.tsx` page components import schemas from `@fellowframework/core/contracts` (browser-safe) or entity files, never
+  server code (FW-ARCH-004).
+- Every `definePage` component exists under `modules/<module>/pages/<Path>.tsx` (FW-PAGE-001).
+- `src/fellow.gen.ts` matches the route and page contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
+
+## Rendering
+
+React pages render in the browser (React 19.3 features including `<ViewTransition>`, `<Fragment ref={...}>`, and Trusted
+Types work in both `fellow dev` and `fellow build`). For public pages that must be readable without JavaScript, declare
+`document` on `definePage` and optionally export static HTML with `fellow build --preset static` (`fellow docs pages`).
+Server-side rendering of React components with hydration is not available yet.
+
+Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`.

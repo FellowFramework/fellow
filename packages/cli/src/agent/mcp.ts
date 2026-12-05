@@ -36,6 +36,8 @@ const NARROW: Record<string, string> = {
   fellow_knowledge: 'Pass `source` (docs or contracts).',
   fellow_docs: 'Pass a `topic`; without one, the tool lists topics.',
   fellow_errors: 'Lower `hours`.',
+  fellow_dev_status: 'Lower `limit` or pass `errorsOnly: true`.',
+  fellow_schema: 'Pass `table` to inspect one table at a time.',
 }
 
 interface RunOptions {
@@ -196,8 +198,8 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: z.object({}), annotations: readOnly, ...tool }, (_args, ctx) => run('fellow_doctor', ['doctor'], { signal: ctx.mcpReq.signal }))
     server.registerTool(
       'fellow_check',
-      { title: 'Check', description: 'Architecture Validator, type checker and optionally tests (which use the test database). Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
-      ({ tests, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
+      { title: 'Check', description: 'Architecture Validator, native type checker (`bun check`) and optionally tests (which use the test database). Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
+      ({ tests, affected, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(tests && affected ? ['--affected'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_test',
@@ -252,6 +254,29 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     )
     server.registerTool('fellow_queue_status', { title: 'Queues and workers', description: 'Job queue depth (pending, ready, running, dead) and live workers.', inputSchema: z.object({}), annotations: readOnly, ...tool }, (_args, ctx) =>
       run('fellow_queue_status', ['queue:status'], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_dev_status',
+      {
+        title: 'Live dev server status',
+        description: 'Inspect the running `fellow dev` server: URL, HMR/rebuild counts and recent bundling, server or browser errors.',
+        inputSchema: z.object({ errorsOnly: z.boolean().default(false), limit: z.number().int().min(1).max(200).optional() }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ errorsOnly, limit }, ctx) =>
+        run('fellow_dev_status', ['dev:status', ...(errorsOnly ? ['--errors'] : []), ...(limit ? ['--limit', String(limit)] : [])], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_schema',
+      {
+        title: 'PostgreSQL schema & RLS',
+        description: 'Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies (metadata only, never application rows).',
+        inputSchema: z.object({ table: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/).optional() }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ table }, ctx) => run('fellow_schema', ['schema', ...(table ? ['--table', table] : [])], { signal: ctx.mcpReq.signal }),
     )
 
     for (const skill of listSkills()) {

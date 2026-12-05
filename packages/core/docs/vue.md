@@ -44,7 +44,7 @@ createFellowApp({ pages, title: (title) => `${title} · My app` })
 | `usePagination(api, routeId, { limit })` | Offset pagination over a list route that takes `limit`/`offset` and returns `{ items }` |
 | `createClient`, `ApiError` | The typed client behind `api`; `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
 | `subscribeChannel` | Server-Sent Events channels (see `fellow docs operations`) |
-| `Head`, `Link`, `router`, `usePage` | Re-exported from `@inertiajs/vue3` |
+| `Head`, `Link`, `router`, `usePage`, `Deferred`, `WhenVisible`, `useHttp`, `usePoll`, `usePrefetch`, `useRemember`, `setLayoutProps`, `resetLayoutProps` | Re-exported from `@inertiajs/vue3` v3 |
 
 ```vue
 <script setup lang="ts">

@@ -77,7 +77,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
   const frontend: StackAnswers['frontend'] =
     deps['@fellowframework/astro'] || deps.astro || hasAstroConfig
       ? 'astro'
-      : deps.react
+      : deps['@fellowframework/react'] || deps['@inertiajs/react'] || deps.react || modules.some((m) => Object.values(m.componentFiles).some((f) => f.endsWith('.tsx')))
         ? 'react'
         : deps['@fellowframework/vue'] || hasIndexHtml || hasPages
           ? 'vue'
@@ -283,7 +283,7 @@ export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = 
                 id: contract.id,
                 path: contract.path,
                 component: contract.component,
-                componentFile: `${module.dir}/pages/${contract.component.slice(module.id.length + 1)}.vue`,
+                componentFile: module.componentFiles[contract.component] ?? `${module.dir}/pages/${contract.component.slice(module.id.length + 1)}.vue`,
                 summary: contract.summary ?? null,
                 file,
                 access: contract.access,

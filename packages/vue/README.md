@@ -35,8 +35,8 @@ Not of Vue components with hydration yet. Content that must be readable without 
 server-rendered `document` and be exported as static files.
 
 ### Which other front ends are there?
-Astro sites through `@fellowframework/astro`, and React as a client of the API (no React page adapter yet). See
-https://fellow.run/docs/vue, https://fellow.run/docs/astro and https://fellow.run/docs/react.
+React 19 through `@fellowframework/react` (also over Inertia v3), and Astro sites through `@fellowframework/astro`. See
+https://fellow.run/docs/vue, https://fellow.run/docs/react and https://fellow.run/docs/astro.
 
 ## Version and source
 

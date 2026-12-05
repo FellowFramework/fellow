@@ -397,8 +397,8 @@ export const generatorCommands: Command[] = [
         },
         notes,
       )
-      const { factoryFile, resourcePageFiles } = await import('./generators-app')
-      const pages = context.flags.page ? resourcePageFiles(names, fields) : []
+      const { detectFrontend, factoryFile, resourcePageFiles } = await import('./generators-app')
+      const pages = context.flags.page ? resourcePageFiles(names, fields, detectFrontend(context.root)) : []
       return executePlan(
         context,
         [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page), factoryFile(names, fields), ...pages],

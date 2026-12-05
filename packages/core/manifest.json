@@ -12,7 +12,11 @@
     },
     {
       "name": "@fellowframework/vue",
-      "description": "Vue 3 client over Inertia: typed route caller, useForm, useQuery, usePagination and useAuth."
+      "description": "Vue 3 client over Inertia v3: typed route caller, useForm, useQuery, usePagination and useAuth."
+    },
+    {
+      "name": "@fellowframework/react",
+      "description": "React 19 client over Inertia v3: typed route caller, useForm, useQuery, usePagination, useAuth and useChannel."
     },
     {
       "name": "@fellowframework/build",
@@ -88,7 +92,7 @@
     },
     {
       "name": "react",
-      "description": "React 19.3 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite)."
+      "description": "React 19.3 application over Inertia v3 (`@fellowframework/react`) with a home module, Bun.build and Nitro 3 (no Vite)."
     },
     {
       "name": "api",
@@ -132,7 +136,9 @@
       "fellow_task_evidence",
       "fellow_errors",
       "fellow_diagnose",
-      "fellow_queue_status"
+      "fellow_queue_status",
+      "fellow_dev_status",
+      "fellow_schema"
     ],
     "neverExposed": [
       "approvals",
@@ -159,8 +165,7 @@
     ]
   },
   "notYet": [
-    "Server-side rendering of Vue components with hydration",
-    "A React adapter",
+    "Server-side rendering of Vue and React components with hydration",
     "Semantic search with embeddings",
     "Measurement with real agents",
     "Web operations dashboard",

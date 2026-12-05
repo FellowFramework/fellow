@@ -23,9 +23,10 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 | `fellow help [command]` | List commands, arguments and options (machine-readable with `--json`) |
 | `fellow stack [--answers <json>] [--kind ...] [--assistants ...] [--defaults] [--write <file>]` | Interactive or `--json` Stack Advisor: plan a new stack or evolve an existing project (see ADR 0022) |
 | `fellow new <name> [--template web\|saas\|astro\|react\|api\|module] [--stack <file-or-json>] [--assistants ...] [--module]` | Create an application from a template or a Stack Advisor blueprint (see `fellow docs getting-started`) |
-| `fellow dev` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static]` | Development server / build into `.output/`; `compiled` adds a single executable; `--preset static` exports public pages as HTML files (both regenerate `src/fellow.gen.ts`, see `fellow docs deployment`) |
-| `fellow types` | Generate `src/fellow.gen.ts`: typed route table for the Vue client |
-| `fellow check [--tests] [--strict]` | Architecture Validator, type checker and optionally tests |
+| `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (see `fellow docs deployment`) |
+| `fellow types` | Generate `src/fellow.gen.ts`: typed route table, `api` client and lazy `pages` map (Vue or React) |
+| `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` type checker (with `tsc` fallback) and optionally tests |
+| `fellow schema [--table <name>]` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
 | `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |
 | `fellow doctor` | Diagnose runtime, stack, configuration, database (when used), services, tenant isolation and migrations |
 | `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
@@ -88,7 +89,7 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:resource <module>.<entity> --fields ...` | Entity, migration, service, create/list/get routes, permissions, tests |
 | `fellow make:route <module>.<resource>.<action> [--method] [--path]` | Route, permission and test |
 | `fellow make:event <module>.<entity>.<fact>` | Versioned event |
-| `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue component and test |
+| `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue (`.vue`) or React (`.tsx`) component and test |
 | `fellow make:policy <module>.<entity>` | Per-record policy and test |
 | `fellow make:middleware <module>.<name>` | Typed middleware |
 | `fellow make:notification <module>.<entity>.<event>` | Notification with mail and in-app channels |
@@ -103,7 +104,7 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:schedule <module>.<name> --job <module>.<job> [--cron]` | Cron schedule that queues a job per tenant |
 | `fellow make:channel <module>.<resource> [--permission]` | Real-time channel (Server-Sent Events) |
 
-`make:resource` also creates a factory; with `--page` it adds a Vue index page (list, pagination, form).
+`make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project.
 
 Fields: `name:type`, comma-separated; append `?` for nullable. Types: `string`, `text`, `int`, `number`,
 `bool`, `uuid`, `timestamp`. `id`, `tenant_id`, `created_at` and `updated_at` are added automatically.

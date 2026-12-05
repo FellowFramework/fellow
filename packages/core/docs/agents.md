@@ -102,13 +102,15 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
 | `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |
-| `fellow_check` | Validator, types and, with `tests`, the test suite | writes to the test database |
+| `fellow_check` | Validator, native `bun check` types and, with `tests` (optionally `affected`), the test suite | writes to the test database |
 | `fellow_test` | Tests: `affected`, `failed`, `task`, files | writes to the test database |
 | `fellow_generate` | A `make:*` generator; only the plan unless `apply` | writes files |
 | `fellow_migrate` | Pending migrations, non-destructive only; plan unless `apply` | writes to the database |
 | `fellow_fix` | Mechanical fixes; plan unless `apply` | writes files |
 | `fellow_task_new`, `fellow_task_check`, `fellow_task_evidence` | Task plan and Evidence Report | writes `.fellow/tasks` |
 | `fellow_errors`, `fellow_diagnose`, `fellow_queue_status` | Error groups, one failure explained, queues and workers | read |
+| `fellow_dev_status` | Live `fellow dev` server health, rebuild/HMR counters and recent bundling/browser errors | read |
+| `fellow_schema` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and RLS policies (metadata only) | read |
 
 The skills are offered as prompts. Approvals, tokens, backups, destructive migrations and forced overwrites are not
 exposed. Every tool runs the CLI in its own process group:

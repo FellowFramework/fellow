@@ -23,8 +23,17 @@ export {
   type Intelligence,
 } from './intelligence'
 export { buildKnowledge, contractsKnowledge, docsKnowledge, documentSections } from './knowledge'
-export { CLIENT_TYPES_FILE, generateClientTypes } from './client-types'
+export { CLIENT_TYPES_FILE, detectClientAdapter, generateClientTypes, type ClientAdapter } from './client-types'
 export { migrate, migrationStatus, orderedMigrations, planModuleChanges, type MigrateResult, type MigrationState, type ModuleChange } from './migrations'
 export { tenantIsolationReport, type IsolationReport, type TableIsolation } from './isolation'
+export {
+  databaseSchemaReport,
+  type ColumnSchema,
+  type DatabaseSchemaReport,
+  type ForeignKeySchema,
+  type IndexSchema,
+  type RlsPolicySchema,
+  type TableSchema,
+} from './schema'
 export { exportTenant, runRetention, type ExportManifest, type RetentionResult } from './tenant-data'
 export { bootProject } from './boot'

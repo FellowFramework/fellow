@@ -36,7 +36,7 @@ export interface PageContract<
   id: string
   /** Browser path, e.g. `/records/documents`. */
   path: string
-  /** Vue component, `<module>/<path>` → `modules/<module>/pages/<path>.vue`. */
+  /** Page component (`@fellowframework/vue` or `@fellowframework/react`), `<module>/<path>` → `modules/<module>/pages/<path>.vue` or `.tsx`. */
   component: string
   summary?: string
   input?: { params?: P; query?: Q }
