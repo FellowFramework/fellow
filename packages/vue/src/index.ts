@@ -2,5 +2,5 @@ export { ApiError, createClient, setCsrfSource, type CallArgs, type Client, type
 export { clientIssues, useForm, type ClientSchema, type Form } from './form'
 export { usePagination, useQuery, type QueryState } from './query'
 export { createFellowApp, useAuth, type AuthProps, type SharedProps } from './app'
-export { Head, Link, router, usePage } from '@inertiajs/vue3'
+export { Deferred, Head, Link, WhenVisible, resetLayoutProps, router, setLayoutProps, useHttp, usePage, usePoll, usePrefetch, useRemember } from '@inertiajs/vue3'
 export { subscribeChannel, type ChannelMessage, type ChannelSubscription } from './channel'

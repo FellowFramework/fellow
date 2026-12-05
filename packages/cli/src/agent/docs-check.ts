@@ -199,7 +199,7 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
       }
       if (inCode) checkImport(text, at)
       if (file.project) {
-        for (const match of text.matchAll(/`((?:modules|src)\/[\w./-]+\.(?:ts|vue|sql|md))`/g)) {
+        for (const match of text.matchAll(/`((?:modules|src)\/[\w./-]+\.(?:ts|tsx|vue|sql|md))`/g)) {
           if (!existsSync(join(root, match[1]!))) diagnostics.push({ ...at, id: 'FW-DOCS-005', severity: 'warning', rule: 'docs-paths-exist', message: `Documentation references \`${match[1]}\`, which does not exist.`, suggestion: 'Update or remove the reference.' })
         }
       }

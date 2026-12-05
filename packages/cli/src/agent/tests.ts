@@ -153,7 +153,7 @@ export function affectedTests(project: Project, changed: string[]): { all: boole
   for (const file of changed) {
     const module = moduleOfFile(file)
     if (module) touched.add(module)
-    else if (/\.(ts|vue|sql|json)$/.test(file) && !file.startsWith('docs/') && file !== 'src/fellow.gen.ts') all = true
+    else if (/\.(ts|tsx|vue|sql|json)$/.test(file) && !file.startsWith('docs/') && file !== 'src/fellow.gen.ts') all = true
   }
   if (all) return { all: true, modules: project.modules.map((module) => module.id), files: allTests }
   const dependents = new Map<string, string[]>()

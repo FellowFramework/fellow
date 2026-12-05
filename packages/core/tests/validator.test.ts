@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { analyzeMigration, buildIntelligence, buildOpenApi, loadProject, sortModules, validateProject } from '../src/project'
+import { analyzeMigration, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, sortModules, validateProject } from '../src/project'
 
 const root = join(import.meta.dir, 'fixtures/broken')
 
@@ -85,4 +86,49 @@ test('agent-first code shape rules keep behaviour local and explicit', async () 
   // pricing.ts is tested directly; orders.ts and large.ts are reached by nothing.
   expect(at('FW-CODE-006').sort()).toEqual(['services/large.ts:1', 'services/orders.ts:1'])
   expect(diagnostics.find((d) => d.id === 'FW-CODE-002')!.severity).toBe('error')
+})
+
+test('discovers .tsx React Inertia pages, generates @fellowframework/react client types and enforces FW-ARCH-004', async () => {
+  const dir = join(import.meta.dir, `.tmp-react-val-${process.pid}`)
+  try {
+    mkdirSync(join(dir, 'modules/home/routes'), { recursive: true })
+    mkdirSync(join(dir, 'modules/home/pages'), { recursive: true })
+    mkdirSync(join(dir, 'modules/home/tests'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(dir, 'node_modules'), 'dir')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'react-val', dependencies: { '@fellowframework/core': 'workspace:*', '@fellowframework/react': 'workspace:*' } }))
+    writeFileSync(
+      join(dir, 'modules/home/module.ts'),
+      `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', version: '0.1.0', name: 'Home', description: 'Home module', fellow: '>=1.0.0-alpha.0', dependencies: {}, permissions: {} })\n`,
+    )
+    writeFileSync(
+      join(dir, 'modules/home/routes/welcome.page.ts'),
+      `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.welcome.show', path: '/', component: 'home/Welcome', props: z.object({ title: z.string() }), access: 'public', tenant: 'none', handler: () => ({ title: 'Hi' }) })\n`,
+    )
+    writeFileSync(
+      join(dir, 'modules/home/pages/Welcome.tsx'),
+      `import { Head } from '@fellowframework/react'\nexport default function Welcome({ title }: { title: string }) { return <><Head title={title} /><h1>{title}</h1></> }\n`,
+    )
+    writeFileSync(join(dir, 'modules/home/tests/welcome.test.ts'), `// covers home.welcome.show\n`)
+
+    const project = await loadProject(dir)
+    expect(project.modules[0]!.components).toEqual(['home/Welcome'])
+    expect(project.modules[0]!.componentFiles).toEqual({ 'home/Welcome': 'modules/home/pages/Welcome.tsx' })
+    expect(validateProject(project)).toEqual([])
+    const gen = generateClientTypes(project)
+    expect(gen).toContain("import { createClient } from '@fellowframework/react'")
+    expect(gen).toContain("'home/Welcome': () => import('../modules/home/pages/Welcome.tsx')")
+
+    // Importing server-only @fellowframework/core inside a .tsx page triggers FW-ARCH-004.
+    writeFileSync(
+      join(dir, 'modules/home/pages/Welcome.tsx'),
+      `import { getPool } from '@fellowframework/core'\nexport default function Welcome() { return <div>{String(!!getPool)}</div> }\n`,
+    )
+    const broken = validateProject(await loadProject(dir))
+    const arch4 = broken.find((d) => d.id === 'FW-ARCH-004')
+    expect(arch4).toBeDefined()
+    expect(arch4?.file).toBe('modules/home/pages/Welcome.tsx')
+    expect(arch4?.suggestion).toContain('@fellowframework/react')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

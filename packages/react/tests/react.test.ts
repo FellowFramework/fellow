@@ -1,0 +1,141 @@
+import { expect, test } from 'bun:test'
+import { join } from 'node:path'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { z } from '@fellowframework/core/contracts'
+import {
+  ApiError,
+  Deferred,
+  ErrorPage,
+  Head,
+  Link,
+  WhenVisible,
+  clientIssues,
+  createClient,
+  createFellowApp,
+  resetLayoutProps,
+  router,
+  setCsrfSource,
+  setLayoutProps,
+  subscribeChannel,
+  useAuth,
+  useChannel,
+  useForm,
+  useHttp,
+  usePage,
+  usePagination,
+  usePoll,
+  usePrefetch,
+  useQuery,
+  useRemember,
+} from '../src/index'
+
+test('exports Fellow React hooks and Inertia v3 primitives', () => {
+  for (const fn of [
+    createFellowApp,
+    createClient,
+    useAuth,
+    useForm,
+    useQuery,
+    usePagination,
+    useChannel,
+    subscribeChannel,
+    ErrorPage,
+    Head,
+    Link,
+    Deferred,
+    WhenVisible,
+    usePage,
+    useHttp,
+    usePoll,
+    usePrefetch,
+    useRemember,
+    setLayoutProps,
+    resetLayoutProps,
+  ]) {
+    expect(fn).toBeDefined()
+  }
+  expect(router).toBeDefined()
+})
+
+test('createClient builds URLs, injects CSRF tokens on mutations and parses 422 field errors', async () => {
+  const seen: { url: string; method?: string; headers?: Record<string, string>; body?: unknown }[] = []
+  setCsrfSource(() => 'tok_react_123')
+  const client = createClient<{
+    'items.get': { params: { id: string }; query: { expand?: string }; body: undefined; output: { id: string } }
+    'items.create': { params: undefined; query: undefined; body: { title: string }; output: { id: string } }
+  }>(
+    {
+      'items.get': { method: 'GET', path: '/api/items/:id' },
+      'items.create': { method: 'POST', path: '/api/items' },
+    },
+    {
+      baseUrl: 'https://app.test',
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        const headers = (init?.headers ?? {}) as Record<string, string>
+        seen.push({ url: String(url), method: init?.method, headers, body: init?.body })
+        if (init?.method === 'POST' && String(init.body).includes('bad')) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'validation.failed',
+                message: 'Invalid input',
+                requestId: 'req_1',
+                details: { issues: [{ path: 'title', message: 'Required' }] },
+              },
+            }),
+            { status: 422 },
+          )
+        }
+        return new Response(JSON.stringify({ id: '42' }), { status: 200 })
+      }) as typeof fetch,
+    },
+  )
+
+  expect(client.url('items.get', { params: { id: 'a/b' }, query: { expand: 'meta' } })).toBe('https://app.test/api/items/a%2Fb?expand=meta')
+  expect(await client.call('items.get', { params: { id: '42' }, query: {} })).toEqual({ id: '42' })
+  expect(seen[0]!.headers?.['x-csrf-token']).toBeUndefined()
+
+  expect(await client.call('items.create', { body: { title: 'Hello' } })).toEqual({ id: '42' })
+  expect(seen[1]!.headers?.['x-csrf-token']).toBe('tok_react_123')
+
+  let caught: unknown
+  try {
+    await client.call('items.create', { body: { title: 'bad' } })
+  } catch (error) {
+    caught = error
+  }
+  expect(caught).toBeInstanceOf(ApiError)
+  const apiErr = caught as ApiError
+  expect(apiErr.status).toBe(422)
+  expect(apiErr.code).toBe('validation.failed')
+  expect(apiErr.requestId).toBe('req_1')
+  expect(apiErr.fieldErrors).toEqual({ title: 'Required' })
+})
+
+test('clientIssues validates synchronously against Zod / Standard Schema', () => {
+  const schema = z.object({ title: z.string().min(3), count: z.number().int().min(1) })
+  expect(clientIssues(schema, { title: 'ok!', count: 2 })).toBeNull()
+  const issues = clientIssues(schema, { title: 'x', count: 0 })
+  expect(issues?.map((i) => i.path)).toEqual(['title', 'count'])
+})
+
+test('ErrorPage renders status, code, message and optional requestId', () => {
+  const html = renderToStaticMarkup(ErrorPage({ status: 403, code: 'auth.forbidden', message: 'Forbidden', requestId: 'req_99' }))
+  expect(html).toContain('403')
+  expect(html).toContain('auth.forbidden')
+  expect(html).toContain('Forbidden')
+  expect(html).toContain('req_99')
+})
+
+test('@fellowframework/react bundles cleanly for browsers without server code', async () => {
+  const result = await Bun.build({
+    entrypoints: [join(import.meta.dir, '../src/index.ts')],
+    target: 'browser',
+    jsx: { development: false },
+    define: { 'process.env.NODE_ENV': '"production"' },
+  })
+  expect(result.success).toBe(true)
+  const code = await result.outputs[0]!.text()
+  expect(code).not.toContain('getPool')
+  expect(code).not.toMatch(/from\s+["'](?:node|bun):/)
+})

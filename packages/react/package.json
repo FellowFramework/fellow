@@ -1,0 +1,54 @@
+{
+  "name": "@fellowframework/react",
+  "version": "1.0.0-alpha.15",
+  "description": "Fellow Framework React 19 integration: typed client, forms with shared validation, pages over Inertia v3.",
+  "license": "MIT",
+  "homepage": "https://fellow.run/docs",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FellowFramework/fellow.git",
+    "directory": "packages/react"
+  },
+  "bugs": "https://github.com/FellowFramework/fellow/issues",
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "nitro",
+    "react",
+    "inertia",
+    "multi-tenant",
+    "ai-first",
+    "agents"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "tag": "alpha"
+  },
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./Error": "./src/Error.tsx"
+  },
+  "files": [
+    "src"
+  ],
+  "dependencies": {
+    "@fellowframework/core": "workspace:*"
+  },
+  "peerDependencies": {
+    "@inertiajs/react": "^3.0.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@inertiajs/react": "^3.11.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "engines": {
+    "bun": ">=1.4.4"
+  }
+}

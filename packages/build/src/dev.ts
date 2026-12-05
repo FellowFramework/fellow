@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { build as buildNitro, createDevServer, createNitro, prepare } from 'nitro/builder'
 import { vueDefines, writeFile } from './client'
+import { createDevRecorder, type DevRecorder } from './dev-state'
 import { appNitroConfig } from './nitro'
 import { aliasPlugin, compileSass, sassPlugin, vuePlugin } from './plugins'
 import { SHELL_FILE, hasClientEntry, readTemplate, renderShell } from './shell'
@@ -39,16 +40,20 @@ export interface DevServer {
 export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
   root = resolve(root)
   const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
+  const port = options.port ?? 3000
+  const hostname = options.hostname ?? 'localhost'
+  const url = `http://${hostname}:${port}/`
   const hasClient = hasClientEntry(root)
-  const modules = hasClient ? createModuleServer(root, { hmr: options.hmr !== false, log }) : null
+  let recorder: DevRecorder | undefined
+  const modules = hasClient ? createModuleServer(root, { hmr: options.hmr !== false, log, recorder: () => recorder }) : null
+  recorder = createDevRecorder(root, { url, modulePort: modules?.port ?? null, hmr: options.hmr !== false })
   if (modules) {
     await modules.prepare()
+    recorder.setReady({ clientReady: true })
     const { html, entry } = readTemplate(root)
     writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, entry)}`] }))
   }
 
-  const port = options.port ?? 3000
-  const hostname = options.hostname ?? 'localhost'
   let nitro: Awaited<ReturnType<typeof createNitro>>
   let server: ReturnType<typeof createDevServer>
   let serverStartedAt = 0
@@ -62,7 +67,15 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     await prepare(nitro)
     await buildNitro(nitro)
   }
-  await startNitro()
+  try {
+    await startNitro()
+  } catch (error) {
+    recorder.record('error', `dev server boot failed: ${error instanceof Error ? error.message : String(error)}`)
+    recorder.cleanup()
+    modules?.stop()
+    throw error
+  }
+  recorder.setReady({ serverReady: true, url })
   /** Resolves once a server rebuild caused by a change at `since` finished (or none started within 400 ms). */
   const serverSettled = async (since: number) => {
     const deadline = performance.now() + 400
@@ -103,10 +116,17 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
       if (routesAddedOrRemoved(batch.map(([file]) => file))) {
         await options.onRoutesChanged?.()
         log('route files changed: restarting the server')
-        await server.close()
-        await nitro.close()
-        await startNitro()
-        modules?.broadcast({ type: 'reload' })
+        recorder.incrementRebuilds()
+        recorder.record('route-restart', `restarting server for route changes: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
+        try {
+          await server.close()
+          await nitro.close()
+          await startNitro()
+          recorder.setReady({ serverReady: true })
+          modules?.broadcast({ type: 'reload' })
+        } catch (error) {
+          recorder.record('error', `server restart failed: ${error instanceof Error ? error.message : String(error)}`)
+        }
         return
       }
       const hot = modules ? batch.filter(([file]) => modules.isBoundary(file) && existsSync(file)) : []
@@ -116,11 +136,14 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
       }
       await serverSettled(at)
       modules?.broadcast({ type: 'reload' })
-      log(`reloaded: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
+      const files = batch.map(([file]) => relative(root, file)).join(', ')
+      recorder.incrementRebuilds()
+      recorder.record('reload', `reloaded: ${files}`)
+      log(`reloaded: ${files}`)
     }, 30)
   })
 
-  const url = `http://${hostname}:${port}/`
+  recorder.record('ready', `dev server ready on ${url}`)
   log(`dev server ready on ${url}`)
   return {
     url,
@@ -129,11 +152,12 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
       await server.close()
       await nitro.close()
       modules?.stop()
+      recorder.cleanup()
     },
   }
 }
 
-interface ModuleServerOptions { hmr: boolean; log: (line: string) => void }
+interface ModuleServerOptions { hmr: boolean; log: (line: string) => void; recorder?: () => DevRecorder | undefined }
 
 /** Serves app modules, pre-bundled dependencies and the HMR channel. Exposed for tests. */
 export function createModuleServer(root: string, options: ModuleServerOptions) {
@@ -154,9 +178,17 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
   const rebuildDeps = () => {
     depsBuild = (async () => {
       const started = performance.now()
-      depsOutputs = await bundleDependencies(root, [...deps])
-      depsVersion++
-      options.log(`pre-bundled ${deps.size} dependencies in ${Math.round(performance.now() - started)} ms`)
+      try {
+        depsOutputs = await bundleDependencies(root, [...deps])
+        depsVersion++
+        const msg = `pre-bundled ${deps.size} dependencies in ${Math.round(performance.now() - started)} ms`
+        options.recorder?.()?.record('bundle', msg)
+        options.log(msg)
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error)
+        options.recorder?.()?.record('error', msg)
+        throw error
+      }
     })()
     return depsBuild
   }
@@ -216,7 +248,9 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
         for (const spec of bare) deps.add(spec)
         queue.push(...local)
       } catch (error) {
-        options.log(`could not analyse ${relative(root, file)}: ${error instanceof Error ? error.message : String(error)}`)
+        const msg = `could not analyse ${relative(root, file)}: ${error instanceof Error ? error.message : String(error)}`
+        options.recorder?.()?.record('error', msg, relative(root, file))
+        options.log(msg)
       }
     }
     return seen.size
@@ -234,6 +268,21 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
           await depsBuild
           const code = depsOutputs.get(path.slice('/@deps/'.length))
           return code === undefined ? new Response('unknown dependency', { status: 404 }) : js(code)
+        }
+        if (path === '/@status' && request.method === 'GET') {
+          const snapshot = options.recorder?.()?.snapshot() ?? null
+          return new Response(JSON.stringify(snapshot), { headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
+        }
+        if (path === '/@report' && request.method === 'POST') {
+          try {
+            const payload = (await request.json()) as { message?: unknown; file?: unknown }
+            if (typeof payload.message === 'string' && payload.message.trim()) {
+              options.recorder?.()?.record('client-error', payload.message.trim(), typeof payload.file === 'string' ? payload.file : undefined)
+            }
+          } catch {
+            // Malformed error reports are ignored.
+          }
+          return new Response(null, { status: 204 })
         }
         if (path === '/@hmr-client.js') return js(HMR_CLIENT.replace('__HMR_ENABLED__', String(options.hmr)))
         if (path === '/@events') {
@@ -260,8 +309,11 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
         }
         return new Response('not found', { status: 404 })
       } catch (error) {
-        options.log(`${path}: ${error instanceof Error ? error.message : String(error)}`)
-        return js(`throw new Error(${JSON.stringify(`[fellow] ${path}: ${error instanceof Error ? error.message : String(error)}`)})`, 500)
+        const msg = `${path}: ${error instanceof Error ? error.message : String(error)}`
+        const file = path.startsWith('/@fs/') ? decodeURIComponent(path.slice('/@fs/'.length)) : undefined
+        options.recorder?.()?.record('error', msg, file)
+        options.log(msg)
+        return js(`throw new Error(${JSON.stringify(`[fellow] ${msg}`)})`, 500)
       }
     },
   })
@@ -281,6 +333,8 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
       const version = (versions.get(rel) ?? 0) + 1
       versions.set(rel, version)
       broadcast({ type: 'update', url: `${DEV_PREFIX}/@fs/${rel}?t=${version}`, file: rel })
+      options.recorder?.()?.incrementHotUpdates()
+      options.recorder?.()?.record('hmr', `hot update: ${rel}`, rel)
       options.log(`hot update: ${rel}`)
     },
     stop() { server.stop(true) },
@@ -332,7 +386,7 @@ function wrapper(root: string, spec: string): string {
   const source = readFileSync(resolved, 'utf8')
   const scan = (() => {
     try {
-      return new Bun.Transpiler({ loader: /\.tsx?$|\.mts$/.test(resolved) ? 'ts' : 'js' }).scan(source)
+      return new Bun.Transpiler({ loader: resolved.endsWith('.tsx') ? 'tsx' : /\.ts$|\.mts$/.test(resolved) ? 'ts' : 'js' }).scan(source)
     } catch {
       return { exports: [] as string[], imports: [] }
     }
@@ -364,6 +418,21 @@ export function __fellowHot(url) {
     },
   }
 }
+const reportError = (message, file) => {
+  try {
+    fetch('${DEV_PREFIX}/@report', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ message: String(message), ...(file ? { file: String(file) } : {}) }),
+      keepalive: true,
+    }).catch(() => {})
+  } catch {}
+}
+window.addEventListener('error', (event) => reportError(event.message || 'Unhandled browser error', event.filename))
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason
+  reportError(reason && reason.message ? reason.message : String(reason || 'Unhandled promise rejection'))
+})
 const events = new EventSource('${DEV_PREFIX}/@events')
 events.onmessage = async (message) => {
   const event = JSON.parse(message.data)
@@ -373,6 +442,7 @@ events.onmessage = async (message) => {
       window.__fellowHotUpdates = (window.__fellowHotUpdates || 0) + 1
     } catch (error) {
       console.error('[fellow] hot update failed, reloading', error)
+      reportError('hot update failed: ' + (error && error.message ? error.message : String(error)), event.file)
       location.reload()
     }
   } else {

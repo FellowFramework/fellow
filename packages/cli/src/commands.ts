@@ -1,18 +1,18 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { FELLOW_VERSION, FellowError, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
-import { runTests, type TestSummary } from './agent/tests'
+import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
 
 
-async function spawn(context: CommandContext, command: string[], capture = false) {
+async function spawn(context: CommandContext, command: string[], capture = false, cwd = context.root) {
   const child = Bun.spawn(command, {
-    cwd: context.root,
+    cwd,
     stdout: capture || context.json ? 'pipe' : 'inherit',
     stderr: capture || context.json ? 'pipe' : 'inherit',
     stdin: 'ignore',
@@ -44,36 +44,54 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
 }
 
 /**
- * Runs `tsc --noEmit` on Bun (`bun --bun`), never on Node. A failed run that yields no
- * parsable diagnostics is reported as an error: an unrunnable checker must never look green.
+ * Runs Bun's native multi-core type checker (`bun check`, ported from TypeScript Go), falling back to
+ * `bun --bun tsc --noEmit` when `FELLOW_TYPECHECKER=tsc` or on Bun < 1.4. Never runs on Node.
+ * A failed run that yields no parsable diagnostics is reported as an error: an unrunnable checker must never look green.
  */
-export async function typecheck(context: CommandContext): Promise<Diagnostic[]> {
-  if (!existsSync(join(context.root, 'tsconfig.json'))) return []
+export async function typecheck(context: CommandContext, files: string[] = []): Promise<Diagnostic[]> {
+  const tsconfig = join(context.root, 'tsconfig.json')
+  if (!existsSync(tsconfig)) return []
+  const preferTsc = process.env.FELLOW_TYPECHECKER === 'tsc'
+  if (!preferTsc && Bun.semver.satisfies(Bun.version, '>=1.4.0')) {
+    // Run from filesystem root with an explicit `-p <abs-tsconfig>` so a `"check"` script in the
+    // project's package.json (`"check": "fellow check --tests"`) never shadows Bun's built-in `bun check`.
+    const runCwd = parse(context.root).root
+    const absFiles = files.map((file) => resolve(context.root, file))
+    const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, 'check', '--pretty=false', '-p', tsconfig, ...absFiles], true, runCwd)
+    return parseTypecheck(exitCode, stdout, stderr, 'bun check -p tsconfig.json', { fromCwd: runCwd, projectRoot: context.root })
+  }
   const tsc = localBin(context, 'tsc')
   if (!tsc) {
     return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun install`.' }]
   }
   const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', '--pretty', 'false'], true)
-  return parseTypecheck(exitCode, stdout, stderr)
+  return parseTypecheck(exitCode, stdout, stderr, 'bun --bun tsc --noEmit')
 }
 
-export function parseTypecheck(exitCode: number, stdout: string, stderr: string): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [...stdout.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.+)$/gm)].map((match) => ({
+export function parseTypecheck(
+  exitCode: number,
+  stdout: string,
+  stderr: string,
+  commandHint = 'bun check -p tsconfig.json',
+  paths?: { fromCwd: string; projectRoot: string },
+): Diagnostic[] {
+  const combined = `${stdout}\n${stderr}`
+  const diagnostics: Diagnostic[] = [...combined.matchAll(/^(.+?)\((\d+),\d+\): error (TS\d+): (.+)$/gm)].map((match) => ({
     id: match[3]!,
     severity: 'error' as const,
     rule: 'type-check',
-    file: match[1]!,
+    file: paths ? relative(paths.projectRoot, resolve(paths.fromCwd, match[1]!)).split('\\').join('/') : match[1]!,
     line: Number(match[2]),
     message: match[4]!,
   }))
   if (exitCode === 0 || diagnostics.length > 0) return diagnostics
-  const output = `${stdout}\n${stderr}`.trim().split('\n').slice(0, 5).join('\n')
+  const output = combined.trim().split('\n').slice(0, 5).join('\n')
   return [{
     id: 'FW-ENV-006',
     severity: 'error',
     rule: 'type-check-ran',
     message: `The type checker exited with code ${exitCode} without reporting diagnostics, so the types were not verified.${output ? `\n${output}` : ''}`,
-    suggestion: 'Run `bun --bun tsc --noEmit` to see the failure, or pass --no-types to skip type checking explicitly.',
+    suggestion: `Run \`${commandHint}\` to see the failure, or pass --no-types to skip type checking explicitly.`,
   }]
 }
 
@@ -103,9 +121,10 @@ export const projectCommands: Command[] = [
   {
     name: 'check',
     summary: 'Run the Architecture Validator and the type checker (and tests with --tests).',
-    usage: 'fellow check [--tests] [--strict] [--no-types]',
+    usage: 'fellow check [--tests [--affected]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
+      { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker.' },
     ],
@@ -123,10 +142,22 @@ export const projectCommands: Command[] = [
       let tests: TestSummary | undefined
       let environment = false
       if (context.flags.tests) {
-        const result = await runTests(context.root, { output: context.json })
-        tests = result.summary
-        environment = tests.category === 'environment' || tests.category === 'infrastructure'
-        diagnostics.push(...result.diagnostics)
+        let testFiles: string[] | undefined
+        if (context.flags.affected) {
+          const changed = await gitChangedFiles(context.root)
+          if (changed) {
+            const affected = affectedTests(project, changed)
+            testFiles = affected.files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`))
+          }
+        }
+        if (testFiles && testFiles.length === 0) {
+          tests = { category: 'pass', tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
+        } else {
+          const result = await runTests(context.root, { files: testFiles, output: context.json })
+          tests = result.summary
+          environment = tests.category === 'environment' || tests.category === 'infrastructure'
+          diagnostics.push(...result.diagnostics)
+        }
       }
       const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
       const environmentIds = new Set(['FW-ENV-002', 'FW-ENV-005', 'FW-ENV-006'])
@@ -508,6 +539,104 @@ export const projectCommands: Command[] = [
       })
       await dev.close()
       return { data: { url: dev.url }, text: 'Dev server stopped.' }
+    },
+  },
+  {
+    name: 'dev:status',
+    summary: 'Inspect the running `fellow dev` server: health, rebuilds, HMR updates and recent bundling/browser errors.',
+    usage: 'fellow dev:status [--errors] [--limit 50]',
+    options: [
+      { name: 'errors', type: 'boolean', description: 'Only return recent errors.' },
+      { name: 'limit', type: 'string', description: 'Maximum events/errors to return. Default: 50.' },
+    ],
+    async run(context) {
+      const { readDevState } = await import('@fellowframework/build')
+      const limit = Math.max(1, Math.min(200, Number(context.flags.limit ?? 50) || 50))
+      const errorsOnly = Boolean(context.flags.errors)
+      const snapshot = await readDevState(context.root)
+      if (!snapshot.running || !snapshot.state) {
+        const message = snapshot.stale
+          ? 'Dev server is not running (found stale .fellow/dev-state.json from an exited process). Start it with `fellow dev`.'
+          : 'Dev server is not running. Start it with `fellow dev`.'
+        return {
+          data: { running: false, stale: snapshot.stale, url: null, pid: null, errorCount: 0, errors: [], events: [] },
+          text: message,
+        }
+      }
+      const { state } = snapshot
+      const errors = state.errors.slice(-limit)
+      const events = errorsOnly ? [] : state.events.slice(-limit)
+      const lines = [
+        `${paint.green('running')}  ${paint.bold(state.url)}  ${paint.dim(`pid ${state.pid} · hmr:${state.hmr ? 'on' : 'off'} · rebuilds:${state.rebuilds} · hmr:${state.hotUpdates}`)}`,
+        ...(errors.length
+          ? ['', paint.red(`Errors (${state.errors.length}):`), ...errors.map((e) => `  ${e.at} [${e.kind}] ${e.file ? `${e.file}: ` : ''}${e.message}`)]
+          : ['', paint.green('No dev errors recorded.')]),
+        ...(!errorsOnly && events.length
+          ? ['', paint.dim(`Recent events (${events.length}/${state.events.length}):`), ...events.slice(-10).map((e) => `  ${e.at} [${e.kind}] ${e.message}`)]
+          : []),
+      ]
+      return {
+        data: {
+          running: true,
+          stale: false,
+          pid: state.pid,
+          url: state.url,
+          modulePort: state.modulePort,
+          startedAt: state.startedAt,
+          updatedAt: state.updatedAt,
+          hmr: state.hmr,
+          clientReady: state.clientReady,
+          serverReady: state.serverReady,
+          rebuilds: state.rebuilds,
+          hotUpdates: state.hotUpdates,
+          errorCount: state.errors.length,
+          errors,
+          events,
+        },
+        text: lines.join('\n'),
+      }
+    },
+  },
+  {
+    name: 'schema',
+    summary: 'Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies.',
+    usage: 'fellow schema [--table <name>]',
+    options: [
+      { name: 'table', type: 'string', description: 'Inspect a single table.' },
+    ],
+    async run(context) {
+      const table = context.flags.table ? String(context.flags.table) : undefined
+      if (table && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table)) throw new UsageError(`Invalid table name "${table}".`)
+      let env: ReturnType<typeof getEnv>
+      try {
+        env = getEnv()
+      } catch (cause) {
+        return environmentFailure('FW-ENV-001', (cause as Error).message, 'Fix environment variables in .env.')
+      }
+      if (!env.DATABASE_URL) {
+        return environmentFailure('FW-ENV-001', 'DATABASE_URL is not set.', 'Set DATABASE_URL in .env to inspect the PostgreSQL 19 schema.')
+      }
+      const project = await loadProject(context.root)
+      try {
+        const report = await databaseSchemaReport(project, { table })
+        const lines = [
+          `${paint.bold(`PostgreSQL ${report.serverVersion}`)} · schema ${paint.cyan(report.schema)} · role "${report.role}"${report.bypassesRls ? paint.red(' (BYPASSES RLS!)') : paint.green(' (RLS enforced)')}`,
+          `${report.summary.tables} table(s) · ${report.summary.tenantTables} tenant-isolated · ${report.summary.globalTables} global${report.summary.unprotected.length ? paint.red(` · unprotected: ${report.summary.unprotected.join(', ')}`) : ''}`,
+          ...report.tables.map((entry) => {
+            const badge = entry.global ? paint.dim('global') : entry.hasTenantId ? (entry.rls.ok ? paint.green('rls:ok') : paint.red('rls:UNPROTECTED')) : paint.dim('no-tenant')
+            const cols = entry.columns.map((c) => `${c.name}:${c.type}${c.primaryKey ? ' pk' : ''}${c.nullable ? '?' : ''}`).join(', ')
+            const policies = entry.rls.policies.map((p) => `    policy ${p.name} (${p.command}) USING (${p.using ?? 'true'})`).join('\n')
+            return `\n${paint.bold(entry.name)}  [${badge}]  ${paint.dim(`${entry.columns.length} cols · ${entry.indexes.length} idx · ${entry.foreignKeys.length} fk · ${entry.rls.policies.length} rls`)}\n  ${cols}${policies ? `\n${policies}` : ''}`
+          }),
+        ]
+        return { data: report, text: lines.join('\n') }
+      } catch (cause) {
+        const message = (cause as Error).message
+        if (table && message.includes('does not exist in schema')) throw new UsageError(message)
+        return environmentFailure('FW-ENV-001', `Cannot inspect database schema: ${message}`, 'Run `fellow doctor` to verify PostgreSQL connectivity.')
+      } finally {
+        await closeDb()
+      }
     },
   },
   {

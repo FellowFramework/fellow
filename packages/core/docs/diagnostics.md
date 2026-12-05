@@ -25,7 +25,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ARCH-001 | error | Import of another module's internals |
 | FW-ARCH-002 | error | Use of another module without declaring the dependency |
 | FW-ARCH-003 | error | Reference to a table owned by another module |
-| FW-ARCH-004 | error | Vue component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`); use `@fellowframework/core/contracts` |
+| FW-ARCH-004 | error | Vue or React page component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`); use `@fellowframework/core/contracts` |
 | FW-ROUTE-001 | error | Route id not prefixed with the module id |
 | FW-ROUTE-002 | error | Duplicate route id |
 | FW-ROUTE-003 | error | Duplicate method and path |
@@ -97,7 +97,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-STACK-003 | error | Static deploy target (`static` / `cloudflare-static`) cannot run PostgreSQL, server routes or background workers |
 | FW-STACK-004 | warning | Multi-instance deployment with in-memory cache/broadcast does not share state across processes (use Redis) |
 | FW-STACK-005 | warning | Multi-instance deployment with local disk storage is not shared across instances (use S3/R2/MinIO) |
-| FW-STACK-006 | info | There is no `@fellowframework/react` Inertia page adapter yet; the `react` template pairs a React 19 SPA with Fellow's typed API |
+| FW-STACK-006 | info | React 19.3 pages run over Inertia v3 (`@fellowframework/react`) in the browser (no React SSR with hydration yet); declare `document` on public SEO pages |
 | FW-STACK-007 | info | Astro server endpoints (`fellowEndpoint`) run `@fellowframework/core` and require a Bun server |
 | TS#### | error | Type checker error |
 

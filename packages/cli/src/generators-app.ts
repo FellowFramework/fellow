@@ -43,9 +43,46 @@ ${fields.map((field) => `  ${field.name}: ${field.nullable ? 'null as string | n
 
 // ── Pages ──────────────────────────────────────────────────────────────────
 
+export type PageFrontend = 'vue' | 'react'
+
+/** Detects whether the project uses `@fellowframework/react` or `@fellowframework/vue` for Inertia pages. */
+export function detectFrontend(root: string): PageFrontend {
+  const pkgPath = join(root, 'package.json')
+  if (existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+      const deps = { ...pkg.dependencies, ...pkg.devDependencies }
+      if ('@fellowframework/react' in deps || '@inertiajs/react' in deps) return 'react'
+      if ('@fellowframework/vue' in deps || '@inertiajs/vue3' in deps || 'vue' in deps) return 'vue'
+      if ('react' in deps) return 'react'
+    } catch {}
+  }
+  return 'vue'
+}
+
 function initialValue(field: Field): string {
   if (field.nullable) return 'null'
   return { string: "''", text: "''", uuid: "''", timestamp: "''", int: '0', number: '0', bool: 'false' }[field.type]
+}
+
+function reactInputFor(field: Field): string {
+  const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
+  const val = `form.data.${field.name}`
+  const control =
+    field.type === 'bool'
+      ? `<input type="checkbox" checked={Boolean(${val})} onChange={(e) => form.setData('${field.name}', e.target.checked as never)} />`
+      : field.type === 'text'
+        ? `<textarea rows={3} value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
+        : field.type === 'int' || field.type === 'number'
+          ? `<input type="number" value={Number(${val} ?? 0)} onChange={(e) => form.setData('${field.name}', Number(e.target.value) as never)} />`
+          : field.type === 'timestamp'
+            ? `<input type="datetime-local" value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
+            : `<input type="text" value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
+  return `          <label>
+            <span>${label}</span>
+            ${control}
+            {form.errors.${field.name} && <small className="error">{form.errors.${field.name}}</small>}
+          </label>`
 }
 
 function inputFor(field: Field): string {
@@ -69,14 +106,13 @@ function inputFor(field: Field): string {
 }
 
 /** Index page of a resource: paginated list and a create form validated by the shared schema. */
-export function resourcePageFiles(n: ResourceNames, fields: Field[]): PlannedFile[] {
+export function resourcePageFiles(n: ResourceNames, fields: Field[], frontend: PageFrontend = 'vue'): PlannedFile[] {
   const route = `${n.module}.${n.entities}`
   const perm = `${n.module}.${n.entity}`
   const display = fields.find((field) => field.type === 'string')?.name ?? 'id'
-  return [
-    {
-      path: `modules/${n.module}/routes/${n.entities}.index.ts`,
-      content: `import { definePage, z } from '@fellowframework/core'
+  const pageRoute: PlannedFile = {
+    path: `modules/${n.module}/routes/${n.entities}.index.ts`,
+    content: `import { definePage, z } from '@fellowframework/core'
 
 export default definePage({
   id: '${route}.index',
@@ -89,7 +125,81 @@ export default definePage({
   handler: () => ({ title: '${pascal(n.entities)}' }),
 })
 `,
+  }
+  if (frontend === 'react') {
+    return [
+      pageRoute,
+      {
+        path: `modules/${n.module}/pages/${n.entities}/Index.tsx`,
+        content: `import { Head, useAuth, useForm, usePagination } from '@fellowframework/react'
+import { ${n.entityVar}InputSchema } from '~/modules/${n.module}/entities/${n.entity}'
+import { api } from '~/src/fellow.gen'
+
+export default function Index({ title }: { title: string }) {
+  const { can } = useAuth()
+  const list = usePagination(api, '${route}.list', { limit: 20 })
+  const form = useForm(
+    api,
+    '${route}.create',
+    { ${fields.map((field) => `${field.name}: ${initialValue(field)}`).join(', ')} },
+    {
+      schema: ${n.entityVar}InputSchema,
+      onSuccess: () => {
+        form.reset()
+        void list.refresh()
+      },
     },
+  )
+
+  return (
+    <>
+      <Head title={title} />
+      <main className="page">
+        <h1>{title}</h1>
+
+        {can('${perm}.create') && (
+          <form
+            className="card"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void form.submit()
+            }}
+          >
+${fields.map(reactInputFor).join('\n')}
+            {form.errors._ && <p className="error">{form.errors._}</p>}
+            <button type="submit" disabled={form.processing}>Create</button>
+          </form>
+        )}
+
+        {list.loading ? (
+          <p>Loading…</p>
+        ) : list.error ? (
+          <p className="error">{list.error.message}</p>
+        ) : list.items.length === 0 ? (
+          <p>No ${words(n.entities)} yet.</p>
+        ) : (
+          <ul className="list">
+            {list.items.map((item) => (
+              <li key={item.id}>{String(item.${display})}</li>
+            ))}
+          </ul>
+        )}
+
+        <nav className="pager">
+          <button disabled={!list.hasPrevious} onClick={list.previous}>Previous</button>
+          <span>Page {list.page}</span>
+          <button disabled={!list.hasNext} onClick={list.next}>Next</button>
+        </nav>
+      </main>
+    </>
+  )
+}
+`,
+      },
+    ]
+  }
+  return [
+    pageRoute,
     {
       path: `modules/${n.module}/pages/${n.entities}/Index.vue`,
       content: `<script setup lang="ts">
@@ -145,7 +255,7 @@ ${fields.map(inputFor).join('\n')}
   ]
 }
 
-function pageFiles(component: string): PlannedFile[] {
+function pageFiles(component: string, frontend: PageFrontend = 'vue'): PlannedFile[] {
   const segments = component.split('/')
   const [module, ...rest] = segments
   if (!module || rest.length === 0) throw new UsageError(`Expected <module>/<Path>, got "${component}".`)
@@ -155,25 +265,28 @@ function pageFiles(component: string): PlannedFile[] {
   const id = `${module}.${slug.join('.')}`
   const path = `/${module}/${slug.filter((part) => part !== 'index').join('/')}`.replace(/\/$/, '') || `/${module}`
   const file = `${slug.join('.')}.page.ts`
-  return [
-    {
-      path: `modules/${module}/routes/${file}`,
-      content: `import { definePage, z } from '@fellowframework/core'
+  const pageName = rest.at(-1)!
+  const componentFile: PlannedFile =
+    frontend === 'react'
+      ? {
+          path: `modules/${module}/pages/${rest.join('/')}.tsx`,
+          content: `import { Head } from '@fellowframework/react'
 
-export default definePage({
-  id: '${id}',
-  path: '${path}',
-  component: '${component}',
-  props: z.object({ title: z.string() }),
-  access: 'authenticated',
-  tenant: 'required',
-  handler: () => ({ title: '${rest.at(-1)}' }),
-})
+export default function ${pageName}({ title }: { title: string }) {
+  return (
+    <>
+      <Head title={title} />
+      <main className="page">
+        <h1>{title}</h1>
+      </main>
+    </>
+  )
+}
 `,
-    },
-    {
-      path: `modules/${module}/pages/${rest.join('/')}.vue`,
-      content: `<script setup lang="ts">
+        }
+      : {
+          path: `modules/${module}/pages/${rest.join('/')}.vue`,
+          content: `<script setup lang="ts">
 import { Head } from '@fellowframework/vue'
 
 defineProps<{ title: string }>()
@@ -186,7 +299,24 @@ defineProps<{ title: string }>()
   </main>
 </template>
 `,
+        }
+  return [
+    {
+      path: `modules/${module}/routes/${file}`,
+      content: `import { definePage, z } from '@fellowframework/core'
+
+export default definePage({
+  id: '${id}',
+  path: '${path}',
+  component: '${component}',
+  props: z.object({ title: z.string() }),
+  access: 'authenticated',
+  tenant: 'required',
+  handler: () => ({ title: '${pageName}' }),
+})
+`,
     },
+    componentFile,
     {
       path: `modules/${module}/tests/${slug.join('.')}.page.test.ts`,
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
@@ -235,7 +365,8 @@ export default defineApp({
 })
 `
 
-export function authFiles(context: { root: string }, notes: Diagnostic[]): PlannedFile[] {
+export function authFiles(context: { root: string; frontend?: PageFrontend }, notes: Diagnostic[]): PlannedFile[] {
+  const frontend = context.frontend ?? detectFrontend(context.root)
   const m = 'modules/accounts'
   const files: PlannedFile[] = [
     {
@@ -455,9 +586,65 @@ export default definePage({
 })
 `,
     },
-    {
-      path: `${m}/pages/Login.vue`,
-      content: `<script setup lang="ts">
+    frontend === 'react'
+      ? {
+          path: `${m}/pages/Login.tsx`,
+          content: `import { Head, router, useForm } from '@fellowframework/react'
+import { api } from '~/src/fellow.gen'
+
+export default function Login({ redirect }: { redirect: string }) {
+  const form = useForm(
+    api,
+    'accounts.session.create',
+    { email: '', password: '' },
+    { onSuccess: () => router.visit(redirect) },
+  )
+
+  return (
+    <>
+      <Head title="Sign in" />
+      <main className="page narrow">
+        <h1>Sign in</h1>
+        <form
+          className="card"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void form.submit()
+          }}
+        >
+          <label>
+            <span>E-mail</span>
+            <input
+              type="email"
+              autoComplete="username"
+              required
+              value={form.data.email}
+              onChange={(e) => form.setData('email', e.target.value)}
+            />
+            {form.errors.email && <small className="error">{form.errors.email}</small>}
+          </label>
+          <label>
+            <span>Password</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              required
+              value={form.data.password}
+              onChange={(e) => form.setData('password', e.target.value)}
+            />
+          </label>
+          {form.errors._ && <p className="error">{form.errors._}</p>}
+          <button type="submit" disabled={form.processing}>Sign in</button>
+        </form>
+      </main>
+    </>
+  )
+}
+`,
+        }
+      : {
+          path: `${m}/pages/Login.vue`,
+          content: `<script setup lang="ts">
 import { Head, router, useForm } from '@fellowframework/vue'
 import { api } from '~/src/fellow.gen'
 
@@ -491,7 +678,7 @@ const form = useForm(
   </main>
 </template>
 `,
-    },
+        },
     {
       path: `${m}/seed.ts`,
       content: `// Creates a user with a membership. Usage:
@@ -626,7 +813,7 @@ export const appGeneratorCommands: Command[] = [
     async run(context) {
       const component = requireArg(context, 0, 'module/Path')
       requireModule(context, component.split('/')[0]!)
-      return executePlan(context, pageFiles(component))
+      return executePlan(context, pageFiles(component, detectFrontend(context.root)))
     },
   },
   {

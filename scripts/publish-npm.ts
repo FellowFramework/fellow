@@ -7,7 +7,7 @@ import { join } from 'node:path'
 
 const root = join(import.meta.dir, '..')
 const dryRun = process.argv.includes('--dry-run')
-const order = ['core', 'build', 'vue', 'cli', 'astro', 'ask']
+const order = ['core', 'build', 'vue', 'react', 'cli', 'astro', 'ask']
 const version: string = (await Bun.file(join(root, 'packages/core/package.json')).json()).version
 
 for (const name of order) {

@@ -223,15 +223,21 @@ export function validateProject(project: Project): Diagnostic[] {
 
       const page = isPage(contract)
       if (page) {
-        const componentFile = `${module.dir}/pages/${contract.component.slice(module.id.length + 1)}.vue`
-        if (!contract.component.startsWith(`${module.id}/`) || !existsSync(join(project.root, componentFile))) {
+        const subPath = contract.component.slice(module.id.length + 1)
+        const expectedVue = `${module.dir}/pages/${subPath}.vue`
+        const expectedReact = `${module.dir}/pages/${subPath}.tsx`
+        const resolvedComponent = module.componentFiles[contract.component]
+        const exists = resolvedComponent
+          ? existsSync(join(project.root, resolvedComponent))
+          : existsSync(join(project.root, expectedVue)) || existsSync(join(project.root, expectedReact))
+        if (!contract.component.startsWith(`${module.id}/`) || !exists) {
           add({
             ...at('component:'),
             id: 'FW-PAGE-001',
             severity: 'error',
             rule: 'page-component-exists',
-            message: `Page component "${contract.component}" does not exist (expected ${componentFile}).`,
-            suggestion: `Create ${componentFile}, or run \`fellow make:page ${contract.component}\`.`,
+            message: `Page component "${contract.component}" does not exist (expected ${expectedVue} or ${expectedReact}).`,
+            suggestion: `Create ${expectedVue} (Vue) or ${expectedReact} (React), or run \`fellow make:page ${contract.component}\`.`,
           })
         }
         if (!contract.props) {
@@ -377,11 +383,12 @@ export function validateProject(project: Project): Diagnostic[] {
     }
     // Browser code must not pull the server runtime into the bundle.
     for (const component of module.components) {
-      const file = `${module.dir}/pages/${component.slice(module.id.length + 1)}.vue`
+      const file = module.componentFiles[component] ?? `${module.dir}/pages/${component.slice(module.id.length + 1)}.vue`
       const code = readFileSync(join(project.root, file), 'utf8')
       const match = /from\s+['"](@fellowframework\/core(?:\/(?:nitro|project|testing))?)['"]/.exec(code)
       if (match) {
-        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: "Import schemas from '@fellowframework/core/contracts' and call the server through '@fellowframework/vue'." })
+        const adapter = file.endsWith('.tsx') ? '@fellowframework/react' : '@fellowframework/vue'
+        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: `Import schemas from '@fellowframework/core/contracts' and call the server through '${adapter}'.` })
       }
     }
   }

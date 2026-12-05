@@ -103,6 +103,7 @@ test('validates all FW-STACK-001 through FW-STACK-007 diagnostics', () => {
   expect(d6.status).toBe('ready')
   expect(d6.blueprint?.template).toBe('react')
   expect(d6.diagnostics.map((d) => d.id)).toContain('FW-STACK-006')
+  expect(d6.blueprint?.packages.map((p) => p.name)).toContain('@fellowframework/react')
   expect(d6.blueprint?.limits.some((l) => l.includes('@fellowframework/react'))).toBe(true)
 
   const d7 = planStack({ answers: { kind: 'web-app', frontend: 'astro', database: 'postgres', deploy: 'bun-server' }, useDefaults: true })
@@ -224,7 +225,7 @@ test('renderInstructionFiles emits lean, stack-tailored files per selected assis
   const qwenBp = planStack({ answers: { projectName: 'studio', kind: 'web-app', frontend: 'react', database: 'none', assistants: ['qwen'] }, useDefaults: true }).blueprint!
   const qwenFiles = renderInstructionFiles(qwenBp)
   expect(qwenFiles.map((f) => f.path)).toEqual(['QWEN.md'])
-  expect(qwenFiles[0]!.content).toContain('React 19.3 SPA')
+  expect(qwenFiles[0]!.content).toContain('React 19.3 (Inertia v3')
   expect(qwenFiles[0]!.content).toContain('no database')
   expect(qwenFiles[0]!.content.split('\n').length).toBeLessThan(35)
 

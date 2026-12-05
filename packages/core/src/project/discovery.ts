@@ -53,8 +53,10 @@ export interface DiscoveredModule {
   policies: { file: string; definition: PolicyDefinition<unknown, string> }[]
   notifications: { file: string; definition: NotificationDefinition<never, never> }[]
   config: { file: string; definition: ModuleConfig<never> } | null
-  /** Vue page components, as component names (`<module>/<path>`). */
+  /** Page components (`.vue` or `.tsx`), as component names (`<module>/<path>`). */
   components: string[]
+  /** Page component file paths relative to project root, keyed by component name (`<module>/<path>`). */
+  componentFiles: Record<string, string>
   listeners: string[]
   /** Background work declared by the module (`jobs/`, `workflows/`, `schedules/`). */
   jobs: { file: string; name: string; queue: string }[]
@@ -155,6 +157,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
       notifications: [],
       config: null,
       components: [],
+      componentFiles: {},
       listeners: [],
       jobs: [],
       workflows: [],
@@ -229,7 +232,15 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
       const definition = await load<ModuleConfig<never>>(file, id, 'defineConfig({...})', (v) => typeof v === 'function' && typeof (v as ModuleConfig<never>).check === 'function')
       if (definition) module.config = { file, definition }
     }
-    module.components = (await glob(root, `${dir}/pages/**/*.vue`)).map((file) => `${id}/${file.slice(dir.length + 7, -4)}`)
+    const vuePages = await glob(root, `${dir}/pages/**/*.vue`)
+    const reactPages = await glob(root, `${dir}/pages/**/*.tsx`)
+    const componentFiles: Record<string, string> = {}
+    for (const file of [...vuePages, ...reactPages].sort()) {
+      const name = `${id}/${file.slice(dir.length + 7).replace(/\.(vue|tsx)$/, '')}`
+      componentFiles[name] = file
+    }
+    module.componentFiles = componentFiles
+    module.components = Object.keys(componentFiles).sort()
     module.listeners = await glob(root, `${dir}/listeners/**/*.ts`)
     for (const file of await glob(root, `${dir}/jobs/**/*.ts`)) {
       const definition = await load<{ name: string; queue?: string; handler: unknown }>(file, id, 'defineJob({...})', (v) => !!v && typeof (v as { handler?: unknown }).handler === 'function')

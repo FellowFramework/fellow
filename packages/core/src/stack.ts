@@ -378,13 +378,13 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
       questions.push({
         id: 'frontend',
         plainQuestion: 'Which interface technology do you want to use?',
-        whyItMatters: 'Vue 3 has Fellow’s full integrated page pipeline today; Astro fits content sites with Bun endpoints; React uses Fellow as its typed API.',
+        whyItMatters: 'Vue 3 and React 19.3 both run Fellow’s integrated Inertia v3 page pipeline (`definePage`) in one Bun process without Vite; Astro fits content sites with Bun endpoints.',
         required: true,
         default: 'vue',
         options: [
-          { value: 'vue', label: 'Vue 3 (recommended)', summary: 'Integrated Inertia pages, typed API client, forms, pagination and HMR in one Bun process.' },
+          { value: 'vue', label: 'Vue 3 (recommended)', summary: 'Integrated Inertia v3 pages (`@fellowframework/vue`), typed API client, forms, pagination and state-preserving HMR in one Bun process.' },
+          { value: 'react', label: 'React 19.3', summary: 'Integrated Inertia v3 pages (`@fellowframework/react`), typed API client, hooks (`useForm`, `useQuery`, `usePagination`, `useAuth`, `useChannel`) in one Bun process.' },
           { value: 'astro', label: 'Astro', summary: 'Astro pages calling Fellow routes via `fellowEndpoint` (requires Bun server hosting).' },
-          { value: 'react', label: 'React', summary: 'Separate React app consuming Fellow’s typed API (OpenAPI 3.1 + browser-safe Zod contracts).', note: 'There is no @fellowframework/react page adapter yet.' },
         ],
       })
     }
@@ -622,9 +622,9 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
     diagnostics.push({
       id: 'FW-STACK-006',
       severity: 'info',
-      rule: 'stack-react-api-only',
-      message: 'There is no `@fellowframework/react` Inertia page adapter yet: the `react` template pairs a React 19.3 SPA (built by `Bun.build` on the same origin) with Fellow’s typed API (`defineRoute`, OpenAPI 3.1, browser-safe `@fellowframework/core/contracts`, `<fellow-ask>`).',
-      suggestion: 'Read `fellow docs react`, or choose `vue` / `astro` if you want integrated Fellow page contracts (`definePage`).',
+      rule: 'stack-react-client-rendering',
+      message: 'React 19.3 pages run over Inertia v3 (`@fellowframework/react`) in the browser (no React SSR with hydration yet); declare `document` on public SEO pages.',
+      suggestion: 'Read `fellow docs react`, or pair with `astro` if you need static HTML-first marketing/docs pages.',
     })
   }
 
@@ -661,8 +661,11 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
   const packages: StackPackageRecommendation[] = [
     { name: '@fellowframework/core', reason: isAstro ? 'Framework manifest, docs and (when needed) contracts/routes.' : 'Contracts, request pipeline, validation, tenancy, database and services.' },
   ]
-  if (isVue) packages.push({ name: '@fellowframework/vue', reason: 'Vue 3 Inertia adapter, typed route client, useForm, useQuery, usePagination and useAuth.' })
-  if (isReact) packages.push({ name: 'react', reason: 'React 19.3 SPA built by Bun.build on the same origin as the Fellow API (no Vite).' })
+  if (isVue) packages.push({ name: '@fellowframework/vue', reason: 'Vue 3 Inertia v3 adapter, typed route client, useForm, useQuery, usePagination and useAuth.' })
+  if (isReact) {
+    packages.push({ name: '@fellowframework/react', reason: 'React 19.3 Inertia v3 adapter, typed route client, useForm, useQuery, usePagination, useAuth and useChannel.' })
+    packages.push({ name: 'react', reason: 'React 19.3 + react-dom + @inertiajs/react built by Bun.build on the same origin (no Vite).' })
+  }
   if (isAstro) packages.push({ name: '@fellowframework/astro', reason: 'Astro integration: virtual:fellow manifest, docs collection, generated agent routes and fellowEndpoint.' })
   if (answers.ask) packages.push({ name: '@fellowframework/ask', reason: 'On-device <fellow-ask>, capabilities(), page translation, WebMCP tools and HTTP /mcp endpoint.' })
   if (!isAstro) packages.push({ name: '@fellowframework/build', dev: true, reason: 'Bun.build + Nitro v3 server build (and Vue SFC/HMR when using Vue) without Vite.' })
@@ -954,7 +957,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
   const stackParts = [
     'Bun only (no Node.js, no Vite)',
     isAstro ? 'Astro (`@fellowframework/astro`)' : 'Nitro 3',
-    ...(answers.frontend === 'vue' ? ['Vue 3 (Inertia)'] : isReact ? ['React 19.3 SPA (`Bun.build`, same origin)'] : isApi ? ['headless API'] : []),
+    ...(answers.frontend === 'vue' ? ['Vue 3 (Inertia v3)'] : isReact ? ['React 19.3 (Inertia v3, `@fellowframework/react`)'] : isApi ? ['headless API'] : []),
     answers.database === 'postgres' ? `${PG} (non-superuser role, RLS)` : 'no database',
     ...(answers.tenancy === 'multi' ? ['multi-tenant'] : []),
     ...(answers.cache === 'redis' ? ['Redis cache'] : []),

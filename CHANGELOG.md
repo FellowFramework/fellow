@@ -3,6 +3,31 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.15 (2026-12-05)
+
+### Features
+
+- **First-class `@fellowframework/react` Inertia v3 adapter** ([ADR 0023](packages/core/docs/adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md)):
+  - New package `@fellowframework/react` on top of `react@^19.3.1` and `@inertiajs/react@^3.11.0`, exporting
+    `createFellowApp`, `createClient`, `ApiError`, `useForm`, `useQuery`, `usePagination`, `useAuth`, `useChannel`,
+    `subscribeChannel`, `ErrorPage`, plus Inertia v3 primitives (`Head`, `Link`, `router`, `usePage`, `Deferred`,
+    `WhenVisible`, `useHttp`, `usePoll`, `usePrefetch`, `useRemember`, `setLayoutProps`, `resetLayoutProps` — also
+    re-exported from `@fellowframework/vue` for parity).
+  - Full `.tsx` page discovery, `FW-PAGE-001` and `FW-ARCH-004` validation, automatic `src/fellow.gen.ts` generation,
+    and automatic React `.tsx` generation in `fellow make:page`, `fellow make:resource --page`, `fellow make:auth` and
+    `fellow new --template react`.
+- **Native `bun check` type checking & `--affected` tests in `fellow check`:**
+  - `fellow check` now runs Bun's built-in Go-based `bun check` (~26× faster than `tsc 5.9` on this monorepo, with
+    automatic fallback to `tsc` via `FELLOW_TYPECHECKER=tsc`) and accepts `--tests --affected` (also exposed in
+    `fellow_check`).
+  - Added ambient `*.css`/`*.scss`/`*.sass` declarations to `src/env.d.ts` so every template is strict TypeScript 7 clean.
+- **Live dev runtime telemetry & read-only PostgreSQL 19 schema/RLS introspection:**
+  - `fellow dev` now tracks build, HMR, server and browser errors (credentials redacted) via `.fellow/dev-state.json`,
+    `/_fellow/dev/@status` and `/_fellow/dev/@report`, exposed through `fellow dev:status` and `fellow_dev_status`.
+  - New `fellow schema [--table <name>]` command and `fellow_schema` MCP tool inspect live PostgreSQL 19 tables,
+    columns, indexes, foreign keys and row-level security policies read-only (metadata only, never application rows;
+    19 MCP tools total).
+
 ## 1.0.0-alpha.14 (2026-12-05)
 
 ### Fixes
