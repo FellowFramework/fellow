@@ -20,5 +20,8 @@ export function renderShell(html: string, tags: { styles?: string[]; scripts: st
   return html.replace(ENTRY, scripts).replace('</head>', `${styles}</head>`)
 }
 
+/** Whether the project has an `index.html` client entry (false for headless API-only apps). */
+export const hasClientEntry = (root: string): boolean => existsSync(join(root, 'index.html'))
+
 /** Where the built shell is written for Nitro (`#fellow/shell`). */
 export const SHELL_FILE = '.fellow/shell.html'

@@ -1,10 +1,233 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { Schema } from '../validation'
 import type { Diagnostic } from '../diagnostics'
 import { toJsonSchema } from '../validation'
 import { FELLOW_VERSION } from '../version'
+import {
+  ASSISTANT_FILES,
+  STACK_ASSISTANTS,
+  parseStackAnswers,
+  planStack,
+  resolveStackAnswers,
+  type ResolvedStackAnswers,
+  type StackAnswers,
+  type StackAssistant,
+  type StackBlueprint,
+  type StackNotificationChannel,
+  type StackOperation,
+} from '../stack'
 import { isPage, lineOf, sortModules, type Project } from './discovery'
 import type { RouteContract } from '../route'
 import { validateProject } from './validator'
+
+export const STACK_BLUEPRINT_FILE = '.fellow/stack.json'
+
+export interface DetectedProjectStack {
+  /** Whether the stack blueprint came from `.fellow/stack.json` or was inferred from project files. */
+  source: 'blueprint' | 'inferred'
+  blueprintFile: string | null
+  blueprint: StackBlueprint
+  observed: ResolvedStackAnswers
+  /** Concrete discrepancies between `.fellow/stack.json` and the files on disk. */
+  drift: string[]
+}
+
+const readTextIfExists = (file: string) => (existsSync(file) ? readFileSync(file, 'utf8') : '')
+const SAFE_PROJECT_NAME = /^[a-z][a-z0-9-]*$/
+
+function sanitizeProjectName(raw: string | undefined, root: string): string {
+  const candidate = (raw ?? basename(root)).toLowerCase().replace(/^@[^/]+\//, '').replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '')
+  return SAFE_PROJECT_NAME.test(candidate) ? candidate : 'my-app'
+}
+
+/**
+ * Inspects a project directory (and optional loaded `Project`) to detect its active stack,
+ * reconciling `.fellow/stack.json` when present with the packages, config and modules on disk.
+ */
+export function detectStackFromRoot(root: string, project?: Project): DetectedProjectStack {
+  let pkg: { name?: string; dependencies?: Record<string, string>; devDependencies?: Record<string, string> } = {}
+  const pkgPath = join(root, 'package.json')
+  if (existsSync(pkgPath)) {
+    try {
+      pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as typeof pkg
+    } catch {}
+  }
+  const deps: Record<string, string> = { ...pkg.dependencies, ...pkg.devDependencies }
+  const appTs = readTextIfExists(join(root, 'app.ts'))
+  const envExample = readTextIfExists(join(root, '.env.example'))
+    .split('\n')
+    .filter((line) => !/^\s*#/.test(line))
+    .join('\n')
+  const hasAstroConfig = existsSync(join(root, 'astro.config.ts')) || existsSync(join(root, 'astro.config.mjs'))
+  const hasIndexHtml = existsSync(join(root, 'index.html'))
+  const hasDocker = existsSync(join(root, 'docker-compose.yml')) || existsSync(join(root, 'compose.yml'))
+
+  const modules = project?.modules ?? []
+  const allRoutes = modules.flatMap((m) => m.routes.map((r) => r.contract))
+  const hasPages = modules.some((m) => m.components.length > 0 || m.routes.some((r) => isPage(r.contract)))
+  const hasMigrations = modules.some((m) => m.migrations.length > 0)
+  const hasTenantTables =
+    modules.some((m) => m.migrations.some((mig) => mig.analysis.tenantTables.length > 0)) ||
+    allRoutes.some((r) => r.tenant === 'required')
+  const hasAccounts = modules.some((m) => m.id === 'accounts')
+  const hasProtectedRoutes = allRoutes.some((r) => r.access !== 'public')
+  const allCode = [appTs, ...modules.flatMap((m) => m.sources.map((s) => s.code))].join('\n')
+
+  const frontend: StackAnswers['frontend'] =
+    deps['@fellowframework/astro'] || deps.astro || hasAstroConfig
+      ? 'astro'
+      : deps.react
+        ? 'react'
+        : deps['@fellowframework/vue'] || hasIndexHtml || hasPages
+          ? 'vue'
+          : 'none'
+
+  const database: StackAnswers['database'] =
+    hasMigrations || hasAccounts || hasTenantTables || /\bDATABASE_URL\b/.test(envExample)
+      ? 'postgres'
+      : 'none'
+
+  const tenancy: StackAnswers['tenancy'] =
+    hasTenantTables || /\btenancy\s*:/.test(appTs) || /\bmoduleActivation\s*:\s*true/.test(appTs)
+      ? 'multi'
+      : 'none'
+
+  const auth: StackAnswers['auth'] =
+    /\bcreateOidcClient\b|\bOIDC_ISSUER\b/.test(`${allCode}\n${envExample}`)
+      ? 'oidc'
+      : hasAccounts || /\bloginPath\s*:/.test(appTs)
+        ? 'sessions'
+        : hasProtectedRoutes
+          ? 'bearer'
+          : 'none'
+
+  const notifications = new Set<StackNotificationChannel>()
+  for (const mod of modules) {
+    for (const n of mod.notifications) {
+      for (const ch of Object.keys(n.definition.channels)) {
+        if (ch === 'database' || ch === 'smtp' || ch === 'webhook') notifications.add(ch)
+      }
+    }
+  }
+  if (/\bsmtpChannel\b|\bSMTP_URL\b/.test(`${appTs}\n${envExample}`)) notifications.add('smtp')
+  if (/\bwebhookChannel\b|\bNOTIFICATION_WEBHOOK_URL\b/.test(`${appTs}\n${envExample}`)) notifications.add('webhook')
+  if (/\bdatabaseChannel\b/.test(appTs)) notifications.add('database')
+
+  const operations = new Set<StackOperation>()
+  if (modules.some((m) => m.jobs.length > 0)) operations.add('jobs')
+  if (modules.some((m) => m.workflows.length > 0)) operations.add('workflows')
+  if (modules.some((m) => m.schedules.length > 0)) operations.add('schedules')
+  if (modules.some((m) => m.channels.length > 0)) operations.add('realtime')
+
+  const cache: StackAnswers['cache'] =
+    /\bFELLOW_CACHE\s*=\s*redis\b|\bREDIS_URL\b|\bredisStore\b/.test(`${appTs}\n${envExample}`)
+      ? 'redis'
+      : frontend === 'astro' && database === 'none'
+        ? 'none'
+        : 'memory'
+
+  const storage: StackAnswers['storage'] =
+    /\bFELLOW_STORAGE\s*=\s*s3\b|\bS3_BUCKET\b|\bs3Disk\b/.test(`${allCode}\n${envExample}`)
+      ? 's3'
+      : /\bFELLOW_STORAGE_PATH\b|\blocalDisk\b/.test(`${allCode}\n${envExample}`)
+        ? 'local'
+        : 'none'
+
+  const ask = Boolean(deps['@fellowframework/ask'])
+  const knowledge: StackAnswers['knowledge'] =
+    /\bknowledge\s*:[\s\S]*contracts/.test(appTs)
+      ? 'docs+contracts'
+      : /\bknowledge\s*:/.test(appTs)
+        ? 'docs'
+        : 'none'
+  const telemetry: StackAnswers['telemetry'] =
+    /\b@fellowframework\/core\/otel\b|\bOTEL_EXPORTER_OTLP_ENDPOINT\b/.test(`${allCode}\n${envExample}`)
+      ? 'otel'
+      : 'none'
+
+  const kind: StackAnswers['kind'] =
+    tenancy === 'multi' || (hasAccounts && /\bmoduleActivation\s*:\s*true/.test(appTs))
+      ? 'saas'
+      : frontend === 'astro' && database === 'none'
+        ? 'site'
+        : frontend === 'none'
+          ? 'api'
+          : 'web-app'
+
+  const assistants: StackAssistant[] = STACK_ASSISTANTS.filter((a) => existsSync(join(root, ASSISTANT_FILES[a])))
+
+  const deploy: StackAnswers['deploy'] =
+    kind === 'site' && database === 'none'
+      ? existsSync(join(root, 'wrangler.jsonc')) || existsSync(join(root, 'wrangler.toml')) || frontend === 'astro'
+        ? 'cloudflare-static'
+        : 'static'
+      : 'bun-server'
+
+  const scale: StackAnswers['scale'] = cache === 'redis' ? 'multi-instance' : 'single-instance'
+
+  const observed = resolveStackAnswers({
+    projectName: sanitizeProjectName(pkg.name, root),
+    kind,
+    frontend,
+    database,
+    tenancy,
+    auth,
+    cache,
+    storage,
+    notifications: [...notifications].sort(),
+    operations: [...operations].sort(),
+    knowledge,
+    ask,
+    telemetry,
+    deploy,
+    scale,
+    docker: hasDocker,
+    assistants,
+  })
+
+  const bpPath = join(root, STACK_BLUEPRINT_FILE)
+  let configured: StackBlueprint | null = null
+  if (existsSync(bpPath)) {
+    try {
+      const parsed = parseStackAnswers(JSON.parse(readFileSync(bpPath, 'utf8')))
+      if (parsed.ok) {
+        const planned = planStack({ answers: parsed.value, useDefaults: true })
+        if (planned.blueprint) configured = planned.blueprint
+      }
+    } catch {}
+  }
+
+  const drift: string[] = []
+  if (configured) {
+    if (configured.answers.database === 'none' && hasMigrations) {
+      drift.push('.fellow/stack.json declares database="none", but the project contains SQL migrations.')
+    }
+    if (configured.answers.ask && !deps['@fellowframework/ask']) {
+      drift.push('.fellow/stack.json enables ask=true, but @fellowframework/ask is not in package.json.')
+    }
+    if (configured.answers.storage === 's3' && !/\bS3_BUCKET\b|\bFELLOW_STORAGE\s*=\s*s3\b/.test(envExample) && envExample.length > 0) {
+      drift.push('.fellow/stack.json declares storage="s3", but .env.example does not list S3_BUCKET / FELLOW_STORAGE=s3.')
+    }
+    if (configured.answers.cache === 'redis' && !/\bREDIS_URL\b|\bFELLOW_CACHE\s*=\s*redis\b/.test(envExample) && envExample.length > 0) {
+      drift.push('.fellow/stack.json declares cache="redis", but .env.example does not list REDIS_URL / FELLOW_CACHE=redis.')
+    }
+  }
+
+  const blueprint = configured ?? planStack({ answers: observed, useDefaults: true }).blueprint!
+  return {
+    source: configured ? 'blueprint' : 'inferred',
+    blueprintFile: configured ? STACK_BLUEPRINT_FILE : null,
+    blueprint,
+    observed,
+    drift,
+  }
+}
+
+/** Detects the active stack of a loaded Fellow `Project`. */
+export function detectProjectStack(project: Project): DetectedProjectStack {
+  return detectStackFromRoot(project.root, project)
+}
 
 const schemaOf = (schema: Schema | undefined, io: 'input' | 'output') => (schema ? toJsonSchema(schema, io) : null)
 
@@ -15,6 +238,7 @@ const schemaOf = (schema: Schema | undefined, io: 'input' | 'output') => (schema
 export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = validateProject(project)) {
   return {
     fellow: FELLOW_VERSION,
+    stack: detectProjectStack(project),
     moduleOrder: sortModules(project.modules).ordered.map((module) => module.id),
     modules: project.modules.map((module) => ({
       id: module.id,

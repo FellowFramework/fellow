@@ -92,6 +92,13 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-UPG-002 | warning | Files can be upgraded automatically (`fellow upgrade`) |
 | FW-CLI-001 | error | Invalid command usage |
 | FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |
+| FW-STACK-001 | error | Multi-tenant isolation requires PostgreSQL 19 (forced row-level security) |
+| FW-STACK-002 | error | Selected database-backed features (sessions, database notifications, jobs, workflows, schedules) require PostgreSQL 19 |
+| FW-STACK-003 | error | Static deploy target (`static` / `cloudflare-static`) cannot run PostgreSQL, server routes or background workers |
+| FW-STACK-004 | warning | Multi-instance deployment with in-memory cache/broadcast does not share state across processes (use Redis) |
+| FW-STACK-005 | warning | Multi-instance deployment with local disk storage is not shared across instances (use S3/R2/MinIO) |
+| FW-STACK-006 | info | There is no `@fellowframework/react` Inertia page adapter yet; the `react` template pairs a React 19 SPA with Fellow's typed API |
+| FW-STACK-007 | info | Astro server endpoints (`fellowEndpoint`) run `@fellowframework/core` and require a Bun server |
 | TS#### | error | Type checker error |
 
 ## How the static rules work

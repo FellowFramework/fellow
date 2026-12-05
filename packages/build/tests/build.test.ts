@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { compileSfc, readTemplate, renderShell } from '../src'
+import { buildApp, compileSfc, hasClientEntry, readTemplate, renderShell } from '../src'
 import { bundleDependencies, depId } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
@@ -74,4 +74,29 @@ test('a static build prerenders the public pages that have no tenant and no path
   const config = await appNitroConfig(join(import.meta.dir, '../../../examples/records'), { dev: false, preset: 'static' })
   expect((config as { prerender?: { routes: string[]; crawlLinks: boolean } }).prerender).toMatchObject({ routes, crawlLinks: true, autoSubfolderIndex: false })
   expect('prerender' in (await appNitroConfig(join(import.meta.dir, '../../../examples/records'), { dev: false }))).toBe(false)
+})
+
+test('buildApp succeeds for headless API-only projects with no index.html or Vue', async () => {
+  const root = join(import.meta.dir, `.tmp-api-only-${process.pid}`)
+  mkdirSync(join(root, 'modules/health/routes'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'api-only-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n`)
+    writeFileSync(
+      join(root, 'modules/health/module.ts'),
+      `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'health', name: 'Health', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`,
+    )
+    writeFileSync(
+      join(root, 'modules/health/routes/ping.get.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({\n  id: 'health.ping',\n  method: 'GET',\n  path: '/api/ping',\n  access: 'public',\n  tenant: 'none',\n  output: z.object({ ok: z.boolean() }),\n  handler: async () => ({ ok: true }),\n})\n`,
+    )
+
+    expect(hasClientEntry(root)).toBe(false)
+    const built = await buildApp(root, { logLevel: 0 })
+    expect(built.client).toBeNull()
+    expect(built.clientMs).toBe(0)
+    expect(existsSync(join(root, '.output/server/index.mjs'))).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

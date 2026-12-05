@@ -4,14 +4,19 @@
 client are Vue only today (see `fellow docs vue`; for Astro sites there is `fellow docs astro`). This page says what works for a React front end now and what
 is needed for a first-class adapter, so nobody builds on something that does not exist.
 
-## What works today: Fellow as the API
+## What works today: the `react` template and Fellow as the API
 
-A React application (Vite, Next.js, React Router) can use a Fellow application as its backend. Everything on the
-server side is the same: `defineRoute` contracts, tenant isolation, permissions, validation.
+Start a React 19 SPA paired with a Fellow typed API in one Bun process (`Bun.build` + Nitro 3, same origin, no Vite):
+
+```bash
+bunx @fellowframework/cli new studio --template react
+```
+
+You can also connect any separate React application (Vite, Next.js, React Router) to a headless Fellow API (`fellow new my-api --template api`). Everything on the server side is the same: `defineRoute` contracts, tenant isolation, permissions, validation.
 
 | Need | How |
 |---|---|
-| Types for the API | `fellow openapi > openapi.json`, then any OpenAPI 3.1 generator (for example `openapi-typescript`) |
+| Types for the API | `src/fellow.gen.ts` exports `routes` and `Routes` (zero Vue imports) in the `react` template; or `fellow openapi > openapi.json` with any OpenAPI 3.1 generator (`openapi-typescript`) |
 | Shared validation | Import Zod schemas from `@fellowframework/core/contracts`: it is browser-safe and has no Vue dependency |
 | Sign-in from the browser | Session cookie (`POST /api/accounts/session` from `fellow make:auth`), same origin |
 | Mutations with the session | Send the session's CSRF token in `x-csrf-token` (see `fellow docs auth`) |
@@ -23,11 +28,10 @@ server side is the same: `defineRoute` contracts, tenant isolation, permissions,
 
 Constraints to plan for:
 
-- **Same origin.** Fellow ships no CORS middleware, and the session cookie is `SameSite=Lax`. Serve the React
-  build and the API under one origin (a reverse proxy, or copy the React build into the Fellow app's `public/`).
-- **No generated React client.** `src/fellow.gen.ts` and the `api` object target `@fellowframework/vue`.
-- **No React pages.** `definePage` renders Vue components; `fellow dev` and `fellow build` do not compile JSX
-  pages.
+- **Same origin.** Fellow ships no CORS middleware, and the session cookie is `SameSite=Lax`. The `react` template
+  serves React and the API from one Nitro origin automatically; for an external React app, use a reverse proxy or copy its build into `public/`.
+- **No React form/query hooks yet.** `src/fellow.gen.ts` generates typed `routes` and `Routes` without `@fellowframework/vue`, while `useForm`/`useQuery`/`usePagination` remain Vue-only.
+- **No React Inertia pages (`definePage`).** `definePage` renders Vue components; there is no `@fellowframework/react` adapter yet.
 
 ## What a first-class adapter needs
 

@@ -19,7 +19,7 @@ export interface ExitCodeInfo {
 
 /** One template accepted by `fellow new --template`. */
 export interface FrameworkTemplate {
-  name: 'web' | 'saas' | 'module'
+  name: 'web' | 'saas' | 'astro' | 'react' | 'api' | 'module'
   description: string
 }
 
@@ -46,7 +46,7 @@ export interface FrameworkManifest {
   exitCodes: ExitCodeInfo[]
   templates: FrameworkTemplate[]
   quickstart: {
-    defaultTemplate: 'web' | 'saas' | 'module'
+    defaultTemplate: 'web' | 'saas' | 'astro' | 'react' | 'api' | 'module'
     defaultName: string
     /** Command template with `{name}` and `{template}` placeholders. */
     create: string

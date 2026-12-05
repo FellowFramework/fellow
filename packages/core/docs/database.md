@@ -1,6 +1,6 @@
 # Database
 
-Explicit, parameterized SQL through Bun.SQL on PostgreSQL. There is no ORM.
+Explicit, parameterized SQL through Bun.SQL on PostgreSQL 19 (recommended default; earlier versions with forced row-level security also work). There is no ORM.
 
 ```ts
 import { sql, transaction, useTenant } from '@fellowframework/core'

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, relative } from 'node:path'
 import { compileOutput } from './compile'
 import { FELLOW_VERSION, FellowError, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { runTests, type TestSummary } from './agent/tests'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
@@ -152,16 +152,26 @@ export const projectCommands: Command[] = [
           : { name: 'runtime', status: 'fail', message: `Bun ${Bun.version} is too old (Bun.SQL needs 1.4.4, ADR 0016).`, suggestion: 'Upgrade to Bun 1.4.4 or newer: `bun upgrade`.', environment: true },
       )
       const project = await loadProject(context.root)
+      const stack = detectStackFromRoot(context.root, project)
+      const isAstro = stack.blueprint.template === 'astro'
+      checks.push(
+        stack.drift.length > 0
+          ? { name: 'stack', status: 'warn', message: `${stack.blueprint.template} (${stack.source}), drift: ${stack.drift.join(' ')}`, suggestion: 'Run `fellow stack` to reconcile `.fellow/stack.json`.' }
+          : { name: 'stack', status: 'ok', message: `${stack.blueprint.template} (${stack.source}) · frontend:${stack.blueprint.answers.frontend} · db:${stack.blueprint.answers.database} · deploy:${stack.blueprint.deploy.target}` },
+      )
       const diagnostics = validateProject(project)
       const errorCount = diagnostics.filter((d) => d.severity === 'error').length
       checks.push(
         project.modules.length === 0
-          ? { name: 'modules', status: 'warn', message: 'No modules found.', suggestion: 'Run `fellow make:module <id>`.' }
+          ? isAstro
+            ? { name: 'modules', status: 'ok', message: 'Astro site (no Fellow server modules).' }
+            : { name: 'modules', status: 'warn', message: 'No modules found.', suggestion: 'Run `fellow make:module <id>`.' }
           : errorCount > 0
             ? { name: 'modules', status: 'fail', message: `${project.modules.length} module(s), ${errorCount} architecture error(s).`, suggestion: 'Run `fellow check`.' }
             : { name: 'modules', status: 'ok', message: `${project.modules.length} module(s), architecture valid.` },
       )
-      for (const pkg of ['nitro/builder', '@fellowframework/build']) {
+      const requiredRuntimePkgs = isAstro ? ['astro', '@fellowframework/astro'] : ['nitro/builder', '@fellowframework/build']
+      for (const pkg of requiredRuntimePkgs) {
         let found = false
         try {
           Bun.resolveSync(pkg, context.root)
@@ -170,7 +180,7 @@ export const projectCommands: Command[] = [
         checks.push(found ? { name: pkg, status: 'ok', message: 'installed' } : { name: pkg, status: 'fail', message: 'not installed', suggestion: 'Run `bun install`.', environment: true })
       }
       // Fellow builds and serves without Vite (ADR 0017); a leftover Vite setup means a second, unsupported toolchain.
-      const viteLeftovers = ['vite.config.ts', 'vite.config.js', 'vite.config.mjs'].filter((file) => existsSync(join(context.root, file)))
+      const viteLeftovers = isAstro ? [] : ['vite.config.ts', 'vite.config.js', 'vite.config.mjs'].filter((file) => existsSync(join(context.root, file)))
       if (viteLeftovers.length) checks.push({ name: 'toolchain', status: 'warn', message: `${viteLeftovers.join(', ')} found; Fellow does not use Vite.`, suggestion: 'Remove the Vite config and the vite / @vitejs/* dependencies.' })
       let env: ReturnType<typeof getEnv> | undefined
       try {
@@ -180,13 +190,22 @@ export const projectCommands: Command[] = [
         const details = (cause as FellowError).details as { variable: string; message: string }[] | undefined
         checks.push({ name: 'configuration', status: 'fail', message: details?.map((d) => `${d.variable}: ${d.message}`).join('; ') ?? String(cause), suggestion: 'Fix the variables in .env (see .env.example).', environment: true })
       }
+      const needsDatabase = stack.blueprint.answers.database === 'postgres' || project.modules.some((m) => m.migrations.length > 0)
+      const needsSecret =
+        stack.blueprint.answers.auth !== 'none' ||
+        stack.blueprint.answers.tenancy === 'multi' ||
+        project.modules.some((m) => m.routes.some((r) => r.contract.access !== 'public'))
       if (env) {
         checks.push(
           env.FELLOW_SECRET
             ? { name: 'secret', status: 'ok', message: 'FELLOW_SECRET is set.' }
-            : { name: 'secret', status: 'fail', message: 'FELLOW_SECRET is not set; authenticated routes will fail.', suggestion: 'Set FELLOW_SECRET in .env: `openssl rand -hex 32`.', environment: true },
+            : !needsSecret
+              ? { name: 'secret', status: 'ok', message: 'Not required (all routes are public).' }
+              : { name: 'secret', status: 'fail', message: 'FELLOW_SECRET is not set; authenticated routes will fail.', suggestion: 'Set FELLOW_SECRET in .env: `openssl rand -hex 32`.', environment: true },
         )
-        if (!env.DATABASE_URL) {
+        if (!env.DATABASE_URL && !needsDatabase) {
+          checks.push({ name: 'database', status: 'ok', message: 'Not configured (database="none").' })
+        } else if (!env.DATABASE_URL) {
           checks.push({ name: 'database', status: 'fail', message: 'DATABASE_URL is not set.', suggestion: 'Set DATABASE_URL in .env.', environment: true })
         } else {
           const health = await dbHealth()
@@ -268,6 +287,20 @@ export const projectCommands: Command[] = [
             }
           }
           await closeDb()
+        }
+        if (stack.blueprint.answers.cache === 'redis') {
+          checks.push(
+            process.env.FELLOW_CACHE === 'redis' && process.env.REDIS_URL
+              ? { name: 'cache', status: 'ok', message: 'Redis cache configured (FELLOW_CACHE=redis).' }
+              : { name: 'cache', status: 'warn', message: 'Stack expects Redis cache, but FELLOW_CACHE=redis / REDIS_URL is not set.', suggestion: 'Set FELLOW_CACHE=redis and REDIS_URL in .env.' },
+          )
+        }
+        if (stack.blueprint.answers.storage === 's3') {
+          checks.push(
+            process.env.FELLOW_STORAGE === 's3' && process.env.S3_BUCKET
+              ? { name: 'storage', status: 'ok', message: `S3 storage configured (bucket "${process.env.S3_BUCKET}").` }
+              : { name: 'storage', status: 'warn', message: 'Stack expects S3 storage, but FELLOW_STORAGE=s3 / S3_BUCKET is not set.', suggestion: 'Set FELLOW_STORAGE=s3, S3_BUCKET and credentials in .env.' },
+          )
         }
       }
       const failed = checks.filter((check) => check.status === 'fail')
@@ -352,22 +385,24 @@ export const projectCommands: Command[] = [
       }
       if (only !== null) intel.modules = intel.modules.filter((module) => module.id === only)
       const { diagnostics, ...data } = intel
+      const stackSummary = `${paint.bold('stack')}  ${intel.stack.blueprint.template} (${intel.stack.source}) · frontend:${intel.stack.blueprint.answers.frontend} · db:${intel.stack.blueprint.answers.database} · tenancy:${intel.stack.blueprint.answers.tenancy} · deploy:${intel.stack.blueprint.deploy.target}`
+      const modulesText = intel.modules
+        .map((module) =>
+          [
+            `${paint.bold(module.id)}@${module.version ?? '?'}  ${paint.dim(module.dir)}`,
+            ...module.routes.map((route) => `  ${route.method.padEnd(6)} ${route.path}  ${paint.dim(`${route.id} · ${accessLabel(route.access)} · tenant:${route.tenant}`)}`),
+            ...module.pages.map((page) => `  PAGE   ${page.path}  ${paint.dim(`${page.id} · ${page.component} · ${accessLabel(page.access)}`)}`),
+            ...module.entities.map((entity) => `  entity ${entity.name} → ${entity.table}`),
+            ...module.policies.map((policy) => `  policy ${policy.name}: ${policy.abilities.join(', ')}`),
+            ...Object.keys(module.roles).map((role) => `  role   ${role}`),
+            ...module.events.map((event) => `  event  ${event.name}@${event.version}`),
+          ].join('\n'),
+        )
+        .join('\n\n')
       return {
         data,
         diagnostics,
-        text: intel.modules
-          .map((module) =>
-            [
-              `${paint.bold(module.id)}@${module.version ?? '?'}  ${paint.dim(module.dir)}`,
-              ...module.routes.map((route) => `  ${route.method.padEnd(6)} ${route.path}  ${paint.dim(`${route.id} · ${accessLabel(route.access)} · tenant:${route.tenant}`)}`),
-              ...module.pages.map((page) => `  PAGE   ${page.path}  ${paint.dim(`${page.id} · ${page.component} · ${accessLabel(page.access)}`)}`),
-              ...module.entities.map((entity) => `  entity ${entity.name} → ${entity.table}`),
-              ...module.policies.map((policy) => `  policy ${policy.name}: ${policy.abilities.join(', ')}`),
-              ...Object.keys(module.roles).map((role) => `  role   ${role}`),
-              ...module.events.map((event) => `  event  ${event.name}@${event.version}`),
-            ].join('\n'),
-          )
-          .join('\n\n') || 'No modules.',
+        text: modulesText ? `${stackSummary}\n\n${modulesText}` : `${stackSummary}\n\nNo modules.`,
       }
     },
   },

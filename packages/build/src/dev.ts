@@ -13,7 +13,7 @@ import { build as buildNitro, createDevServer, createNitro, prepare } from 'nitr
 import { vueDefines, writeFile } from './client'
 import { appNitroConfig } from './nitro'
 import { aliasPlugin, compileSass, sassPlugin, vuePlugin } from './plugins'
-import { SHELL_FILE, readTemplate, renderShell } from './shell'
+import { SHELL_FILE, hasClientEntry, readTemplate, renderShell } from './shell'
 import { compileSfc } from './vue'
 
 export const DEV_PREFIX = '/_fellow/dev'
@@ -39,10 +39,13 @@ export interface DevServer {
 export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
   root = resolve(root)
   const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
-  const modules = createModuleServer(root, { hmr: options.hmr !== false, log })
-  await modules.prepare()
-  const { html } = readTemplate(root)
-  writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, readTemplate(root).entry)}`] }))
+  const hasClient = hasClientEntry(root)
+  const modules = hasClient ? createModuleServer(root, { hmr: options.hmr !== false, log }) : null
+  if (modules) {
+    await modules.prepare()
+    const { html, entry } = readTemplate(root)
+    writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, entry)}`] }))
+  }
 
   const port = options.port ?? 3000
   const hostname = options.hostname ?? 'localhost'
@@ -51,7 +54,7 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   let serverStartedAt = 0
   let serverBuiltAt = 0
   const startNitro = async () => {
-    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules.port, logLevel: 2 }) as never)
+    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules?.port, logLevel: 2 }) as never)
     nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
     nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
     server = createDevServer(nitro)
@@ -103,16 +106,16 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
         await server.close()
         await nitro.close()
         await startNitro()
-        modules.broadcast({ type: 'reload' })
+        modules?.broadcast({ type: 'reload' })
         return
       }
-      const hot = batch.filter(([file]) => modules.isBoundary(file) && existsSync(file))
-      if (hot.length === batch.length) {
+      const hot = modules ? batch.filter(([file]) => modules.isBoundary(file) && existsSync(file)) : []
+      if (modules && hot.length === batch.length) {
         for (const [file] of hot) modules.hotUpdate(file)
         return
       }
       await serverSettled(at)
-      modules.broadcast({ type: 'reload' })
+      modules?.broadcast({ type: 'reload' })
       log(`reloaded: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
     }, 30)
   })
@@ -125,7 +128,7 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
       watcher.close()
       await server.close()
       await nitro.close()
-      modules.stop()
+      modules?.stop()
     },
   }
 }

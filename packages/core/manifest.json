@@ -33,11 +33,11 @@
   ],
   "requirements": {
     "bun": ">=1.4.4",
-    "postgresql": "16",
+    "postgresql": "19",
     "nitro": "3.0.261103-rc",
     "list": [
       "Bun >= 1.4.4",
-      "PostgreSQL 16",
+      "PostgreSQL 19",
       "a PostgreSQL role that is not a superuser"
     ]
   },
@@ -83,6 +83,18 @@
       "description": "Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation."
     },
     {
+      "name": "astro",
+      "description": "Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>."
+    },
+    {
+      "name": "react",
+      "description": "React 19 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite)."
+    },
+    {
+      "name": "api",
+      "description": "Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services)."
+    },
+    {
       "name": "module",
       "description": "Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry."
     }
@@ -105,6 +117,7 @@
   "mcp": {
     "tools": [
       "fellow_intel",
+      "fellow_plan_stack",
       "fellow_context",
       "fellow_docs",
       "fellow_knowledge",

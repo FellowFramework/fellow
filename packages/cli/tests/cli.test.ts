@@ -72,8 +72,9 @@ test('generated code passes the architecture validator; violations fail check wi
   expect(broken.result.diagnostics.map((d) => d.id)).toEqual(['FW-ROUTE-008', 'FW-ROUTE-008'])
 })
 
-test('intel maps the generated slice; context finds it', async () => {
+test('intel maps the generated slice; context finds it; stack plans evolutions', async () => {
   const intel = await fellow('intel')
+  expect(intel.result.data.stack.blueprint.answers.database).toBe('postgres')
   const module = intel.result.data.modules[0]
   expect(module.routes.map((route: { id: string }) => route.id)).toEqual(['tasks.task.archive', 'tasks.tasks.create', 'tasks.tasks.get', 'tasks.tasks.list'])
   expect(module.tables).toEqual(['tasks_tasks'])
@@ -81,6 +82,19 @@ test('intel maps the generated slice; context finds it', async () => {
 
   const context = await fellow('context', 'archive', 'task')
   expect(context.result.data.results[0]).toMatchObject({ kind: 'route', name: 'tasks.task.archive' })
+
+  // Fresh interview outside existing project context
+  const fresh = await fellow('stack', '--fresh')
+  expect(fresh.exitCode).toBe(0)
+  expect(fresh.result.data.status).toBe('needs-input')
+  expect(fresh.result.data.nextQuestions[0].id).toBe('kind')
+
+  // Evolving the existing project stack produces an incremental diff
+  const evolved = await fellow('stack', '--storage', 's3', '--cache', 'redis', '--ask', 'true')
+  expect(evolved.exitCode).toBe(0)
+  expect(evolved.result.data.status).toBe('ready')
+  expect(evolved.result.data.diff.packagesToAdd.map((p: { name: string }) => p.name)).toContain('@fellowframework/ask')
+  expect(evolved.result.data.diff.envToAdd.map((e: { name: string }) => e.name)).toEqual(expect.arrayContaining(['FELLOW_CACHE', 'REDIS_URL', 'FELLOW_STORAGE', 'S3_BUCKET']))
 })
 
 test('tests that cannot reach the database are reported as environment failures, not code failures', async () => {

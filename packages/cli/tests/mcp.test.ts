@@ -39,6 +39,7 @@ test('exposes scoped tools and the skills as prompts, and nothing that needs a h
   expect(names.some((name) => /restore|backup/.test(name))).toBe(false)
   expect(names.some((name) => /approve|token/.test(name))).toBe(false)
   const { prompts } = await client.listPrompts()
+  expect(prompts.map((prompt) => prompt.name)).toContain('fellow-architect')
   expect(prompts.map((prompt) => prompt.name)).toContain('fellow-feature')
 })
 
@@ -77,6 +78,19 @@ test('free text is never read as an option, and the map can be asked one module 
   const unknown = await call('fellow_intel', { module: 'nope' })
   expect(unknown.isError).toBe(true)
   expect(unknown.body.exitCode).toBe(2)
+
+  // Stack Advisor works both for brand-new interviews (fresh: true) and evolving the current project.
+  const freshStack = await call('fellow_plan_stack', { fresh: true })
+  expect(freshStack.isError).toBe(false)
+  expect(freshStack.body.data.status).toBe('needs-input')
+  expect(freshStack.body.data.nextQuestions[0].id).toBe('kind')
+
+  const evolvedStack = await call('fellow_plan_stack', { answers: { storage: 's3', cache: 'redis' } })
+  expect(evolvedStack.isError).toBe(false)
+  expect(evolvedStack.body.data.status).toBe('ready')
+  expect(evolvedStack.body.data.diff.envToAdd.map((e: { name: string }) => e.name)).toEqual(
+    expect.arrayContaining(['FELLOW_CACHE', 'REDIS_URL', 'FELLOW_STORAGE', 'S3_BUCKET']),
+  )
 })
 
 /** A second server with small limits, to exercise truncation and timeouts quickly. */
@@ -162,7 +176,7 @@ test('credentials in URLs are masked, and truncation keeps valid JSON within the
 // Every tool must answer with the CLI's JSON result: an extra line on stdout would turn it into a false failure.
 test.skipIf(!process.env.DATABASE_URL)('every tool returns the CLI JSON result, never a raw-output fallback', async () => {
   const calls: [string, Record<string, unknown>][] = [
-    ['fellow_intel', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
+    ['fellow_intel', {}], ['fellow_plan_stack', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
     ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
     ['fellow_migrate', {}], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
     ['fellow_task_check', { id: 'no-such-task' }], ['fellow_task_evidence', { id: 'no-such-task', tests: false }],
