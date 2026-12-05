@@ -88,7 +88,7 @@
     },
     {
       "name": "react",
-      "description": "React 19 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite)."
+      "description": "React 19.3 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite)."
     },
     {
       "name": "api",

@@ -438,15 +438,15 @@ function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
           dependencies: {
             '@fellowframework/core': version,
             ...(ask ? { '@fellowframework/ask': version } : {}),
-            react: '^19.0.0',
-            'react-dom': '^19.0.0',
+            react: '^19.3.1',
+            'react-dom': '^19.3.1',
           },
           devDependencies: {
             '@fellowframework/build': version,
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
-            '@types/react': '^19.0.0',
-            '@types/react-dom': '^19.0.0',
+            '@types/react': '^19.3.0',
+            '@types/react-dom': '^19.3.0',
             nitro: '3.0.261103-rc',
             typescript: '^5.9.0',
           },
@@ -488,7 +488,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
       path: 'README.md',
       content: `# ${name}
 
-React 19 SPA paired with a [Fellow Framework](https://fellow.run) typed API in one Bun process (Bun.build + Nitro 3, no Vite).
+React 19.3 SPA paired with a [Fellow Framework](https://fellow.run) typed API in one Bun process (Bun.build + Nitro 3, no Vite).
 
 \`\`\`bash
 bun install
@@ -551,7 +551,7 @@ export function App() {
   return (
     <main className="page">
       <h1>${name}</h1>
-      <p>React 19 SPA talking to the Fellow typed API on the same origin (Bun.build + Nitro 3, no Vite).</p>
+      <p>React 19.3 SPA talking to the Fellow typed API on the same origin (Bun.build + Nitro 3, no Vite).</p>
       <p>API status: <code>{status ? \`\${status.status} (\${status.app})\` : 'loading…'}</code></p>
     </main>
   )
@@ -866,7 +866,7 @@ export const TEMPLATES = {
   web: 'Vue application with a home module (the default).',
   saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation.',
   astro: 'Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>.',
-  react: 'React 19 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite).',
+  react: 'React 19.3 SPA built by Bun.build on the same origin as a Fellow typed API (OpenAPI 3.1, browser-safe contracts, no Vite).',
   api: 'Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services).',
   module: 'Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry.',
 } as const

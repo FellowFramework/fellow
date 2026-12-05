@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, compileSfc, hasClientEntry, readTemplate, renderShell } from '../src'
-import { bundleDependencies, depId } from '../src/dev'
+import { bundleDependencies, createModuleServer, DEV_PREFIX, depId } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
 
@@ -96,6 +96,28 @@ test('buildApp succeeds for headless API-only projects with no index.html or Vue
     expect(built.client).toBeNull()
     expect(built.clientMs).toBe(0)
     expect(existsSync(join(root, '.output/server/index.mjs'))).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('createModuleServer auto-imports react/jsx-dev-runtime when transforming .tsx files', async () => {
+  const root = join(import.meta.dir, `.tmp-tsx-dev-${process.pid}`)
+  mkdirSync(join(root, 'src'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'index.html'), '<html><body><div id="app"></div><script type="module" src="/src/main.tsx"></script></body></html>')
+    writeFileSync(join(root, 'src/main.tsx'), 'export function App() { return <><h1>hi</h1></> }\n')
+    const server = createModuleServer(root, { hmr: false, log: () => {} })
+    try {
+      await server.prepare()
+      const res = await fetch(`http://127.0.0.1:${server.port}${DEV_PREFIX}/@fs/src/main.tsx`)
+      expect(res.status).toBe(200)
+      const code = await res.text()
+      expect(code).toContain(`${DEV_PREFIX}/@deps/react__jsx-dev-runtime.js`)
+      expect(code).toContain('jsxDEV')
+    } finally {
+      server.stop()
+    }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

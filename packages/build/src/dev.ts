@@ -143,7 +143,8 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
   let depsBuild: Promise<void> | null = null
   const versions = new Map<string, number>()
   const clients = new Set<ReadableStreamDefaultController<Uint8Array>>()
-  const transpiler = new Bun.Transpiler({ loader: 'ts', target: 'browser', define: vueDefines(false) })
+  const tsTranspiler = new Bun.Transpiler({ loader: 'ts', target: 'browser', define: vueDefines(false) })
+  const tsxTranspiler = new Bun.Transpiler({ loader: 'tsx', target: 'browser', autoImportJSX: true, define: vueDefines(false) })
 
   const broadcast = (event: object) => {
     const frame = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
@@ -174,8 +175,10 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
       code = `${hot}__fellowHot.css(${JSON.stringify(rel)}, ${JSON.stringify(css)})\n`
     } else if (ASSET.test(file) || query.has('url')) {
       code = `export default ${JSON.stringify(`${DEV_PREFIX}/@raw/${rel}`)}\n`
+    } else if (extname(file) === '.tsx' || extname(file) === '.jsx') {
+      code = tsxTranspiler.transformSync(readFileSync(file, 'utf8'))
     } else {
-      code = transpiler.transformSync(readFileSync(file, 'utf8'), extname(file) === '.tsx' ? 'tsx' : 'ts')
+      code = tsTranspiler.transformSync(readFileSync(file, 'utf8'))
     }
     return rewriteImports(code, dirname(file))
   }

@@ -4,7 +4,7 @@
 
 ## Context
 
-Fellow covers several distinct shapes of software: static Astro documentation and marketing sites with zero database, Vue 3 web applications, multi-tenant SaaS products with PostgreSQL row-level security, React 19 SPAs over a Fellow API, headless APIs, and publishable modules. Each shape combines optional capabilities (PostgreSQL 19 vs none, memory vs Redis cache, local disk vs S3/R2/MinIO storage, SMTP/database/webhook notifications, transactional jobs/workflows/schedules/SSE, `@fellowframework/ask`, OpenTelemetry and local Docker services).
+Fellow covers several distinct shapes of software: static Astro documentation and marketing sites with zero database, Vue 3 web applications, multi-tenant SaaS products with PostgreSQL row-level security, React 19.3 SPAs over a Fellow API, headless APIs, and publishable modules. Each shape combines optional capabilities (PostgreSQL 19 vs none, memory vs Redis cache, local disk vs S3/R2/MinIO storage, SMTP/database/webhook notifications, transactional jobs/workflows/schedules/SSE, `@fellowframework/ask`, OpenTelemetry and local Docker services).
 
 When a builder — especially a non-technical founder or domain expert — starts a project with an AI coding agent (Claude Code, OpenAI Codex, Qwen Code, Gemini CLI / Antigravity), the agent otherwise has to guess packages, templates and environment setup on the first turn. Guessing leads to unnecessary dependencies (installing Vue or PostgreSQL for a static site or stateless API), incompatible deploy targets (Cloudflare static with server routes), bloated legacy instruction files, or broken local RLS setups (Docker Postgres defaulting to a superuser role).
 
@@ -37,6 +37,6 @@ At the same time, Fellow never calls an LLM or assumes an AI provider.
 
 ## Consequences
 
-- Non-technical builders can describe what they want to build in everyday words and arrive at a validated, testable, minimal Fellow stack for Vue 3, Astro, React 19, or headless APIs without manually wiring templates, Docker RLS roles or `.env.example`.
+- Non-technical builders can describe what they want to build in everyday words and arrive at a validated, testable, minimal Fellow stack for Vue 3, Astro, React 19.3, or headless APIs without manually wiring templates, Docker RLS roles or `.env.example`.
 - Stack rules live in one pure TypeScript module in `@fellowframework/core`, preventing drift between the website MCP server, the CLI and project intelligence.
 - Root AI instruction files stay small, accurate to the actual stack, and aligned with each coding assistant's native conventions.
