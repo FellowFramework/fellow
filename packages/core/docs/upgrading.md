@@ -27,6 +27,10 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.21
+
+- Clean republication of `1.0.0-alpha.20` with all OIDC, 404, localization and documentation fixes.
+
 ## 1.0.0-alpha.20
 
 - **OIDC empty secret & HTTPS proxy fixes:** `defineConfig()` and `getEnv()` now treat empty string environment variables (`KEY=` in `.env`) as unset so optional fields such as `OIDC_CLIENT_SECRET=` no longer throw `config.invalid` (`500`); `createOidcClient().exchange()`/`callback()` now reconstruct the callback URL from `redirectUri` + query parameters so HTTPS reverse proxies terminating TLS never send `http://` to the token endpoint; generated `modules/oidc/tests/oidc.test.ts` sets isolated test values explicitly and passes even right after `cp .env.example .env`.

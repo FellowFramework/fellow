@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.21 (2026-12-07)
+
+### Release
+
+- Republished all `@fellowframework/*` packages cleanly at `1.0.0-alpha.21` (includes all fixes from `1.0.0-alpha.20`: OIDC empty secret & HTTPS reverse-proxy callback, real `404` on unknown paths and missing assets, localized `Welcome.vue`/`Welcome.tsx` screens, `errors.forbidden(code, message)`, worker-safe shared `Dockerfile`, clean `postgres-init.sql`, and updated `upgrading.md`).
+
 ## 1.0.0-alpha.20 (2026-12-07)
 
 ### Fixes & Polish

@@ -1,1 +1,1 @@
-export const FELLOW_VERSION = '1.0.0-alpha.20'
+export const FELLOW_VERSION = '1.0.0-alpha.21'
