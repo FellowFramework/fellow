@@ -72,7 +72,11 @@ It also registers an Astro middleware that appends HTTP `Link` headers pointing 
 // Cloudflare Worker serving dist/
 import { applyAgentHeaders } from '@fellowframework/astro/headers'
 
-const response = applyAgentHeaders(asset, url.pathname, { site: 'https://example.com', indexMarkdown: true })
+const response = applyAgentHeaders(asset, url.pathname, {
+  site: 'https://example.com',
+  indexMarkdown: true,
+  noindexPrefixes: ['/blog'], // emits X-Robots-Tag: noindex, nofollow on /blog and /blog/*
+})
 ```
 
 ## The documentation as a content collection

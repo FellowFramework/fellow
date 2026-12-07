@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/ask",
-  "version": "1.0.0-alpha.16",
+  "version": "1.0.0-alpha.17",
   "description": "Ask an application about itself in 11 languages: section search, the browser's built-in model, page translation, and agent tools offered through WebMCP and an MCP endpoint. One custom element, <fellow-ask>, for any front end.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",
@@ -29,7 +29,9 @@
   "type": "module",
   "sideEffects": [
     "./src/element.ts",
-    "./dist/element.js"
+    "./dist/element.js",
+    "./src/comments.ts",
+    "./dist/comments.js"
   ],
   "exports": {
     ".": {
@@ -42,6 +44,11 @@
       "bun": "./src/element.ts",
       "default": "./dist/element.js"
     },
+    "./comments": {
+      "types": "./src/comments.ts",
+      "bun": "./src/comments.ts",
+      "default": "./dist/comments.js"
+    },
     "./mcp": {
       "types": "./src/mcp.ts",
       "bun": "./src/mcp.ts",
@@ -53,7 +60,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "rm -rf dist && bun build src/index.ts src/element.ts --outdir dist --target browser --format esm --splitting --minify-syntax && bun build src/mcp.ts --outdir dist --target browser --format esm --minify-syntax --external '@modelcontextprotocol/server'"
+    "build": "rm -rf dist && bun build src/index.ts src/element.ts src/comments.ts --outdir dist --target browser --format esm --splitting --minify-syntax && bun build src/mcp.ts --outdir dist --target browser --format esm --minify-syntax --external '@modelcontextprotocol/server'"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "^2.4.0"

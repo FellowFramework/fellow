@@ -33,7 +33,8 @@ const commands: Command[] = [
   ...opsGeneratorCommands,
 ]
 const GLOBAL_OPTIONS = [
-  { name: 'json', type: 'boolean' as const, description: 'Print a single JSON object: { ok, command, exitCode, data, diagnostics }.' },
+  { name: 'json', type: 'boolean' as const, description: 'Print a single compact JSON object: { ok, command, exitCode, data, diagnostics }.' },
+  { name: 'pretty', type: 'boolean' as const, description: 'Pretty-print --json output with indentation (for human inspection).' },
   { name: 'cwd', type: 'string' as const, description: 'Project directory. Default: nearest directory containing modules/.' },
 ]
 // Commands whose remaining arguments are passed through to another tool.
@@ -44,7 +45,7 @@ const PASSTHROUGH = new Set(['dev', 'build'])
  * benchmarks (tool calls, correction cycles). Never logs option values that may hold secrets.
  */
 function logInvocation(root: string | null, name: string, argv: string[], exitCode: number, ms: number): void {
-  if (process.env.FELLOW_NO_LOG || ['help', 'version', 'mcp'].includes(name)) return
+  if (process.env.FELLOW_NO_LOG || ['help', 'version', 'mcp', 'hook'].includes(name)) return
   try {
     const project = root ?? findProjectRoot()
     if (!existsSync(join(project, 'modules'))) return
@@ -108,11 +109,12 @@ async function main(raw: string[]): Promise<number> {
   const head = end === -1 ? raw : raw.slice(0, end)
   const tail = end === -1 ? [] : raw.slice(end)
   const json = head.includes('--json')
+  const pretty = head.includes('--pretty')
   let cwd: string | undefined
   const options: string[] = []
   for (let index = 0; index < head.length; index++) {
     const arg = head[index]!
-    if (arg === '--json') continue
+    if (arg === '--json' || arg === '--pretty') continue
     if (arg === '--cwd') cwd = head[++index]
     else if (arg.startsWith('--cwd=')) cwd = arg.slice(6)
     else options.push(arg)
@@ -124,7 +126,7 @@ async function main(raw: string[]): Promise<number> {
     const exitCode = result.exitCode ?? EXIT.OK
     logInvocation(cwd ? resolve(cwd) : null, name, options, exitCode, performance.now() - started)
     if (json) {
-      const indent = process.env.FELLOW_INVOKER === 'mcp' ? undefined : 2
+      const indent = pretty && process.env.FELLOW_INVOKER !== 'mcp' ? 2 : undefined
       console.log(JSON.stringify({ ok: exitCode === EXIT.OK, command: name, exitCode, data: result.data ?? null, diagnostics: result.diagnostics ?? [] }, null, indent))
     } else {
       if (result.text) console.log(result.text)

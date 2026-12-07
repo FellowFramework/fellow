@@ -25,6 +25,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.17
+
+- 5-layer AI-agent architecture for Antigravity and Claude Code ([ADR 0027](adr/0027-layered-agent-architecture.md)): scoped `.agents/rules/` & `.claude/rules/`, 8 official skills (new `fellow-docs` and `fellow-security` with negative triggers), deterministic `fellow hook` (`PreToolUse` / `Stop` / `SessionStart`), isolated verifier/security/docs subagents, `fellow agent:setup`, `fellow agent:check` (`FW-AGENT-001`..`FW-AGENT-006`) and `fellow_agent_check` (20 MCP tools total);
+- `@fellowframework/core/edge` (`createEdgeAuth` Google OIDC + GitHub OAuth 2.0 PKCE, `createCommentsHandler`, `COMMENTS_PG_SCHEMA`), PostgreSQL 19 `createPostgresCommentStore` + `ensureCommentsSchema`, `<fellow-comments>` (`@fellowframework/ask/comments`) and `noindexPrefixes` in `@fellowframework/astro/headers` ([ADR 0026](adr/0026-edge-oauth-and-fellow-comments.md));
+- CLI `--json`, `createMcpEndpoint` and WebMCP now output compact 1-line JSON by default (pass `--pretty` for indented CLI output);
+- run `fellow agent:setup --dry-run` (or `fellow upgrade`) to adopt or refresh `.agents/` and `.claude/`.
+
 ## 1.0.0-alpha.16
 
 - opt-in server-side rendering with client hydration (`ssr: true` in `app.ts`, or `src/ssr.ts` / `src/ssr.tsx` via

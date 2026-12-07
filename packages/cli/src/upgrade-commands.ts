@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
-import { loadProject } from '@fellowframework/core/project'
+import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
+import { renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
 import { FELLOW_RANGE } from './generators'
@@ -110,6 +111,18 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
       if (!existsSync(target)) continue
       const current = readFileSync(skill.file, 'utf8')
       if (readFileSync(target, 'utf8') !== current) plan.push({ path, content: current, intent: 'update', reason: `skill ${skill.name} → ${FELLOW_VERSION}` })
+    }
+  }
+
+  // Keep Fellow-managed .agents/ and .claude/ rules, subagents, and hooks in sync when already installed (never touching custom user files).
+  if (existsSync(join(context.root, '.agents')) || existsSync(join(context.root, '.claude'))) {
+    const { blueprint } = detectStackFromRoot(context.root, project)
+    for (const file of renderAgentLayer(blueprint, { includeSkills: false, includeClaude: existsSync(join(context.root, '.claude')) })) {
+      const target = join(context.root, file.path)
+      if (!existsSync(target)) continue
+      if (readFileSync(target, 'utf8') !== file.content) {
+        plan.push({ path: file.path, content: file.content, intent: 'update', reason: `agent layer ${file.path} → ${FELLOW_VERSION}` })
+      }
     }
   }
 

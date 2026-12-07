@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/astro",
-  "version": "1.0.0-alpha.16",
+  "version": "1.0.0-alpha.17",
   "description": "Fellow Framework Astro integration: framework documentation collection, generated agent routes, virtual:fellow manifest and Fellow routes as Astro endpoints.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/astro",
@@ -10,7 +10,16 @@
     "directory": "packages/astro"
   },
   "bugs": "https://github.com/FellowFramework/fellow/issues",
-  "keywords": ["fellow", "framework", "bun", "astro", "astro-integration", "withastro", "content-loader", "docs"],
+  "keywords": [
+    "fellow",
+    "framework",
+    "bun",
+    "astro",
+    "astro-integration",
+    "withastro",
+    "content-loader",
+    "docs"
+  ],
   "publishConfig": {
     "access": "public",
     "tag": "alpha"
@@ -21,9 +30,13 @@
     "./docs": "./src/docs.ts",
     "./headers": "./src/headers.ts",
     "./template": "./src/template.ts",
-    "./virtual": { "types": "./src/virtual.d.ts" }
+    "./virtual": {
+      "types": "./src/virtual.d.ts"
+    }
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "engines": {
     "bun": ">=1.4.4"
   },

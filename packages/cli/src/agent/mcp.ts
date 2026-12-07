@@ -10,7 +10,7 @@ import { listSkills, readSkill } from './skills'
 const BIN = join(import.meta.dir, '..', 'bin.ts')
 
 /** Options agents may never pass through MCP: they bypass review or need a human. */
-const FORBIDDEN_OPTIONS = new Set(['force', 'allow-destructive', 'json', 'cwd'])
+const FORBIDDEN_OPTIONS = new Set(['force', 'allow-destructive', 'json', 'pretty', 'cwd'])
 
 /** A tool call that runs longer is stopped with its whole process tree (tests, tsc). */
 const DEFAULT_TIMEOUT_MS = 600_000
@@ -287,6 +287,17 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
         ...tool,
       },
       ({ table }, ctx) => run('fellow_schema', ['schema', ...(table ? ['--table', table] : [])], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_agent_check',
+      {
+        title: 'Agent layer check',
+        description: 'Validate the layered .agents/ configuration (rules frontmatter, skills, custom subagent tool allowlist, hooks.json schema, context budgets, and docs drift).',
+        inputSchema: z.object({ strict: z.boolean().default(false) }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ strict }, ctx) => run('fellow_agent_check', ['agent:check', ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
     )
 
     for (const skill of listSkills()) {

@@ -194,6 +194,13 @@ test('agentLinkHeaders and applyAgentHeaders attach alternate Markdown and canon
   expect(link.match(/<\/llms\.txt>/g)).toHaveLength(1)
   expect(link).toContain('</docs/routes.md>; rel="alternate"; type="text/markdown"')
   expect(applyAgentHeaders(new Response('not found', { status: 404 }), '/docs/missing').headers.get('link')).toBeNull()
+
+  const blogRes = applyAgentHeaders(new Response('<html></html>'), '/blog/fellow-key-concept', { site: 'https://fellow.run', noindexPrefixes: ['/blog'] })
+  expect(blogRes.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+  const blogIndexRes = applyAgentHeaders(new Response('<html></html>'), '/blog', { site: 'https://fellow.run', noindexPrefixes: ['/blog'] })
+  expect(blogIndexRes.headers.get('x-robots-tag')).toBe('noindex, nofollow')
+  const docsRes = applyAgentHeaders(new Response('<html></html>'), '/docs/routes', { site: 'https://fellow.run', noindexPrefixes: ['/blog'] })
+  expect(docsRes.headers.get('x-robots-tag')).toBeNull()
 })
 
 test('headers.ts bundles for edge/browser runtimes without Node or Bun imports', async () => {

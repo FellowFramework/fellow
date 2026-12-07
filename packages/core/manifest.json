@@ -138,7 +138,8 @@
       "fellow_diagnose",
       "fellow_queue_status",
       "fellow_dev_status",
-      "fellow_schema"
+      "fellow_schema",
+      "fellow_agent_check"
     ],
     "neverExposed": [
       "approvals",

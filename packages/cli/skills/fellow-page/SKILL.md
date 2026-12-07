@@ -1,6 +1,6 @@
 ---
 name: fellow-page
-description: Add a Vue 3 or React 19 page to a Fellow module — server page contract with typed props, the component, client calls through the generated API, optional SSR hydration, and tests.
+description: Adds a Vue 3 or React 19 Inertia page to a Fellow module — server page contract with typed props, SSR-safe component, generated API client calls, and tests. Don't use for headless JSON API routes or Astro static pages (use fellow-feature instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---

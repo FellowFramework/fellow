@@ -28,7 +28,7 @@ for (const name of order) {
   // @fellowframework/ask is used outside Bun, so it ships compiled JavaScript (dist/ is not in git).
   if (name === 'ask') {
     await $`bun run build`.cwd(cwd)
-    for (const file of ['dist/index.js', 'dist/element.js', 'dist/mcp.js']) {
+    for (const file of ['dist/index.js', 'dist/element.js', 'dist/comments.js', 'dist/mcp.js']) {
       if (!(await Bun.file(join(cwd, file)).exists())) throw new Error(`packages/ask/${file} was not built`)
     }
   }

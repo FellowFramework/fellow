@@ -18,6 +18,7 @@ import { EXIT, UsageError, renderDiagnostics, requireArg, type Command } from '.
 import { detectActiveAssistants, loadStackInput, parseAssistantsFlag } from './stack-commands'
 import { writeClientTypes } from './commands'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
+import { renderAgentLayer } from './agent/layer'
 
 const GITIGNORE = `node_modules
 .output
@@ -1031,7 +1032,7 @@ export function templateFiles(
   }
 
   // Generate lean, stack-tailored AI instruction files (CLAUDE.md, AGENTS.md, QWEN.md, GEMINI.md)
-  // for the chosen assistant(s), following 2026 context-engineering practices.
+  // plus the 5-layer .agents/ architecture (scoped rules, skills, subagents, deterministic hooks).
   const effectiveBlueprint =
     bp ??
     planStack({
@@ -1039,6 +1040,9 @@ export function templateFiles(
       useDefaults: true,
     }).blueprint!
   add(renderInstructionFiles(effectiveBlueprint))
+  if (effectiveBlueprint.answers.assistants.length > 0) {
+    add(renderAgentLayer(effectiveBlueprint))
+  }
 
   if (bp) {
     // Sync @fellowframework/ask into package.json when enabled in the blueprint.

@@ -52,7 +52,9 @@ test('registerTools offers every tool to the browser agent, as text, and reports
   } finally {
     console.warn = warn
   }
-  expect(JSON.parse(await offered.get('shop_status')!.execute({}))).toEqual({ open: true, version: '1.2.3' })
+  const rawStatus = await offered.get('shop_status')!.execute({})
+  expect(rawStatus).toBe('{"open":true,"version":"1.2.3"}')
+  expect(JSON.parse(rawStatus)).toEqual({ open: true, version: '1.2.3' })
   expect(await offered.get('shop_search')!.execute({ query: 'refunds card' })).toContain('## Refunds')
   expect(offered.get('shop_search')!.inputSchema).toMatchObject({ required: ['query'], properties: { limit: { maximum: 5 } } })
   expect(used).toEqual(['shop_status', 'shop_search'])
@@ -77,7 +79,9 @@ test('the MCP endpoint serves the same tools to the official client, with struct
     expect(found.content[0]!.text).toStartWith('## Shipping')
     const state = await client.callTool({ name: 'shop_status', arguments: {} })
     expect(state.structuredContent).toEqual({ open: true, version: '1.2.3' })
-    expect(JSON.parse((state.content as { text: string }[])[0]!.text)).toEqual({ open: true, version: '1.2.3' })
+    const stateText = (state.content as { text: string }[])[0]!.text
+    expect(stateText).toBe('{"open":true,"version":"1.2.3"}')
+    expect(JSON.parse(stateText)).toEqual({ open: true, version: '1.2.3' })
 
     const invalid = (await client.callTool({ name: 'shop_explain', arguments: { code: 12 } })) as { isError?: boolean; content: { text: string }[] }
     expect(invalid.isError).toBe(true)

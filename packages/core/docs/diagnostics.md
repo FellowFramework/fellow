@@ -80,6 +80,12 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-DOCS-003 | error | Documentation mentions an unknown diagnostic id |
 | FW-DOCS-004 | error | Documentation imports a name the package does not export |
 | FW-DOCS-005 | warning | Project documentation references a file that does not exist |
+| FW-AGENT-001 | error | `.agents/rules/*.md` is missing YAML frontmatter, uses an invalid `trigger`, or has an unquoted `*` glob |
+| FW-AGENT-002 | warning | Root instruction file (> 8 KB) or `.agents/` rule/skill (> 24 KB) exceeds recommended context budget |
+| FW-AGENT-003 | error | Nested subdirectory inside `.agents/rules/` without `.agents/rules.json` (silently ignored by Antigravity) |
+| FW-AGENT-004 | error | `.agents/skills/*/SKILL.md` is missing YAML frontmatter, `description`, or exceeds skill metadata limits |
+| FW-AGENT-005 | error | `.agents/agents/*.md` is missing required frontmatter or declares an unknown/misspelled tool name |
+| FW-AGENT-006 | error | `.agents/hooks.json` is invalid JSON, declares an unknown lifecycle event, or uses the wrong handler shape |
 | FW-AUDIT-001 | error | Audit hash chain broken: entries were altered or removed outside the framework |
 | FW-JOB-001 | error | Job, workflow, schedule or channel not named `<module>.<...>` |
 | FW-DIAG-001 | error | `fellow diagnose` found nothing for the id given |

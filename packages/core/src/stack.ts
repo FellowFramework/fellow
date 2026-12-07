@@ -984,10 +984,12 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     ? [
         '- Keep framework facts driven by `virtual:fellow` (`manifest`, `version`, `fill`) instead of hardcoding them.',
         '- Check `.fellow/stack.json` and `docs/adr/0001-stack.md` before changing hosting or adding server endpoints.',
+        '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
       ]
     : [
         '- Prefer `bun fellow make:* --dry-run` before writing new modules, routes or resources; let `fellow check --tests` enforce architecture and types.',
         '- Read `.fellow/stack.json` and `docs/adr/0001-stack.md` for active stack decisions; evolve services via `bun fellow stack --json`.',
+        '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
         '- Never run `fellow approve` or bypass approvals: stop and ask a human before destructive migrations, auth/secret changes or production deploys.',
       ]
 
@@ -1005,13 +1007,15 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
   ].join('\n')
 
   // Single source of truth: put the canonical lean body in AGENTS.md when Codex is included (or the first selected
-  // assistant's file otherwise), and link every other selected tool via native `@<primary>` import.
+  // assistant's file otherwise), and link every other selected tool via its native include syntax.
+  // Note: Antigravity loads AGENTS.md natively and uses `@[label](path)` to inline other files (`@CLAUDE.md` only resolves path).
   const primary: StackAssistant = selected.includes('codex') ? 'codex' : selected[0]!
   const primaryPath = ASSISTANT_FILES[primary]
   const out: { path: string; content: string }[] = [{ path: primaryPath, content: canonical }]
   for (const assistant of selected) {
     if (assistant === primary) continue
-    out.push({ path: ASSISTANT_FILES[assistant], content: `@${primaryPath}\n` })
+    const link = assistant === 'gemini' && primaryPath !== 'AGENTS.md' ? `@[Project Instructions](${primaryPath})\n` : `@${primaryPath}\n`
+    out.push({ path: ASSISTANT_FILES[assistant], content: link })
   }
   return out
 }

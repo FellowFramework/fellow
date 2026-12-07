@@ -16,7 +16,21 @@ No AI provider is required or assumed.
 | Approve | `fellow approve <action> <target>` (a person) | High-risk actions are bound to a human decision |
 
 The workflows are written down as versioned skills: `fellow skills`, `fellow skills <name>`,
-`fellow skills:install --target .claude/skills`.
+`fellow skills:install --target .claude/skills`, or the full layered setup via `fellow agent:setup` and `fellow agent:check`.
+
+## Layered agent architecture (why one AGENTS.md is not enough)
+
+A single `AGENTS.md` file loads unconditionally on every turn (`always_on`), dilutes context as a project grows, cannot deterministically block dangerous actions, and cannot isolate verification from implementation. Fellow scaffolds and validates a **5-layer agent architecture** ([ADR 0027](adr/0027-layered-agent-architecture.md)):
+
+| Layer | Location | Role | Enforced by |
+|---|---|---|---|
+| 1. Lean root + scoped rules | `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `QWEN.md` + `.agents/rules/*.md` + `.claude/rules/*.md` | Project-wide facts in root (< 35 lines); domain invariants loaded conditionally via Antigravity `trigger: glob`/`model_decision` and Claude Code `paths:` | `fellow agent:check` (`FW-AGENT-001..003`) |
+| 2. Progressive skills | `.agents/skills/*/SKILL.md` + `.claude/skills/*/SKILL.md` | Multi-step workflows (`fellow-architect`, `fellow-feature`, `fellow-fix`, `fellow-migration`, `fellow-page`, `fellow-review`, `fellow-docs`, `fellow-security`) with negative triggers | `fellow agent:check` (`FW-AGENT-004`) |
+| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | Hard `PreToolUse` gates (blocks `fellow approve`, `.fellow/approvals.json` edits, Node/`npm`, private keys; escalates destructive DDL/git/env) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006` |
+| 4. Custom subagents | `.agents/agents/*.md` + `.claude/agents/*.md` | Clean-context verification without confirmation bias (`fellow-verifier`, `fellow-security-auditor`, `fellow-docs-steward`) with least-privilege tool allowlists (`disallowedTools` in Claude Code) | `fellow agent:check` (`FW-AGENT-005`) |
+| 5. Continuous learning | `/learn` + `fellow agent:check` | Turn session corrections into scoped rules or skills instead of bloating root instruction files | `fellow check` + `fellow docs:check` |
+
+`fellow new` generates this layout automatically whenever assistants are enabled (`--assistants none` omits it). Existing projects can add or refresh it with `fellow agent:setup --dry-run` and `fellow upgrade`.
 
 ## Permanent instruction files
 
@@ -29,7 +43,7 @@ The workflows are written down as versioned skills: `fellow skills`, `fellow ski
 | OpenAI Codex (and universal standard) | `AGENTS.md` | Permanent project instructions |
 | Gemini CLI / Antigravity | `GEMINI.md` | Permanent project instructions |
 
-Files stay deliberately short (under ~30 lines) following modern context-engineering rules: exact runtime/stack facts, operational commands, progressive disclosure pointers (`fellow intel --json`, `fellow context --pack --json`, `fellow docs`, `fellow mcp`), and human approval boundaries — never repeating rules that `fellow check` enforces mechanically. When multiple assistants are selected, one canonical file holds the body and the others import it with `@<file>`.
+Files stay deliberately short (under ~35 lines) following modern context-engineering rules: exact runtime/stack facts, operational commands, progressive disclosure pointers (`fellow intel --json`, `fellow context --pack --json`, `fellow docs`, `fellow mcp`, `.agents/`), and human approval boundaries — never repeating rules that `fellow check` enforces mechanically. When multiple assistants are selected, one canonical file holds the body and the others include it using each tool's native include syntax (`@AGENTS.md`, or `@[Project Instructions](CLAUDE.md)` in `GEMINI.md` when `AGENTS.md` is not generated).
 
 ## Task plan
 
@@ -112,6 +126,7 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 | `fellow_errors`, `fellow_diagnose`, `fellow_queue_status` | Error groups, one failure explained, queues and workers | read |
 | `fellow_dev_status` | Live `fellow dev` server health, rebuild/HMR counters and recent bundling/browser errors | read |
 | `fellow_schema` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and RLS policies (metadata only) | read |
+| `fellow_agent_check` | Validate `.agents/` rules frontmatter, skills, custom subagent tool allowlists, `hooks.json` schema, context budgets and docs drift | read |
 
 The skills are offered as prompts. Approvals, tokens, backups, destructive migrations and forced overwrites are not
 exposed. Every tool runs the CLI in its own process group:
@@ -123,7 +138,7 @@ exposed. Every tool runs the CLI in its own process group:
   `preview` and a `hint` on how to narrow the call;
 - when the CLI fails before writing its result, the end of its output comes back with credentials in URLs masked.
 
-Every result is the CLI's compact JSON object twice: as text (minified to save ~45% of context tokens), and as
+Every result is the CLI's compact JSON object twice: as minified text (saving ~45% of context tokens, matching `--json` in the CLI and `createMcpEndpoint` / WebMCP in `@fellowframework/ask`), and as
 `structuredContent` for clients that read structured results. Each tool declares it in `outputSchema`: always `ok`,
 `command` and `exitCode`, then what the command returns (`data`, `diagnostics`, or `truncated` and `preview`). The
 server uses the official MCP TypeScript SDK v2; Fellow's tests drive it with clients of both SDK 1.x and 2.x
@@ -144,10 +159,11 @@ claude mcp add --transport http fellow-docs https://fellow.run/mcp
 
 ## Documentation drift
 
-`fellow docs:check` verifies that the project docs mention only existing commands, options, diagnostics and files;
-`--framework` checks the framework docs and skills (run in Fellow's own test suite).
+`fellow docs:check` verifies that the project docs, root instruction files, and `.agents/` rules/skills/subagents mention only existing commands, options, diagnostics and files;
+`--framework` checks the framework docs and skills (run in Fellow's own test suite). `fellow agent:check` validates `.agents/` frontmatter, context budgets, subagent tools and `hooks.json` (`FW-AGENT-001`..`FW-AGENT-006`).
 
 ## Benchmark
 
 `benchmarks/agent` in the Fellow repository: tasks on a reference application, judged by hidden acceptance tests,
-the validator and the scope of the change, with metrics taken from the CLI logs. See its README.
+the validator and the scope of the change, with metrics taken from the CLI logs. See its README. Planned zero-install
+retrieval roadmap (contract-graph expansion and browser/OS built-in embeddings): [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).

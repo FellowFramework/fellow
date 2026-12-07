@@ -5,7 +5,7 @@ import type { Command } from '../runtime'
 import { DOCS_DIR } from './search'
 import { SKILLS_DIR } from './skills'
 
-const GLOBAL_OPTIONS = new Set(['json', 'cwd', 'help', 'version'])
+const GLOBAL_OPTIONS = new Set(['json', 'pretty', 'cwd', 'help', 'version'])
 
 /** Exported names of a package entry point (values and types), read from its source. */
 function exportedNames(specifier: string, root?: string): Set<string> {
@@ -123,7 +123,18 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
       for (const path of docFiles(SKILLS_DIR)) files.push({ path, display: `@fellowframework/cli/skills/${relative(SKILLS_DIR, path)}`, project: false })
     }
     if (scope !== 'framework') {
-      for (const path of [join(root, 'AGENTS.md'), join(root, 'README.md'), ...docFiles(join(root, 'docs'))]) if (existsSync(path)) files.push({ path, display: relative(root, path), project: hasModules })
+      const rootDocs = ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md', 'QWEN.md', 'README.md'].map((name) => join(root, name))
+      const agentDocs = [
+        ...docFiles(join(root, '.agents', 'rules')),
+        ...docFiles(join(root, '.agents', 'skills')),
+        ...docFiles(join(root, '.agents', 'agents')),
+        ...docFiles(join(root, '.claude', 'rules')),
+        ...docFiles(join(root, '.claude', 'skills')),
+        ...docFiles(join(root, '.claude', 'agents')),
+      ]
+      for (const path of [...rootDocs, ...docFiles(join(root, 'docs')), ...agentDocs]) {
+        if (existsSync(path)) files.push({ path, display: relative(root, path), project: hasModules })
+      }
     }
   }
 

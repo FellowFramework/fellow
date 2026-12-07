@@ -61,8 +61,10 @@ jobs:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - run: bun packages/cli/src/bin.ts docs:check --framework
+      - run: bun packages/cli/src/bin.ts agent:check --strict
       # Database tests are skipped without DATABASE_URL; browser tests are skipped without Playwright.
-      - run: bun test packages
+      - run: bun --no-env-file test packages
         env:
           FELLOW_NO_LOG: '1'
 

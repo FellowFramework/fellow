@@ -1,6 +1,6 @@
 ---
 name: fellow-review
-description: Review a change in a Fellow application from evidence — scope, contracts, migrations, tests, risks and approvals — before it is merged.
+description: Reviews a change in a Fellow application from verifiable evidence — scope, contracts, migrations, tests, risks and approvals — before merge. Don't use for fixing failing tests or deep security audits (use fellow-fix or fellow-security instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---

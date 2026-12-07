@@ -173,6 +173,14 @@ export default { fetch: (request: Request) => (new URL(request.url).pathname ===
 - https://fellow.run is the reference: one module of tools, registered on its pages and served at
   https://fellow.run/mcp.
 
+## Authenticated comments (`<fellow-comments>`)
+
+`@fellowframework/ask/comments` ships a zero-dependency custom element (`<fellow-comments slug="..." />`) paired with
+`createEdgeAuth` and `createCommentsHandler` from `@fellowframework/core/edge` (Google and GitHub OAuth with PKCE,
+signed `HttpOnly` sessions, CSRF) and `createPostgresCommentStore` (PostgreSQL 19 via `Bun.SQL`). All user text is
+rendered strictly via `textContent` (no raw HTML) so sites stay first-party without third-party comment trackers or
+external databases ([ADR 0026](adr/0026-edge-oauth-and-fellow-comments.md)).
+
 ## Limits
 
 - **The built-in model exists in recent desktop Chrome.** Elsewhere the element shows the sections found. Both
@@ -181,3 +189,4 @@ export default { fetch: (request: Request) => (new URL(request.url).pathname ===
   documentation gives vague answers: the fix is in `docs/`.
 - **Translation happens in the browser**, so search engines still see the original language.
 - **WebMCP is a proposal** that few browsers ship; the tool is registered where it exists and ignored elsewhere.
+- **Semantic embeddings are deferred** until zero-install browser/OS primitives (such as Chrome's proposed Embedding API) mature and prove gains in `benchmarks/agent`: see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).

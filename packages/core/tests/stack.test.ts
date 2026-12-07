@@ -238,6 +238,12 @@ test('renderInstructionFiles emits lean, stack-tailored files per selected assis
   expect(allFiles[2]!.content).toBe('@AGENTS.md\n')
   expect(allFiles[3]!.content).toBe('@AGENTS.md\n')
 
+  // Claude + Gemini (no AGENTS.md): GEMINI.md uses Antigravity's inline syntax `@[Project Instructions](CLAUDE.md)`.
+  const claudeGeminiBp = planStack({ answers: { projectName: 'portal', kind: 'api', database: 'none', assistants: ['claude', 'gemini'] }, useDefaults: true }).blueprint!
+  const claudeGeminiFiles = renderInstructionFiles(claudeGeminiBp)
+  expect(claudeGeminiFiles.map((f) => f.path)).toEqual(['CLAUDE.md', 'GEMINI.md'])
+  expect(claudeGeminiFiles[1]!.content).toBe('@[Project Instructions](CLAUDE.md)\n')
+
   // None selected: emits zero instruction files.
   const noneBp = planStack({ answers: { projectName: 'bare', kind: 'api', database: 'none', assistants: [] }, useDefaults: true }).blueprint!
   expect(renderInstructionFiles(noneBp)).toEqual([])

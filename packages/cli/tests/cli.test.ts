@@ -10,7 +10,7 @@ async function fellow(...args: string[]) {
   const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
   const stdout = await new Response(child.stdout).text()
   const exitCode = await child.exited
-  return { exitCode, result: JSON.parse(stdout) as { ok: boolean; exitCode: number; data: any; diagnostics: { id: string; file?: string }[] } }
+  return { exitCode, stdout, result: JSON.parse(stdout) as { ok: boolean; exitCode: number; data: any; diagnostics: { id: string; file?: string }[] } }
 }
 
 beforeAll(() => {
@@ -19,13 +19,19 @@ beforeAll(() => {
 })
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
-test('help describes every command in machine-readable form', async () => {
-  const { exitCode, result } = await fellow('help')
+test('help describes every command in machine-readable form (compact by default, indented with --pretty)', async () => {
+  const { exitCode, stdout, result } = await fellow('help')
   expect(exitCode).toBe(0)
+  expect(stdout.trim()).not.toContain('\n')
   const names = result.data.commands.map((command: { name: string }) => command.name)
   expect(names).toContain('make:resource')
   expect(names).toContain('check')
   expect(result.data.exitCodes).toBeDefined()
+
+  const pretty = await fellow('help', '--pretty')
+  expect(pretty.exitCode).toBe(0)
+  expect(pretty.stdout).toContain('\n  "ok": true')
+  expect(pretty.result).toEqual(result)
 })
 
 test('usage errors exit with 2 and a diagnostic', async () => {

@@ -39,7 +39,7 @@ export function createMcpEndpoint(options: McpEndpointOptions): McpEndpoint {
           { title: tool.title, description: tool.description, inputSchema: fromJsonSchema<Record<string, unknown>>(tool.inputSchema as JsonSchemaType), annotations: tool.annotations },
           async (args: Record<string, unknown>) => {
             const result = await tool.run(args)
-            const text = typeof result === 'string' ? result : JSON.stringify(result, null, 2)
+            const text = typeof result === 'string' ? result : JSON.stringify(result)
             const structured = result !== null && typeof result === 'object' && !Array.isArray(result)
             return { content: [{ type: 'text' as const, text }], ...(structured ? { structuredContent: result as Record<string, unknown> } : {}) }
           },

@@ -1,6 +1,6 @@
 # CLI
 
-Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is one object:
+Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the output is one compact JSON line (saving ~45% of context tokens for agents and pipelines; add `--pretty` for indented output):
 
 ```json
 { "ok": true, "command": "check", "exitCode": 0, "data": {}, "diagnostics": [] }
@@ -40,6 +40,9 @@ Every command accepts `--json` and `--cwd <dir>`. With `--json` the output is on
 | `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`) |
 | `fellow approve <action> <target>` / `fellow approvals` | Human approvals (interactive only) |
 | `fellow skills [name]` / `fellow skills:install` | Official agent skills |
+| `fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]` | Generate the layered `.agents/` (and native `.claude/`) architecture: scoped rules, skills, custom subagents and hooks |
+| `fellow agent:check [--strict]` | Validate `.agents/` and `.claude/` rules, skills, subagent tool allowlists, hooks schemas and docs drift (`FW-AGENT-001`..`FW-AGENT-006`) |
+| `fellow hook <pre-tool\|stop\|session-start> [--format auto\|antigravity\|claude]` | Execute deterministic AI-agent lifecycle hooks for Antigravity and Claude Code (stdin JSON -> stdout decision JSON; never exposed over MCP) |
 | `fellow mcp` | MCP server (stdio) |
 | `fellow docs [topic]` | Documentation and decisions (`adr/...`) of the installed version |
 | `fellow module:validate <id>` / `fellow module:graph` | Validate one module / dependency graph |

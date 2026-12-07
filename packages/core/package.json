@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.16",
+  "version": "1.0.0-alpha.17",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
@@ -35,6 +35,7 @@
     "./testing": "./src/testing.ts",
     "./project": "./src/project/index.ts",
     "./contracts": "./src/contracts.ts",
+    "./edge": "./src/edge.ts",
     "./manifest": "./src/manifest.ts",
     "./manifest.json": "./manifest.json",
     "./stack": "./src/stack.ts",

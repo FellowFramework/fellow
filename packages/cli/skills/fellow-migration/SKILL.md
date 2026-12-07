@@ -1,6 +1,6 @@
 ---
 name: fellow-migration
-description: Change the database schema of a Fellow module safely — new migration files, tenant isolation, and human approval for destructive changes.
+description: Changes the PostgreSQL 19 schema of a Fellow module safely — new immutable migration files, forced RLS tenant isolation, and human approval for destructive DDL. Don't use for read-only queries, seed factories, or route logic (use fellow-feature instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---

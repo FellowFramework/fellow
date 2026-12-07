@@ -1,6 +1,6 @@
 ---
 name: fellow-architect
-description: Interview the user in plain language to choose or evolve a Fellow Framework stack (front end, database, tenancy, auth, cache, storage, notifications, operations, ask, deploy, AI assistant instruction files) before scaffolding or changing infrastructure.
+description: Interviews the user in plain language to choose or evolve a Fellow Framework stack before scaffolding or changing infrastructure. Don't use for routine feature code, migrations, or bug fixes (use fellow-feature, fellow-migration, or fellow-fix instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---
@@ -46,8 +46,8 @@ Ask the user to confirm (or adjust any decision) before creating or editing file
 
 Before extending or customizing `CLAUDE.md`, `QWEN.md`, `AGENTS.md` or `GEMINI.md`:
 
-- Check the current official context-engineering guidance for the active assistant (for Claude Code, the Claude 5+ context-engineering rules: keep the file short, rely on model judgment, use progressive disclosure via `fellow intel --json` / `fellow context --pack --json` / `fellow docs` / `fellow mcp`, and never repeat rules already enforced by `fellow check`).
-- Prefer one canonical instruction file and `@<file>` imports when a team uses more than one assistant so rules never drift.
+- Keep root instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`) lean and route domain invariants into `.agents/rules/*.md`, multi-step workflows into `.agents/skills/*/SKILL.md`, deterministic gates into `.agents/hooks.json`, and isolated verification into `.agents/agents/*.md` (`bun fellow agent:setup` / `bun fellow agent:check`).
+- Prefer one canonical root instruction file and native includes when a team uses more than one assistant so rules never drift.
 
 ### For a new project
 
@@ -63,8 +63,8 @@ Then follow the blueprint's `commands.setup` and `commands.verify`:
 
 - For Vue and React templates: `bun fellow types`.
 - If `.env.example` lists variables: `cp .env.example .env` (and start `docker compose up -d` if `docker-compose.yml` was generated).
-- For non-Astro apps: `bun fellow skills:install`, `bun fellow doctor`, `bun fellow migrate` (when using PostgreSQL 19), and `bun fellow check --tests`.
-- For Astro sites: `bun run build` and `bun run check`.
+- For non-Astro apps: `bun fellow agent:check`, `bun fellow doctor`, `bun fellow migrate` (when using PostgreSQL 19), and `bun fellow check --tests`.
+- For Astro sites: `bun fellow agent:check`, `bun run build` and `bun run check`.
 
 ### For an existing project
 

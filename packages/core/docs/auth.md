@@ -12,6 +12,10 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
 - **OpenID Connect**. `createOidcClient({ issuer, clientId, clientSecret, redirectUri })` gives `authorizationUrl()`
   and `callback(url)`: authorization code with PKCE; state and nonce are single-use and kept server-side for
   10 minutes; the ID token signature, issuer and audience are verified. Map the claims to a user, then `startSession`.
+- **Edge OAuth (Google & GitHub)**. `@fellowframework/core/edge` exports `createEdgeAuth` (pure Web Crypto + `fetch`,
+  zero Bun/Node imports — runs identically in Cloudflare Workers and Bun) with PKCE S256 for Google and GitHub,
+  HMAC-SHA256 signed `HttpOnly` cookies, open-redirect protection (`safeRedirectPath`) and `x-csrf-token` verification
+  ([ADR 0026](adr/0026-edge-oauth-and-fellow-comments.md)).
 
 `fellow make:auth` creates the `accounts` module: users (argon2id via `Bun.password`), tenant memberships,
 `POST /api/accounts/session` (rate limited), `DELETE /api/accounts/session`, `GET /api/accounts/me`, the `/login`

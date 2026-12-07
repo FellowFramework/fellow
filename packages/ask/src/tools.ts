@@ -14,7 +14,7 @@ export interface AgentTool<Args = Record<string, any>> {
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[]; [key: string]: unknown }
   annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean }
   /**
-   * Text, or a JSON object: sent as indented JSON text and, over MCP, also as `structuredContent`.
+   * Text, or a JSON object: sent as compact JSON text and, over MCP, also as `structuredContent`.
    * Throw an `Error` to report a failure (an MCP error result; a rejected WebMCP call).
    */
   run(args: Args): unknown
@@ -24,7 +24,7 @@ export interface AgentTool<Args = Record<string, any>> {
 export const defineTool = <Args>(tool: AgentTool<Args>): AgentTool<Args> => tool
 
 /** What a tool's result looks like as text. */
-export const toolText = (result: unknown): string => (typeof result === 'string' ? result : JSON.stringify(result, null, 2))
+export const toolText = (result: unknown): string => (typeof result === 'string' ? result : JSON.stringify(result))
 
 // WebMCP: the page offers tools to the agent in the browser. https://webmachinelearning.github.io/webmcp/
 interface ModelContext {

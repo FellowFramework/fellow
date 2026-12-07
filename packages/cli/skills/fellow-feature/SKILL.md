@@ -1,6 +1,6 @@
 ---
 name: fellow-feature
-description: Implement a business feature in a Fellow application end to end — plan, generate, implement, verify and report evidence. Use for any request that adds or changes behaviour.
+description: Implements a business feature in a Fellow application end to end — plan, generate, implement, verify and report evidence. Don't use for pure schema-only migrations, documentation edits, or read-only code reviews (use fellow-migration, fellow-docs, or fellow-review instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---

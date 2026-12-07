@@ -3,6 +3,25 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.17 (2026-12-06)
+
+### Features
+
+- **5-layer AI-Agent-First architecture for Antigravity & Claude Code** ([ADR 0027](packages/core/docs/adr/0027-layered-agent-architecture.md)):
+  - `fellow new` and `fellow agent:setup [--claude]` scaffold a complete layered customization layout alongside lean root instruction files: scoped modular rules (`.agents/rules/fellow-*.md` with Antigravity `always_on`/`glob`/`model_decision` frontmatter and `.claude/rules/fellow-*.md` with Claude Code `paths:` frontmatter), 8 progressive-disclosure skills with explicit negative triggers (adding `fellow-docs` and `fellow-security`), isolated least-privilege custom subagents (`fellow-verifier`, `fellow-security-auditor`, `fellow-docs-steward` for both `.agents/agents/` and `.claude/agents/`), and deterministic lifecycle hooks (`.agents/hooks.json` and `.claude/settings.json`).
+  - **Deterministic lifecycle hook runtime (`fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude]`):** enforces Bun-only (blocks `npm`/`npx`/`yarn`/`pnpm`/`node`), blocks agent self-approval (`fellow approve`), `.fellow/approvals.json` tampering, and raw private keys; escalates destructive migrations/git/SQL, `.env`, and edits to existing SQL migrations; and blocks agent completion on `Stop` when modified code, docs, or `.agents/`/`.claude/` configs have errors (with `continuationActive`/`stop_hook_active`/`executionNum` infinite-loop guards). Never exposed over MCP.
+  - **Static customization validation (`fellow agent:check` & `fellow_agent_check` MCP tool, 20 MCP tools total):** adds diagnostics `FW-AGENT-001`..`FW-AGENT-006` (also integrated into `fellow check`, `fellow docs:check`, and `fellow upgrade`) validating rule frontmatter/triggers/quoted globs, 8 KB / 24 KB context budgets, flat `.agents/rules/` discovery, skill metadata, custom subagent tool allowlists, and `hooks.json` / `.claude/settings.json` schemas.
+  - Fixed Antigravity inline include syntax in `renderInstructionFiles()` (`@[Project Instructions](<file>)` when `GEMINI.md` links to a non-`AGENTS.md` primary file).
+- **Edge-safe OAuth (Google OIDC + GitHub OAuth 2.0 PKCE) & PostgreSQL 19 Comments** ([ADR 0026](packages/core/docs/adr/0026-edge-oauth-and-fellow-comments.md)):
+  - New `@fellowframework/core/edge` entry point (pure Web Standards + Zod, zero `bun:*`/`node:*` imports): `createEdgeAuth` (PKCE `S256`, HMAC-SHA256 signed `HttpOnly; SameSite=Lax` cookies, `safeRedirectPath`, constant-time CSRF verification), `createCommentsHandler`, `COMMENTS_PG_SCHEMA`, and `createMemoryCommentStore`.
+  - New PostgreSQL 19 store in `@fellowframework/core`: `createPostgresCommentStore()` and `ensureCommentsSchema()` using parameterized `Bun.SQL` with soft-delete (`deleted_at`).
+  - New zero-dependency `<fellow-comments>` Web Component (`@fellowframework/ask/comments`) rendering all user content via `textContent` (zero XSS) with mounted-upgrade guard preventing duplicate initial fetches.
+  - Added `noindexPrefixes?: string[]` to `@fellowframework/astro/headers` (`applyAgentHeaders`) emitting `X-Robots-Tag: noindex, nofollow`.
+- **Compact JSON by default across CLI, MCP & WebMCP:**
+  - `fellow ... --json` now outputs compact 1-line JSON by default (~45% fewer context tokens), matching `fellow mcp`, `createMcpEndpoint`, and WebMCP; added global `--pretty` flag for indented human inspection (blocked over MCP).
+- **Zero-install semantic search roadmap** ([ADR 0025](packages/core/docs/adr/0025-zero-install-semantic-search-strategy.md)): documented deferred strategy for contract-graph expansion and built-in/on-device embeddings.
+- **CI & dogfooding:** dogfooded the full `.agents/` and `.claude/` layers in the `fellow` repository itself and added `.github/workflows/ci.yml` with real `postgres:19-alpine` (`NOSUPERUSER NOBYPASSRLS`) + `postgresql-client-19` verification on every PR and push.
+
 ## 1.0.0-alpha.16 (2026-12-05)
 
 ### Features

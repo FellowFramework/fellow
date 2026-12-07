@@ -1,0 +1,310 @@
+// Deterministic lifecycle hook runtime for AI coding agents (`bun fellow hook <pre-tool|stop|session-start>`).
+// Works natively with BOTH Antigravity (camelCase JSON) and Claude Code (snake_case JSON + hookSpecificOutput),
+// auto-detecting the client format or accepting `--format antigravity|claude`. Zero external scripts.
+import { existsSync } from 'node:fs'
+import { basename, join, relative, resolve } from 'node:path'
+import type { Diagnostic } from '@fellowframework/core'
+import { loadProject, validateProject } from '@fellowframework/core/project'
+import type { Command } from '../runtime'
+import { checkDocs } from './docs-check'
+import { validateAgentLayer } from './layer'
+
+export type HookFormat = 'auto' | 'antigravity' | 'claude'
+
+export interface HookPayload {
+  hookEventName?: string
+  hook_event_name?: string
+  cwd?: string
+  workspacePaths?: string[]
+  // Antigravity PreToolUse / PostToolUse
+  toolCall?: { id?: string; name?: string; args?: Record<string, unknown> }
+  // Claude Code PreToolUse / PostToolUse
+  tool_name?: string
+  tool_input?: Record<string, unknown>
+  // Antigravity Stop
+  executionNum?: number
+  terminationReason?: string
+  fullyIdle?: boolean
+  continuationActive?: boolean
+  // Claude Code Stop
+  stop_hook_active?: boolean
+}
+
+export interface PreToolHookOutput {
+  decision: 'allow' | 'auto_approve' | 'deny' | 'ask' | 'force_ask' | 'deny_unless_prior_grant'
+  reason?: string
+}
+
+export interface StopHookOutput {
+  decision?: 'continue'
+  reason?: string
+}
+
+export interface SessionStartHookOutput {
+  injectSteps?: { systemMessage: { systemMessage: string; metadata?: Record<string, unknown> } }[]
+}
+
+const NODE_OR_NPM_CMD =
+  /(?:^|[;&|]\s*)(?:npx|yarn|pnpm)\b|(?:^|[;&|]\s*)npm\s+(?:install|i|ci|run|test|exec|init|create|start|uninstall|update)\b|(?:^|[;&|]\s*)node\s+/
+const FELLOW_APPROVE_CMD =
+  /(?:^|[;&|]\s*)(?:bunx?\s+(?:--bun\s+)?)?(?:@fellowframework\/cli\s+)?(?:bun\s+[\w./-]*bin\.ts\s+|fellow\s+)(?:--(?:cwd(?:=\S+|\s+\S+)|json|pretty)\s+)*approve\b/
+const DESTRUCTIVE_MIGRATE_CMD = /\bmigrate\b[^\n;&|]*--allow-destructive\b/
+const FORCE_GIT_CMD = /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?\b|\s-f\b)|reset\s+--hard\b)/
+const DESTRUCTIVE_RM_CMD = /\brm\s+-[^\n\s]*r[^\n\s]*f[^\n\s]*\s+(?:\/(?:\s|$)|~|\.git\b)/
+const DESTRUCTIVE_SQL_CMD = /\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE\s+TABLE)\b/i
+const PRIVATE_KEY_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/
+
+export function isClaudePayload(payload: HookPayload, format: HookFormat = 'auto'): boolean {
+  if (format === 'claude') return true
+  if (format === 'antigravity') return false
+  return (
+    typeof payload.tool_name === 'string' ||
+    typeof payload.stop_hook_active === 'boolean' ||
+    typeof payload.hook_event_name === 'string'
+  )
+}
+
+function extractTool(payload: HookPayload): { name: string; args: Record<string, unknown> } {
+  const name = payload.toolCall?.name ?? payload.tool_name ?? ''
+  const args = payload.toolCall?.args ?? payload.tool_input ?? {}
+  return { name, args }
+}
+
+function extractWrittenText(args: Record<string, unknown>): string {
+  const chunks: string[] = []
+  for (const key of ['Content', 'Replacement', 'content', 'new_string']) {
+    if (typeof args[key] === 'string') chunks.push(args[key] as string)
+  }
+  if (Array.isArray(args.Edits)) {
+    for (const edit of args.Edits) {
+      if (edit && typeof edit === 'object' && typeof (edit as { Replacement?: unknown }).Replacement === 'string') {
+        chunks.push((edit as { Replacement: string }).Replacement)
+      }
+    }
+  }
+  if (Array.isArray(args.edits)) {
+    for (const edit of args.edits) {
+      if (edit && typeof edit === 'object' && typeof (edit as { new_string?: unknown }).new_string === 'string') {
+        chunks.push((edit as { new_string: string }).new_string)
+      }
+    }
+  }
+  return chunks.join('\n')
+}
+
+function normalizeRelPath(rawPath: string, root: string): string {
+  const abs = rawPath.startsWith('/') ? rawPath : resolve(root, rawPath)
+  return relative(root, abs).split('\\').join('/')
+}
+
+/**
+ * Deterministic `PreToolUse` gate:
+ * - Denies agent self-approval (`fellow approve`), `.fellow/approvals.json` edits, Node/npm/yarn/pnpm commands, and raw private keys.
+ * - Escalates (`force_ask`) destructive migrations/git/SQL, `.env` edits, and edits to existing SQL migration files.
+ */
+export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string): PreToolHookOutput {
+  const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
+  const { name, args } = extractTool(payload)
+
+  if (name === 'run_command' || name === 'Bash') {
+    const cmd = String(args.CommandLine ?? args.command ?? '').trim()
+    if (!cmd) return { decision: 'allow' }
+
+    if (FELLOW_APPROVE_CMD.test(cmd)) {
+      return {
+        decision: 'deny',
+        reason: 'Human approvals (`fellow approve`) cannot be executed by an agent. Stop and ask a human to review and approve.',
+      }
+    }
+    if (NODE_OR_NPM_CMD.test(cmd)) {
+      return {
+        decision: 'deny',
+        reason: 'Fellow is Bun-only (no Node.js, npm, npx, yarn, or pnpm). Use `bun`, `bunx`, or `bun fellow` instead.',
+      }
+    }
+    if (DESTRUCTIVE_MIGRATE_CMD.test(cmd)) {
+      return {
+        decision: 'force_ask',
+        reason: 'Destructive database migration (`--allow-destructive`) requires explicit human confirmation.',
+      }
+    }
+    if (FORCE_GIT_CMD.test(cmd)) {
+      return {
+        decision: 'force_ask',
+        reason: 'Force-pushing or hard-resetting git history requires explicit human confirmation.',
+      }
+    }
+    if (DESTRUCTIVE_RM_CMD.test(cmd)) {
+      return {
+        decision: 'force_ask',
+        reason: 'Destructive recursive deletion on sensitive paths requires explicit human confirmation.',
+      }
+    }
+    if (DESTRUCTIVE_SQL_CMD.test(cmd)) {
+      return {
+        decision: 'force_ask',
+        reason: 'Destructive SQL statement (DROP/TRUNCATE) in a shell command requires explicit human confirmation.',
+      }
+    }
+    return { decision: 'allow' }
+  }
+
+  if (name === 'write_file' || name === 'edit_file' || name === 'Write' || name === 'Edit' || name === 'MultiEdit') {
+    const rawPath = String(args.Path ?? args.file_path ?? '').trim()
+    if (!rawPath) return { decision: 'allow' }
+    const rel = normalizeRelPath(rawPath, root)
+    const file = basename(rawPath)
+
+    if (rel === '.fellow/approvals.json' || rel.endsWith('/.fellow/approvals.json')) {
+      return {
+        decision: 'deny',
+        reason: 'Agents cannot edit `.fellow/approvals.json`. Only a human may record approvals interactively via `fellow approve`.',
+      }
+    }
+
+    const written = extractWrittenText(args)
+    if (PRIVATE_KEY_PATTERN.test(written) && !/(?:^|\/)tests?\//.test(rel)) {
+      return {
+        decision: 'deny',
+        reason: `Refusing to write a private key material block into "${rel}". Keep secrets in environment variables or a secret manager.`,
+      }
+    }
+
+    if ((file === '.env' || /^\.env\.(?:local|prod|production|staging)$/.test(file)) && !file.endsWith('.example')) {
+      return {
+        decision: 'force_ask',
+        reason: `Editing secret environment file "${rel}" requires explicit human confirmation.`,
+      }
+    }
+
+    const abs = rawPath.startsWith('/') ? rawPath : resolve(root, rawPath)
+    if (/(?:^|\/)migrations\/\d{4}_[^/]+\.sql$/.test(rel) && existsSync(abs)) {
+      return {
+        decision: 'force_ask',
+        reason: `Existing SQL migration "${rel}" may already be applied (Fellow migrations are immutable). Confirm or create a new numbered migration instead.`,
+      }
+    }
+  }
+
+  return { decision: 'allow' }
+}
+
+/** Formats a PreToolUse decision into Antigravity or Claude Code native JSON. */
+export function formatPreToolHookOutput(result: PreToolHookOutput, claude: boolean): Record<string, unknown> {
+  if (!claude) return result as unknown as Record<string, unknown>
+  // In Claude Code, returning {} on allow preserves normal user permission prompts instead of auto-approving.
+  if (result.decision === 'allow') return {}
+  return {
+    hookSpecificOutput: {
+      hookEventName: 'PreToolUse',
+      permissionDecision: result.decision === 'deny' ? 'deny' : 'ask',
+      ...(result.reason ? { permissionDecisionReason: result.reason } : {}),
+    },
+  }
+}
+
+function dirtyCodeOrDocFiles(root: string): string[] | null {
+  if (!existsSync(join(root, '.git'))) return null
+  const result = Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
+  if (result.exitCode !== 0) return null
+  return result.stdout
+    .toString()
+    .split('\n')
+    .map((line) => line.slice(3).trim())
+    .filter((file) => file && !file.startsWith('.fellow/') && /\.(?:ts|tsx|vue|astro|sql|md|json)$/.test(file))
+}
+
+/**
+ * Deterministic `Stop` verification gate:
+ * prevents the agent from finishing while modified code, docs, or `.agents/` / `.claude/` files have errors.
+ * Checks `continuationActive`, `stop_hook_active`, and `executionNum` first so it can never loop infinitely.
+ */
+export async function evaluateStopHook(payload: HookPayload, fallbackRoot: string, commands: Command[]): Promise<StopHookOutput> {
+  if (process.env.FELLOW_HOOK_SKIP_STOP === '1') return {}
+  if (payload.continuationActive === true || payload.stop_hook_active === true || (payload.executionNum ?? 0) > 0) return {}
+  if (payload.terminationReason && payload.terminationReason !== 'NO_TOOL_CALL') return {}
+  if (payload.fullyIdle === false) return {}
+
+  const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
+  const dirty = dirtyCodeOrDocFiles(root)
+  // On clean workspaces (pure Q&A turns) exit immediately with zero overhead.
+  if (dirty !== null && dirty.length === 0) return {}
+
+  const errors: Diagnostic[] = []
+  const agentCheck = validateAgentLayer(root)
+  errors.push(...agentCheck.diagnostics.filter((d) => d.severity === 'error'))
+
+  const isFrameworkRepo = existsSync(join(root, 'packages/core/package.json')) && existsSync(join(root, 'packages/cli/src/bin.ts'))
+  const isFellowApp = existsSync(join(root, 'modules'))
+
+  if (isFellowApp) {
+    const project = await loadProject(root)
+    errors.push(...validateProject(project).filter((d) => d.severity === 'error'))
+    const docs = checkDocs(root, commands, 'project')
+    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
+  } else if (isFrameworkRepo) {
+    const docs = checkDocs(root, commands, 'framework')
+    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
+  } else if (existsSync(join(root, 'docs')) || existsSync(join(root, 'AGENTS.md')) || existsSync(join(root, '.agents')) || existsSync(join(root, '.claude'))) {
+    const docs = checkDocs(root, commands, 'project')
+    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
+  }
+
+  if (errors.length === 0) return {}
+
+  const summary = errors
+    .slice(0, 6)
+    .map((d) => `- [${d.id}]${d.file ? ` ${d.file}${d.line ? `:${d.line}` : ''}` : ''}: ${d.message}`)
+    .join('\n')
+  const more = errors.length > 6 ? `\n- ...and ${errors.length - 6} more.` : ''
+  return {
+    decision: 'continue',
+    reason: `Fellow Stop verification gate found ${errors.length} error(s):\n${summary}${more}\nFix these issues and re-run verification before finishing.`,
+  }
+}
+
+/** Formats a Stop decision into Antigravity (`decision: "continue"`) or Claude Code (`decision: "block"`) JSON. */
+export function formatStopHookOutput(result: StopHookOutput, claude: boolean): Record<string, unknown> {
+  if (!result.decision) return {}
+  if (!claude) return result as unknown as Record<string, unknown>
+  return { decision: 'block', ...(result.reason ? { reason: result.reason } : {}) }
+}
+
+/** Lightweight `SessionStart` hook: surfaces actionable `.agents/` or `.claude/` validation errors cleanly. */
+export function evaluateSessionStartHook(payload: HookPayload, fallbackRoot: string): SessionStartHookOutput {
+  const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
+  const { diagnostics } = validateAgentLayer(root)
+  const errors = diagnostics.filter((d) => d.severity === 'error')
+  if (errors.length === 0) return {}
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: `Fellow agent layer check found ${errors.length} configuration error(s) in .agents/ or .claude/. Run \`bun fellow agent:check\` to inspect and fix them.`,
+          metadata: { source: 'fellow-session-start' },
+        },
+      },
+    ],
+  }
+}
+
+/** Formats a SessionStart hook response into Antigravity or Claude Code JSON. */
+export function formatSessionStartHookOutput(result: SessionStartHookOutput, claude: boolean): Record<string, unknown> {
+  const msg = result.injectSteps?.[0]?.systemMessage.systemMessage
+  if (!msg) return {}
+  if (!claude) return result as unknown as Record<string, unknown>
+  return { hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: msg } }
+}
+
+/** Reads a JSON hook payload from stdin (returns `{}` if stdin is empty or non-JSON). */
+export async function readHookStdin(): Promise<HookPayload> {
+  if (process.stdin.isTTY) return {}
+  const text = (await new Response(Bun.stdin.stream()).text()).trim()
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text)
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as HookPayload) : {}
+  } catch {
+    return {}
+  }
+}

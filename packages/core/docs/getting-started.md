@@ -34,13 +34,13 @@ fellow new ledger-api --template api --assistants qwen
 fellow new billing --template module --module billing
 ```
 
-`fellow new` generates lean, stack-tailored permanent instruction files matching the active AI coding assistant (`CLAUDE.md` for Claude Code, `QWEN.md` for Qwen Code, `AGENTS.md` for OpenAI Codex, `GEMINI.md` for Gemini CLI / Antigravity) — auto-detected from the environment or chosen explicitly with `--assistants claude,codex,qwen,gemini|all|none`.
+`fellow new` generates lean, stack-tailored permanent instruction files matching the active AI coding assistant (`CLAUDE.md` for Claude Code, `QWEN.md` for Qwen Code, `AGENTS.md` for OpenAI Codex, `GEMINI.md` for Gemini CLI / Antigravity) — auto-detected from the environment or chosen explicitly with `--assistants claude,codex,qwen,gemini|all|none` — alongside the full layered `.agents/` architecture (scoped `.agents/rules/`, official `.agents/skills/`, isolated `.agents/agents/` subagents, and deterministic `.agents/hooks.json`).
 
 When `--stack` is passed, `fellow new` writes `.fellow/stack.json`, `docs/adr/0001-stack.md`, tailored `app.ts` and `.env.example`, and an RLS-safe `docker-compose.yml` (`postgres:19-alpine` with a non-superuser role, plus optional Redis and MinIO).
 
 Every server template passes `fellow check` as generated (and Vue/React templates ship with `src/fellow.gen.ts`). Next steps:
 
-1. `fellow skills:install` so coding agents learn the conventions (`fellow-architect`, `fellow-feature`, `fellow-fix`, etc. — see `fellow docs agents`). The generated `.mcp.json`
+1. Verify the generated `.agents/` rules, skills, subagents and hooks with `fellow agent:check` (or run `fellow skills:install --target .claude/skills` if you also want Claude-specific skill copies). The generated `.mcp.json`
    already points MCP clients at `fellow mcp`.
 2. `fellow make:resource <module>.<entity> --fields ...` for the first feature, then `fellow check --tests`.
 3. `fellow tenant:create <slug> --name ...` and `fellow token --tenant <uuid> --permission <p>` to call the API.

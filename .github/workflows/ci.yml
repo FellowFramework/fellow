@@ -1,0 +1,78 @@
+# Continuous verification for every pull request and push to main:
+# runs typecheck, framework docs drift check, .agents/ layer check, no-DB CI tests,
+# and full PostgreSQL 19 (NOSUPERUSER NOBYPASSRLS) RLS + storage tests.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: pgroot
+          POSTGRES_DB: fellow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d fellow_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      # actions/checkout cannot fetch from a SHA-256 repository (this one is), so the commit is downloaded as a tarball.
+      - name: Download the source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Typecheck, docs drift and agent layer validation
+        run: |
+          bun run typecheck
+          bun packages/cli/src/bin.ts docs:check --framework
+          bun packages/cli/src/bin.ts agent:check --strict
+      - name: Package tests without database (CI parity)
+        run: bun --no-env-file test packages
+        env:
+          FELLOW_NO_LOG: '1'
+      - name: Install PostgreSQL 19 client tools (pg_dump / pg_restore / psql)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq curl ca-certificates gnupg
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-19
+          echo "/usr/lib/postgresql/19/bin" >> "$GITHUB_PATH"
+      - name: Provision non-superuser PostgreSQL 19 role and run full test suite
+        run: |
+          psql "postgres://postgres:pgroot@127.0.0.1:5432/fellow_test" -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE fellow_app LOGIN PASSWORD 'fellow_pass' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+          ALTER DATABASE fellow_test OWNER TO fellow_app;
+          ALTER SCHEMA public OWNER TO fellow_app;
+          SQL
+          export DATABASE_URL="postgres://fellow_app:fellow_pass@127.0.0.1:5432/fellow_test"
+          export FELLOW_SECRET="ci-fellow-test-secret-0123456789abcdef0123456789abcdef"
+          (cd examples/records && bun fellow migrate)
+          bun --no-env-file test packages
+        env:
+          FELLOW_NO_LOG: '1'

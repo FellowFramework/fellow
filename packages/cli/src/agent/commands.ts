@@ -1,12 +1,24 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellowframework/core'
-import { buildIntelligence, loadProject, validateProject } from '@fellowframework/core/project'
+import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, targetDigest, tenantDigest, readApprovals, recordApproval, requiredApprovals, type ApprovalAction } from './approvals'
 import { checkDocs } from './docs-check'
 import { planFixes } from './fix'
+import {
+  evaluatePreToolHook,
+  evaluateSessionStartHook,
+  evaluateStopHook,
+  formatPreToolHookOutput,
+  formatSessionStartHookOutput,
+  formatStopHookOutput,
+  isClaudePayload,
+  readHookStdin,
+  type HookFormat,
+} from './hooks'
+import { renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
 import { DOCS_DIR, buildItems, buildPack, search } from './search'
 import { listSkills, readSkill } from './skills'
@@ -320,6 +332,78 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         const target = String(context.flags.target ?? '.agents/skills')
         const files = listSkills().map((skill) => ({ path: `${target}/${skill.name}/SKILL.md`, content: readFileSync(skill.file, 'utf8') }))
         return executePlan(context, files)
+      },
+    },
+    {
+      name: 'agent:setup',
+      summary: 'Generate the layered .agents/ (and optional .claude/) architecture: scoped rules, skills, custom subagents, and lifecycle hooks.',
+      usage: 'fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]',
+      options: [
+        { name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' },
+        { name: 'force', type: 'boolean', description: 'Overwrite existing files with different content.' },
+        { name: 'no-hooks', type: 'boolean', description: 'Skip generating lifecycle hook configs.' },
+        { name: 'no-skills', type: 'boolean', description: 'Skip copying official skills.' },
+        { name: 'claude', type: 'boolean', description: 'Also generate native Claude Code .claude/{rules,skills,agents,settings.json}.' },
+      ],
+      mutates: true,
+      async run(context) {
+        const project = await loadProject(context.root)
+        const { blueprint } = detectStackFromRoot(context.root, project)
+        const includeClaude = context.flags.claude !== undefined ? Boolean(context.flags.claude) : blueprint.answers.assistants.includes('claude') || existsSync(join(context.root, 'CLAUDE.md'))
+        const files = renderAgentLayer(blueprint, {
+          includeHooks: !context.flags['no-hooks'],
+          includeSkills: !context.flags['no-skills'],
+          includeClaude,
+        })
+        return executePlan(context, files)
+      },
+    },
+    {
+      name: 'agent:check',
+      summary: 'Validate the layered .agents/ and .claude/ configuration (rules frontmatter, skills, custom subagent tools, hooks schema, and context budgets).',
+      usage: 'fellow agent:check [--strict]',
+      options: [{ name: 'strict', type: 'boolean', description: 'Treat warnings (such as context budget alerts) as failures.' }],
+      async run(context) {
+        const layer = validateAgentLayer(context.root)
+        const docDirs = ['.agents', '.claude'].filter((dir) => existsSync(join(context.root, dir)))
+        const docs = docDirs.length > 0 ? checkDocs(context.root, deps.commands(), 'project', docDirs) : { files: 0, diagnostics: [] }
+        const diagnostics = [...layer.diagnostics, ...docs.diagnostics]
+        const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
+        return {
+          exitCode: failed ? EXIT.FAILED : EXIT.OK,
+          data: { checkedFiles: layer.checkedFiles, docFiles: docs.files },
+          diagnostics,
+          text: renderDiagnostics(diagnostics) || paint.green(`${layer.checkedFiles} agent customization file(s) checked, no problems.`),
+        }
+      },
+    },
+    {
+      name: 'hook',
+      summary: 'Execute a deterministic AI-agent lifecycle hook (reads JSON on stdin, prints Antigravity or Claude Code decision JSON on stdout).',
+      usage: 'fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude]',
+      options: [{ name: 'format', type: 'string', description: 'Output format: auto (default), antigravity, or claude.' }],
+      async run(context) {
+        const event = requireArg(context, 0, 'event (pre-tool, stop, session-start)')
+        const rawFormat = String(context.flags.format ?? 'auto')
+        if (!['auto', 'antigravity', 'claude'].includes(rawFormat)) {
+          throw new UsageError(`Unknown hook format "${rawFormat}". Expected: auto, antigravity, or claude.`)
+        }
+        const format = rawFormat as HookFormat
+        const payload = await readHookStdin()
+        const claude = isClaudePayload(payload, format)
+        if (event === 'pre-tool') {
+          const out = formatPreToolHookOutput(evaluatePreToolHook(payload, context.root), claude)
+          return { data: out, text: JSON.stringify(out) }
+        }
+        if (event === 'stop') {
+          const out = formatStopHookOutput(await evaluateStopHook(payload, context.root, deps.commands()), claude)
+          return { data: out, text: JSON.stringify(out) }
+        }
+        if (event === 'session-start') {
+          const out = formatSessionStartHookOutput(evaluateSessionStartHook(payload, context.root), claude)
+          return { data: out, text: JSON.stringify(out) }
+        }
+        throw new UsageError(`Unknown hook event "${event}". Expected: pre-tool, stop, or session-start.`)
       },
     },
     {

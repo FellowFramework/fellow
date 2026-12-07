@@ -200,7 +200,7 @@ test('framework documentation and official skills only reference commands, optio
   const result = await fellow('docs:check', '--framework')
   expect(result.result.diagnostics).toEqual([])
   const skills = await fellow('skills')
-  expect(skills.result.data.skills.map((skill: { name: string }) => skill.name)).toEqual(['fellow-architect', 'fellow-feature', 'fellow-fix', 'fellow-migration', 'fellow-page', 'fellow-review'])
+  expect(skills.result.data.skills.map((skill: { name: string }) => skill.name)).toEqual(['fellow-architect', 'fellow-docs', 'fellow-feature', 'fellow-fix', 'fellow-migration', 'fellow-page', 'fellow-review', 'fellow-security'])
 })
 
 test('docs:check inspects explicit Markdown, text and HTML files for drifted commands, options, diagnostics and imports', async () => {

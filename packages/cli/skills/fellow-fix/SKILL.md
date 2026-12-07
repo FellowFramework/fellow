@@ -1,6 +1,6 @@
 ---
 name: fellow-fix
-description: Resolve failures reported by `fellow check` or `fellow test` — architecture diagnostics, type errors and failing tests — without weakening the rules.
+description: Resolves failures reported by fellow check, fellow agent:check, or fellow test — architecture diagnostics, type errors and failing tests — without weakening rules. Don't use for new features or stack planning (use fellow-feature or fellow-architect instead).
 version: 1.0.0
 fellow: ^1.0.0-alpha.0
 ---

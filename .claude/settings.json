@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun packages/cli/src/bin.ts hook pre-tool --format claude",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun packages/cli/src/bin.ts hook stop --format claude",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

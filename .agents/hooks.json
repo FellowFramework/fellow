@@ -1,0 +1,25 @@
+{
+  "framework-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bun packages/cli/src/bin.ts hook pre-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "framework-verify-on-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "bun packages/cli/src/bin.ts hook stop",
+        "timeout": 60
+      }
+    ]
+  }
+}

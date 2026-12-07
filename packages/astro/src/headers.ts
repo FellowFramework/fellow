@@ -14,6 +14,8 @@ export interface AgentHeadersOptions {
   markdown?: boolean
   /** Known doc slugs. When provided, only known slugs under `base` receive the Markdown alternate Link header. */
   topics?: ReadonlySet<string>
+  /** Path prefixes that must receive `X-Robots-Tag: noindex, nofollow` (e.g. `['/blog']`). */
+  noindexPrefixes?: string[]
 }
 
 const normalizeBase = (base = '/docs') => {
@@ -75,23 +77,35 @@ export function agentLinkHeaders(pathname: string, options: AgentHeadersOptions 
   return links
 }
 
-/** Appends missing agent `Link` headers to an OK response without duplicating targets already set. */
+const matchesPrefix = (pathname: string, prefixes: string[] | undefined): boolean => {
+  if (!prefixes?.length) return false
+  const clean = normalizePath(pathname).replace(/\.html$/, '') || '/'
+  return prefixes.some((raw) => {
+    const prefix = normalizeBase(raw)
+    return clean === prefix || clean.startsWith(`${prefix}/`)
+  })
+}
+
+/** Appends missing agent `Link` headers (and `X-Robots-Tag` for `noindexPrefixes`) to an OK response. */
 export function applyAgentHeaders(response: Response, pathname: string, options: AgentHeadersOptions = {}): Response {
   if (!response.ok) return response
+  const noindex = matchesPrefix(pathname, options.noindexPrefixes)
   const wanted = agentLinkHeaders(pathname, options)
-  if (wanted.length === 0) return response
   const existing = response.headers.get('link') ?? ''
   const missing = wanted.filter((entry) => {
     const target = /^<([^>]+)>/.exec(entry)?.[1]
     return !target || !existing.includes(`<${target}>`)
   })
-  if (missing.length === 0) return response
+  const needsRobots = noindex && !response.headers.has('x-robots-tag')
+  if (missing.length === 0 && !needsRobots) return response
   try {
     for (const entry of missing) response.headers.append('link', entry)
+    if (needsRobots) response.headers.set('x-robots-tag', 'noindex, nofollow')
     return response
   } catch {
     const clone = new Response(response.body, response)
     for (const entry of missing) clone.headers.append('link', entry)
+    if (needsRobots) clone.headers.set('x-robots-tag', 'noindex, nofollow')
     return clone
   }
 }

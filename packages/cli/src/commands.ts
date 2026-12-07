@@ -5,6 +5,7 @@ import { FELLOW_VERSION, FellowError, type KnowledgeSource, type RouteAccess, kn
 import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
+import { validateAgentLayer } from './agent/layer'
 import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
@@ -143,7 +144,7 @@ export const projectCommands: Command[] = [
     ],
     async run(context) {
       const project = await loadProject(context.root)
-      const diagnostics = validateProject(project)
+      const diagnostics = [...validateProject(project), ...validateAgentLayer(context.root).diagnostics]
       const generated = join(context.root, CLIENT_TYPES_FILE)
       if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics)) {
         const expected = generateClientTypes(project)
