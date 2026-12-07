@@ -18,7 +18,8 @@ fellow check --tests
 `fellow upgrade` only edits files you own:
 
 - the `fellow` range of local modules (for example `^1.0.0-alpha.0` → `^1.0.0-beta.0`) — review the module against the notes below first;
-- `@fellowframework/*` ranges in `package.json` (never `workspace:` ones);
+- `@fellowframework/*` ranges in `package.json` older than the CLI (never `workspace:` ones; a range newer than the CLI,
+  or one it cannot compare, is left as it is with FW-UPG-003);
 - skills installed with `fellow skills:install`, so agents do not learn outdated commands;
 - `.mcp.json`, created when the project has none, so MCP clients find `fellow mcp` (an existing one is left alone).
 
@@ -26,6 +27,18 @@ Modules installed from a registry (listed in `fellow.lock.json`) are never rewri
 compatibility. If one does not support the new version, `upgrade:check` reports FW-UPG-001; install a compatible
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
+
+## 1.0.0-alpha.22
+
+- `fellow doctor` now validates each module's `config.ts`. A project with a module whose required variables are empty
+  (for example `modules/oidc` right after `make:auth --oidc`) fails the doctor with exit code 3 until they are set in
+  `.env`; scripts that expect `fellow doctor` to pass need those variables.
+- Browser visits to unknown URLs get an HTML `404` page; API clients still get JSON. Set `errorPage` in `app.ts` to use
+  your own page component (`fellow docs pages`).
+- `createTestApp()` clears cached configuration. A test that changes a variable after creating the app still calls
+  `config.reset()` (`fellow docs testing`).
+- New projects get `public/favicon.svg`; existing ones can add it with
+  `<link rel="icon" type="image/svg+xml" href="/favicon.svg" />` in `index.html`.
 
 ## 1.0.0-alpha.21
 

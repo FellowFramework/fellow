@@ -226,6 +226,29 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
     expect((await fetch(`http://127.0.0.1:${port}/does-not-exist`)).status).toBe(404)
     expect((await fetch(`http://127.0.0.1:${port}/_fellow/missing-chunk.js`)).status).toBe(404)
     expect((await fetch(`http://127.0.0.1:${port}/api/does-not-exist`)).status).toBe(404)
+
+    // A browser visit gets the page shell with the error page, still 404; API, assets and non-HTML clients stay JSON.
+    const html = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }
+    const page = await fetch(`http://127.0.0.1:${port}/does-not-exist?x=<b>`, { headers: html })
+    expect(page.status).toBe(404)
+    expect(page.headers.get('content-type')).toContain('text/html')
+    const body = await page.text()
+    expect(body).toContain('<div id="app">')
+    expect(body).toContain('"component":"fellow/Error"')
+    expect(body).toContain('"status":404')
+    expect(body).not.toContain('<b>')
+    for (const path of ['/api/does-not-exist', '/_fellow/missing-chunk.js', '/__fellow/missing']) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: html })
+      expect({ path, status: response.status, type: response.headers.get('content-type') }).toMatchObject({ path, status: 404, type: expect.stringContaining('json') })
+    }
+    expect(page.headers.get('vary')).toContain('Accept')
+    const inertia = await fetch(`http://127.0.0.1:${port}/does-not-exist`, { headers: { ...html, 'x-inertia': 'true' } })
+    expect({ status: inertia.status, location: inertia.headers.get('x-inertia-location') }).toEqual({ status: 409, location: `http://127.0.0.1:${port}/does-not-exist` })
+    const json = await fetch(`http://127.0.0.1:${port}/does-not-exist`, { headers: { accept: 'application/json' } })
+    expect(json.headers.get('content-type')).toContain('json')
+    const head = await fetch(`http://127.0.0.1:${port}/does-not-exist`, { method: 'HEAD', headers: html })
+    expect(head.status).toBe(404)
+    expect(await fetch(`http://127.0.0.1:${port}/does-not-exist`, { method: 'POST', headers: html }).then((r) => r.headers.get('content-type'))).toContain('json')
   } finally {
     try { proc?.kill('SIGTERM') } catch {}
     if (proc) await proc.exited

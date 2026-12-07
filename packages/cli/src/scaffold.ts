@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import {
@@ -1022,6 +1022,14 @@ export function templateFiles(
 
   const files = new Map(base.map((file) => [file.path, file]))
   const add = (entries: PlannedFile[]) => entries.forEach((file) => files.set(file.path, { path: file.path, content: file.content }))
+  // Every page links an icon in public/, so a new app makes no 404 request for /favicon.ico. Replace it with your own.
+  const pageFiles = [...files.keys()].filter((path) => /\.(html|astro)$/.test(path))
+  if (pageFiles.length > 0) {
+    files.set('public/favicon.svg', { path: 'public/favicon.svg', content: readFileSync(join(import.meta.dir, 'assets/favicon.svg'), 'utf8') })
+    for (const path of pageFiles) {
+      files.set(path, { path, content: files.get(path)!.content.replace(/^(\s*)(<title>.*<\/title>)\n/m, '$1$2\n$1<link rel="icon" type="image/svg+xml" href="/favicon.svg" />\n') })
+    }
+  }
   if (locale !== 'en' && files.has('index.html')) {
     const html = files.get('index.html')!
     files.set('index.html', { path: 'index.html', content: html.content.replace('<html lang="en">', `<html lang="${locale}">`) })

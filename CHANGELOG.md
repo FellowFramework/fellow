@@ -3,6 +3,18 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.22 (2026-12-07)
+
+### Fixes
+
+- **`fellow doctor` validates module configuration:** every module with a `config.ts` (`defineConfig`) is checked with `check()` and reported as `config <module>`; a required variable left empty now fails the doctor (exit code 3) instead of passing as "valid" and failing later with `500 config.invalid`.
+- **HTML not-found page:** a browser visit (GET/HEAD accepting `text/html`) to a URL that nothing handles gets the page shell with the error page and status `404`, in dev, `bun` builds and the compiled profile; an in-app link to it loads the URL in full (`409` + `X-Inertia-Location`); `/api/`, `/_fellow/`, `/__fellow/`, other methods and non-HTML clients keep the JSON error. New `errorPage: '<module>/<Page>'` in `app.ts` replaces the built-in `fellow/Error` for page errors and unknown URLs; it renders in the app layout with the anonymous shared props (ADR 0028).
+- **Favicon in new projects:** `fellow new` writes `public/favicon.svg` and links it from every page template, so a new app no longer logs a `404` for `/favicon.ico`.
+- **`fellow upgrade` never lowers a newer range:** `@fellowframework/*` ranges in `package.json` newer than the CLI (or not comparable) are left unchanged with `FW-UPG-003` instead of being rewritten to the CLI's range.
+- **Repeated `--permission` / `--role`:** `fellow token` keeps every repeated value (joined with the comma-separated ones) instead of only the last.
+- **Configuration in tests:** `createTestApp()` clears the cached `getEnv()` and every module's `defineConfig`, and `testing.md` documents `config.reset()` for variables changed after the app exists.
+- **Compiled profile on Bun 1.4.5:** `fellow build --profile compiled` accepts a Nitro entry that opens with the `// @bun` pragma, which made it fail with `build.unsupported_output`.
+
 ## 1.0.0-alpha.21 (2026-12-07)
 
 ### Release

@@ -52,6 +52,8 @@ export const UPGRADE_NOTES: { version: string; changes: string[]; actions: strin
 ]
 
 const caretBase = (range: string) => /^\^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim())?.[1] ?? null
+/** Lowest version a dependency range names: `^1.0.0-alpha.5`, `~1.0.0`, `>=1.0.0` or an exact `1.0.0`. Null otherwise. */
+const rangeFloor = (range: string) => /^(?:\^|~|>=|=)?\s*v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(range.trim())?.[1] ?? null
 
 interface UpgradeReport {
   framework: string
@@ -95,8 +97,23 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
       for (const [name, range] of Object.entries(group)) {
         if (!name.startsWith('@fellowframework/') || range.startsWith('workspace:') || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
-        const base = caretBase(range)
-        if (base) seen.push(base)
+        // Only a range older than this CLI is rewritten. A newer one (the package was published after this CLI,
+        // or the CLI is a release behind) would be lowered to FELLOW_RANGE, so it is left alone with a warning.
+        const base = rangeFloor(range)
+        if (!base || Bun.semver.order(base, FELLOW_VERSION) >= 0) {
+          diagnostics.push({
+            id: 'FW-UPG-003',
+            severity: 'warning',
+            rule: 'cli-behind-dependency',
+            file: 'package.json',
+            message: `${name} is "${range}", ${base ? 'newer than' : 'not comparable with'} this CLI (${FELLOW_VERSION}); left unchanged.`,
+            suggestion: base
+              ? 'Update @fellowframework/cli to the same version as the other packages (`bun install`), then run `bun fellow upgrade` again.'
+              : `Set it by hand to a caret range such as "${FELLOW_RANGE}".`,
+          })
+          continue
+        }
+        seen.push(base)
         changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${FELLOW_RANGE}"`)
       }
     }

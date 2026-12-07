@@ -28,7 +28,7 @@ Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the 
 | `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` (or `tsc --noEmit --runExternalCode` when `tsconfig.json` uses TS 7.1 `contentMappers`, with `tsc` fallback) and optionally tests |
 | `fellow schema [--table <name>]` | Read-only PostgreSQL catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
 | `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |
-| `fellow doctor` | Diagnose runtime, stack, configuration, database (when used), services, tenant isolation and migrations |
+| `fellow doctor` | Diagnose runtime, stack, configuration (framework variables and each module's `config.ts`), database (when used), services, tenant isolation and migrations |
 | `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
 | `fellow migrate:status` | State of every migration |
 | `fellow intel [--module <id>] [--write]` | Project Intelligence map (active stack, modules, routes, schemas, permissions, tables, tests); `--module` limits it to one module |
@@ -55,7 +55,7 @@ Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the 
 | `fellow module:uninstall <id>` | Mark uninstalled (needs `fellow approve module.uninstall <id>`) |
 | `fellow entitlement:grant <key> --tenant [--expires] [--source]` / `entitlement:revoke` / `entitlement:list` | Entitlements |
 | `fellow module:keygen` / `module:pack <id> [--sign] [--previous]` / `module:verify <tgz>` / `module:add <tgz> [--upgrade]` | Signed packages with integrity and contract versioning |
-| `fellow token --tenant <uuid> [--permission a.b.c] [--role r]` | Development access token (disabled in production) |
+| `fellow token --tenant <uuid> [--permission a.b.c] [--role r]` | Development access token (disabled in production); `--permission` and `--role` take a comma-separated list and may be repeated |
 | `fellow tenant:create <slug> --name` / `tenant:list` / `tenant:suspend` / `tenant:activate` | Tenant registry (see `fellow docs tenancy`) |
 | `fellow tenant:limits <tenant> [--set q=n] [--unset q]` | Per-tenant quota limits |
 | `fellow tenant:export <tenant> [--out]` | NDJSON export with manifest; needs `fellow approve tenant.cross <tenant-id>` |

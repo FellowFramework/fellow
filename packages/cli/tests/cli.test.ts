@@ -212,3 +212,41 @@ test('fellow token accepts --role and encodes roles into the signed token', asyn
   expect(verified.roles).toEqual(['tasks.admin', 'ops.viewer'])
   expect(verified.permissions).toEqual(['tasks.task.read'])
 })
+
+test('fellow token keeps every repeated --permission and --role', async () => {
+  const env: Record<string, string | undefined> = { ...process.env, FELLOW_SECRET: 'test-secret-with-at-least-32-characters!' }
+  delete env.DATABASE_URL
+  const child = Bun.spawn(
+    ['bun', bin, 'token', '--tenant', crypto.randomUUID(), '--permission', 'tasks.task.read', '--permission', 'tasks.task.create,tasks.task.update', '--role', 'tasks.admin', '--role', 'ops.viewer', '--json', '--cwd', root],
+    { stdout: 'pipe', stderr: 'pipe', env },
+  )
+  const stdout = await new Response(child.stdout).text()
+  expect(await child.exited).toBe(0)
+  const { data } = JSON.parse(stdout) as { data: { identity: { roles: string[]; permissions: string[] } } }
+  expect(data.identity.permissions).toEqual(['tasks.task.read', 'tasks.task.create', 'tasks.task.update'])
+  expect(data.identity.roles).toEqual(['tasks.admin', 'ops.viewer'])
+})
+
+test('fellow doctor validates every module config.ts, not only the framework variables', async () => {
+  const dir = join(import.meta.dir, `.tmp-doctor-${process.pid}`)
+  mkdirSync(join(dir, 'modules/billing'), { recursive: true })
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"name":"scratch-doctor","type":"module"}')
+    writeFileSync(join(dir, 'modules/billing/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'billing', name: 'Billing', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n")
+    writeFileSync(join(dir, 'modules/billing/public.ts'), 'export {}\n')
+    writeFileSync(join(dir, 'modules/billing/config.ts'), "import { defineConfig, z } from '@fellowframework/core'\nexport default defineConfig({ module: 'billing', schema: z.object({ BILLING_API_URL: z.url(), BILLING_MODE: z.string().default('live') }) })\n")
+    const doctor = async (extra: Record<string, string>) => {
+      const env: Record<string, string | undefined> = { ...process.env, DATABASE_URL: '', FELLOW_SECRET: 'test-secret-with-at-least-32-characters!', ...extra }
+      const child = Bun.spawn(['bun', bin, 'doctor', '--json', '--cwd', dir], { stdout: 'pipe', stderr: 'pipe', env })
+      const result = JSON.parse(await new Response(child.stdout).text()) as { data: { checks: { name: string; status: string; message: string }[] } }
+      return { exitCode: await child.exited, check: result.data.checks.find((check) => check.name === 'config billing') }
+    }
+    const missing = await doctor({ BILLING_API_URL: '' })
+    expect(missing.exitCode).toBe(3)
+    expect(missing.check).toMatchObject({ status: 'fail', message: expect.stringContaining('BILLING_API_URL') })
+    const valid = await doctor({ BILLING_API_URL: 'https://billing.example.com' })
+    expect(valid.check).toMatchObject({ status: 'ok' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

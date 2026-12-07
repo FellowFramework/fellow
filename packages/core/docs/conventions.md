@@ -37,7 +37,7 @@ dependencies, permissions). Routes, entities, events and migrations are discover
 
 ## Environment
 
-Validated on first use. `fellow doctor` reports problems.
+Validated on first use. `fellow doctor` reports problems, in these variables and in every module's `config.ts`.
 
 - `DATABASE_URL`: PostgreSQL URL. The role must not be SUPERUSER or BYPASSRLS.
 - `FELLOW_SECRET`: at least 32 characters; signs access tokens.

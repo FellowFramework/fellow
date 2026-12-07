@@ -96,6 +96,8 @@ export async function fellowNitro(root = process.cwd()) {
   return {
     handlers: handlersOf(project),
     plugins: [join(import.meta.dir, 'nitro-plugin.ts')],
+    // Browser visits to unknown URLs get the application's error page (404); API and asset misses stay JSON.
+    errorHandler: join(import.meta.dir, 'nitro-error.ts'),
     virtual: {
       '#fellow/app': () => bootModuleCode(project),
       '#fellow/shell': () => `export default ${JSON.stringify(pageShell(root))}`,

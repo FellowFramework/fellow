@@ -185,4 +185,17 @@ describe('upgrade tools', () => {
     expect(vendored.result.diagnostics.map((d) => d.id)).toContain('FW-UPG-001')
     expect(readFileSync(join(old, 'modules/notes/module.ts'), 'utf8')).toContain("'^0.5.0'")
   })
+
+  test('upgrade never lowers a dependency range newer than the CLI', async () => {
+    const ahead = join(base, 'ahead')
+    app(ahead, {})
+    const deps = { '@fellowframework/core': '^1.0.0-alpha.999', '@fellowframework/build': '1.0.0-alpha.999', '@fellowframework/vue': '^0.5.0' }
+    writeFileSync(join(ahead, 'package.json'), JSON.stringify({ name: 'scratch-ahead', type: 'module', dependencies: deps }, null, 2))
+    const check = await fellow(ahead, 'upgrade:check')
+    expect(check.result.diagnostics.filter((d: { id: string }) => d.id === 'FW-UPG-003').length).toBe(2)
+    expect((await fellow(ahead, 'upgrade')).exitCode).toBe(0)
+    const pkg = JSON.parse(readFileSync(join(ahead, 'package.json'), 'utf8'))
+    // The older range is still upgraded; the two newer ones are left as they were.
+    expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.999', '@fellowframework/build': '1.0.0-alpha.999', '@fellowframework/vue': '^1.0.0-alpha.0' })
+  })
 })

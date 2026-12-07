@@ -263,6 +263,27 @@ describe('pages (Inertia protocol)', () => {
     expect(forbidden.status).toBe(403)
     expect(await forbidden.text()).toContain('"component":"fellow/Error"')
   })
+
+  test('errorPage in app.ts replaces fellow/Error for page errors and for unknown URLs', async () => {
+    const { renderNotFoundPage } = await import('../src/page')
+    const builtIn = await renderNotFoundPage(new Request('http://x/missing?q=1'))
+    expect(builtIn.status).toBe(404)
+    expect(await builtIn.text()).toContain('{"component":"fellow/Error","props":{"auth":null,"csrfToken":null,"errors":{},"navigation":[],"status":404,"code":"http.not_found","message":"Page not found."},"url":"/missing"')
+    // The error page gets the anonymous shared props, so an app layout can render; a failing share() does not hide it.
+    registerApp({ errorPage: 'notes/Error', share: ({ identity }) => ({ brand: 'Notes', signedIn: !!identity }) })
+    try {
+      const custom = await (await renderNotFoundPage(new Request('http://x/missing'))).text()
+      expect(custom).toContain('"component":"notes/Error"')
+      expect(custom).toContain('"brand":"Notes","signedIn":false')
+      registerApp({ share: () => { throw new Error('boom') } })
+      expect((await renderNotFoundPage(new Request('http://x/missing'))).status).toBe(404)
+      const forbidden = await executePage(page.contract, new Request('http://x/notes'), { identity: testIdentity() })
+      expect(forbidden.status).toBe(403)
+      expect(await forbidden.text()).toContain('"component":"notes/Error"')
+    } finally {
+      registerApp({ errorPage: undefined, share: undefined })
+    }
+  })
 })
 
 describe('storage', () => {

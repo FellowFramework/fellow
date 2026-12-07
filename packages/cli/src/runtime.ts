@@ -33,6 +33,8 @@ export interface OptionSpec {
   name: string
   type: 'boolean' | 'string'
   description: string
+  /** A string option that may be repeated; the values are joined with commas (`--permission a --permission b` = `a,b`). */
+  multiple?: boolean
 }
 
 export interface Command {

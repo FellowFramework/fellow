@@ -26,6 +26,11 @@ export interface AppDefinition {
   share?: (context: ShareContext) => Record<string, unknown> | Promise<Record<string, unknown>>
   /** Where unauthenticated page visits are redirected. Default: no redirect (401). */
   loginPath?: string
+  /**
+   * Page component (`<module>/<Page>`) rendered for page errors and for browser visits to URLs that no route or
+   * page handles (404). It receives `status`, `code` and `message`. Default: the built-in `fellow/Error`.
+   */
+  errorPage?: string
   /** Asset version for page visits. A mismatch forces a full reload. */
   version?: string
   /** Tenant policy applied to every route and page that requires a tenant. */

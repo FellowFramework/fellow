@@ -161,6 +161,27 @@ async function renderHtml(
 
 const version = () => getApp().version ?? process.env.FELLOW_ASSET_VERSION ?? '1'
 
+async function renderErrorPage(request: Request, url: string, status: number, code: string, message: string): Promise<Response> {
+  // The error page renders as for an anonymous visitor: `navigation` and `share()` props (with identity null) are there
+  // for an app layout, `auth` and `csrfToken` are not. A failing `share()` must not hide the error itself.
+  const shared = await sharedProps(null, request).catch(() => ({}))
+  const page: PageObject = {
+    component: getApp().errorPage ?? 'fellow/Error',
+    props: { ...shared, auth: null, csrfToken: null, errors: {}, status, code, message },
+    url,
+    version: version(),
+  }
+  return renderHtml(request, page, status)
+}
+
+/**
+ * The HTML answer to a browser visit for a URL that no route or page handles: the page shell with the error page
+ * (`errorPage` in app.ts, default `fellow/Error`) and status 404. Used by the Nitro error handler.
+ */
+export function renderNotFoundPage(request: Request): Promise<Response> {
+  return renderErrorPage(request, new URL(request.url).pathname, 404, 'http.not_found', 'Page not found.')
+}
+
 async function sharedProps(identity: Identity | null, request: Request): Promise<Record<string, unknown>> {
   const auth = identity
     ? { subject: identity.subject, name: identity.name ?? null, tenantId: identity.tenantId, permissions: identity.permissions, roles: identity.roles ?? [] }
@@ -266,14 +287,8 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
           : new Response(null, { status: 302, headers: { location: target } })
       }
       if (inertia || error.status >= 500) return undefined
-      const page: PageObject = {
-        component: 'fellow/Error',
-        props: { auth: null, csrfToken: null, errors: {}, status: error.status, code: error.code, message: error.status >= 500 ? 'An unexpected error occurred.' : error.message },
-        url: pageUrl,
-        version: version(),
-      }
-      // Non-Inertia visits get an HTML document; the client renders `fellow/Error`.
-      return renderHtml(request, page, error.status)
+      // Non-Inertia visits get an HTML document; the client renders the error page (`errorPage` in app.ts).
+      return renderErrorPage(request, pageUrl, error.status, error.code, error.status >= 500 ? 'An unexpected error occurred.' : error.message)
     },
   })
 }

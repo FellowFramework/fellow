@@ -33,6 +33,27 @@ When `app.ts` sets `moduleActivation: true` and tests run against a database (`m
 - Mark always-on modules `core: true` in `module.ts`, or pass `createTestApp({ moduleActivation: false })` only when testing a module in isolation.
 - `app.checkIsolation(...)` automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled.
 
+## Configuration in tests (`config.reset()`)
+
+`getEnv()` and each module's `defineConfig` keep the first values they read. `createTestApp()` clears both, so a
+variable set before it is seen. A test that changes a variable after the app exists clears the module's cache
+itself, or the old value stays:
+
+```ts
+import config from '../config' // modules/billing/config.ts
+
+test('charges in the sandbox when BILLING_MODE is sandbox', async () => {
+  process.env.BILLING_MODE = 'sandbox'
+  config.reset() // without it, config() returns the value an earlier test read
+  const response = await app.call('billing.charges.create', { identity, body: { amount: 100 } })
+  expect(response.body.sandbox).toBe(true)
+})
+```
+
+`config.check()` returns the problems without throwing or caching, the same check `fellow doctor` runs for every
+module. For the framework variables (`FELLOW_SECRET`, `DATABASE_URL`) call `resetEnv()` from
+`@fellowframework/core`.
+
 ## Sessions and cookies (`app.agent()`)
 
 Use `app.agent({ ip? })` for browser-like multi-request flows with an automatic cookie jar (session login, CSRF verification, logout):

@@ -230,10 +230,25 @@ export const projectCommands: Command[] = [
       let env: ReturnType<typeof getEnv> | undefined
       try {
         env = getEnv()
-        checks.push({ name: 'configuration', status: 'ok', message: 'Environment variables are valid.' })
+        checks.push({ name: 'configuration', status: 'ok', message: 'Framework environment variables are valid.' })
       } catch (cause) {
         const details = (cause as FellowError).details as { variable: string; message: string }[] | undefined
         checks.push({ name: 'configuration', status: 'fail', message: details?.map((d) => `${d.variable}: ${d.message}`).join('; ') ?? String(cause), suggestion: 'Fix the variables in .env (see .env.example).', environment: true })
+      }
+      // Each module's `config.ts` (defineConfig) is validated here, before a request reaches it and fails with config.invalid.
+      for (const module of project.modules) {
+        if (!module.config) continue
+        let issues: { variable: string; message: string }[]
+        try {
+          issues = module.config.definition.check()
+        } catch (cause) {
+          issues = [{ variable: module.config.file, message: (cause as Error).message }]
+        }
+        checks.push(
+          issues.length === 0
+            ? { name: `config ${module.id}`, status: 'ok', message: `${module.config.file} is valid.` }
+            : { name: `config ${module.id}`, status: 'fail', message: issues.map((issue) => `${issue.variable}: ${issue.message}`).join('; '), suggestion: `Set them in .env; ${module.config.file} describes each variable.`, environment: true },
+        )
       }
       const needsDatabase = stack.blueprint.answers.database === 'postgres' || project.modules.some((m) => m.migrations.length > 0)
       const needsSecret =
@@ -512,8 +527,8 @@ export const projectCommands: Command[] = [
     options: [
       { name: 'tenant', type: 'string', description: 'Tenant id (uuid) to bind the token to.' },
       { name: 'subject', type: 'string', description: 'Subject. Default: dev.' },
-      { name: 'permission', type: 'string', description: 'Comma-separated permissions.' },
-      { name: 'role', type: 'string', description: 'Comma-separated roles (expanded into permissions by the server).' },
+      { name: 'permission', type: 'string', multiple: true, description: 'Permissions, comma-separated or repeated.' },
+      { name: 'role', type: 'string', multiple: true, description: 'Roles, comma-separated or repeated (expanded into permissions by the server).' },
       { name: 'expires', type: 'string', description: 'Lifetime, e.g. 15m, 1h. Default: 1h.' },
     ],
     mutates: true,

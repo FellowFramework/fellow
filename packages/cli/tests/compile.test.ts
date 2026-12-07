@@ -13,4 +13,13 @@ describe('compiled profile', () => {
     writeFileSync(join(base, '.output/server/index.mjs'), 'export default {}\n')
     await expect(compileOutput(base, 'app')).rejects.toMatchObject({ code: 'build.unsupported_output' })
   })
+
+  test('accepts a Nitro entry that opens with the `// @bun` pragma', async () => {
+    const dir = join(base, 'pragma')
+    mkdirSync(join(dir, '.output/server'), { recursive: true })
+    writeFileSync(join(dir, '.output/server/index.mjs'), '// @bun\nglobalThis.__nitro_main__ = import.meta.url; console.log(globalThis.__nitro_main__)\n')
+    const { executable } = await compileOutput(dir, 'app')
+    const child = Bun.spawn([executable], { stdout: 'pipe' })
+    expect((await new Response(child.stdout).text()).trim()).toEndWith('/compiled/server/index.mjs')
+  }, 60_000)
 })

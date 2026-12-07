@@ -37,7 +37,7 @@ createFellowApp({ pages, title: (title) => `${title} · My app` })
 
 | Export | Use |
 |---|---|
-| `createFellowApp` | Boot the application |
+| `createFellowApp` | Boot the application. Errors and unknown URLs render the built-in `fellow/Error`, or the page named by `errorPage` in `app.ts` (`fellow docs pages`) |
 | `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
 | `useForm(api, routeId, initial, { schema, onSuccess })` | Form bound to a route: validates with the server's Zod schema, maps 422 issues to fields |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change: `data`, `error`, `loading`, `refresh()` |

@@ -21,7 +21,8 @@ export async function compileOutput(root: string, name: string, target?: string)
   const entry = join(output, 'server', 'index.mjs')
   if (!existsSync(entry)) throw new FellowError('build.no_output', 'No .output/server/index.mjs: the production build did not run.')
   const source = readFileSync(entry, 'utf8')
-  if (!source.startsWith(NITRO_MAIN)) {
+  // Bun's bundler may open the entry with a `// @bun` pragma line; the Nitro marker follows it.
+  if (!source.replace(/^\/\/ @bun[^\n]*\n/, '').startsWith(NITRO_MAIN)) {
     throw new FellowError('build.unsupported_output', 'The Nitro server entry has an unexpected shape; the compiled profile supports the Nitro version pinned by Fellow.')
   }
   const anchored = join(output, 'server', 'index.compiled.mjs')

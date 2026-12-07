@@ -44,6 +44,9 @@ export default defineConfig({ module: 'records', schema: z.object({ RECORDS_PREF
 
 Variables must start with the module id in upper case (FW-CONFIG-002). `config()` returns the parsed values
 or throws `config.invalid` listing every problem; `config.check()` returns the issues without throwing.
+`fellow doctor` runs `check()` for every module that has a `config.ts`, so a required variable left empty shows up
+as a failed `config <module>` check (exit code 3) before a request fails with `config.invalid`. `config()` keeps the
+first values it read: in tests, see `fellow docs testing`.
 
 ## Factories
 

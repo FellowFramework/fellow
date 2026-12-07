@@ -23,6 +23,14 @@ export default definePage({
 - Every page receives `auth` (subject, name, tenant, permissions, roles), `csrfToken`, `errors` and what `app.ts`'s `share()` returns.
 - Unauthenticated visits redirect to `loginPath` (set in `app.ts`) with `?redirect=`.
 - Other errors render the `fellow/Error` component with the status.
+- A browser visit (GET or HEAD accepting `text/html`) to a URL that no page or route handles gets the page shell with
+  the same error component and status `404`; an in-app link (`<Link>`) to such a URL loads it in full and shows the
+  same page. Paths under `/api/`, `/_fellow/` and `/__fellow/`, other methods and clients that do not ask for HTML
+  still get the JSON error.
+- Your own error page: set `errorPage: '<module>/<Page>'` in `app.ts`. That page receives `status`, `code` and
+  `message` as props, for page errors and for unknown URLs, and renders inside the app layout as for an anonymous
+  visitor: `navigation` and what `share()` returns for `identity: null` are there, `auth` and `csrfToken` are null
+  (ADR 0028).
 - The page object is embedded as JSON in `<script type="application/json">`, escaped against injection.
 - A changed `version` in `app.ts` forces a full reload (409 + `X-Inertia-Location`).
 

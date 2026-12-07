@@ -151,3 +151,5 @@ does exactly that.
   `@astrojs/ts-content-mapper` under `contentMappers`, `fellow check` automatically runs
   `tsc --noEmit --runExternalCode`.
 - **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.
+- **Not-found page.** `errorPage` in `app.ts` applies to Fellow's Nitro server only. In an Astro site, write
+  `src/pages/404.astro` as usual.

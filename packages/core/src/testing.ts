@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url'
 import type { AppSetup } from './app'
 import type { Identity } from './context'
 import { closeCache, configureCache, memoryStore } from './cache'
+import { resetEnv } from './config'
 import { closeDb } from './db'
 import { loadModuleListeners } from './event'
 import { runAsTenant } from './context'
@@ -150,6 +151,9 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   }
   process.env.FELLOW_SECRET ??= 'fellow-test-secret-not-for-production-use'
   resetApp()
+  // Configuration is cached on first read: each test app sees the environment as it is now.
+  resetEnv()
+  for (const module of project.modules) module.config?.definition.reset()
   configureCache(memoryStore())
   configureStorage(memoryDisk())
   const channel = memoryChannel()

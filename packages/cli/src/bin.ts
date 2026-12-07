@@ -154,11 +154,13 @@ async function main(raw: string[]): Promise<number> {
     const specs = command.options ?? []
     const parsed = parseArgs({
       args: rest,
-      options: Object.fromEntries(specs.map((option) => [option.name, { type: option.type }])),
+      options: Object.fromEntries(specs.map((option) => [option.name, { type: option.type, ...(option.multiple ? { multiple: true } : {}) }])),
       allowPositionals: true,
       strict: !PASSTHROUGH.has(command.name),
     })
-    const flags = parsed.values as Record<string, string | boolean | undefined>
+    const flags = Object.fromEntries(
+      Object.entries(parsed.values).map(([key, value]) => [key, Array.isArray(value) ? value.join(',') : value]),
+    ) as Record<string, string | boolean | undefined>
     const root = cwd ? resolve(cwd) : findProjectRoot()
     loadProjectEnv(root)
     const args = PASSTHROUGH.has(command.name) ? rest : parsed.positionals
