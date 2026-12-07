@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
-import { bundleDependencies, createModuleServer, DEV_PREFIX, depId } from '../src/dev'
+import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, startDev } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
 
@@ -252,6 +252,79 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
   } finally {
     try { proc?.kill('SIGTERM') } catch {}
     if (proc) await proc.exited
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+test('fellow dev regenerates the page index when a page component is added or removed, and stops with an open event stream', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-pages-${process.pid}`)
+  mkdirSync(join(root, 'src'), { recursive: true })
+  mkdirSync(join(root, 'modules/home/routes'), { recursive: true })
+  mkdirSync(join(root, 'modules/home/pages'), { recursive: true })
+  let dev: Awaited<ReturnType<typeof startDev>> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dev-pages-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), 'export const booted = true\n')
+    writeFileSync(join(root, 'modules/home/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`)
+    writeFileSync(
+      join(root, 'modules/home/routes/welcome.page.ts'),
+      `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.welcome', path: '/', component: 'home/Welcome', props: z.object({ ok: z.boolean() }), access: 'public', tenant: 'none', handler: () => ({ ok: true }) })\n`,
+    )
+    writeFileSync(join(root, 'modules/home/pages/Welcome.vue'), '<template><main>hi</main></template>\n')
+    let pages = 0
+    let routes = 0
+    const port = 45100 + (process.pid % 1000)
+    dev = await startDev(root, { port, hostname: '127.0.0.1', log: () => {}, onPagesChanged: () => { pages++ }, onRoutesChanged: () => { routes++ } })
+    const waitFor = async (check: () => boolean) => {
+      for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(50)
+      return check()
+    }
+    writeFileSync(join(root, 'modules/home/pages/NotFound.vue'), '<template><main>lost</main></template>\n')
+    expect(await waitFor(() => pages === 1)).toBe(true)
+    // Editing an existing page is a normal hot update, not an index change.
+    writeFileSync(join(root, 'modules/home/pages/NotFound.vue'), '<template><main>still lost</main></template>\n')
+    await Bun.sleep(300)
+    expect(pages).toBe(1)
+    rmSync(join(root, 'modules/home/pages/NotFound.vue'))
+    expect(await waitFor(() => pages === 2)).toBe(true)
+    expect(routes).toBe(0)
+
+
+    // An open browser tab keeps the HMR event stream alive. Without traffic the Nitro dev server would drop it after
+    // 10 s (and the client would reload); with it, a restart or a close that waits for it would hang.
+    const openStream = async () => {
+      const stream = { received: '', closed: false, socket: undefined as unknown as Awaited<ReturnType<typeof Bun.connect>> }
+      stream.socket = await Bun.connect({ hostname: '127.0.0.1', port, socket: { data: (_socket, chunk) => { stream.received += chunk.toString() }, close: () => { stream.closed = true } } })
+      stream.socket.write(`GET /_fellow/dev/@events HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nAccept: text/event-stream\r\n\r\n`)
+      expect(await waitFor(() => stream.received.includes('retry:'))).toBe(true)
+      return stream
+    }
+    const tab = await openStream()
+    // The heartbeat keeps it busy.
+    for (let i = 0; i < 120 && !tab.received.includes(': ping'); i++) await Bun.sleep(50)
+    expect(tab.received).toContain(': ping')
+    // A new route file restarts the server without waiting for the open stream, which is dropped (the tab reconnects
+    // and reloads), and the new server answers.
+    writeFileSync(
+      join(root, 'modules/home/routes/ping.get.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'home.ping.get', method: 'GET', path: '/api/home/ping', access: 'public', tenant: 'none', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
+    )
+    let ping = 0
+    for (let i = 0; i < 100 && ping !== 200; i++) {
+      ping = await fetch(`http://127.0.0.1:${port}/api/home/ping`).then((response) => response.status, () => 0)
+      if (ping !== 200) await Bun.sleep(100)
+    }
+    expect({ routes, ping, dropped: await waitFor(() => tab.closed) }).toEqual({ routes: 1, ping: 200, dropped: true })
+    // Closing (Ctrl+C, SIGTERM) does not wait for an open stream either.
+    const second = await openStream()
+    const closing = dev.close().then(() => true)
+    dev = undefined
+    const closed = await Promise.race([closing, Bun.sleep(5000).then(() => false)])
+    second.socket.end()
+    expect(closed).toBe(true)
+  } finally {
+    await dev?.close()
     rmSync(root, { recursive: true, force: true })
   }
 }, 30_000)

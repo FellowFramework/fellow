@@ -3,6 +3,15 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.23 (2026-12-07)
+
+### Fixes
+
+- **`make:auth --oidc` fills `.env.example`:** the OIDC variables (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`) are appended when `.env.example` does not list them, the same ones `fellow new` writes for auth "oidc"; running it again changes nothing.
+- **New pages in `fellow dev`:** adding or removing a page component (`.vue` / `.tsx` under a module's `pages/`) regenerates `src/fellow.gen.ts` and reloads the browser, so a page no route renders yet (such as the `errorPage` in `app.ts`) resolves without `fellow types` or a restart.
+- **`fellow dev` stops with a tab open:** Ctrl+C and SIGTERM no longer hang while a browser keeps the HMR event stream open; the module server stops and active connections are dropped.
+- **Open tabs reload after a route change:** adding or removing a route file restarts the server without waiting for open tabs (it used to wait up to 10 s), and each tab reloads when its event stream reconnects. A heartbeat keeps the stream from being dropped for idleness, so an idle tab never reloads on its own.
+
 ## 1.0.0-alpha.22 (2026-12-07)
 
 ### Fixes

@@ -555,15 +555,17 @@ export const projectCommands: Command[] = [
     ],
     async run(context) {
       writeClientTypes(context, await loadProject(context.root))
+      const refreshClientTypes = async () => {
+        const project = await loadProject(context.root)
+        if (!hasErrors(project.diagnostics)) writeClientTypes(context, project)
+      }
       const { startDev } = await import('@fellowframework/build')
       const dev = await startDev(context.root, {
         port: Number(context.flags.port ?? process.env.PORT ?? 3000),
         hostname: String(context.flags.host ?? 'localhost'),
         hmr: !context.flags['no-hmr'],
-        onRoutesChanged: async () => {
-          const project = await loadProject(context.root)
-          if (!hasErrors(project.diagnostics)) writeClientTypes(context, project)
-        },
+        onRoutesChanged: refreshClientTypes,
+        onPagesChanged: refreshClientTypes,
       })
       await new Promise<void>((done) => {
         for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => done())

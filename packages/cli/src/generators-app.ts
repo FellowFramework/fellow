@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
+import { OIDC_ENV } from '@fellowframework/core/stack'
 import { GENERATOR_OPTIONS, addPermissions, migrationPath, requireModule } from './generators'
 import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
@@ -1445,10 +1446,25 @@ export default defineConfig({
       const rawFiles = context.flags.oidc
         ? oidcAuthFiles()
         : authFiles({ root: context.root, locale: detectLocale(context.root, context.flags.locale as string | undefined) }, notes)
-      const files = rawFiles.map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) }))
+      const files: PlannedFile[] = rawFiles.map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) }))
+      if (context.flags.oidc) {
+        const envExample = oidcEnvExample(context.root)
+        if (envExample) files.push(envExample)
+      }
       return executePlan(context, files, notes)
     },
   },
 ]
+
+/** `.env.example` with the OIDC variables appended (the ones it does not name yet), or null when it has them all. */
+function oidcEnvExample(root: string): PlannedFile | null {
+  const file = join(root, '.env.example')
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : ''
+  const missing = OIDC_ENV.filter((variable) => !new RegExp(`^\\s*${variable.name}=`, 'm').test(current))
+  if (missing.length === 0) return null
+  const block = missing.map((variable) => `# ${variable.description}\n${variable.name}=${variable.example}`).join('\n\n')
+  const separator = current === '' ? '' : current.endsWith('\n\n') ? '' : current.endsWith('\n') ? '\n' : '\n\n'
+  return { path: '.env.example', content: `${current}${separator}${block}\n`, intent: 'update' }
+}
 
 export { FIELD_TYPES }

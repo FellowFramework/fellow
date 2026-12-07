@@ -46,6 +46,8 @@ export interface DevOptions {
   hostname?: string
   /** Called when route files are added or removed (regenerate src/fellow.gen.ts); Nitro then restarts. */
   onRoutesChanged?: () => Promise<void> | void
+  /** Called when page components (`.vue` / `.tsx` under a module's `pages/`) are added or removed (regenerate src/fellow.gen.ts); the browser then reloads. */
+  onPagesChanged?: () => Promise<void> | void
   log?: (line: string) => void
   /** false turns every change into a full reload. */
   hmr?: boolean
@@ -75,6 +77,7 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
 
   let nitro: Awaited<ReturnType<typeof createNitro>>
   let server: ReturnType<typeof createDevServer>
+  let listener: ReturnType<ReturnType<typeof createDevServer>['listen']>
   let serverStartedAt = 0
   let serverBuiltAt = 0
   const startNitro = async () => {
@@ -82,7 +85,8 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
     nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
     server = createDevServer(nitro)
-    await server.listen({ port, hostname })
+    listener = server.listen({ port, hostname })
+    await listener.ready()
     await prepare(nitro)
     await buildNitro(nitro)
   }
@@ -108,17 +112,20 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   // (and a deleted one as `rename`), and editors save through renames, so the event name alone cannot tell.
   const isRouteFile = (file: string) => /\/modules\/[^/]+\/routes\/.+\.ts$/.test(file)
   const routeFiles = new Set([...new Bun.Glob('modules/*/routes/**/*.ts').scanSync({ cwd: root })].map((file) => join(root, file)))
-  const routesAddedOrRemoved = (files: string[]) => {
+  const isPageFile = (file: string) => /\/modules\/[^/]+\/pages\/.+\.(vue|tsx)$/.test(file)
+  const pageFiles = new Set([...new Bun.Glob('modules/*/pages/**/*.{vue,tsx}').scanSync({ cwd: root })].map((file) => join(root, file)))
+  const addedOrRemoved = (inventory: Set<string>, matches: (file: string) => boolean, files: string[]) => {
     let changed = false
-    for (const file of files.filter(isRouteFile)) {
+    for (const file of files.filter(matches)) {
       const exists = existsSync(file)
-      if (exists === routeFiles.has(file)) continue
+      if (exists === inventory.has(file)) continue
       changed = true
-      if (exists) routeFiles.add(file)
-      else routeFiles.delete(file)
+      if (exists) inventory.add(file)
+      else inventory.delete(file)
     }
     return changed
   }
+  const routesAddedOrRemoved = (files: string[]) => addedOrRemoved(routeFiles, isRouteFile, files)
 
   let pending: ReturnType<typeof setTimeout> | undefined
   const changed = new Map<string, string>()
@@ -138,6 +145,9 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
         recorder.incrementRebuilds()
         recorder.record('route-restart', `restarting server for route changes: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
         try {
+          // Drop open connections (the HMR event stream of every open tab): a plain close waits for them. Each tab
+          // reconnects to the new server and reloads (see the client's `onopen`).
+          await listener.close(true)
           await server.close()
           await nitro.close()
           await startNitro()
@@ -148,8 +158,12 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
         }
         return
       }
-      const hot = modules ? batch.filter(([file]) => modules.isBoundary(file) && existsSync(file)) : []
-      if (modules && hot.length === batch.length) {
+      // A new or deleted page component changes the page index in src/fellow.gen.ts, which nothing imports yet:
+      // regenerate it and reload, so the page resolves without restarting `fellow dev` or running `fellow types`.
+      const pagesChanged = addedOrRemoved(pageFiles, isPageFile, batch.map(([file]) => file))
+      if (pagesChanged) await options.onPagesChanged?.()
+      const hot = modules && !pagesChanged ? batch.filter(([file]) => modules.isBoundary(file) && existsSync(file)) : []
+      if (modules && hot.length > 0 && hot.length === batch.length) {
         for (const [file] of hot) modules.hotUpdate(file)
         return
       }
@@ -168,9 +182,12 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     url,
     async close() {
       watcher.close()
+      // Open browser tabs keep the HMR event stream alive, and a plain close waits for it forever: stop the module
+      // server and drop active connections, so Ctrl+C or SIGTERM ends `fellow dev` with a tab still open.
+      modules?.stop()
+      await listener.close(true)
       await server.close()
       await nitro.close()
-      modules?.stop()
       recorder.cleanup()
     },
   }
@@ -193,6 +210,20 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
     const frame = new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`)
     for (const client of clients) client.enqueue(frame)
   }
+  // The event stream reaches the browser through the Nitro dev server, whose Bun.serve closes a request idle for 10 s.
+  // A comment every few seconds keeps it open: the client reloads when the stream reconnects (server restarts), so a
+  // stream dropped for idleness would reload the page.
+  const ping = new TextEncoder().encode(': ping\n\n')
+  const heartbeat = setInterval(() => {
+    for (const client of clients) {
+      try {
+        client.enqueue(ping)
+      } catch {
+        clients.delete(client)
+      }
+    }
+  }, 4000)
+  heartbeat.unref?.()
 
   const rebuildDeps = () => {
     depsBuild = (async () => {
@@ -356,7 +387,10 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
       options.recorder?.()?.record('hmr', `hot update: ${rel}`, rel)
       options.log(`hot update: ${rel}`)
     },
-    stop() { server.stop(true) },
+    stop() {
+      clearInterval(heartbeat)
+      server.stop(true)
+    },
   }
 }
 
@@ -479,6 +513,13 @@ window.addEventListener('unhandledrejection', (event) => {
   reportError(reason && reason.message ? reason.message : String(reason || 'Unhandled promise rejection'))
 })
 const events = new EventSource('${DEV_PREFIX}/@events')
+// The stream drops when the server restarts (route files added or removed) and the browser reconnects on its own;
+// the reload sent meanwhile is lost, so a reconnect reloads the page.
+let connected = false
+events.onopen = () => {
+  if (connected) location.reload()
+  connected = true
+}
 events.onmessage = async (message) => {
   const event = JSON.parse(message.data)
   if (event.type === 'update' && enabled) {

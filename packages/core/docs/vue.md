@@ -68,7 +68,8 @@ const form = useForm(api, 'records.documents.create', { title: '' }, { schema: d
 
 - Components import schemas from `@fellowframework/core/contracts` (browser-safe) or from entity files, never
   server code (FW-ARCH-004).
-- `src/fellow.gen.ts` matches the contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
+- `src/fellow.gen.ts` matches the contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it. `fellow dev`
+  regenerates it when a route file or a page component is added or removed.
 
 ## Rendering and SSR with hydration
 

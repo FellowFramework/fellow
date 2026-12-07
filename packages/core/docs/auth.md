@@ -25,7 +25,9 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
 `fellow make:auth` creates the `accounts` module: users (argon2id via `Bun.password`), tenant memberships,
 `POST /api/accounts/session` (rate limited), `DELETE /api/accounts/session`, `GET /api/accounts/me`, the `/login`
 page and tests. Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modules/oidc` PKCE module wired to
-`OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`. It is application code: edit it.
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`, and adds the variables
+`.env.example` does not list yet. It is application code: edit it. Copy the new lines to `.env` and fill them in:
+`fellow doctor` reports the ones still missing.
 
 ## CSRF
 

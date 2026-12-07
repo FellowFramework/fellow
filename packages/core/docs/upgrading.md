@@ -28,6 +28,12 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.23
+
+- `fellow make:auth --oidc` adds the OIDC variables to `.env.example`; copy them to `.env`.
+- `fellow dev` picks up new and deleted page components, reloads open tabs after a route file is added or removed, and
+  stops cleanly with a browser tab open. Nothing to change.
+
 ## 1.0.0-alpha.22
 
 - `fellow doctor` now validates each module's `config.ts`. A project with a module whose required variables are empty

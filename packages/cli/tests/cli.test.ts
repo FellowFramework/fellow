@@ -250,3 +250,28 @@ test('fellow doctor validates every module config.ts, not only the framework var
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('make:auth --oidc adds the OIDC variables to .env.example once, keeping what is there', async () => {
+  const dir = join(import.meta.dir, `.tmp-oidc-env-${process.pid}`)
+  mkdirSync(join(dir, 'modules'), { recursive: true })
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"name":"scratch-oidc","type":"module"}')
+    writeFileSync(join(dir, '.env.example'), 'DATABASE_URL=postgres://app@localhost/app\nOIDC_ISSUER=https://id.example.org\n')
+    const run = async () => {
+      const child = Bun.spawn(['bun', bin, 'make:auth', '--oidc', '--json', '--cwd', dir], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
+      const result = JSON.parse(await new Response(child.stdout).text()) as { data: { steps: { path: string; action: string }[] } }
+      return { exitCode: await child.exited, env: result.data.steps.find((step) => step.path === '.env.example')?.action }
+    }
+    expect(await run()).toEqual({ exitCode: 0, env: 'update' })
+    const content = readFileSync(join(dir, '.env.example'), 'utf8')
+    expect(content.startsWith('DATABASE_URL=postgres://app@localhost/app\nOIDC_ISSUER=https://id.example.org\n\n# OIDC client id.\nOIDC_CLIENT_ID=\n')).toBe(true)
+    expect(content.match(/^OIDC_ISSUER=/gm)?.length).toBe(1)
+    expect(content).toContain('OIDC_CLIENT_SECRET=')
+    expect(content).toContain('OIDC_REDIRECT_URI=http://localhost:3000/api/oidc/callback')
+    // Running it again changes nothing.
+    expect(await run()).toEqual({ exitCode: 0, env: undefined })
+    expect(readFileSync(join(dir, '.env.example'), 'utf8')).toBe(content)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

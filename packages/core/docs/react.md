@@ -120,6 +120,7 @@ OpenAPI 3.1 with `fellow openapi`, and host on the same origin (or behind a reve
   server code (FW-ARCH-004).
 - Every `definePage` component exists under `modules/<module>/pages/<Path>.tsx` (FW-PAGE-001).
 - `src/fellow.gen.ts` matches the route and page contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
+  `fellow dev` regenerates it when a route file or a page component is added or removed.
 
 ## Rendering and SSR with hydration
 

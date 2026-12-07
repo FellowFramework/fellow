@@ -114,6 +114,14 @@ export interface StackPackageRecommendation {
   reason: string
 }
 
+/** Variables read by the generated `modules/oidc/config.ts` (`fellow new` with auth "oidc", `fellow make:auth --oidc`). */
+export const OIDC_ENV: StackEnvVar[] = [
+  { name: 'OIDC_ISSUER', required: true, example: 'https://accounts.example.com', description: 'OpenID Connect issuer URL (read by modules/oidc/config.ts).' },
+  { name: 'OIDC_CLIENT_ID', required: true, example: '', description: 'OIDC client id.' },
+  { name: 'OIDC_CLIENT_SECRET', required: false, example: '', description: 'Optional OIDC client secret (leave empty for public PKCE clients).' },
+  { name: 'OIDC_REDIRECT_URI', required: false, example: 'http://localhost:3000/api/oidc/callback', description: 'Callback URL registered with the identity provider.' },
+]
+
 export interface StackEnvVar {
   name: string
   required: boolean
@@ -696,14 +704,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
       description: 'At least 32 random bytes used to sign bearer access tokens (HS256) (`openssl rand -hex 32`).',
     })
   }
-  if (answers.auth === 'oidc') {
-    env.push(
-      { name: 'OIDC_ISSUER', required: true, example: 'https://accounts.example.com', description: 'OpenID Connect issuer URL (read by modules/oidc/config.ts).' },
-      { name: 'OIDC_CLIENT_ID', required: true, example: '', description: 'OIDC client id.' },
-      { name: 'OIDC_CLIENT_SECRET', required: false, example: '', description: 'Optional OIDC client secret (leave empty for public PKCE clients).' },
-      { name: 'OIDC_REDIRECT_URI', required: false, example: 'http://localhost:3000/api/oidc/callback', description: 'Callback URL registered with the identity provider.' },
-    )
-  }
+  if (answers.auth === 'oidc') env.push(...OIDC_ENV)
   if (answers.cache === 'redis') {
     env.push(
       { name: 'FELLOW_CACHE', required: true, example: 'redis', description: 'Enables Redis-backed cache across processes.' },
