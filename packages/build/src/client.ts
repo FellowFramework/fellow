@@ -3,6 +3,8 @@ import { dirname, join, relative } from 'node:path'
 import { aliasPlugin, sassPlugin, vuePlugin } from './plugins'
 import { SHELL_FILE, readTemplate, renderShell } from './shell'
 
+export type ClientSourcemap = 'none' | 'linked' | 'external' | 'inline'
+
 export interface ClientManifest {
   entry: string
   css: string[]
@@ -23,9 +25,11 @@ export const vueDefines = (production: boolean) => ({
 /**
  * Production client build with Bun.build: the entry named in index.html, Vue SFCs, CSS and Sass, assets.
  * Writes public/_fellow/ (served by Nitro as public assets), .fellow/client.json and the page shell.
+ * Production builds omit source maps by default (`sourcemap: 'none'`) so client source code is never published accidentally.
  */
-export async function buildClient(root: string, options: { production?: boolean } = {}): Promise<{ manifest: ClientManifest; ms: number }> {
+export async function buildClient(root: string, options: { production?: boolean; sourcemap?: ClientSourcemap } = {}): Promise<{ manifest: ClientManifest; ms: number }> {
   const production = options.production ?? true
+  const sourcemap = options.sourcemap ?? (production ? 'none' : 'inline')
   const started = performance.now()
   const { html, entry } = readTemplate(root)
   const publicDir = join(root, 'public')
@@ -39,7 +43,7 @@ export async function buildClient(root: string, options: { production?: boolean 
     format: 'esm',
     splitting: true,
     minify: production,
-    sourcemap: production ? 'linked' : 'inline',
+    sourcemap,
     publicPath: PUBLIC_BASE,
     naming: { entry: '[name]-[hash].[ext]', chunk: 'chunk-[hash].[ext]', asset: 'assets/[name]-[hash].[ext]' },
     // Bun 1.5 readiness: never rely on Bun.build defaults for JSX mode or NODE_ENV (both are proposed to change).

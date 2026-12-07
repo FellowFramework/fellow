@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { z } from 'zod'
 import {
   activateModule,
@@ -22,6 +24,7 @@ import {
   setModuleStatus,
 } from '../src'
 import { planModuleChanges } from '../src/project'
+import { createTestApp } from '../src/testing'
 
 const enabled = !!process.env.DATABASE_URL
 const manifest = (id: string, extra: Record<string, unknown> = {}) => ({ id, version: '1.0.0', fellow: '^1.0.0-alpha.0', ...extra })
@@ -87,5 +90,39 @@ describe.skipIf(!enabled)('module lifecycle', () => {
     const tenant = crypto.randomUUID()
     await runAsTenant(tenant, () => emitEvent(happened, { n: 1 }))
     expect(received).toEqual(['core'])
+  })
+
+  test('createTestApp enforces app.ts moduleActivation by default when DB is active and activates via app.activate()', async () => {
+    const dir = join(import.meta.dir, `.tmp-activation-${process.pid}`)
+    mkdirSync(join(dir, 'modules/fwtest_live/routes'), { recursive: true })
+    try {
+      symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(dir, 'node_modules'), 'dir')
+      writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'activation-test', type: 'module' }))
+      writeFileSync(join(dir, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ moduleActivation: true })\n`)
+      writeFileSync(
+        join(dir, 'modules/fwtest_live/module.ts'),
+        `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'fwtest_live', name: 'Live', version: '0.1.0', fellow: '>=1.0.0-alpha.0', permissions: { 'fwtest_live.ping': 'Ping' } })\n`,
+      )
+      writeFileSync(
+        join(dir, 'modules/fwtest_live/routes/ping.get.ts'),
+        `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwtest_live.ping', method: 'GET', path: '/api/fwtest-live/ping', access: { permission: 'fwtest_live.ping' }, tenant: 'required', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
+      )
+
+      const app = await createTestApp({ root: dir })
+      const tenant = crypto.randomUUID()
+      const identity = { subject: 'ana', tenantId: tenant, permissions: ['fwtest_live.ping'] }
+
+      // Without activating the non-core module for the tenant, the route returns 404 just like in production.
+      const before = await app.call('fwtest_live.ping', { identity })
+      expect(before.status).toBe(404)
+
+      await app.activate(tenant, 'fwtest_live')
+      const after = await app.call('fwtest_live.ping', { identity })
+      expect(after.status).toBe(200)
+      expect(after.body).toEqual({ ok: true })
+    } finally {
+      await getPool()`delete from fellow_modules where id = 'fwtest_live'`
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })

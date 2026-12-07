@@ -22,15 +22,66 @@ export default defineRoute({
 
 For every request, in this order:
 
-1. Identity: `Authorization: Bearer <token>` (HS256, `FELLOW_SECRET`) first, then the session cookie (see `auth`).
+1. Identity: `Authorization: Bearer <token>` (HS256, `FELLOW_SECRET`) first, then the session cookie (see `auth`). Routes with `signature: 'external'` skip this step so third-party webhooks can send their own `Authorization` header.
 2. Execution context is created (request id, identity, tenant, session).
 3. Middleware: the application's global middleware (`app.ts`), then the route's `middleware`.
 4. `access`: `'public'`, `'authenticated'` (any identity) or `{ permission }`. No identity → 401 `auth.unauthenticated`. Missing permission → 403 `auth.forbidden`.
 5. `tenant: 'required'` takes the tenant from the verified identity → otherwise 403 `tenant.required`. The tenant is never read from headers, query or body.
 6. CSRF: requests authenticated by a session cookie with a method other than GET/HEAD/OPTIONS need `x-csrf-token` → otherwise 403 `auth.csrf_mismatch`. Bearer tokens are exempt.
-7. `input.params`, `input.query` and `input.body` are parsed (any Standard Schema, see below) → otherwise 422 `validation.failed`. Bodies are JSON or `multipart/form-data` (files arrive as `File`; use `z.file()`). Bodies over `maxBodyBytes` (default 1 MiB for JSON, 10 MiB for multipart) → 413.
+7. `input.params`, `input.query` and `input.body` are parsed (any Standard Schema, see below) → otherwise 422 `validation.failed`. Bodies are JSON (`application/json` and `+json` suffixes such as `application/webhook+json`) or `multipart/form-data` (files arrive as `File`; use `z.file()`). Bodies over `maxBodyBytes` (default 1 MiB for JSON/raw, 10 MiB for multipart) → 413.
 8. The handler runs inside the execution context (`useTenant()`, `useIdentity()`, `sql`).
-9. The result is parsed through `output`. Fields not in the schema are dropped; a mismatch is a 500 `contract.output_invalid`. `status: 204` sends no body.
+9. The result is parsed through `output`. Fields not in the schema are dropped; a mismatch is a 500 `contract.output_invalid`. `status: 204` and 3xx redirects with `null` output send no body.
+10. `audit`: when enabled (`true`, a custom action string, or `{ action?, resourceId? }`), successful responses are written to `fellow_audit_log`. The audited resource id defaults to `input.params.id` and falls back to `output.id` (so `POST` creation routes automatically record the created id).
+
+## Redirects
+
+Use `redirect(location, status?)` from `@fellowframework/core` (defaults to `302`) with `output: z.null()` (for example in OIDC login/callback routes):
+
+```ts
+import { defineRoute, redirect, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'oidc.login.start',
+  method: 'GET',
+  path: '/api/oidc/login',
+  output: z.null(),
+  status: 302,
+  access: 'public',
+  tenant: 'none',
+  handler: async () => redirect((await getOidcClient().authorizationUrl()).href),
+})
+```
+
+You can also set headers manually with `appendResponseHeader('location', url)` alongside `status: 302` and `output: z.null()`.
+
+## External signed webhooks (`signature: 'external'`)
+
+Third-party webhooks often send a non-Bearer `Authorization` header (such as a provider JWT), a custom `content-type` (such as `application/webhook+json`), and require the exact raw body bytes to verify an HMAC or JWT signature. Declare `signature: 'external'` with `access: 'public'` and `tenant: 'none'` (enforced by `FW-ROUTE-012`; satisfies `FW-ROUTE-005` without `input.body`):
+
+```ts
+import { defineRoute, errors, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'video.webhook.receive',
+  method: 'POST',
+  path: '/api/video/webhook',
+  signature: 'external',
+  output: z.object({ ok: z.boolean() }),
+  access: 'public',
+  tenant: 'none',
+  handler: async ({ request, rawBody }) => {
+    const authHeader = request.headers.get('authorization') ?? ''
+    if (!verifyProviderSignature(rawBody ?? '', authHeader)) {
+      throw errors.unauthenticated('Invalid webhook signature.')
+    }
+    const event = JSON.parse(rawBody ?? '{}')
+    await handleVideoEvent(event)
+    return { ok: true }
+  },
+})
+```
+
+Fellow still enforces `maxBodyBytes` (413 on oversized payloads), supplies `rawBody` directly to the handler, and passes a fresh `request` whose body has not been consumed (so `await request.text()` also works).
 
 ## Schemas: Zod by default, any Standard Schema accepted
 

@@ -261,14 +261,24 @@ export function validateProject(project: Project): Diagnostic[] {
           suggestion: 'Declare `output` with the response schema.',
         })
       }
-      if (MUTATING.has(contract.method) && !(contract as RouteContract).input?.body) {
+      if (MUTATING.has(contract.method) && !(contract as RouteContract).input?.body && (contract as RouteContract).signature !== 'external') {
         add({
           ...at('method:'),
           id: 'FW-ROUTE-005',
           severity: 'error',
           rule: 'route-input-validation-required',
           message: `${contract.method} route accepts a body without validating it.`,
-          suggestion: 'Declare `input.body` with a schema (use z.object({}) for an empty body).',
+          suggestion: "Declare `input.body` with a schema (use z.object({}) for an empty body), or set `signature: 'external'` for third-party signed webhooks.",
+        })
+      }
+      if (!page && (contract as RouteContract).signature === 'external' && (contract.access !== 'public' || contract.tenant !== 'none')) {
+        add({
+          ...at('signature:'),
+          id: 'FW-ROUTE-012',
+          severity: 'error',
+          rule: 'external-signature-public-only',
+          message: "Route with `signature: 'external'` must declare `access: 'public'` and `tenant: 'none'`.",
+          suggestion: "Set `access: 'public'` and `tenant: 'none'`, then verify the external signature against `rawBody` inside the handler.",
         })
       }
       if (/:[^/]+/.test(String(contract.path)) && !contract.input?.params) {

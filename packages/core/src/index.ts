@@ -4,6 +4,7 @@ export {
   appendResponseHeader,
   getContext,
   hasPermission,
+  redirect,
   runAsTenant,
   runWithContext,
   useIdentity,
@@ -16,7 +17,7 @@ export { envSchema, getEnv, requireEnv, resetEnv, type FellowEnv } from './confi
 export { defineConfig, type ConfigIssue, type ModuleConfig } from './module-config'
 export { hashPassword, resolveAuth, resolveIdentity, signToken, verifyPassword, verifyToken, type TokenInput } from './auth'
 export { csrfToken, endSession, endSessionsOf, pruneSessions, resolveSession, startSession, SESSION_COOKIE, type StartSessionInput } from './session'
-export { createOidcClient, type OidcClaims, type OidcOptions } from './oidc'
+export { createOidcClient, type OidcClaims, type OidcOptions, type OidcTokens } from './oidc'
 export { parseCookies, serializeCookie, type CookieOptions } from './cookies'
 export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ShareContext, type SsrOptions } from './registry'
 export { defineApp, type AppSetup } from './app'
@@ -33,7 +34,7 @@ export {
   type OpsDashboardOptions,
   type OpsDashboardSnapshot,
 } from './ops-dashboard'
-export type { BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
+export type { AuditOption, BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
 export { defineRoute, executeRoute, type FellowRoute, type RouteContract, type RouteTypes } from './route'
 export {
   defer,
@@ -223,6 +224,7 @@ export {
   subscribeBroadcast,
   type BroadcastMessage,
   type BroadcastTransport,
+  type ChannelAuthorizeResult,
   type ChannelDefinition,
 } from './broadcast'
 export { healthHandler, readinessChecks, readinessHandler, setDraining, type ReadinessCheck } from './health'

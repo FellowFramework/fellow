@@ -38,6 +38,7 @@ await dispatch(indexDocument, { id }, { delay: 60, idempotencyKey: `index:${id}`
 - **Retries.** Errors retry with exponential backoff. A `FellowError` with a 4xx status (except 409 and 429) is
   permanent: retrying cannot help, so the job dies at once. Unexpected failures join the error groups.
 - **Inactive modules.** Jobs of a module that is inactive for the tenant are skipped.
+- **Testing jobs.** Call `await runJobs({ queues, max })` from `@fellowframework/core` inside `bun test` to claim and run pending jobs synchronously without spawning `fellow work` (see `fellow docs testing`).
 
 ## Durable events
 
@@ -152,11 +153,26 @@ import { subscribeChannel } from '@fellowframework/vue'
 subscribeChannel('records.documents', (message) => reload(), { onReconnect: reload })
 ```
 
-Browsers connect to `GET /__fellow/events?channel=...` (Server-Sent Events). The endpoint authenticates like any
-route, checks the channel permission (and `authorize` with the `{param}` values of names such as
-`records.document.{id}`) and only ever subscribes the caller's tenant. Inside a transaction a broadcast waits for
-the commit (`afterCommit`), so clients never see rolled-back data. Broadcasts are notifications without delivery
-guarantee: reload state on reconnect. With several instances, or workers in separate processes (broadcasts from jobs and workflows), set `FELLOW_BROADCAST=redis` (and `REDIS_URL`) in every process.
+Browsers connect to `GET /__fellow/events?channel=...` (Server-Sent Events). By default (`access: 'tenant'`), the endpoint authenticates like any route, checks the channel permission (and `authorize` with the `{param}` values of names such as `records.document.{id}`) and only ever subscribes the caller's tenant.
+
+For unauthenticated visitors (such as a guest waiting room), declare `access: 'public'` with a mandatory `authorize` callback that verifies a guest token and returns either `{ tenantId }` (to receive tenant-scoped `broadcast()` calls for that exact channel) or `true` (for global public broadcasts):
+
+```ts
+export default defineChannel({
+  name: 'meetings.waiting.{joinId}',
+  access: 'public',
+  authorize: async ({ params, request }) => {
+    const token = new URL(request!.url).searchParams.get('token')
+    const entry = token ? await verifyWaitingToken(params.joinId!, token) : null
+    return entry ? { tenantId: entry.tenantId } : false
+  },
+})
+
+// in the waiting-room page (@fellowframework/react or @fellowframework/vue):
+subscribeChannel(`meetings.waiting.${joinId}`, onMessage, { query: { token } })
+```
+
+Inside a transaction a broadcast waits for the commit (`afterCommit`), so clients never see rolled-back data. Broadcasts are notifications without delivery guarantee: reload state on reconnect. With several instances, or workers in separate processes (broadcasts from jobs and workflows), set `FELLOW_BROADCAST=redis` (and `REDIS_URL`) in every process.
 
 ## Health
 

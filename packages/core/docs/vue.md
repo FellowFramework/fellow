@@ -42,7 +42,7 @@ createFellowApp({ pages, title: (title) => `${title} · My app` })
 | `useForm(api, routeId, initial, { schema, onSuccess })` | Form bound to a route: validates with the server's Zod schema, maps 422 issues to fields |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change: `data`, `error`, `loading`, `refresh()` |
 | `usePagination(api, routeId, { limit })` | Offset pagination over a list route that takes `limit`/`offset` and returns `{ items }` |
-| `createClient`, `ApiError` | The typed client behind `api`; `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
+| `createClient`, `ApiError` | The typed client behind `api` (`api.call(routeId, { params, query, body })` for imperative requests); `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
 | `subscribeChannel` | Server-Sent Events channels (see `fellow docs operations`) |
 | `Head`, `Link`, `router`, `usePage`, `Deferred`, `WhenVisible`, `useHttp`, `usePoll`, `usePrefetch`, `useRemember`, `setLayoutProps`, `resetLayoutProps` | Re-exported from `@inertiajs/vue3` v3 |
 

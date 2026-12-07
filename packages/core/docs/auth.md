@@ -9,9 +9,12 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   is stored in `fellow_sessions`. Starting a session discards the previous one (fixation). `endSession()` logs
   out; `endSessionsOf(subject)` revokes every session (after a password change); `pruneSessions()` deletes expired ones.
 - **Bearer token** (APIs, integrations). `signToken({ subject, tenantId, roles, permissions })`, HS256 with `FELLOW_SECRET`.
-- **OpenID Connect**. `createOidcClient({ issuer, clientId, clientSecret, redirectUri })` gives `authorizationUrl()`
-  and `callback(url)`: authorization code with PKCE; state and nonce are single-use and kept server-side for
-  10 minutes; the ID token signature, issuer and audience are verified. Map the claims to a user, then `startSession`.
+- **OpenID Connect**. `createOidcClient({ issuer, clientId, clientSecret?, redirectUri, userinfo? })` gives `authorizationUrl()`,
+  `callback(url)` and `exchange(url)`: authorization code with PKCE (`S256`); state and nonce are single-use and kept server-side for
+  10 minutes; the ID token signature, issuer and audience are verified. `clientSecret` is **optional** — omit it for public PKCE clients
+  (such as Zitadel or Keycloak PKCE apps). By default (`userinfo: true`), `callback(url)` also fetches the provider's `userinfo_endpoint`
+  and merges those claims (e.g. `email`, `name`, organization claims) with the verified ID token claims while preserving `sub`.
+  Use `redirect(url.href)` in login/callback routes (see `fellow docs routes`), map the claims to a user, then call `startSession`.
 - **Edge OAuth (Google & GitHub)**. `@fellowframework/core/edge` exports `createEdgeAuth` (pure Web Crypto + `fetch`,
   zero Bun/Node imports — runs identically in Cloudflare Workers and Bun) with PKCE S256 for Google and GitHub,
   HMAC-SHA256 signed `HttpOnly` cookies, open-redirect protection (`safeRedirectPath`) and `x-csrf-token` verification
@@ -19,7 +22,8 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
 
 `fellow make:auth` creates the `accounts` module: users (argon2id via `Bun.password`), tenant memberships,
 `POST /api/accounts/session` (rate limited), `DELETE /api/accounts/session`, `GET /api/accounts/me`, the `/login`
-page and tests. It is application code: edit it.
+page and tests. Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modules/oidc` PKCE module wired to
+`OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`. It is application code: edit it.
 
 ## CSRF
 

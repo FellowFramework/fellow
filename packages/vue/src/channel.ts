@@ -23,7 +23,7 @@ export interface ChannelSubscription {
 export function subscribeChannel<T = unknown>(
   channels: MaybeRefOrGetter<string | string[]>,
   onMessage: (message: ChannelMessage<T>) => void,
-  options: { onReconnect?: () => void; baseUrl?: string } = {},
+  options: { onReconnect?: () => void; baseUrl?: string; query?: Record<string, string> } = {},
 ): ChannelSubscription {
   const connected = ref(false)
   let source: EventSource | undefined
@@ -35,6 +35,7 @@ export function subscribeChannel<T = unknown>(
     if (names.length === 0 || typeof EventSource === 'undefined') return
     const url = new URL(`${options.baseUrl ?? ''}/__fellow/events`, typeof location === 'undefined' ? 'http://localhost' : location.href)
     for (const name of names) url.searchParams.append('channel', name)
+    for (const [k, v] of Object.entries(options.query ?? {})) if (k !== 'channel' && v !== undefined) url.searchParams.set(k, v)
     source = new EventSource(url, { withCredentials: true })
     const handle = (event: MessageEvent) => {
       try {

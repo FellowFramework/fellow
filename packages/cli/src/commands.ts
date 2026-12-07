@@ -122,7 +122,7 @@ export function writeClientTypes(context: CommandContext, project: Awaited<Retur
 export const projectCommands: Command[] = [
   {
     name: 'types',
-    summary: 'Generate src/fellow.gen.ts: route table and types for the Vue client, from the contracts.',
+    summary: 'Generate src/fellow.gen.ts: route table and types for the browser client (Vue or React), from the contracts.',
     usage: 'fellow types',
     mutates: true,
     async run(context) {
@@ -508,11 +508,12 @@ export const projectCommands: Command[] = [
   {
     name: 'token',
     summary: 'Issue a short-lived access token for local development and manual testing.',
-    usage: 'fellow token --tenant <uuid> [--subject dev] [--permission a.b.c,d.e.f] [--expires 1h]',
+    usage: 'fellow token --tenant <uuid> [--subject dev] [--permission a.b.c,d.e.f] [--role mod.admin] [--expires 1h]',
     options: [
       { name: 'tenant', type: 'string', description: 'Tenant id (uuid) to bind the token to.' },
       { name: 'subject', type: 'string', description: 'Subject. Default: dev.' },
       { name: 'permission', type: 'string', description: 'Comma-separated permissions.' },
+      { name: 'role', type: 'string', description: 'Comma-separated roles (expanded into permissions by the server).' },
       { name: 'expires', type: 'string', description: 'Lifetime, e.g. 15m, 1h. Default: 1h.' },
     ],
     mutates: true,
@@ -522,6 +523,7 @@ export const projectCommands: Command[] = [
         subject: String(context.flags.subject ?? 'dev'),
         tenantId: context.flags.tenant ? String(context.flags.tenant) : null,
         permissions: String(context.flags.permission ?? '').split(',').map((value) => value.trim()).filter(Boolean),
+        roles: String(context.flags.role ?? '').split(',').map((value) => value.trim()).filter(Boolean),
       }
       const token = await signToken(identity, { expiresIn: String(context.flags.expires ?? '1h') })
       return { data: { token, identity }, text: token }
@@ -656,20 +658,29 @@ export const projectCommands: Command[] = [
   {
     name: 'build',
     summary: 'Build for production into .output/ (profile production), a single executable (profile compiled, experimental), or static files (--preset static).',
-    usage: 'fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static]',
+    usage: 'fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]',
     options: [
       { name: 'profile', type: 'string', description: 'production (default) or compiled (single executable, experimental).' },
       { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64.' },
       { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.' },
+      { name: 'sourcemap', type: 'string', description: 'Client source maps in production: none (default), external, or linked.' },
     ],
     async run(context) {
       const profile = String(context.flags.profile ?? 'production')
       const target = context.flags.target ? String(context.flags.target) : undefined
+      const sourcemap = context.flags.sourcemap ? String(context.flags.sourcemap) : undefined
       if (!['production', 'compiled'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled.`)
+      if (sourcemap && !['none', 'external', 'linked'].includes(sourcemap)) {
+        throw new UsageError(`Unknown sourcemap "${sourcemap}". Expected: none, external, linked.`)
+      }
       writeClientTypes(context, await loadProject(context.root))
       const { buildApp } = await import('@fellowframework/build')
       try {
-        await buildApp(context.root, { preset: context.flags.preset ? String(context.flags.preset) : undefined, logLevel: context.json ? 1 : 3 })
+        await buildApp(context.root, {
+          preset: context.flags.preset ? String(context.flags.preset) : undefined,
+          sourcemap: sourcemap as 'none' | 'external' | 'linked' | undefined,
+          logLevel: context.json ? 1 : 3,
+        })
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : String(cause)
         return { exitCode: EXIT.FAILED, data: { output: '.output' }, diagnostics: [{ id: 'FW-BUILD-001', severity: 'error', rule: 'build-succeeds', message: message.slice(0, 4000) }] }

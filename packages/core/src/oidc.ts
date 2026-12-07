@@ -5,9 +5,16 @@ import { FellowError } from './errors'
 export interface OidcOptions {
   issuer: string
   clientId: string
+  /** Optional: omit for public PKCE clients (e.g. Zitadel / Keycloak / SPA-style PKCE apps without a secret). */
   clientSecret?: string
   redirectUri: string
   scopes?: string[]
+  /**
+   * Fetch claims from the provider's `userinfo_endpoint` and merge them with the verified ID token claims
+   * (preserving the verified `sub`). Default: `true` — ensures claims like `email`, `name` and organization
+   * attributes are returned even when the provider omits them from the ID token (e.g. Zitadel default).
+   */
+  userinfo?: boolean
   /** Only for local identity providers over plain HTTP (tests, development). */
   allowInsecureRequests?: boolean
 }
@@ -17,6 +24,14 @@ export interface OidcClaims {
   email?: string
   name?: string
   [claim: string]: unknown
+}
+
+export interface OidcTokens {
+  claims: OidcClaims
+  accessToken?: string
+  idToken?: string
+  refreshToken?: string
+  expiresIn?: number
 }
 
 /**
@@ -54,24 +69,45 @@ export function createOidcClient(options: OidcOptions) {
       })
     },
 
-    /** Validates the callback (state, PKCE, nonce, ID token signature, issuer, audience) and returns the claims. */
-    async callback(callbackUrl: URL | string): Promise<OidcClaims> {
+    /**
+     * Validates the callback (state, PKCE, nonce, ID token signature, issuer, audience), optionally enriches
+     * claims via the provider's `userinfo_endpoint`, and returns both the merged claims and raw tokens.
+     */
+    async exchange(callbackUrl: URL | string): Promise<OidcTokens> {
       const url = new URL(callbackUrl)
       const state = url.searchParams.get('state')
       const stored = state ? await cache.global.get<{ verifier: string; nonce: string }>(`oidc:${state}`) : null
       if (!state || !stored) throw new FellowError('auth.oidc_state_invalid', 'Unknown or expired login attempt.', { status: 400 })
       await cache.global.delete(`oidc:${state}`)
       try {
-        const tokens = await client.authorizationCodeGrant(await configure(), url, {
+        const config = await configure()
+        const tokens = await client.authorizationCodeGrant(config, url, {
           pkceCodeVerifier: stored.verifier,
           expectedNonce: stored.nonce,
           expectedState: state,
           idTokenExpected: true,
         })
-        return tokens.claims() as OidcClaims
+        const idClaims = tokens.claims() as OidcClaims
+        let claims: OidcClaims = idClaims
+        if (options.userinfo !== false && tokens.access_token && config.serverMetadata().userinfo_endpoint) {
+          const userInfo = await client.fetchUserInfo(config, tokens.access_token, idClaims.sub)
+          claims = { ...idClaims, ...userInfo, sub: idClaims.sub }
+        }
+        return {
+          claims,
+          accessToken: tokens.access_token,
+          idToken: tokens.id_token,
+          refreshToken: tokens.refresh_token,
+          expiresIn: tokens.expires_in,
+        }
       } catch (cause) {
         throw new FellowError('auth.oidc_failed', 'The identity provider response could not be validated.', { status: 401, cause })
       }
+    },
+
+    /** Validates the callback (state, PKCE, nonce, ID token signature, issuer, audience) and returns the claims (enriched via userinfo by default). */
+    async callback(callbackUrl: URL | string): Promise<OidcClaims> {
+      return (await this.exchange(callbackUrl)).claims
     },
   }
 }

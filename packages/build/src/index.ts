@@ -1,6 +1,6 @@
 export { buildApp, type BuildResult } from './build'
-export { buildClient, CLIENT_MANIFEST, PUBLIC_BASE, type ClientManifest } from './client'
-export { DEV_PREFIX, startDev, type DevOptions, type DevServer } from './dev'
+export { buildClient, CLIENT_MANIFEST, PUBLIC_BASE, type ClientManifest, type ClientSourcemap } from './client'
+export { DEV_PREFIX, isWatchedAppPath, startDev, type DevOptions, type DevServer } from './dev'
 export {
   createDevRecorder,
   DEV_STATE_FILE,

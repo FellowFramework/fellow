@@ -9,10 +9,11 @@ import { closeDb } from './db'
 import { loadModuleListeners } from './event'
 import { runAsTenant } from './context'
 import { FellowError } from './errors'
+import { activateModule, installedModule, recordInstalled } from './lifecycle'
 import { configureNotifications, memoryChannel, type Delivery } from './notification'
 import { executePage, type FellowPage } from './page'
-import { isPage, loadProject, migrate, type DiscoveredRoute, type Project } from './project'
-import { bootApp, buildIdentity, registerApp, resetApp } from './registry'
+import { isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
+import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
 import { configureStorage, memoryDisk } from './storage'
 
@@ -51,6 +52,11 @@ export interface TestApp {
   /** Notifications sent during the test (memory channel on every channel). */
   notifications: Delivery[]
   /**
+   * Activates non-core modules for a test tenant (records them installed first when needed).
+   * With no module ids, activates every non-core module of the project in dependency order.
+   */
+  activate(tenantId: string, ...moduleIds: string[]): Promise<void>
+  /**
    * Cross-tenant check of every tenant-scoped route: `seed` creates data as tenant A and returns
    * values for path parameters (e.g. `{ id }`); each route is then called as tenant B with every
    * permission. See `IsolationOptions`.
@@ -82,6 +88,10 @@ export interface IsolationReport {
 async function checkIsolation(app: TestApp, routes: Map<string, Contract>, options: IsolationOptions): Promise<IsolationReport> {
   const a = crypto.randomUUID()
   const b = crypto.randomUUID()
+  if (getApp().moduleActivation) {
+    await app.activate(a)
+    await app.activate(b)
+  }
   const seeded = await runAsTenant(a, options.seed)
   const secrets = [...Object.values(seeded).map(String), ...(options.markers ?? [])].filter((value) => value.length >= 6)
   const intruder = testIdentity({ tenantId: b, permissions: ['*'], subject: 'isolation-intruder' })
@@ -153,9 +163,26 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   }
   const appFile = join(project.root, 'app.ts')
   if (existsSync(appFile)) await bootApp((await import(pathToFileURL(appFile).href)).default as AppSetup)
-  // Module activation is off unless a test opts in: tests create random tenants.
-  registerApp({ moduleActivation: options.moduleActivation ?? false })
+  // Respect app.ts's `moduleActivation` whenever a database is configured (so tests catch missing activations
+  // or missing `core: true` instead of passing in tests and returning 404 on the real server).
+  // Pure DB-less unit tests without DATABASE_URL fall back to false unless the caller explicitly opts in.
+  if (options.moduleActivation !== undefined) {
+    registerApp({ moduleActivation: options.moduleActivation })
+  } else if (getApp().moduleActivation && !options.migrate && !process.env.DATABASE_URL) {
+    registerApp({ moduleActivation: false })
+  }
   if (options.migrate) await migrate(project)
+
+  const activate = async (tenantId: string, ...moduleIds: string[]) => {
+    const ordered = sortModules(project.modules).ordered
+    const targets = moduleIds.length > 0 ? ordered.filter((m) => moduleIds.includes(m.id)) : ordered
+    for (const mod of targets) {
+      if (!mod.manifest || mod.manifest.core) continue
+      const existing = await installedModule(mod.id)
+      if (!existing || existing.status !== 'installed') await recordInstalled(mod.id, mod.manifest.version)
+      await activateModule(tenantId, mod.id)
+    }
+  }
 
   const routes = new Map<string, Contract>()
   for (const module of project.modules) for (const route of module.routes) routes.set(route.contract.id, route.contract)
@@ -186,6 +213,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   const app: TestApp = {
     project,
     notifications: channel.sent,
+    activate,
     checkIsolation: (options) => checkIsolation(app, routes, options),
     async call(routeId, call = {}) {
       const contract = routes.get(routeId)
@@ -194,12 +222,15 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
       const url = new URL(path, 'http://fellow.test')
       for (const [key, value] of Object.entries(call.query ?? {})) url.searchParams.set(key, String(value))
       const isForm = call.body instanceof FormData
+      const isRawExternal = !isPage(contract) && (contract as RouteContract).signature === 'external' && typeof call.body === 'string'
+      const hasContentType = Object.keys(call.headers ?? {}).some((k) => k.toLowerCase() === 'content-type')
       const request = new Request(url, {
         method: contract.method,
-        headers: { ...(call.body !== undefined && !isForm && { 'content-type': 'application/json' }), ...call.headers },
-        ...(call.body !== undefined && { body: isForm ? (call.body as FormData) : JSON.stringify(call.body) }),
+        headers: { ...(call.body !== undefined && !isForm && !isRawExternal && !hasContentType && { 'content-type': 'application/json' }), ...call.headers },
+        ...(call.body !== undefined && { body: isForm ? (call.body as FormData) : isRawExternal ? (call.body as string) : JSON.stringify(call.body) }),
       })
-      return parse(await run(contract, request, call.params ?? {}, call.identity ?? null, call.ip))
+      const identityOpt = !isPage(contract) && (contract as RouteContract).signature === 'external' && call.identity === undefined ? undefined : (call.identity ?? null)
+      return parse(await run(contract, request, call.params ?? {}, identityOpt, call.ip))
     },
     request: (method, path, init = {}) => dispatch(new Request(new URL(path, 'http://fellow.test'), { ...init, method })),
     agent(options = {}) {
@@ -210,7 +241,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
         async request(method, path, init = {}) {
           const headers: Record<string, string> = { ...init.headers }
           if (cookies.size) headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ')
-          if (init.body !== undefined) headers['content-type'] ??= 'application/json'
+          if (init.body !== undefined && !Object.keys(headers).some((k) => k.toLowerCase() === 'content-type')) headers['content-type'] = 'application/json'
           const result = await dispatch(
             new Request(new URL(path, 'http://fellow.test'), {
               method,

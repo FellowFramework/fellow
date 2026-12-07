@@ -19,10 +19,52 @@ test('records.documents.get never crosses tenants', async () => {
 })
 ```
 
-- `app.call(routeId, { identity, params, query, body })` returns `{ status, body }`.
+- `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
+- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes).
 - `testIdentity()` creates an identity in a fresh random tenant, so tests do not need to clean the database
   and can run against a shared development database.
 - Omit `identity` for an anonymous call.
+
+## Module activation in tests
+
+When `app.ts` sets `moduleActivation: true` and tests run against a database (`migrate: true` or `DATABASE_URL` set), `createTestApp()` **respects `app.ts`** so tests fail with `404` if a non-core module was not activated — matching the real server.
+
+- Use `await app.activate(tenantId, 'records')` (or `await app.activate(tenantId)` for all non-core modules) to activate modules for a test tenant.
+- Mark always-on modules `core: true` in `module.ts`, or pass `createTestApp({ moduleActivation: false })` only when testing a module in isolation.
+- `app.checkIsolation(...)` automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled.
+
+## Sessions and cookies (`app.agent()`)
+
+Use `app.agent({ ip? })` for browser-like multi-request flows with an automatic cookie jar (session login, CSRF verification, logout):
+
+```ts
+const agent = app.agent()
+const login = await agent.request('POST', '/api/accounts/session', { body: { email, password } })
+expect(login.status).toBe(200)
+
+// Session cookie is sent automatically on follow-up requests:
+const me = await agent.request('GET', '/api/accounts/me')
+expect(me.status).toBe(200)
+
+// Unsafe session requests require the CSRF token returned at login:
+const logout = await agent.request('DELETE', '/api/accounts/session', {
+  headers: { 'x-csrf-token': login.body.csrf_token },
+})
+expect(logout.status).toBe(204)
+```
+
+## Testing background jobs (`runJobs()`)
+
+Drain queued jobs synchronously inside tests with `runJobs()` from `@fellowframework/core` (no separate `fellow work` process needed):
+
+```ts
+import { dispatch, runAsTenant, runJobs } from '@fellowframework/core'
+import indexDocument from '../jobs/document.index'
+
+await runAsTenant(tenantId, () => dispatch(indexDocument, { id }))
+const result = await runJobs({ queues: ['default'], max: 10 })
+expect(result).toMatchObject({ processed: 1, completed: 1, dead: 0 })
+```
 
 ## What to test for every route
 

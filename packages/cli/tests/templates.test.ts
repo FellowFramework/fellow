@@ -188,15 +188,48 @@ test('every template scaffolds an application that passes check (rules and types
   expect(createdSaasStack.exitCode).toBe(0)
   expect(existsSync(join(saasStackDir, 'docker-compose.yml'))).toBe(true)
   expect(existsSync(join(saasStackDir, 'docker/postgres-init.sql'))).toBe(true)
-  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('postgres:19-alpine')
-  expect(readFileSync(join(saasStackDir, 'docker/postgres-init.sql'), 'utf8')).toContain('NOSUPERUSER')
-  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('redis:7-alpine')
-  expect(readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')).toContain('minio/minio')
+  const compose = readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')
+  const initSql = readFileSync(join(saasStackDir, 'docker/postgres-init.sql'), 'utf8')
+  expect(compose).toContain('pgvector/pgvector:pg19')
+  expect(compose).toContain('127.0.0.1:5432:5432')
+  expect(compose).toContain('127.0.0.1:6379:6379')
+  expect(compose).toContain('127.0.0.1:9000:9000')
+  expect(compose).toContain('pgdata:/var/lib/postgresql\n')
+  expect(compose).not.toContain('/var/lib/postgresql/data')
+  expect(initSql).toContain('NOSUPERUSER')
+  expect(initSql).toContain('CREATE EXTENSION IF NOT EXISTS vector;')
+  expect(compose).toContain('redis:7-alpine')
+  expect(compose).toContain('minio/minio')
   expect(readFileSync(join(saasStackDir, '.env.example'), 'utf8')).toContain('FELLOW_STORAGE=s3')
   expect(readFileSync(join(saasStackDir, 'app.ts'), 'utf8')).toContain('configureNotifications')
   symlinkSync(installed, join(saasStackDir, 'node_modules'), 'dir')
   const saasStackCheck = await fellow(saasStackDir, 'check')
   expect({ exitCode: saasStackCheck.exitCode, diagnostics: saasStackCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+
+  // --stack with auth: 'oidc' and pgvector: false scaffolds modules/oidc, optional OIDC_CLIENT_SECRET and postgres:19-alpine
+  const oidcStackDir = join(base, 'oidc-stack')
+  const createdOidcStack = await fellow(
+    null,
+    'new',
+    'portal',
+    '--stack',
+    JSON.stringify({ kind: 'saas', frontend: 'react', auth: 'oidc', pgvector: false, docker: true }),
+    '--workspace',
+    '--dir',
+    oidcStackDir,
+  )
+  expect(createdOidcStack.exitCode).toBe(0)
+  expect(readFileSync(join(oidcStackDir, 'docker-compose.yml'), 'utf8')).toContain('postgres:19-alpine')
+  expect(readFileSync(join(oidcStackDir, 'docker/postgres-init.sql'), 'utf8')).not.toContain('extension if not exists vector')
+  expect(existsSync(join(oidcStackDir, 'modules/oidc/routes/login.get.ts'))).toBe(true)
+  expect(existsSync(join(oidcStackDir, 'modules/oidc/routes/callback.get.ts'))).toBe(true)
+  expect(readFileSync(join(oidcStackDir, '.env.example'), 'utf8')).toContain('OIDC_ISSUER=')
+  expect(readFileSync(join(oidcStackDir, '.env.example'), 'utf8')).toContain('Optional OIDC client secret')
+  expect(readFileSync(join(oidcStackDir, '.env.example'), 'utf8')).toContain('OIDC_CLIENT_SECRET=')
+  expect(readFileSync(join(oidcStackDir, 'app.ts'), 'utf8')).toContain("loginPath: '/api/oidc/login'")
+  linkReactModules(oidcStackDir)
+  const oidcStackCheck = await fellow(oidcStackDir, 'check')
+  expect({ exitCode: oidcStackCheck.exitCode, diagnostics: oidcStackCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
 
   // Invalid --stack combination fails cleanly before creating files
   const invalidDir = join(base, 'invalid-stack')

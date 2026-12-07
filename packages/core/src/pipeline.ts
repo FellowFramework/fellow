@@ -28,6 +28,15 @@ export interface InputSchemas {
   body?: Schema
 }
 
+export type AuditOption<O = unknown> =
+  | boolean
+  | string
+  | {
+      action?: string
+      /** Extracts the audited resource id from the validated output and input. Defaults to `input.params.id` then `output.id`. */
+      resourceId?: (output: O, input: Prepared['input']) => string | number | null | undefined
+    }
+
 /** What every executable contract (route or page) shares. */
 export interface BaseContract {
   id: string
@@ -37,19 +46,26 @@ export interface BaseContract {
   input?: InputSchemas
   access: RouteAccess
   tenant: 'required' | 'none'
+  /**
+   * `'external'`: third-party signed webhook. Skips Fellow's `Authorization` parsing, accepts any `content-type`,
+   * enforces `maxBodyBytes`, and delivers the exact `rawBody` string (plus an unconsumed `request`) to the handler.
+   * Requires `access: 'public'` and `tenant: 'none'`; satisfies `FW-ROUTE-005` without `input.body`.
+   */
+  signature?: 'external'
   middleware?: Middleware[]
   /**
-   * Audit successful executions: `true` records the contract id as the action; a string sets the action.
-   * The resource id is taken from the `id` path parameter when present.
+   * Audit successful executions: `true` records the contract id as the action; a string sets the action;
+   * an object can also customize `resourceId`. When omitted, the resource id is taken from `input.params.id`
+   * and falls back to `output.id` (for creation routes).
    */
-  audit?: boolean | string
+  audit?: AuditOption
   /** Contextual authorization, after input validation: return false (or throw) to deny with 403. */
   authorize?: (context: { identity: Identity | null; input: Prepared['input']; request: Request }) => boolean | Promise<boolean>
   /** Feature flag that must be enabled for the tenant; otherwise the route answers 404. */
   flag?: string
   /** Honour the `Idempotency-Key` header: retries get the first response instead of running twice. */
   idempotent?: boolean | IdempotencyOptions
-  /** Maximum accepted request body in bytes. Default: 1 MiB for JSON, 10 MiB for multipart. */
+  /** Maximum accepted request body in bytes. Default: 1 MiB for JSON/raw, 10 MiB for multipart. */
   maxBodyBytes?: number
   errors?: string[]
 }
@@ -65,15 +81,33 @@ export interface ExecuteOptions {
 export interface Prepared {
   identity: Identity | null
   input: { params: unknown; query: unknown; body: unknown }
+  /** Exact raw request body when `signature: 'external'` is declared on the contract. */
+  rawBody?: string
+  /** Request passed to the handler (rebuilt with an unconsumed body for `signature: 'external'`). */
+  request: Request
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
+const JSON_CONTENT_TYPE = /^application\/(?:[a-z0-9.+-]+\+)?json\b/i
 
 export function parseInput(schema: Schema | undefined, value: unknown, source: string): unknown {
   if (!schema) return undefined
   const result = validate(schema, value)
   if (!result.ok) throw errors.validation(source, result.issues)
   return result.value
+}
+
+async function readRawBody(request: Request, limit?: number): Promise<{ rawText: string; buffer: ArrayBuffer }> {
+  const max = limit ?? 1024 * 1024
+  const declared = Number(request.headers.get('content-length') ?? 0)
+  if (declared > max) {
+    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  }
+  const buffer = await request.arrayBuffer()
+  if (buffer.byteLength > max) {
+    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  }
+  return { rawText: new TextDecoder().decode(buffer), buffer }
 }
 
 async function readBody(request: Request, limit?: number): Promise<unknown> {
@@ -101,12 +135,14 @@ async function readBody(request: Request, limit?: number): Promise<unknown> {
   // No body at all: the schema decides (an optional body accepts it, a required one reports the field).
   if (!contentType && request.body === null) return undefined
   if (!contentType && request.headers.get('content-length') === '0') return undefined
-  if (!contentType.includes('application/json')) {
+  if (!JSON_CONTENT_TYPE.test(contentType)) {
     throw new FellowError('request.unsupported_media_type', 'Request body must be application/json or multipart/form-data.', { status: 415 })
   }
   const text = await request.text()
   if (text === '') return undefined
-  if (text.length > max) throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  if (new TextEncoder().encode(text).byteLength > max) {
+    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  }
   try {
     return JSON.parse(text)
   } catch {
@@ -120,9 +156,11 @@ function checkCsrf(request: Request, session: SessionInfo | undefined): void {
   if (!token || !timingSafeEqual(token, session.csrf)) throw errors.csrf()
 }
 
+export type PipelineRunResult = Response | { response: Response; output?: unknown }
+
 export interface PipelineHooks<C extends BaseContract> {
-  /** Runs after authentication and validation, inside the execution context. Returns the success response. */
-  run(prepared: Prepared, contract: C): Promise<Response>
+  /** Runs after authentication and validation, inside the execution context. Returns the success response (or response + validated output). */
+  run(prepared: Prepared, contract: C): Promise<PipelineRunResult>
   /** Converts an error into a response. Default: the JSON error body. */
   onError?(error: FellowError, requestId: string): Response | Promise<Response> | undefined
 }
@@ -156,7 +194,13 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   let identity: Identity | null = null
   const ip = clientIp(request, options.ip)
   try {
-    const auth = options.identity !== undefined ? { identity: options.identity } : await resolveAuth(request)
+    const external = contract.signature === 'external'
+    const auth =
+      options.identity !== undefined
+        ? { identity: options.identity }
+        : external
+          ? { identity: null }
+          : await resolveAuth(request)
     identity = auth.identity
     const tenantId = contract.tenant === 'required' ? (identity?.tenantId ?? null) : null
     const context = { requestId, identity, tenantId, request, responseHeaders, session: 'session' in auth ? auth.session : undefined }
@@ -179,29 +223,63 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
           }
           checkCsrf(request, context.session)
           const url = new URL(request.url)
+          let rawBody: string | undefined
+          let handlerRequest = request
+          let parsedBody: unknown
+          if (external) {
+            const { rawText, buffer } = await readRawBody(request, contract.maxBodyBytes)
+            rawBody = rawText
+            // Rebuild a fresh Request with an unconsumed copy of the bytes so both `rawBody` and `request.text()` work.
+            handlerRequest = SAFE_METHODS.has(request.method)
+              ? request
+              : new Request(request.url, { method: request.method, headers: request.headers, body: buffer })
+            if (contract.input?.body) {
+              let json: unknown
+              if (rawText !== '') {
+                try {
+                  json = JSON.parse(rawText)
+                } catch {
+                  throw new FellowError('request.malformed_body', 'Request body is not valid JSON.', { status: 400 })
+                }
+              }
+              parsedBody = parseInput(contract.input.body, json, 'body')
+            }
+          } else {
+            parsedBody = contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract.maxBodyBytes), 'body') : undefined
+          }
           const input = {
             params: parseInput(contract.input?.params, options.params ?? {}, 'params'),
             query: parseInput(contract.input?.query, Object.fromEntries(url.searchParams), 'query'),
-            body: contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract.maxBodyBytes), 'body') : undefined,
+            body: parsedBody,
           }
           if (contract.flag && !(await isEnabled(contract.flag))) throw new FellowError('route.not_found', 'Not found.', { status: 404 })
-          if (contract.authorize && !(await contract.authorize({ identity, input, request }))) throw errors.forbidden()
+          if (contract.authorize && !(await contract.authorize({ identity, input, request: handlerRequest }))) throw errors.forbidden()
           const reservation: Reservation =
             contract.idempotent && !SAFE_METHODS.has(request.method)
               ? await reserveIdempotencyKey(request, `${identity?.tenantId ?? '-'}:${identity?.subject ?? `ip:${ip}`}:${contract.id}`, input, contract.idempotent === true ? {} : contract.idempotent)
               : { kind: 'none' }
           if (reservation.kind === 'replay') return reservation.response
           let response: Response
+          let outputValue: unknown
           try {
-            response = await completeIdempotencyKey(reservation, await hooks.run({ identity, input }, contract))
+            const ran = await hooks.run({ identity, input, rawBody, request: handlerRequest }, contract)
+            const rawResponse = ran instanceof Response ? ran : ran.response
+            outputValue = ran instanceof Response ? undefined : ran.output
+            response = await completeIdempotencyKey(reservation, rawResponse)
           } catch (cause) {
             await releaseIdempotencyKey(reservation)
             throw cause
           }
           if (contract.audit && response.status < 400) {
-            const id = (input.params as { id?: unknown } | undefined)?.id
-            await audit(typeof contract.audit === 'string' ? contract.audit : contract.id, {
-              resource: { type: contract.id.split('.').slice(0, 2).join('.'), id: typeof id === 'string' ? id : null },
+            const auditCfg = typeof contract.audit === 'object' ? contract.audit : undefined
+            const action = typeof contract.audit === 'string' ? contract.audit : auditCfg?.action ?? contract.id
+            const rawId = auditCfg?.resourceId
+              ? auditCfg.resourceId(outputValue, input)
+              : (input.params as { id?: unknown } | undefined)?.id ??
+                (outputValue && typeof outputValue === 'object' ? (outputValue as { id?: unknown }).id : undefined)
+            const resourceId = typeof rawId === 'string' ? rawId : typeof rawId === 'number' ? String(rawId) : null
+            await audit(action, {
+              resource: { type: contract.id.split('.').slice(0, 2).join('.'), id: resourceId },
               ip,
               data: { route: contract.id, method: contract.method, status: response.status },
             })

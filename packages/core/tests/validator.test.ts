@@ -132,3 +132,33 @@ test('discovers .tsx React Inertia pages, generates @fellowframework/react clien
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('external signed webhook routes omit input.body cleanly and enforce FW-ROUTE-012 when non-public', async () => {
+  const dir = join(import.meta.dir, `.tmp-webhook-val-${process.pid}`)
+  try {
+    mkdirSync(join(dir, 'modules/hooks/routes'), { recursive: true })
+    mkdirSync(join(dir, 'modules/hooks/tests'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(dir, 'node_modules'), 'dir')
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'webhook-val', dependencies: { '@fellowframework/core': 'workspace:*' } }))
+    writeFileSync(
+      join(dir, 'modules/hooks/module.ts'),
+      `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'hooks', version: '0.1.0', name: 'Hooks', description: 'Webhooks', fellow: '>=1.0.0-alpha.0', dependencies: {}, permissions: {} })\n`,
+    )
+    writeFileSync(
+      join(dir, 'modules/hooks/routes/receive.post.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'hooks.receive', method: 'POST', path: '/api/hooks', access: 'public', tenant: 'none', signature: 'external', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
+    )
+    writeFileSync(join(dir, 'modules/hooks/tests/receive.test.ts'), `// covers hooks.receive\n`)
+
+    expect(validateProject(await loadProject(dir))).toEqual([])
+
+    // External signature on an authenticated or tenant-required route triggers FW-ROUTE-012.
+    writeFileSync(
+      join(dir, 'modules/hooks/routes/bad.post.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'hooks.bad', method: 'POST', path: '/api/hooks/bad', access: 'authenticated', tenant: 'required', signature: 'external', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
+    )
+    expect(validateProject(await loadProject(dir)).map((d) => d.id)).toContain('FW-ROUTE-012')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

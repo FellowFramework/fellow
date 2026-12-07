@@ -160,3 +160,55 @@ test('check runs tsc on Bun and reports real type errors', async () => {
   rmSync(join(root, 'tsconfig.json'))
   rmSync(join(root, 'typed'), { recursive: true, force: true })
 }, 60_000)
+
+test('make:factory infers fields from the entity when --fields is omitted', async () => {
+  expect((await fellow('make:entity', 'tasks.note', '--fields', 'title:string,count:int,notes:text?')).exitCode).toBe(0)
+  const fac = await fellow('make:factory', 'tasks.note')
+  expect(fac.exitCode).toBe(0)
+  const code = readFileSync(join(root, 'modules/tasks/factories/note.ts'), 'utf8')
+  expect(code).toContain('title: `Title ${sequence}`')
+  expect(code).toContain('count: sequence')
+  expect(code).toContain('notes: null as string | null')
+})
+
+test('make:resource --page and make:auth localize UI copy with --locale and help text is React-aware', async () => {
+  const res = await fellow('make:resource', 'tasks.ticket', '--fields', 'subject:string', '--page', '--locale', 'pt-BR')
+  expect(res.exitCode).toBe(0)
+  const page = readFileSync(join(root, 'modules/tasks/pages/tickets/Index.vue'), 'utf8')
+  expect(page).toContain('Criar')
+  expect(page).toContain('Carregando…')
+  expect(page).toContain('Nenhum registro de tickets ainda.')
+
+  const auth = await fellow('make:auth', '--locale', 'pt-BR')
+  expect(auth.exitCode).toBe(0)
+  const login = readFileSync(join(root, 'modules/accounts/pages/Login.vue'), 'utf8')
+  expect(login).toContain('Entrar')
+  expect(login).toContain('Senha')
+
+  const helpTypes = await fellow('help', 'types')
+  expect(helpTypes.result.data.summary).toContain('React')
+  const helpPage = await fellow('help', 'make:page')
+  expect(helpPage.result.data.summary).toContain('.tsx')
+})
+
+test('fellow token accepts --role and encodes roles into the signed token', async () => {
+  const secret = 'test-secret-with-at-least-32-characters!'
+  const tenant = crypto.randomUUID()
+  const env: Record<string, string | undefined> = { ...process.env, FELLOW_SECRET: secret }
+  delete env.DATABASE_URL
+  const child = Bun.spawn(
+    ['bun', bin, 'token', '--tenant', tenant, '--permission', 'tasks.task.read', '--role', 'tasks.admin,ops.viewer', '--json', '--cwd', root],
+    { stdout: 'pipe', stderr: 'pipe', env },
+  )
+  const stdout = await new Response(child.stdout).text()
+  expect(await child.exited).toBe(0)
+  const parsed = JSON.parse(stdout) as { ok: boolean; data: { token: string; identity: { roles: string[]; permissions: string[] } } }
+  expect(parsed.ok).toBe(true)
+  expect(parsed.data.identity.roles).toEqual(['tasks.admin', 'ops.viewer'])
+  process.env.FELLOW_SECRET = secret
+  const { resetEnv, verifyToken } = await import('@fellowframework/core')
+  resetEnv()
+  const verified = await verifyToken(parsed.data.token)
+  expect(verified.roles).toEqual(['tasks.admin', 'ops.viewer'])
+  expect(verified.permissions).toEqual(['tasks.task.read'])
+})

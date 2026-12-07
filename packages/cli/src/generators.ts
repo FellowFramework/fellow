@@ -157,7 +157,15 @@ create policy tenant_isolation on ${n.table}
   ]
 }
 
-function resourceFiles(n: ResourceNames, fields: Field[], withPage = false): PlannedFile[] {
+function needsModuleActivationInTest(root: string, moduleId: string): boolean {
+  const appPath = join(root, 'app.ts')
+  const modPath = join(root, 'modules', moduleId, 'module.ts')
+  if (!existsSync(appPath) || !/\bmoduleActivation\s*:\s*true\b/.test(readFileSync(appPath, 'utf8'))) return false
+  if (existsSync(modPath) && /\bcore\s*:\s*true\b/.test(readFileSync(modPath, 'utf8'))) return false
+  return true
+}
+
+function resourceFiles(n: ResourceNames, fields: Field[], withPage = false, activateInTests = false): PlannedFile[] {
   const base = `modules/${n.module}`
   const route = `${n.module}.${n.entities}`
   const perm = `${n.module}.${n.entity}`
@@ -277,9 +285,14 @@ beforeAll(async () => {
 })
 afterAll(() => app.close())
 
+async function caller(perms: string[] = permissions) {
+  const identity = testIdentity({ permissions: perms })
+${activateInTests ? `  await app.activate(identity.tenantId!, '${n.module}')\n` : ''}  return identity
+}
+
 describe('${route}', () => {
   test('${route}.create stores and returns the ${words(n.entity)}', async () => {
-    const response = await app.call('${route}.create', { identity: testIdentity({ permissions }), body: sample })
+    const response = await app.call('${route}.create', { identity: await caller(), body: sample })
     expect(response.status).toBe(201)
     expect(response.body).toMatchObject(sample)
     expect(response.body.id).toBeString()
@@ -289,7 +302,7 @@ ${
   first
     ? `
   test('${route}.create rejects invalid input', async () => {
-    const response = await app.call('${route}.create', { identity: testIdentity({ permissions }), body: {} })
+    const response = await app.call('${route}.create', { identity: await caller(), body: {} })
     expect(response.status).toBe(422)
     expect(response.body.error.code).toBe('validation.failed')
   })
@@ -302,13 +315,13 @@ ${
   })
 
   test('${route}.create requires the permission', async () => {
-    const response = await app.call('${route}.create', { identity: testIdentity({ permissions: ['${perm}.read'] }), body: sample })
+    const response = await app.call('${route}.create', { identity: await caller(['${perm}.read']), body: sample })
     expect(response.status).toBe(403)
   })
 
   test('${route}.list returns only rows of the caller tenant', async () => {
-    const alice = testIdentity({ permissions })
-    const bob = testIdentity({ permissions })
+    const alice = await caller()
+    const bob = await caller()
     const created = await app.call('${route}.create', { identity: alice, body: sample })
 
     const own = await app.call('${route}.list', { identity: alice })
@@ -320,8 +333,8 @@ ${
   })
 
   test('${route}.get never crosses tenants', async () => {
-    const alice = testIdentity({ permissions })
-    const bob = testIdentity({ permissions })
+    const alice = await caller()
+    const bob = await caller()
     const created = await app.call('${route}.create', { identity: alice, body: sample })
 
     const own = await app.call('${route}.get', { identity: alice, params: { id: created.body.id } })
@@ -335,10 +348,10 @@ ${
   withPage
     ? `
   test('${route}.index renders the page for readers only', async () => {
-    const page = await app.call('${route}.index', { identity: testIdentity({ permissions }), headers: { 'x-inertia': 'true' } })
+    const page = await app.call('${route}.index', { identity: await caller(), headers: { 'x-inertia': 'true' } })
     expect(page.status).toBe(200)
     expect(page.body.component).toBe('${n.module}/${n.entities}/Index')
-    expect((await app.call('${route}.index', { identity: testIdentity(), headers: { 'x-inertia': 'true' } })).status).toBe(403)
+    expect((await app.call('${route}.index', { identity: await caller([]), headers: { 'x-inertia': 'true' } })).status).toBe(403)
   })
 `
     : ''
@@ -380,8 +393,13 @@ export const generatorCommands: Command[] = [
   {
     name: 'make:resource',
     summary: 'Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.',
-    usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--page]',
-    options: [fieldsOption, { name: 'page', type: 'boolean', description: 'Also create an index page (list + create form).' }, ...GENERATOR_OPTIONS],
+    usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--page] [--locale en|pt-BR|es]',
+    options: [
+      fieldsOption,
+      { name: 'page', type: 'boolean', description: 'Also create an index page (list + create form).' },
+      { name: 'locale', type: 'string', description: 'UI language for generated pages: en (default), pt-BR, or es.' },
+      ...GENERATOR_OPTIONS,
+    ],
     mutates: true,
     async run(context) {
       const names = resourceNames(requireArg(context, 0, 'module.entity'))
@@ -397,11 +415,13 @@ export const generatorCommands: Command[] = [
         },
         notes,
       )
-      const { detectFrontend, factoryFile, resourcePageFiles } = await import('./generators-app')
-      const pages = context.flags.page ? resourcePageFiles(names, fields, detectFrontend(context.root)) : []
+      const { detectFrontend, detectLocale, factoryFile, resourcePageFiles } = await import('./generators-app')
+      const locale = detectLocale(context.root, context.flags.locale as string | undefined)
+      const pages = context.flags.page ? resourcePageFiles(names, fields, detectFrontend(context.root), locale) : []
+      const activateInTests = needsModuleActivationInTest(context.root, names.module)
       return executePlan(
         context,
-        [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page), factoryFile(names, fields), ...pages],
+        [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages],
         notes,
       )
     },

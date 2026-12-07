@@ -34,6 +34,8 @@ export interface ExecutionContext {
   request?: Request
   /** Headers appended to the HTTP response (cookies, cache control). */
   responseHeaders?: Headers
+  /** Redirect status set by `redirect()` inside a route handler. */
+  redirectStatus?: 301 | 302 | 303 | 307 | 308
   /** Session attached to the request, when authenticated by cookie. */
   session?: SessionInfo
 }
@@ -81,6 +83,19 @@ export function hasPermission(identity: Identity, permission: string): boolean {
 /** Appends a header to the current HTTP response. No-op outside a request. */
 export function appendResponseHeader(name: string, value: string): void {
   storage.getStore()?.responseHeaders?.append(name, value)
+}
+
+/**
+ * Sets an HTTP redirect (`Location` header + 3xx status) on the current route response and returns `null`.
+ * Pairs naturally with `output: z.null()` (e.g. OIDC login/callback routes).
+ */
+export function redirect(location: string, status: 301 | 302 | 303 | 307 | 308 = 302): null {
+  const store = storage.getStore()
+  if (store) {
+    store.responseHeaders?.set('location', location)
+    store.redirectStatus = status
+  }
+  return null
 }
 
 /**

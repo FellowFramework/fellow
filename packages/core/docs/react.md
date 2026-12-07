@@ -83,6 +83,28 @@ export default function Index({ title }: { title: string }) {
 }
 ```
 
+## Calling routes imperatively (`api.call`)
+
+When triggering a route outside a form or query hook (for example from a button click, effect, or callback), call `api.call(routeId, args)` directly — inputs and return types are inferred from `src/fellow.gen.ts` and the session CSRF token is sent automatically:
+
+```tsx
+import { ApiError } from '@fellowframework/react'
+import { api } from '~/src/fellow.gen'
+
+async function publishDocument(id: string) {
+  try {
+    const updated = await api.call('records.documents.publish', {
+      params: { id },
+      body: { notify: true },
+    })
+    return updated
+  } catch (error) {
+    if (error instanceof ApiError) console.error(error.code, error.status)
+    throw error
+  }
+}
+```
+
 ## Using a separate React app (headless API)
 
 You can still connect an external React app (Next.js, React Router, Vite) to a headless Fellow API

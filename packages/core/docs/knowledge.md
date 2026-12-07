@@ -76,7 +76,7 @@ bun add @fellowframework/ask
 | `lang` | Language of the text and of the element's own words (11 built in: `en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`, with Unicode script tokenization across Latin, CJK, Hangul, Cyrillic and Devanagari) | `<html lang>` |
 | `suggestions` | Questions offered as buttons, separated by `\|` | none |
 | `placeholder`, `button` | Text of the field and of the button | from `lang` |
-| `limit` | Sections used per answer | 3 |
+| `limit` | Sections used per answer | 5 |
 | `tools` | `off` keeps the search from being offered to browser agents | on |
 | `tool-name` | Name of the WebMCP tool | `search_knowledge` |
 

@@ -10,9 +10,15 @@ beforeAll(async () => {
 })
 afterAll(() => app.close())
 
+async function activeIdentity(perms = permissions) {
+  const identity = testIdentity({ permissions: perms })
+  await app.activate(identity.tenantId!, 'records')
+  return identity
+}
+
 describe('records.documents', () => {
   test('records.documents.create stores and returns the document', async () => {
-    const response = await app.call('records.documents.create', { identity: testIdentity({ permissions }), body: sample })
+    const response = await app.call('records.documents.create', { identity: await activeIdentity(), body: sample })
     expect(response.status).toBe(201)
     expect(response.body).toMatchObject(sample)
     expect(response.body.id).toBeString()
@@ -20,7 +26,7 @@ describe('records.documents', () => {
   })
 
   test('records.documents.create rejects invalid input', async () => {
-    const response = await app.call('records.documents.create', { identity: testIdentity({ permissions }), body: {} })
+    const response = await app.call('records.documents.create', { identity: await activeIdentity(), body: {} })
     expect(response.status).toBe(422)
     expect(response.body.error.code).toBe('validation.failed')
   })
@@ -31,13 +37,13 @@ describe('records.documents', () => {
   })
 
   test('records.documents.create requires the permission', async () => {
-    const response = await app.call('records.documents.create', { identity: testIdentity({ permissions: ['records.document.read'] }), body: sample })
+    const response = await app.call('records.documents.create', { identity: await activeIdentity(['records.document.read']), body: sample })
     expect(response.status).toBe(403)
   })
 
   test('records.documents.list returns only rows of the caller tenant', async () => {
-    const alice = testIdentity({ permissions })
-    const bob = testIdentity({ permissions })
+    const alice = await activeIdentity()
+    const bob = await activeIdentity()
     const created = await app.call('records.documents.create', { identity: alice, body: sample })
 
     const own = await app.call('records.documents.list', { identity: alice })
@@ -49,8 +55,8 @@ describe('records.documents', () => {
   })
 
   test('records.documents.get never crosses tenants', async () => {
-    const alice = testIdentity({ permissions })
-    const bob = testIdentity({ permissions })
+    const alice = await activeIdentity()
+    const bob = await activeIdentity()
     const created = await app.call('records.documents.create', { identity: alice, body: sample })
 
     const own = await app.call('records.documents.get', { identity: alice, params: { id: created.body.id } })
@@ -62,9 +68,9 @@ describe('records.documents', () => {
   })
 
   test('records.documents.index renders the page for readers only', async () => {
-    const page = await app.call('records.documents.index', { identity: testIdentity({ permissions }), headers: { 'x-inertia': 'true' } })
+    const page = await app.call('records.documents.index', { identity: await activeIdentity(), headers: { 'x-inertia': 'true' } })
     expect(page.status).toBe(200)
     expect(page.body.component).toBe('records/documents/Index')
-    expect((await app.call('records.documents.index', { identity: testIdentity(), headers: { 'x-inertia': 'true' } })).status).toBe(403)
+    expect((await app.call('records.documents.index', { identity: await activeIdentity([]), headers: { 'x-inertia': 'true' } })).status).toBe(403)
   })
 })

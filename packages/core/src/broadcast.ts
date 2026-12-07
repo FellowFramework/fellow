@@ -7,16 +7,23 @@ import { log } from './logger'
 import { getApp } from './registry'
 import { verifyTenant } from './tenants'
 
+export type ChannelAuthorizeResult = boolean | { tenantId: string }
+
 /**
  * A real-time channel. The name is `<module>.<resource>` and may hold `{param}` segments,
- * e.g. `records.document.{id}`. Subscribers are always scoped to their own tenant.
+ * e.g. `records.document.{id}`. Tenant channels (the default) are always scoped to the caller's tenant.
+ * Public channels (`access: 'public'`) allow unauthenticated subscribers (e.g. a waiting room) and
+ * MUST declare `authorize`, returning either `{ tenantId }` (to listen to tenant-scoped broadcasts)
+ * or `true` (to listen to global public broadcasts).
  */
 export interface ChannelDefinition {
   name: string
-  /** Permission needed to subscribe. Channels without one accept any authenticated identity of the tenant. */
+  /** `'tenant'` (default): requires an authenticated identity bound to a tenant. `'public'`: allows unauthenticated callers authorized by `authorize`. */
+  access?: 'tenant' | 'public'
+  /** Permission needed to subscribe (tenant channels only). */
   permission?: string
-  /** Contextual check with the concrete parameters (e.g. "can this user see document 42?"). */
-  authorize?: (context: { identity: Identity; params: Record<string, string> }) => boolean | Promise<boolean>
+  /** Contextual check with the concrete parameters (e.g. "can this user see document 42?" or "is this guest token valid?"). */
+  authorize?: (context: { identity: Identity | null; params: Record<string, string>; request?: Request }) => ChannelAuthorizeResult | Promise<ChannelAuthorizeResult>
 }
 
 interface CompiledChannel extends ChannelDefinition {
@@ -30,6 +37,14 @@ export function defineChannel(definition: ChannelDefinition): ChannelDefinition 
   if (!/^[a-z][a-z0-9-]*(\.([a-z0-9-]+|\{[a-zA-Z]+\}))+$/.test(definition.name)) {
     throw new FellowError('broadcast.invalid_channel', `Channel name "${definition.name}" must be <module>.<resource>[.{param}].`)
   }
+  if (definition.access === 'public') {
+    if (!definition.authorize) {
+      throw new FellowError('broadcast.public_requires_authorize', `Public channel "${definition.name}" must declare an authorize callback.`)
+    }
+    if (definition.permission) {
+      throw new FellowError('broadcast.public_has_no_permission', `Public channel "${definition.name}" cannot require a permission (there may be no authenticated identity).`)
+    }
+  }
   const keys: string[] = []
   const pattern = definition.name
     .split('.')
@@ -40,7 +55,7 @@ export function defineChannel(definition: ChannelDefinition): ChannelDefinition 
 }
 
 export function listChannels(): ChannelDefinition[] {
-  return [...channels.values()].map(({ name, permission }) => ({ name, permission }))
+  return [...channels.values()].map(({ name, access, permission }) => ({ name, ...(access && { access }), ...(permission && { permission }) }))
 }
 
 /** Clears channels (tests). */
@@ -134,58 +149,97 @@ function getTransport(): BroadcastTransport {
   return transport
 }
 
-const topicOf = (tenantId: string, channel: string) => `fellow:broadcast:${tenantId}:${channel}`
+const topicOf = (scope: string, channel: string) => `fellow:broadcast:${scope}:${channel}`
 
 /**
- * Publishes an event to the subscribers of a channel in the current tenant. Inside a transaction
- * it is sent only after commit, so clients never see data that was rolled back.
+ * Publishes an event to the subscribers of a channel. Inside a tenant context it targets that tenant;
+ * outside a tenant context it targets the global `'public'` scope only when the channel is `access: 'public'`.
+ * Inside a transaction it is sent only after commit, so clients never see data that was rolled back.
  * Broadcasts are notifications, not a delivery guarantee: clients reload state on reconnect.
  */
 export async function broadcast(channel: string, event: string, data: unknown = null): Promise<void> {
+  const found = matchChannel(channel)
+  if (!found) throw new FellowError('broadcast.unknown_channel', `Channel "${channel}" is not defined.`, { status: 500 })
   const tenantId = getContext()?.tenantId
-  if (!tenantId) throw errors.tenantRequired()
-  if (!matchChannel(channel)) throw new FellowError('broadcast.unknown_channel', `Channel "${channel}" is not defined.`, { status: 500 })
+  const scope = tenantId ?? (found.channel.access === 'public' ? 'public' : null)
+  if (!scope) throw errors.tenantRequired()
   const message: BroadcastMessage = { channel, event, data, id: crypto.randomUUID(), at: new Date().toISOString() }
-  await afterCommit(() => getTransport().publish(topicOf(tenantId, channel), JSON.stringify(message)))
+  await afterCommit(() => getTransport().publish(topicOf(scope, channel), JSON.stringify(message)))
 }
 
 /** Subscribes in-process (tests, server-side consumers). Returns the unsubscribe function. */
-export function subscribeBroadcast(tenantId: string, channel: string, listener: (message: BroadcastMessage) => void): Promise<() => Promise<void>> {
-  return getTransport().subscribe(topicOf(tenantId, channel), (raw) => listener(JSON.parse(raw) as BroadcastMessage))
+export function subscribeBroadcast(scope: string, channel: string, listener: (message: BroadcastMessage) => void): Promise<() => Promise<void>> {
+  return getTransport().subscribe(topicOf(scope, channel), (raw) => listener(JSON.parse(raw) as BroadcastMessage))
 }
 
-async function authorizeChannel(identity: Identity, name: string): Promise<void> {
+async function authorizeSubscription(
+  identity: Identity | null,
+  name: string,
+  request: Request,
+  requestId: string,
+  verifiedTenants: Set<string>,
+): Promise<{ scope: string; name: string }> {
   const found = matchChannel(name)
   if (!found) throw new FellowError('broadcast.unknown_channel', `Channel "${name}" is not defined.`, { status: 404 })
   const { channel, params } = found
+
+  const ensureTenantVerified = async (tenantId: string) => {
+    if (verifiedTenants.has(tenantId)) return
+    await runWithContext({ requestId, identity, tenantId, request }, async () => {
+      await verifyTenant(tenantId, request, getApp().tenancy ?? {})
+    })
+    verifiedTenants.add(tenantId)
+  }
+
+  if (channel.access === 'public') {
+    const decision = await channel.authorize!({ identity, params, request })
+    if (!decision) throw errors.forbidden()
+    if (typeof decision === 'object' && decision.tenantId) {
+      await ensureTenantVerified(decision.tenantId)
+      if (getApp().moduleActivation && !(await isModuleActive(name.split('.')[0]!, decision.tenantId))) {
+        throw new FellowError('broadcast.unknown_channel', `Channel "${name}" is not defined.`, { status: 404 })
+      }
+      return { scope: decision.tenantId, name }
+    }
+    return { scope: 'public', name }
+  }
+
+  if (!identity) throw errors.unauthenticated()
+  if (!identity.tenantId) throw errors.tenantRequired()
+  await ensureTenantVerified(identity.tenantId)
   if (channel.permission && !hasPermission(identity, channel.permission)) throw errors.forbidden(channel.permission)
-  if (getApp().moduleActivation && !(await isModuleActive(name.split('.')[0]!, identity.tenantId!))) {
+  if (getApp().moduleActivation && !(await isModuleActive(name.split('.')[0]!, identity.tenantId))) {
     throw new FellowError('broadcast.unknown_channel', `Channel "${name}" is not defined.`, { status: 404 })
   }
-  if (channel.authorize && !(await channel.authorize({ identity, params }))) throw errors.forbidden()
+  if (channel.authorize && !(await channel.authorize({ identity, params, request }))) throw errors.forbidden()
+  return { scope: identity.tenantId, name }
 }
 
 /**
  * Server-Sent Events endpoint: `GET /__fellow/events?channel=a&channel=b`.
- * Same authentication as routes (session cookie or bearer token); every channel is authorized
- * before the stream opens, and only the caller's tenant is ever subscribed.
+ * Tenant channels require authentication (session cookie or bearer token) and subscribe only to the caller's tenant;
+ * public channels (`access: 'public'`) authorize unauthenticated visitors through their `authorize` callback.
  */
 export async function eventStreamHandler(request: Request, options: { heartbeatMs?: number } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   let unsubscribers: (() => Promise<void>)[] = []
   try {
-    const { identity } = await resolveAuth(request)
-    if (!identity) throw errors.unauthenticated()
-    if (!identity.tenantId) throw errors.tenantRequired()
-    const tenantId = identity.tenantId
-    await runWithContext({ requestId, identity, tenantId, request }, async () => {
-      await verifyTenant(tenantId, request, getApp().tenancy ?? {})
-    })
     const names = [...new Set(new URL(request.url).searchParams.getAll('channel'))]
+    const hasAuthHeader = request.headers.has('authorization')
+    const hasSessionCookie = request.headers.get('cookie')?.includes('fellow_session=') ?? false
+    const { identity } = hasAuthHeader || hasSessionCookie ? await resolveAuth(request) : { identity: null }
+
     if (names.length === 0 || names.length > 20) {
+      // Preserve 401 when an unauthenticated caller hits /__fellow/events with no channels.
+      if (!identity && names.length === 0) throw errors.unauthenticated()
       throw new FellowError('broadcast.channels_invalid', 'Subscribe to between 1 and 20 channels.', { status: 400 })
     }
-    for (const name of names) await authorizeChannel(identity, name)
+
+    const verifiedTenants = new Set<string>()
+    const subscriptions: { scope: string; name: string }[] = []
+    for (const name of names) {
+      subscriptions.push(await authorizeSubscription(identity, name, request, requestId, verifiedTenants))
+    }
 
     const encoder = new TextEncoder()
     let timer: ReturnType<typeof setInterval> | undefined
@@ -205,9 +259,9 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
           }
         }
         send(`retry: 3000\n: connected ${names.join(',')}\n\n`)
-        for (const name of names) {
+        for (const sub of subscriptions) {
           unsubscribers.push(
-            await subscribeBroadcast(tenantId, name, (message) => send(`id: ${message.id}\ndata: ${JSON.stringify(message)}\n\n`)),
+            await subscribeBroadcast(sub.scope, sub.name, (message) => send(`id: ${message.id}\ndata: ${JSON.stringify(message)}\n\n`)),
           )
         }
         timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? 15_000)

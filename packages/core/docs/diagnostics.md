@@ -37,6 +37,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ROUTE-009 | error | Route without tenant declaration |
 | FW-ROUTE-010 | error | Public route that requires a tenant |
 | FW-ROUTE-011 | warning | Route runs SQL directly instead of calling a service |
+| FW-ROUTE-012 | error | External signature route (`signature: 'external'`) must declare `access: 'public'` and `tenant: 'none'` |
 | FW-DEPR-001 | warning | Use of a deprecated API |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
 | FW-PAGE-002 | error | Page without props schema |

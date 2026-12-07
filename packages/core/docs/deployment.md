@@ -16,8 +16,35 @@ the `public/` directory next to it together; static assets are served from there
 on an authenticated tenant-scoped list), and a 104 MB executable. Reproduce with `bun benchmarks/profiles/run.ts`.
 See `fellow docs adr/0012-compiled-profile`.
 
-Migrations and CLI commands are not part of the executable: run `fellow migrate` from the release's source (or
-a CI step) before starting new instances.
+Migrations and CLI commands are not part of `.output/`: include `modules/` (or run `bun fellow migrate` from a migration step/container before starting new web/worker instances). Production client builds omit source maps by default (`--sourcemap none`); pass `--sourcemap external` only when uploading maps privately to an error tracker, or `--sourcemap linked` for debugging.
+
+## Container (Dockerfile)
+
+Use a multi-stage Bun image that builds `.output/` and carries `modules/` + `package.json` + `node_modules` (or a dedicated migrate stage) so `bun fellow migrate` and `bun .output/server/index.mjs` run cleanly in the same release image:
+
+```dockerfile
+FROM oven/bun:1.4-slim AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bun fellow types && bun fellow build
+
+FROM oven/bun:1.4-slim AS runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app/.output ./.output
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/app.ts ./app.ts
+COPY --from=build /app/modules ./modules
+USER bun
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s CMD bun -e "fetch('http://127.0.0.1:3000/__fellow/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+CMD ["bun", ".output/server/index.mjs"]
+```
+
+Run migrations once per release before switching traffic (for example `bun fellow migrate` in a pre-deploy hook or one-off container) and start `bun fellow work` as a separate container from the same image when using background jobs, workflows or schedules.
 
 ## Processes
 
@@ -34,7 +61,7 @@ of rotation through `/__fellow/ready` first (see `fellow docs operations`).
 | Variable | Required | Meaning |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
-| `FELLOW_SECRET` | yes | Signs sessions and tokens; at least 32 random bytes |
+| `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes | Disables development tokens and verbose errors |
 | `REDIS_URL` | with Redis | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `FELLOW_CACHE=redis` | several instances | Shared cache (memory is per process) |

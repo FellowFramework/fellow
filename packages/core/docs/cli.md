@@ -22,11 +22,11 @@ Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the 
 |---|---|
 | `fellow help [command]` | List commands, arguments and options (machine-readable with `--json`) |
 | `fellow stack [--answers <json>] [--kind ...] [--assistants ...] [--defaults] [--write <file>]` | Interactive or `--json` Stack Advisor: plan a new stack or evolve an existing project (see ADR 0022) |
-| `fellow new <name> [--template web\|saas\|astro\|react\|api\|module] [--stack <file-or-json>] [--assistants ...] [--module]` | Create an application from a template or a Stack Advisor blueprint (see `fellow docs getting-started`) |
-| `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (see `fellow docs deployment`) |
+| `fellow new <name> [--template web\|saas\|astro\|react\|api\|module] [--stack <file-or-json>] [--assistants ...] [--locale en\|pt-BR\|es] [--module]` | Create an application from a template or a Stack Advisor blueprint (see `fellow docs getting-started`) |
+| `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static] [--sourcemap none\|external\|linked]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (source maps off by default; see `fellow docs deployment`) |
 | `fellow types` | Generate `src/fellow.gen.ts`: typed route table, `api` client and lazy `pages` map (Vue or React) |
 | `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` (or `tsc --noEmit --runExternalCode` when `tsconfig.json` uses TS 7.1 `contentMappers`, with `tsc` fallback) and optionally tests |
-| `fellow schema [--table <name>]` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
+| `fellow schema [--table <name>]` | Read-only PostgreSQL catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
 | `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |
 | `fellow doctor` | Diagnose runtime, stack, configuration, database (when used), services, tenant isolation and migrations |
 | `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
@@ -55,7 +55,7 @@ Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the 
 | `fellow module:uninstall <id>` | Mark uninstalled (needs `fellow approve module.uninstall <id>`) |
 | `fellow entitlement:grant <key> --tenant [--expires] [--source]` / `entitlement:revoke` / `entitlement:list` | Entitlements |
 | `fellow module:keygen` / `module:pack <id> [--sign] [--previous]` / `module:verify <tgz>` / `module:add <tgz> [--upgrade]` | Signed packages with integrity and contract versioning |
-| `fellow token --tenant <uuid> --permission a.b.c` | Development access token (disabled in production) |
+| `fellow token --tenant <uuid> [--permission a.b.c] [--role r]` | Development access token (disabled in production) |
 | `fellow tenant:create <slug> --name` / `tenant:list` / `tenant:suspend` / `tenant:activate` | Tenant registry (see `fellow docs tenancy`) |
 | `fellow tenant:limits <tenant> [--set q=n] [--unset q]` | Per-tenant quota limits |
 | `fellow tenant:export <tenant> [--out]` | NDJSON export with manifest; needs `fellow approve tenant.cross <tenant-id>` |
@@ -89,7 +89,7 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 |---|---|
 | `fellow make:module <id> [--description]` | Manifest and `public.ts` |
 | `fellow make:entity <module>.<entity> --fields ...` | Entity schema and tenant-isolated migration |
-| `fellow make:resource <module>.<entity> --fields ...` | Entity, migration, service, create/list/get routes, permissions, tests |
+| `fellow make:resource <module>.<entity> --fields ... [--page] [--locale en\|pt-BR\|es]` | Entity, migration, service, create/list/get routes, permissions, tests |
 | `fellow make:route <module>.<resource>.<action> [--method] [--path]` | Route, permission and test |
 | `fellow make:event <module>.<entity>.<fact>` | Versioned event |
 | `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue (`.vue`) or React (`.tsx`) component and test |
@@ -100,14 +100,14 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:service <module>.<name>` | Application service and test |
 | `fellow make:test <module>.<name>` | Test wired to the test app |
 | `fellow make:config <module>` | Validated module configuration |
-| `fellow make:factory <module>.<entity>` | Deterministic test-data factory |
-| `fellow make:auth` | `accounts` module: users, memberships, sign-in/out, login page, tests |
+| `fellow make:factory <module>.<entity> [--fields ...]` | Deterministic test-data factory (infers fields from `entities/<entity>.ts` when `--fields` is omitted) |
+| `fellow make:auth [--oidc] [--locale en\|pt-BR\|es]` | `accounts` module (users, memberships, sign-in/out, login page, tests) or `--oidc` (`oidc` module with PKCE login, callback and userinfo) |
 | `fellow make:job <module>.<name> [--queue]` | Background job |
 | `fellow make:workflow <module>.<name>` | Durable workflow with a step, a compensation and a signal |
 | `fellow make:schedule <module>.<name> --job <module>.<job> [--cron]` | Cron schedule that queues a job per tenant |
 | `fellow make:channel <module>.<resource> [--permission]` | Real-time channel (Server-Sent Events) |
 
-`make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project.
+`make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project. Both `make:resource --page` and `make:auth` localize generated UI copy via `--locale en|pt-BR|es` (or detect it from `fellow.json` / `<html lang>`).
 
 Fields: `name:type`, comma-separated; append `?` for nullable. Types: `string`, `text`, `int`, `number`,
 `bool`, `uuid`, `timestamp`. `id`, `tenant_id`, `created_at` and `updated_at` are added automatically.

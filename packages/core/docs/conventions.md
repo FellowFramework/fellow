@@ -1,6 +1,6 @@
 # Conventions
 
-A Fellow application is a set of business modules on top of Nitro 3 (server), Bun (runtime), PostgreSQL 19, and Vue 3, React 19, Astro or a headless API on the front end.
+A Fellow application is a set of business modules on top of Nitro 3 (server), Bun (runtime), PostgreSQL 19 (recommended default; PostgreSQL 14+ with `FORCE ROW LEVEL SECURITY` also works), and Vue 3, React 19, Astro or a headless API on the front end.
 
 ## Project layout
 

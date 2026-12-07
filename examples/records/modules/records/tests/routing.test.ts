@@ -16,8 +16,9 @@ async function drain() {
   }
 }
 
-function setup() {
+async function setup() {
   const clerk = testIdentity({ permissions: ['records.document.create', 'records.document.read', 'records.document.route'] })
+  await app.activate(clerk.tenantId!, 'records')
   const reviewer = testIdentity({ tenantId: clerk.tenantId, permissions: ['records.document.read', 'records.document.decide'] })
   return { clerk, reviewer }
 }
@@ -27,7 +28,7 @@ const statusOf = async (app: TestApp, identity: ReturnType<typeof testIdentity>,
 
 describe('records document routing (durable workflow)', () => {
   test('a document sent for review and approved is archived, with its history and live updates', async () => {
-    const { clerk, reviewer } = setup()
+    const { clerk, reviewer } = await setup()
     const doc = (await app.call('records.documents.create', { identity: clerk, body: { title: 'Memo 12/2026', status: 'registered' } })).body
     const live: BroadcastMessage[] = []
     const off = await subscribeBroadcast(clerk.tenantId!, 'records.documents', (m) => live.push(m))
@@ -60,7 +61,7 @@ describe('records document routing (durable workflow)', () => {
   })
 
   test('a rejected document returns to its previous status (compensation)', async () => {
-    const { clerk, reviewer } = setup()
+    const { clerk, reviewer } = await setup()
     const doc = (await app.call('records.documents.create', { identity: clerk, body: { title: 'Requerimento', status: 'registered' } })).body
     expect((await app.call('records.documents.decide', { identity: reviewer, params: { id: doc.id }, body: { approved: false } })).body.error.code).toBe('records.document.not_in_review')
     await app.call('records.documents.route', { identity: clerk, params: { id: doc.id } })
@@ -76,9 +77,10 @@ describe('records document routing (durable workflow)', () => {
   })
 
   test('the history of another tenant document is not found', async () => {
-    const { clerk } = setup()
+    const { clerk } = await setup()
     const doc = (await app.call('records.documents.create', { identity: clerk, body: { title: 'Interno', status: 'registered' } })).body
     const stranger = testIdentity({ permissions: ['records.document.read'] })
+    await app.activate(stranger.tenantId!, 'records')
     expect((await app.call('records.documents.movements', { identity: stranger, params: { id: doc.id } })).status).toBe(404)
     expect(await runAsTenant(stranger.tenantId!, () => app.call('records.documents.movements', { identity: stranger, params: { id: doc.id } }).then((r) => r.status))).toBe(404)
   })

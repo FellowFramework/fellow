@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { defineRoute, errors, executeRoute, getContext, resetEnv, signToken, type Identity } from '../src'
+import { defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, type Identity } from '../src'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -89,4 +89,128 @@ test('a defined route is a Nitro-compatible handler carrying its contract', asyn
   })
   expect((await response.json()).id).toBe(9)
   expect(route.contract.id).toBe('notes.notes.update')
+})
+
+test('external signed webhook routes bypass Bearer auth, accept vendor +json content types and expose rawBody', async () => {
+  const webhook = defineRoute({
+    id: 'hooks.video.receive',
+    method: 'POST',
+    path: '/api/hooks/video',
+    access: 'public',
+    tenant: 'none',
+    signature: 'external',
+    maxBodyBytes: 64,
+    output: z.object({ ok: z.boolean(), rawLen: z.number(), auth: z.string(), same: z.boolean() }),
+    handler: async ({ request, rawBody }) => ({
+      ok: true,
+      rawLen: rawBody?.length ?? -1,
+      auth: request.headers.get('authorization') ?? '',
+      same: rawBody === (await request.text()),
+    }),
+  })
+  const payload = '{"event":"room_finished"}'
+  const rawJwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJod2sifQ.sig'
+  const response = await executeRoute(
+    webhook.contract,
+    new Request('http://x/api/hooks/video', {
+      method: 'POST',
+      headers: { authorization: rawJwt, 'content-type': 'application/webhook+json' },
+      body: payload,
+    }),
+  )
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ ok: true, rawLen: payload.length, auth: rawJwt, same: true })
+
+  // Size limit still applies on external webhooks.
+  const tooBig = await executeRoute(
+    webhook.contract,
+    new Request('http://x/api/hooks/video', {
+      method: 'POST',
+      headers: { authorization: rawJwt, 'content-type': 'application/webhook+json' },
+      body: 'x'.repeat(65),
+    }),
+  )
+  expect(tooBig.status).toBe(413)
+
+  // Standard JSON routes also accept RFC 6839 +json content types.
+  const vendorJson = await call({ text: 'vendor' }, { identity, headers: { 'content-type': 'application/vnd.api+json; charset=utf-8' } })
+  expect(vendorJson.status).toBe(200)
+  expect((await vendorJson.json()).text).toBe('vendor')
+})
+
+test('redirect() emits a 3xx response with Location header and empty body', async () => {
+  const go = defineRoute({
+    id: 'notes.notes.go',
+    method: 'GET',
+    path: '/go',
+    access: 'public',
+    tenant: 'none',
+    output: z.null(),
+    handler: () => redirect('/target'),
+  })
+  const temp = defineRoute({
+    id: 'notes.notes.temp',
+    method: 'GET',
+    path: '/temp',
+    access: 'public',
+    tenant: 'none',
+    output: z.null(),
+    handler: () => redirect('https://example.test/sso', 307),
+  })
+  const r1 = await executeRoute(go.contract, new Request('http://x/go'))
+  expect(r1.status).toBe(302)
+  expect(r1.headers.get('location')).toBe('/target')
+  expect(await r1.text()).toBe('')
+
+  const r2 = await executeRoute(temp.contract, new Request('http://x/temp'))
+  expect(r2.status).toBe(307)
+  expect(r2.headers.get('location')).toBe('https://example.test/sso')
+  expect(await r2.text()).toBe('')
+})
+
+test.skipIf(!process.env.DATABASE_URL)('audit records the created resource id from output.id and custom resourceId', async () => {
+  const auditTenant = crypto.randomUUID()
+  const auditIdentity: Identity = { subject: 'auditor', tenantId: auditTenant, permissions: ['notes.note.*'] }
+  const createdId = crypto.randomUUID()
+  const createRoute = defineRoute({
+    id: 'notes.notes.create',
+    method: 'POST',
+    path: '/api/notes',
+    input: { body: z.object({ text: z.string() }) },
+    output: z.object({ id: z.string(), text: z.string() }),
+    access: { permission: 'notes.note.create' },
+    tenant: 'required',
+    audit: true,
+    handler: ({ input }) => ({ id: createdId, text: input.body.text }),
+  })
+  const customRoute = defineRoute({
+    id: 'notes.notes.issue',
+    method: 'POST',
+    path: '/api/notes/issue',
+    input: { body: z.object({ code: z.string() }) },
+    output: z.object({ code: z.string() }),
+    access: { permission: 'notes.note.create' },
+    tenant: 'required',
+    audit: { action: 'notes.custom.issued', resourceId: (output) => output.code },
+    handler: ({ input }) => ({ code: input.body.code }),
+  })
+
+  const r1 = await executeRoute(
+    createRoute.contract,
+    new Request('http://x/api/notes', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"text":"hello"}' }),
+    { identity: auditIdentity },
+  )
+  expect(r1.status).toBe(200)
+
+  const r2 = await executeRoute(
+    customRoute.contract,
+    new Request('http://x/api/notes/issue', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"code":"DOC-42"}' }),
+    { identity: auditIdentity },
+  )
+  expect(r2.status).toBe(200)
+
+  const entries = await runAsTenant(auditTenant, () => listAudit())
+  const byAction = new Map(entries.map((entry) => [entry.action, entry]))
+  expect(byAction.get('notes.notes.create')).toMatchObject({ resource_type: 'notes.notes', resource_id: createdId })
+  expect(byAction.get('notes.custom.issued')).toMatchObject({ resource_type: 'notes.notes', resource_id: 'DOC-42' })
 })

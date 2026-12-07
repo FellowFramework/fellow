@@ -25,6 +25,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.19
+
+- **Breaking for tests on apps with `moduleActivation: true`:** `createTestApp()` now respects `app.ts`'s `moduleActivation` whenever a database is configured (instead of silently turning it off). Activate non-core modules for test tenants with `await app.activate(tenantId, 'my_module')` (or pass `moduleActivation: false` explicitly if testing without activation).
+- **Security default:** `fellow build` now omits client source maps in production (`sourcemap: 'none'`). Pass `--sourcemap linked` or `--sourcemap external` only when you intentionally need source maps.
+- **External signed webhooks:** declare `signature: 'external'` on `access: 'public', tenant: 'none'` routes to bypass Bearer auth, accept vendor `+json` / raw content types, verify signatures against `rawBody` (or `await request.text()`), and satisfy `FW-ROUTE-005` (`FW-ROUTE-012` ensures `signature: 'external'` is only used on public tenantless routes).
+- **OIDC:** `createOidcClient().callback()` now enriches claims from `userinfo_endpoint` by default (`userinfo: false` opts out), `exchange()` returns both claims and tokens, `clientSecret` is optional (PKCE), and `fellow make:auth --oidc` (and `--stack` with `auth: 'oidc'`) generates a working `modules/oidc/` module.
+- **Public real-time channels:** `defineChannel({ access: 'public', authorize })` allows unauthenticated visitors (such as waiting rooms) to subscribe to `/__fellow/events` with custom token verification; `useChannel` / `subscribeChannel` accept `query` parameters.
+- **Docker Compose & `pgvector`:** generated `docker-compose.yml` now mounts PostgreSQL 18+/19 data at `/var/lib/postgresql`, binds local ports to `127.0.0.1`, defaults to `pgvector/pgvector:pg19` (opt out with `--pgvector false`), and creates `CREATE EXTENSION IF NOT EXISTS vector;` in `docker/postgres-init.sql`.
+- **DX & generators:** `fellow dev` now bundles CSS-only npm packages as style injectors and ignores non-app paths (`docs/`, `qa/`, `README.md`, tests); `audit: true` records created `output.id` (and supports custom `audit: { action, resourceId }`); `redirect(url, status?)` is exported from `@fellowframework/core`; `make:factory` infers fields from entities; `--locale en|pt-BR|es` localizes generated UI; `fellow token --role` encodes roles.
+
 ## 1.0.0-alpha.18
 
 - `@fellowframework/ask` now includes built-in cross-lingual technical query expansion (Portuguese, Spanish, French, German, Italian, Russian, Chinese, Japanese, Korean), `extraStopWords`, and default retrieval limit of 5 sections;

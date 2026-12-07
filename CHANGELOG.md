@@ -3,6 +3,30 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.19 (2026-12-07)
+
+### Security & Runtime Fixes
+
+- **External signed webhooks (`signature: 'external'`):** public tenantless routes can declare `signature: 'external'` to bypass Bearer `Authorization` parsing, accept any `content-type` (while enforcing `maxBodyBytes` → `413`), receive `rawBody` plus an unconsumed `request` (`await request.text()`), and pass `FW-ROUTE-005`. Added `FW-ROUTE-012` requiring `access: 'public'` and `tenant: 'none'` on external-signature routes, and added RFC 6839 `+json` content-type support (`application/*+json`) across standard JSON routes.
+- **OIDC `userinfo` enrichment & `exchange()`:** `createOidcClient()` now fetches `userinfo_endpoint` by default (`userinfo?: boolean`, default `true`), merges claims onto the verified ID token while preserving `sub`, exposes `exchange()` for access/refresh/ID tokens, and supports public PKCE clients without `clientSecret`.
+- **Production source maps disabled by default:** `buildClient` / `fellow build` now default to `sourcemap: 'none'` in production so client source code is never published accidentally; pass `--sourcemap linked|external` to opt in.
+- **Audit creation resource IDs:** `audit: true` now records `output.id` when `input.params.id` is absent (such as `POST` creation routes), and accepts `{ action?, resourceId? }` for custom ID extraction.
+- **Test parity for `moduleActivation`:** `createTestApp()` now respects `app.ts`'s `moduleActivation: true` whenever a database is configured (catching missing activations or missing `core: true` before production), adds `app.activate(tenantId, ...modules)`, and updates `checkIsolation()` and `make:resource` tests accordingly.
+- **Public real-time SSE channels:** `defineChannel({ access: 'public', authorize })` enables custom-authorized real-time SSE streams for unauthenticated visitors (returning `true` for global public broadcasts or `{ tenantId }` to bridge tenant-scoped `broadcast()` calls), plus `query` parameter support in `@fellowframework/react` (`useChannel`/`subscribeChannel`) and `@fellowframework/vue` (`subscribeChannel`).
+- **`redirect()` helper:** exported `redirect(location, status?)` from `@fellowframework/core` for clean 3xx route redirects (`output: z.null()`).
+
+### Dev Server, Generators & CLI
+
+- **CSS-only npm packages in `fellow dev`:** `bundleDependencies()` detects bare imports resolving to `.css`/`.scss`/`.sass` (including nested `@import`), bundles them with `Bun.build`, and serves a browser `<style data-fellow-css="dep:...">` ESM injector instead of wrapping CSS as CommonJS.
+- **Scoped `fellow dev` file watcher:** `isWatchedAppPath()` limits dev-server reloads to `modules/`, `src/`, `server/`, and root app/config files—ignoring `docs/`, `qa/`, `README.md`, tests, and generated `src/fellow.gen.ts`.
+- **Fixed Docker Compose & `pgvector` out of the box:** generated `docker-compose.yml` mounts PostgreSQL 18+/19 data at `/var/lib/postgresql` (instead of `/var/lib/postgresql/data`), binds all local service ports to `127.0.0.1`, defaults to `pgvector/pgvector:pg19` (configurable via `--pgvector false` / `pgvector: false`), and installs `CREATE EXTENSION IF NOT EXISTS vector;` as superuser in `docker/postgres-init.sql`.
+- **Working OIDC scaffold & generator:** `fellow make:auth --oidc` and `--stack` with `auth: 'oidc'` generate a complete `modules/oidc/` module (`config.ts`, `services/oidc.ts`, login/callback/logout/me routes, and tests), mark `OIDC_CLIENT_SECRET` optional in `.env.example`, and wire `loginPath: '/api/oidc/login'` in `app.ts`.
+- **Smart `make:factory`, localized UI (`--locale`), React-aware help & `fellow token --role`:** `make:factory` infers fields from existing entity schemas when `--fields` is omitted; `fellow new`, `make:resource --page`, and `make:auth` support `--locale en|pt-BR|es`; CLI help reflects both Vue and React; `fellow token` accepts `--role`.
+
+### Documentation
+
+- Aligned `<fellow-ask>` default limit (`5`) across code and docs; documented tenant-aware `pgvector` HNSW scanning (`hnsw.iterative_scan` / partitioning) and superuser extension creation; added docs for `runJobs()`, `app.agent()`, `api.call()`, `redirect()`, multi-stage Bun container deployment, optional OIDC `clientSecret`, `FELLOW_SECRET` scope (bearer tokens, not sessions), and PostgreSQL 14+ compatibility (19 recommended).
+
 ## 1.0.0-alpha.18 (2026-12-07)
 
 ### Features & Fixes

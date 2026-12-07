@@ -49,6 +49,8 @@ export interface StackAnswers {
   kind?: StackKind
   frontend?: StackFrontend
   database?: StackDatabase
+  /** Enable pgvector (`pgvector/pgvector:pg19` + `CREATE EXTENSION IF NOT EXISTS vector` in Docker init). Default: true when database is postgres. */
+  pgvector?: boolean
   tenancy?: StackTenancy
   auth?: StackAuth
   cache?: StackCache
@@ -70,6 +72,7 @@ export interface ResolvedStackAnswers {
   kind: StackKind
   frontend: StackFrontend
   database: StackDatabase
+  pgvector: boolean
   tenancy: StackTenancy
   auth: StackAuth
   cache: StackCache
@@ -236,6 +239,8 @@ export function parseStackAnswers(raw: unknown): { ok: true; value: Partial<Stac
   if (frontend !== undefined) value.frontend = frontend
   const database = oneOf(source.database, STACK_DATABASES, 'database', issues)
   if (database !== undefined) value.database = database
+  const pgvector = boolOf(source.pgvector, 'pgvector', issues)
+  if (pgvector !== undefined) value.pgvector = pgvector
   const tenancy = oneOf(source.tenancy, STACK_TENANCIES, 'tenancy', issues)
   if (tenancy !== undefined) value.tenancy = tenancy
   const auth = oneOf(source.auth, STACK_AUTHS, 'auth', issues)
@@ -277,6 +282,8 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
     input.database ??
     (kind === 'site' ? 'none' : 'postgres')
 
+  const pgvector: boolean = database === 'postgres' ? (input.pgvector ?? true) : false
+
   const tenancy: StackTenancy =
     input.tenancy ??
     (kind === 'saas' ? 'multi' : 'none')
@@ -317,6 +324,7 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
     kind,
     frontend,
     database,
+    pgvector,
     tenancy,
     auth,
     cache,
@@ -685,14 +693,15 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
       name: 'FELLOW_SECRET',
       required: true,
       example: '',
-      description: 'At least 32 random bytes used to sign sessions and tokens (`openssl rand -hex 32`).',
+      description: 'At least 32 random bytes used to sign bearer access tokens (HS256) (`openssl rand -hex 32`).',
     })
   }
   if (answers.auth === 'oidc') {
     env.push(
-      { name: 'OIDC_ISSUER', required: true, example: 'https://accounts.example.com', description: 'OpenID Connect issuer URL.' },
+      { name: 'OIDC_ISSUER', required: true, example: 'https://accounts.example.com', description: 'OpenID Connect issuer URL (read by modules/oidc/config.ts).' },
       { name: 'OIDC_CLIENT_ID', required: true, example: '', description: 'OIDC client id.' },
-      { name: 'OIDC_CLIENT_SECRET', required: true, example: '', description: 'OIDC client secret.' },
+      { name: 'OIDC_CLIENT_SECRET', required: false, example: '', description: 'Optional OIDC client secret (leave empty for public PKCE clients).' },
+      { name: 'OIDC_REDIRECT_URI', required: false, example: 'http://localhost:3000/api/oidc/callback', description: 'Callback URL registered with the identity provider.' },
     )
   }
   if (answers.cache === 'redis') {
@@ -837,6 +846,9 @@ function diffBlueprints(current: StackBlueprint, next: StackBlueprint): StackEvo
 
   if (current.answers.auth !== 'sessions' && next.answers.auth === 'sessions') {
     commands.push('bun fellow make:auth --dry-run', 'bun fellow make:auth')
+  }
+  if (current.answers.auth !== 'oidc' && next.answers.auth === 'oidc') {
+    commands.push('bun fellow make:auth --oidc --dry-run', 'bun fellow make:auth --oidc')
   }
   if (current.answers.tenancy !== 'multi' && next.answers.tenancy === 'multi') {
     appChanges.push('Enable `tenancy: { verifyStatus: true }` and `moduleActivation: true` in `app.ts`.')

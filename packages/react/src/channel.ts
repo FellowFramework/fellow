@@ -21,7 +21,7 @@ export interface ChannelSubscription {
 export function subscribeChannel<T = unknown>(
   channels: string | string[],
   onMessage: (message: ChannelMessage<T>) => void,
-  options: { onReconnect?: () => void; onStateChange?: (connected: boolean) => void; baseUrl?: string } = {},
+  options: { onReconnect?: () => void; onStateChange?: (connected: boolean) => void; baseUrl?: string; query?: Record<string, string> } = {},
 ): ChannelSubscription {
   let connected = false
   let source: EventSource | undefined
@@ -31,6 +31,7 @@ export function subscribeChannel<T = unknown>(
   if (names.length > 0 && typeof EventSource !== 'undefined') {
     const url = new URL(`${options.baseUrl ?? ''}/__fellow/events`, typeof location === 'undefined' ? 'http://localhost' : location.href)
     for (const name of names) url.searchParams.append('channel', name)
+    for (const [k, v] of Object.entries(options.query ?? {})) if (k !== 'channel' && v !== undefined) url.searchParams.set(k, v)
     source = new EventSource(url, { withCredentials: true })
     source.onopen = () => {
       connected = true
@@ -70,7 +71,7 @@ export function subscribeChannel<T = unknown>(
 export function useChannel<T = unknown>(
   channels: string | string[],
   onMessage: (message: ChannelMessage<T>) => void,
-  options: { onReconnect?: () => void; baseUrl?: string } = {},
+  options: { onReconnect?: () => void; baseUrl?: string; query?: Record<string, string> } = {},
 ): { connected: boolean; close(): void } {
   const [connected, setConnected] = useState(false)
   const onMessageRef = useRef(onMessage)
@@ -79,11 +80,14 @@ export function useChannel<T = unknown>(
   onReconnectRef.current = options.onReconnect
   const subRef = useRef<ChannelSubscription | null>(null)
   const key = JSON.stringify(([] as string[]).concat(channels))
+  const queryKey = JSON.stringify(options.query ?? null)
 
   useEffect(() => {
     const list = JSON.parse(key) as string[]
+    const query = JSON.parse(queryKey) as Record<string, string> | null
     const sub = subscribeChannel<T>(list, (message) => onMessageRef.current(message), {
       baseUrl: options.baseUrl,
+      ...(query ? { query } : {}),
       onReconnect: () => onReconnectRef.current?.(),
       onStateChange: setConnected,
     })
@@ -92,7 +96,7 @@ export function useChannel<T = unknown>(
       sub.close()
       subRef.current = null
     }
-  }, [key, options.baseUrl])
+  }, [key, queryKey, options.baseUrl])
 
   const close = useCallback(() => subRef.current?.close(), [])
   return { connected, close }

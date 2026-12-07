@@ -28,11 +28,15 @@ Values in `${}` are always bound as parameters, never interpolated.
 
 Because Fellow is **AI-Agent-First**, applications often combine structured business tables, full-text search, and vector embeddings without adding a separate vector database. Using the official `pgvector/pgvector:pg19` image keeps embeddings inside PostgreSQL 19 under the exact same transactional guarantees and **forced Row-Level Security** as the rest of your data.
 
-Enable the extension in a migration and store tenant-scoped embeddings alongside your entity:
+**Install the extension as superuser, not in an application migration.** Application migrations run under your `NOSUPERUSER NOBYPASSRLS` role, so `create extension` fails with `permission denied` if placed inside `modules/<id>/migrations/`. Instead, install `vector` once as the database administrator:
+
+- **Local Docker (`fellow new --stack`):** the generated `docker-compose.yml` uses `pgvector/pgvector:pg19` and runs `CREATE EXTENSION IF NOT EXISTS vector;` in `docker/postgres-init.sql` (which executes as `postgres` on first boot).
+- **Production / managed Postgres:** run `CREATE EXTENSION IF NOT EXISTS vector;` once with your admin role before running `fellow migrate`.
+
+Then create the tenant-scoped embeddings table in a module migration:
 
 ```sql
-create extension if not exists vector;
-
+-- Assumes `CREATE EXTENSION IF NOT EXISTS vector;` was installed once as superuser (e.g. docker/postgres-init.sql).
 create table knowledge_chunks (
   id uuid primary key default gen_random_uuid(),
   tenant_id uuid not null,
@@ -52,17 +56,22 @@ create index idx_knowledge_chunks_embedding
   on knowledge_chunks using hnsw (embedding vector_cosine_ops);
 ```
 
-Query nearest neighbors with parameterized `Bun.SQL` (passing the vector literal as a bound parameter — never string interpolation):
+### Multi-tenant HNSW filtering (`hnsw.iterative_scan`)
+
+In `pgvector`, a single HNSW index shared across tenants evaluates the `tenant_id` / RLS filter **after** traversing the graph — so a small tenant inside a large multi-tenant table can receive fewer than `limit` results with default HNSW settings. Enable **iterative index scans** (`pgvector` 0.8+) inside `transaction()` (or partition very large tables by tenant) when querying nearest neighbors:
 
 ```ts
 const vectorLiteral = `[${queryEmbedding.join(',')}]`
-const matches = await sql<{ id: string; content: string; distance: number }>`
-  select id, content, (embedding <=> ${vectorLiteral}::vector) as distance
-  from knowledge_chunks
-  where tenant_id = ${useTenant()}
-  order by embedding <=> ${vectorLiteral}::vector
-  limit ${limit}
-`
+const matches = await transaction(async () => {
+  await sql`set local hnsw.iterative_scan = relaxed_order`
+  return sql<{ id: string; content: string; distance: number }>`
+    select id, content, (embedding <=> ${vectorLiteral}::vector) as distance
+    from knowledge_chunks
+    where tenant_id = ${useTenant()}
+    order by embedding <=> ${vectorLiteral}::vector
+    limit ${limit}
+  `
+})
 ```
 
 Because `pgvector` runs inside PostgreSQL 19 with forced RLS, an agent query can never leak embeddings across tenants, and embeddings update atomically inside `transaction()` when records change. For zero-install CLI code retrieval (`fellow context`), see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).

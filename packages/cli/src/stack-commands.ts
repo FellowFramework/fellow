@@ -95,6 +95,7 @@ function answersFromFlags(context: CommandContext): Partial<StackAnswers> {
   set('kind', context.flags.kind)
   set('frontend', context.flags.frontend)
   set('database', context.flags.database)
+  set('pgvector', parseBooleanFlag(context.flags.pgvector, 'pgvector'))
   set('tenancy', context.flags.tenancy)
   set('auth', context.flags.auth)
   set('cache', context.flags.cache)
@@ -242,6 +243,7 @@ export const stackCommands: Command[] = [
       { name: 'kind', type: 'string', description: 'Project kind: site, web-app, saas, api, module.' },
       { name: 'frontend', type: 'string', description: 'Front end: vue, astro, react, none.' },
       { name: 'database', type: 'string', description: 'Database: postgres, none.' },
+      { name: 'pgvector', type: 'string', description: 'Include pgvector in local PostgreSQL image and init script: true (default) or false.' },
       { name: 'tenancy', type: 'string', description: 'Tenancy: none, multi.' },
       { name: 'auth', type: 'string', description: 'Authentication: none, sessions, bearer, oidc.' },
       { name: 'cache', type: 'string', description: 'Cache backend: none, memory, redis.' },

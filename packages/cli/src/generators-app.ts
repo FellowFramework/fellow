@@ -44,6 +44,122 @@ ${fields.map((field) => `  ${field.name}: ${field.nullable ? 'null as string | n
 // ── Pages ──────────────────────────────────────────────────────────────────
 
 export type PageFrontend = 'vue' | 'react'
+export type UiLocale = 'en' | 'pt-BR' | 'es'
+
+interface UiCopy {
+  create: string
+  loading: string
+  empty: (entities: string) => string
+  previous: string
+  page: string
+  next: string
+  signIn: string
+  email: string
+  password: string
+}
+
+const UI_COPY: Record<UiLocale, UiCopy> = {
+  en: {
+    create: 'Create',
+    loading: 'Loading…',
+    empty: (entities) => `No ${entities} yet.`,
+    previous: 'Previous',
+    page: 'Page',
+    next: 'Next',
+    signIn: 'Sign in',
+    email: 'E-mail',
+    password: 'Password',
+  },
+  'pt-BR': {
+    create: 'Criar',
+    loading: 'Carregando…',
+    empty: (entities) => `Nenhum registro de ${entities} ainda.`,
+    previous: 'Anterior',
+    page: 'Página',
+    next: 'Próxima',
+    signIn: 'Entrar',
+    email: 'E-mail',
+    password: 'Senha',
+  },
+  es: {
+    create: 'Crear',
+    loading: 'Cargando…',
+    empty: (entities) => `Aún no hay registros de ${entities}.`,
+    previous: 'Anterior',
+    page: 'Página',
+    next: 'Siguiente',
+    signIn: 'Iniciar sesión',
+    email: 'Correo electrónico',
+    password: 'Contraseña',
+  },
+}
+
+/** Resolves UI locale from an explicit `--locale` flag, `fellow.json` (`locale`), or `index.html` (`lang=`). Defaults to `en`. */
+export function detectLocale(root: string, explicit?: string): UiLocale {
+  const normalize = (value?: string): UiLocale | null => {
+    if (!value) return null
+    const lower = value.trim().toLowerCase()
+    if (lower === 'en' || lower.startsWith('en-')) return 'en'
+    if (lower === 'pt' || lower.startsWith('pt-')) return 'pt-BR'
+    if (lower === 'es' || lower.startsWith('es-')) return 'es'
+    return null
+  }
+  if (explicit) {
+    const parsed = normalize(explicit)
+    if (!parsed) throw new UsageError(`Unsupported locale "${explicit}". Supported: en, pt-BR, es.`)
+    return parsed
+  }
+  const fellowJson = join(root, 'fellow.json')
+  if (existsSync(fellowJson)) {
+    try {
+      const cfg = JSON.parse(readFileSync(fellowJson, 'utf8')) as { locale?: string }
+      const parsed = normalize(cfg.locale)
+      if (parsed) return parsed
+    } catch {}
+  }
+  const indexHtml = join(root, 'index.html')
+  if (existsSync(indexHtml)) {
+    try {
+      const match = /<html[^>]*\blang=["']([^"']+)["']/i.exec(readFileSync(indexHtml, 'utf8'))
+      const parsed = normalize(match?.[1])
+      if (parsed) return parsed
+    } catch {}
+  }
+  return 'en'
+}
+
+/**
+ * Infers fields from an existing entity file (`modules/<module>/entities/<entity>.ts`) so
+ * `fellow make:factory <module>.<entity>` works without repeating `--fields`.
+ */
+export function inferFieldsFromEntity(entityFile: string): Field[] {
+  if (!existsSync(entityFile)) return []
+  const code = readFileSync(entityFile, 'utf8')
+  const blockMatch =
+    /InputSchema\s*=\s*z\.object\(\s*\{([\s\S]*?)\}\s*\)/.exec(code) ??
+    /Schema\s*=\s*z\.object\(\s*\{([\s\S]*?)\}\s*\)/.exec(code)
+  if (!blockMatch) return []
+  const skip = new Set(['id', 'tenant_id', 'created_at', 'updated_at'])
+  const fields: Field[] = []
+  for (const rawLine of blockMatch[1]!.split('\n')) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('//') || line.startsWith('/*')) continue
+    const m = /^([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+?)(?:,\s*)?$/.exec(line)
+    if (!m) continue
+    const [, name, expr] = m
+    if (!name || !expr || skip.has(name)) continue
+    const nullable = /\.nullable\s*\(/.test(expr) || /\.optional\s*\(/.test(expr)
+    let type: Field['type'] = 'string'
+    if (/z\.uuid\s*\(|\.uuid\s*\(/.test(expr)) type = 'uuid'
+    else if (/z\.boolean\s*\(/.test(expr)) type = 'bool'
+    else if (/z\.int\s*\(|z\.coerce\.int\s*\(|z\.number\s*\([^)]*\)[^,]*\.int\s*\(|z\.coerce\.number\s*\([^)]*\)[^,]*\.int\s*\(/.test(expr)) type = 'int'
+    else if (/z\.number\s*\(|z\.coerce\.number\s*\(/.test(expr)) type = 'number'
+    else if (/z\.(?:coerce\.)?date\s*\(|\.datetime\s*\(/.test(expr)) type = 'timestamp'
+    else if (/\.max\s*\(\s*(?:[2-9]\d{3}|\d{5,})\s*\)/.test(expr) || /^z\.string\s*\(\s*\)(?:\.nullable\(\)|\.optional\(\))*$/.test(expr)) type = 'text'
+    fields.push({ name, type, nullable })
+  }
+  return fields
+}
 
 /** Detects whether the project uses `@fellowframework/react` or `@fellowframework/vue` for Inertia pages. */
 export function detectFrontend(root: string): PageFrontend {
@@ -106,7 +222,8 @@ function inputFor(field: Field): string {
 }
 
 /** Index page of a resource: paginated list and a create form validated by the shared schema. */
-export function resourcePageFiles(n: ResourceNames, fields: Field[], frontend: PageFrontend = 'vue'): PlannedFile[] {
+export function resourcePageFiles(n: ResourceNames, fields: Field[], frontend: PageFrontend = 'vue', locale: UiLocale = 'en'): PlannedFile[] {
+  const copy = UI_COPY[locale]
   const route = `${n.module}.${n.entities}`
   const perm = `${n.module}.${n.entity}`
   const display = fields.find((field) => field.type === 'string')?.name ?? 'id'
@@ -167,16 +284,16 @@ export default function Index({ title }: { title: string }) {
           >
 ${fields.map(reactInputFor).join('\n')}
             {form.errors._ && <p className="error">{form.errors._}</p>}
-            <button type="submit" disabled={form.processing}>Create</button>
+            <button type="submit" disabled={form.processing}>${copy.create}</button>
           </form>
         )}
 
         {list.loading ? (
-          <p>Loading…</p>
+          <p>${copy.loading}</p>
         ) : list.error ? (
           <p className="error">{list.error.message}</p>
         ) : list.items.length === 0 ? (
-          <p>No ${words(n.entities)} yet.</p>
+          <p>${copy.empty(words(n.entities))}</p>
         ) : (
           <ul className="list">
             {list.items.map((item) => (
@@ -186,9 +303,9 @@ ${fields.map(reactInputFor).join('\n')}
         )}
 
         <nav className="pager">
-          <button disabled={!list.hasPrevious} onClick={list.previous}>Previous</button>
-          <span>Page {list.page}</span>
-          <button disabled={!list.hasNext} onClick={list.next}>Next</button>
+          <button disabled={!list.hasPrevious} onClick={list.previous}>${copy.previous}</button>
+          <span>${copy.page} {list.page}</span>
+          <button disabled={!list.hasNext} onClick={list.next}>${copy.next}</button>
         </nav>
       </main>
     </>
@@ -233,20 +350,20 @@ const form = useForm(
     <form v-if="can('${perm}.create')" class="card" @submit.prevent="form.submit()">
 ${fields.map(inputFor).join('\n')}
       <p v-if="form.errors._" class="error">{{ form.errors._ }}</p>
-      <button type="submit" :disabled="form.processing.value">Create</button>
+      <button type="submit" :disabled="form.processing.value">${copy.create}</button>
     </form>
 
-    <p v-if="list.loading.value">Loading…</p>
+    <p v-if="list.loading.value">${copy.loading}</p>
     <p v-else-if="list.error.value" class="error">{{ list.error.value.message }}</p>
-    <p v-else-if="list.items.value.length === 0">No ${words(n.entities)} yet.</p>
+    <p v-else-if="list.items.value.length === 0">${copy.empty(words(n.entities))}</p>
     <ul v-else class="list">
       <li v-for="item in list.items.value" :key="item.id">{{ item.${display} }}</li>
     </ul>
 
     <nav class="pager">
-      <button :disabled="!list.hasPrevious.value" @click="list.previous()">Previous</button>
-      <span>Page {{ list.page.value }}</span>
-      <button :disabled="!list.hasNext.value" @click="list.next()">Next</button>
+      <button :disabled="!list.hasPrevious.value" @click="list.previous()">${copy.previous}</button>
+      <span>${copy.page} {{ list.page.value }}</span>
+      <button :disabled="!list.hasNext.value" @click="list.next()">${copy.next}</button>
     </nav>
   </main>
 </template>
@@ -365,8 +482,9 @@ export default defineApp({
 })
 `
 
-export function authFiles(context: { root: string; frontend?: PageFrontend }, notes: Diagnostic[]): PlannedFile[] {
+export function authFiles(context: { root: string; frontend?: PageFrontend; locale?: UiLocale }, notes: Diagnostic[]): PlannedFile[] {
   const frontend = context.frontend ?? detectFrontend(context.root)
+  const copy = UI_COPY[context.locale ?? detectLocale(context.root)]
   const m = 'modules/accounts'
   const files: PlannedFile[] = [
     {
@@ -602,9 +720,9 @@ export default function Login({ redirect }: { redirect: string }) {
 
   return (
     <>
-      <Head title="Sign in" />
+      <Head title="${copy.signIn}" />
       <main className="page narrow">
-        <h1>Sign in</h1>
+        <h1>${copy.signIn}</h1>
         <form
           className="card"
           onSubmit={(e) => {
@@ -613,7 +731,7 @@ export default function Login({ redirect }: { redirect: string }) {
           }}
         >
           <label>
-            <span>E-mail</span>
+            <span>${copy.email}</span>
             <input
               type="email"
               autoComplete="username"
@@ -624,7 +742,7 @@ export default function Login({ redirect }: { redirect: string }) {
             {form.errors.email && <small className="error">{form.errors.email}</small>}
           </label>
           <label>
-            <span>Password</span>
+            <span>${copy.password}</span>
             <input
               type="password"
               autoComplete="current-password"
@@ -634,7 +752,7 @@ export default function Login({ redirect }: { redirect: string }) {
             />
           </label>
           {form.errors._ && <p className="error">{form.errors._}</p>}
-          <button type="submit" disabled={form.processing}>Sign in</button>
+          <button type="submit" disabled={form.processing}>${copy.signIn}</button>
         </form>
       </main>
     </>
@@ -659,21 +777,21 @@ const form = useForm(
 </script>
 
 <template>
-  <Head title="Sign in" />
+  <Head title="${copy.signIn}" />
   <main class="page narrow">
-    <h1>Sign in</h1>
+    <h1>${copy.signIn}</h1>
     <form class="card" @submit.prevent="form.submit()">
       <label>
-        <span>E-mail</span>
+        <span>${copy.email}</span>
         <input v-model="form.data.email" type="email" autocomplete="username" required />
         <small v-if="form.errors.email" class="error">{{ form.errors.email }}</small>
       </label>
       <label>
-        <span>Password</span>
+        <span>${copy.password}</span>
         <input v-model="form.data.password" type="password" autocomplete="current-password" required />
       </label>
       <p v-if="form.errors._" class="error">{{ form.errors._ }}</p>
-      <button type="submit" :disabled="form.processing.value">Sign in</button>
+      <button type="submit" :disabled="form.processing.value">${copy.signIn}</button>
     </form>
   </main>
 </template>
@@ -799,6 +917,216 @@ test('accounts.login.show never redirects outside the site', async () => {
   return files
 }
 
+/**
+ * Generates the `modules/oidc` module wired to `OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`
+ * (PKCE public clients need no secret), and `OIDC_REDIRECT_URI`.
+ */
+export function oidcAuthFiles(): PlannedFile[] {
+  const m = 'modules/oidc'
+  return [
+    {
+      path: `${m}/module.ts`,
+      content: `import { defineModule } from '@fellowframework/core'
+
+export default defineModule({
+  id: 'oidc',
+  version: '0.1.0',
+  core: true,
+  name: 'OIDC',
+  description: 'OpenID Connect (authorization code + PKCE) sign-in and session management.',
+  fellow: '__RANGE__',
+  dependencies: {},
+  permissions: {},
+})
+`,
+    },
+    {
+      path: `${m}/public.ts`,
+      content: `// Public API of the "oidc" module.
+export { getOidcClient, mapOidcClaims } from './services/oidc'
+`,
+    },
+    {
+      path: `${m}/config.ts`,
+      content: `import { defineConfig, z } from '@fellowframework/core'
+
+/** OpenID Connect settings. Leave OIDC_CLIENT_SECRET empty for public PKCE clients. */
+export default defineConfig({
+  module: 'oidc',
+  schema: z.object({
+    OIDC_ISSUER: z.url().describe('OpenID Connect issuer URL.'),
+    OIDC_CLIENT_ID: z.string().min(1).describe('OIDC client id.'),
+    OIDC_CLIENT_SECRET: z.string().min(1).optional().describe('Optional client secret (omit for public PKCE clients).'),
+    OIDC_REDIRECT_URI: z.url().default('http://localhost:3000/api/oidc/callback').describe('Registered OIDC callback URL.'),
+  }),
+})
+`,
+    },
+    {
+      path: `${m}/services/oidc.ts`,
+      content: `import { createOidcClient, type OidcClaims } from '@fellowframework/core'
+import config from '../config'
+
+let cachedClient: ReturnType<typeof createOidcClient> | undefined
+
+/** Lazily creates the OIDC client from validated module config (PKCE S256 + userinfo enrichment). */
+export function getOidcClient() {
+  if (!cachedClient) {
+    const env = config()
+    cachedClient = createOidcClient({
+      issuer: env.OIDC_ISSUER,
+      clientId: env.OIDC_CLIENT_ID,
+      ...(env.OIDC_CLIENT_SECRET ? { clientSecret: env.OIDC_CLIENT_SECRET } : {}),
+      redirectUri: env.OIDC_REDIRECT_URI,
+      allowInsecureRequests: env.OIDC_ISSUER.startsWith('http://'),
+    })
+  }
+  return cachedClient
+}
+
+/**
+ * Maps verified OIDC claims (ID token + userinfo) into a Fellow session identity.
+ * Customize tenant resolution and role mapping for your identity provider (e.g. Zitadel, Keycloak, Auth0).
+ */
+export function mapOidcClaims(claims: OidcClaims): { subject: string; tenantId: string | null; roles: string[]; name?: string } {
+  const tenant = typeof claims.tenant_id === 'string' ? claims.tenant_id : null
+  const name = typeof claims.name === 'string' ? claims.name : typeof claims.email === 'string' ? claims.email : undefined
+  return { subject: claims.sub, tenantId: tenant, roles: [], ...(name ? { name } : {}) }
+}
+`,
+    },
+    {
+      path: `${m}/routes/login.get.ts`,
+      content: `import { defineRoute, redirect, z } from '@fellowframework/core'
+import { getOidcClient } from '../services/oidc'
+
+export default defineRoute({
+  id: 'oidc.login.start',
+  method: 'GET',
+  path: '/api/oidc/login',
+  summary: 'Start OpenID Connect PKCE login',
+  output: z.null(),
+  status: 302,
+  access: 'public',
+  tenant: 'none',
+  handler: async () => {
+    const url = await getOidcClient().authorizationUrl()
+    return redirect(url.href)
+  },
+})
+`,
+    },
+    {
+      path: `${m}/routes/callback.get.ts`,
+      content: `import { defineRoute, redirect, startSession, z } from '@fellowframework/core'
+import { getOidcClient, mapOidcClaims } from '../services/oidc'
+
+export default defineRoute({
+  id: 'oidc.callback.complete',
+  method: 'GET',
+  path: '/api/oidc/callback',
+  summary: 'Complete OpenID Connect callback and start a session',
+  output: z.null(),
+  status: 302,
+  access: 'public',
+  tenant: 'none',
+  handler: async ({ request }) => {
+    const claims = await getOidcClient().callback(request.url)
+    await startSession(mapOidcClaims(claims))
+    return redirect('/')
+  },
+})
+`,
+    },
+    {
+      path: `${m}/routes/session.delete.ts`,
+      content: `import { defineRoute, endSession, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'oidc.session.delete',
+  method: 'DELETE',
+  path: '/api/oidc/session',
+  summary: 'Sign out',
+  output: z.null(),
+  status: 204,
+  access: 'authenticated',
+  tenant: 'none',
+  handler: async () => {
+    await endSession()
+    return null
+  },
+})
+`,
+    },
+    {
+      path: `${m}/routes/me.get.ts`,
+      content: `import { defineRoute, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'oidc.me.show',
+  method: 'GET',
+  path: '/api/oidc/me',
+  summary: 'Current identity',
+  output: z.object({
+    subject: z.string(),
+    name: z.string().nullable(),
+    tenant_id: z.string().nullable(),
+    roles: z.array(z.string()),
+    permissions: z.array(z.string()),
+  }),
+  access: 'authenticated',
+  tenant: 'none',
+  handler: ({ identity }) => ({
+    subject: identity!.subject,
+    name: identity!.name ?? null,
+    tenant_id: identity!.tenantId,
+    roles: identity!.roles ?? [],
+    permissions: identity!.permissions,
+  }),
+})
+`,
+    },
+    {
+      path: `${m}/tests/oidc.test.ts`,
+      content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
+import { mapOidcClaims } from '../services/oidc'
+
+let app: TestApp
+beforeAll(async () => {
+  process.env.OIDC_ISSUER ??= 'http://127.0.0.1:1'
+  process.env.OIDC_CLIENT_ID ??= 'test-client'
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('oidc.me.show requires authentication and returns the verified identity', async () => {
+  expect((await app.call('oidc.me.show')).status).toBe(401)
+  const me = await app.call('oidc.me.show', { identity: testIdentity({ subject: 'oidc-user-1', name: 'Ada' }) })
+  expect(me.status).toBe(200)
+  expect(me.body.subject).toBe('oidc-user-1')
+})
+
+test('oidc.callback.complete rejects unknown state', async () => {
+  const res = await app.call('oidc.callback.complete', { query: { state: 'unknown', code: 'x' } })
+  expect(res.status).toBe(400)
+})
+
+test('oidc.login.start and oidc.session.delete are wired', async () => {
+  expect((await app.call('oidc.session.delete')).status).toBe(401)
+  expect(app.project.modules.some((mod) => mod.routes.some((r) => r.contract.id === 'oidc.login.start'))).toBe(true)
+  expect(mapOidcClaims({ sub: 'u1', email: 'ada@example.test', name: 'Ada' })).toEqual({
+    subject: 'u1',
+    tenantId: null,
+    roles: [],
+    name: 'Ada',
+  })
+})
+`,
+    },
+  ]
+}
+
 export { DEFAULT_APP }
 
 // ── Commands ───────────────────────────────────────────────────────────────
@@ -806,7 +1134,7 @@ export { DEFAULT_APP }
 export const appGeneratorCommands: Command[] = [
   {
     name: 'make:page',
-    summary: 'Create a page: contract (Inertia protocol), Vue component and test.',
+    summary: 'Create a page: contract (Inertia protocol), page component (.vue or .tsx) and test.',
     usage: 'fellow make:page <module>/<Path>   e.g. records/documents/Show',
     options: GENERATOR_OPTIONS,
     mutates: true,
@@ -1046,29 +1374,38 @@ export default defineConfig({
   },
   {
     name: 'make:factory',
-    summary: 'Create a deterministic test-data factory for an entity.',
-    usage: 'fellow make:factory <module>.<entity> --fields title:string,done:bool',
+    summary: 'Create a deterministic test-data factory for an entity (infers fields from the entity when --fields is omitted).',
+    usage: 'fellow make:factory <module>.<entity> [--fields title:string,done:bool]',
     options: [fieldsOption, ...GENERATOR_OPTIONS],
     mutates: true,
     async run(context) {
       const n = resourceNames(requireArg(context, 0, 'module.entity'))
       requireModule(context, n.module)
-      if (!existsSync(join(context.root, `modules/${n.module}/entities/${n.entity}.ts`))) {
+      const entityPath = join(context.root, `modules/${n.module}/entities/${n.entity}.ts`)
+      if (!existsSync(entityPath)) {
         throw new UsageError(`Entity ${n.module}.${n.entity} does not exist. Run \`fellow make:entity\` first.`)
       }
-      return executePlan(context, [factoryFile(n, parseFields(context.flags.fields as string | undefined))])
+      const fields = context.flags.fields ? parseFields(String(context.flags.fields)) : inferFieldsFromEntity(entityPath)
+      return executePlan(context, [factoryFile(n, fields)])
     },
   },
   {
     name: 'make:auth',
-    summary: 'Create the accounts module: users, tenant memberships, sign-in/out, login page and tests.',
-    usage: 'fellow make:auth',
-    options: GENERATOR_OPTIONS,
+    summary: 'Create authentication: the accounts module (passwords + sessions) or the oidc module (--oidc).',
+    usage: 'fellow make:auth [--oidc] [--locale en|pt-BR|es]',
+    options: [
+      { name: 'oidc', type: 'boolean', description: 'Generate the OIDC PKCE module (modules/oidc) instead of password accounts.' },
+      { name: 'locale', type: 'string', description: 'UI language for generated pages: en (default), pt-BR, or es.' },
+      ...GENERATOR_OPTIONS,
+    ],
     mutates: true,
     async run(context) {
       const notes: Diagnostic[] = []
       const { FELLOW_RANGE } = await import('./generators')
-      const files = authFiles(context, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) }))
+      const rawFiles = context.flags.oidc
+        ? oidcAuthFiles()
+        : authFiles({ root: context.root, locale: detectLocale(context.root, context.flags.locale as string | undefined) }, notes)
+      const files = rawFiles.map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) }))
       return executePlan(context, files, notes)
     },
   },

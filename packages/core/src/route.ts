@@ -1,14 +1,16 @@
 import { validate, type InferInput, type InferOutput, type Schema } from './validation'
-import type { Identity } from './context'
+import { getContext, type Identity } from './context'
 import { FellowError } from './errors'
-import { runPipeline, type BaseContract, type ExecuteOptions, type HttpMethod, type RouteAccess } from './pipeline'
+import { runPipeline, type AuditOption, type BaseContract, type ExecuteOptions, type HttpMethod, type RouteAccess } from './pipeline'
 import type { IdempotencyOptions } from './idempotency'
 import type { Middleware } from './middleware'
 
-export type { ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
+export type { AuditOption, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
 
 type Infer<S> = InferOutput<S>
 type InferIn<S> = InferInput<S>
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
 export interface RouteContract<
   P extends Schema | undefined = Schema | undefined,
@@ -28,6 +30,11 @@ export interface RouteContract<
   access: RouteAccess
   /** `'required'` binds execution to the tenant of the verified identity. */
   tenant: 'required' | 'none'
+  /**
+   * `'external'`: third-party signed webhook. Skips Fellow's `Authorization` parsing, accepts any `content-type`,
+   * and delivers the exact `rawBody` string (plus an unconsumed `request`) to the handler.
+   */
+  signature?: 'external'
   /** Route middleware, run after global middleware. */
   middleware?: Middleware[]
   maxBodyBytes?: number
@@ -35,8 +42,11 @@ export interface RouteContract<
   status?: number
   /** Stable codes of the domain errors this route may return. */
   errors?: string[]
-  /** Audit successful executions (`true`: the route id is the action; a string sets it). Denials are always audited. */
-  audit?: boolean | string
+  /**
+   * Audit successful executions (`true`: the route id is the action; a string sets it; an object may also customize `resourceId`).
+   * The resource id defaults to `input.params.id` and falls back to `output.id` on creation routes. Denials are always audited.
+   */
+  audit?: AuditOption<Infer<O>>
   /** Contextual authorization after validation (ownership, state): return false to deny with 403. */
   authorize?: (args: { input: { params: Infer<P>; query: Infer<Q>; body: Infer<B> }; identity: Identity | null; request: Request }) => boolean | Promise<boolean>
   /** Feature flag (`defineFlag`) that must be on for the tenant; otherwise the route answers 404. */
@@ -47,6 +57,8 @@ export interface RouteContract<
     input: { params: Infer<P>; query: Infer<Q>; body: Infer<B> }
     identity: Identity | null
     request: Request
+    /** Exact raw request body when `signature: 'external'` is declared on the contract. */
+    rawBody?: string
   }) => Promise<InferIn<O>> | InferIn<O>
 }
 
@@ -87,16 +99,19 @@ export function defineRoute<
 /** Runs the full Fellow pipeline for a route. Framework-agnostic: takes a web `Request`, returns a `Response`. */
 export function executeRoute(contract: RouteContract, request: Request, options: ExecuteOptions = {}): Promise<Response> {
   return runPipeline(contract as BaseContract & RouteContract, request, options, {
-    async run({ identity, input }) {
-      const result = await contract.handler({ input: input as never, identity, request })
+    async run({ identity, input, rawBody, request: handlerRequest }) {
+      const result = await contract.handler({ input: input as never, identity, request: handlerRequest, ...(rawBody !== undefined && { rawBody }) })
       const output = validate(contract.output, result)
       if (!output.ok) {
         throw new FellowError('contract.output_invalid', 'The operation produced a response that violates its contract.', {
           cause: output.issues,
         })
       }
-      const status = contract.status ?? 200
-      return status === 204 ? new Response(null, { status }) : Response.json(output.value ?? null, { status })
+      const redirectStatus = getContext()?.redirectStatus
+      const status = redirectStatus ?? contract.status ?? 200
+      const empty = status === 204 || (REDIRECT_STATUSES.has(status) && (output.value === null || output.value === undefined))
+      const response = empty ? new Response(null, { status }) : Response.json(output.value ?? null, { status })
+      return { response, output: output.value }
     },
   })
 }

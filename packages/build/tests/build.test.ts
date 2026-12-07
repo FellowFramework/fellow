@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildApp, compileSfc, hasClientEntry, readTemplate, renderShell } from '../src'
+import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
 import { bundleDependencies, createModuleServer, DEV_PREFIX, depId } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
@@ -121,4 +121,62 @@ test('createModuleServer auto-imports react/jsx-dev-runtime when transforming .t
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('bundleDependencies wraps CSS-only npm packages as browser style injectors instead of CJS crash', async () => {
+  const root = join(import.meta.dir, `.tmp-css-dep-${process.pid}`)
+  const pkgDir = join(root, 'node_modules/fake-css-kit')
+  mkdirSync(join(pkgDir, 'dist'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'css-dep-test', type: 'module' }))
+    writeFileSync(join(pkgDir, 'package.json'), JSON.stringify({ name: 'fake-css-kit', main: './dist/index.css' }))
+    writeFileSync(join(pkgDir, 'dist/tokens.css'), ':root { --brand: #101827; }\n')
+    writeFileSync(join(pkgDir, 'dist/index.css'), '@import "./tokens.css";\n.room-bar { color: var(--brand); }\n')
+
+    const outputs = await bundleDependencies(root, ['fake-css-kit'])
+    const code = outputs.get('fake-css-kit.js') ?? ''
+    expect(code).not.toContain('cannot resolve dependency')
+    expect(code).toContain('data-fellow-css')
+    expect(code).toContain('--brand')
+    expect(code).toContain('.room-bar')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('buildClient omits production source maps by default and emits them only when requested', async () => {
+  const root = join(import.meta.dir, `.tmp-sourcemap-${process.pid}`)
+  mkdirSync(join(root, 'src'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'sm-test', type: 'module' }))
+    writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), 'export const answer = 42\nconsole.log(answer)\n')
+
+    await buildClient(root, { production: true })
+    const defaultFiles = readdirSync(join(root, 'public/_fellow'))
+    expect(defaultFiles.some((file) => file.endsWith('.map'))).toBe(false)
+
+    await buildClient(root, { production: true, sourcemap: 'linked' })
+    const optInFiles = readdirSync(join(root, 'public/_fellow'))
+    expect(optInFiles.some((file) => file.endsWith('.map'))).toBe(true)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('isWatchedAppPath watches app files and ignores docs, qa, tests and generated outputs', () => {
+  expect(isWatchedAppPath('app.ts')).toBe(true)
+  expect(isWatchedAppPath('index.html')).toBe(true)
+  expect(isWatchedAppPath('package.json')).toBe(true)
+  expect(isWatchedAppPath('fellow.json')).toBe(true)
+  expect(isWatchedAppPath('src/main.tsx')).toBe(true)
+  expect(isWatchedAppPath('modules/chat/routes/send.post.ts')).toBe(true)
+  expect(isWatchedAppPath('server/middleware/log.ts')).toBe(true)
+
+  expect(isWatchedAppPath('qa/smoke.ts')).toBe(false)
+  expect(isWatchedAppPath('docs/guide.md')).toBe(false)
+  expect(isWatchedAppPath('README.md')).toBe(false)
+  expect(isWatchedAppPath('modules/chat/tests/chat.test.ts')).toBe(false)
+  expect(isWatchedAppPath('src/fellow.gen.ts')).toBe(false)
+  expect(isWatchedAppPath('.output/server/index.mjs')).toBe(false)
 })

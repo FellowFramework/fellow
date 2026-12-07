@@ -23,7 +23,7 @@ export interface AskOptions extends SearchOptions {
   languages?: string[]
   /** Replaces the instruction given to the on-device model. */
   instruction?: string
-  /** Sections given to the model, and shown when there is none. Default: 3. */
+  /** Sections given to the model, and shown when there is none. Default: 5. */
   limit?: number
   /** For a protected source: `(url) => fetch(url, { headers: { authorization } })`. Default: `fetch` with the session cookie. */
   fetch?: (url: string) => Promise<Response>

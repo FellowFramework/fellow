@@ -19,8 +19,27 @@ import { compileSfc } from './vue'
 
 export const DEV_PREFIX = '/_fellow/dev'
 const IGNORED = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'dist', 'storage', 'public'])
+const WATCHED_DIRS = new Set(['modules', 'src', 'server'])
+const WATCHED_ROOT_FILES = new Set(['app.ts', 'index.html', 'package.json', 'fellow.json', 'tsconfig.json', '.env', '.env.local'])
 const ASSET = /\.(svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|webm|mp3|wav|txt)$/
 const IDENT = /^[A-Za-z_$][\w$]*$/
+
+/**
+ * Returns true only for paths that belong to the running application (`modules/`, `src/`, `server/`,
+ * and root config/entry files). Edits outside the app (e.g. `qa/`, `docs/`, `README.md`, or test files)
+ * never trigger a dev-server reload.
+ */
+export function isWatchedAppPath(rel: string): boolean {
+  const norm = rel.split('\\').join('/').replace(/^\.\//, '')
+  if (!norm || norm === 'src/fellow.gen.ts' || norm === 'src/fellow.gen.ts.tmp') return false
+  const parts = norm.split('/')
+  const top = parts[0]!
+  if (IGNORED.has(top)) return false
+  if (parts.length === 1) return WATCHED_ROOT_FILES.has(top)
+  if (!WATCHED_DIRS.has(top)) return false
+  if (/(?:^|\/)tests\//.test(norm) || /\.test\.[cm]?[jt]sx?$/.test(norm)) return false
+  return true
+}
 
 export interface DevOptions {
   port?: number
@@ -106,7 +125,7 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   const watcher = watch(root, { recursive: true }, (event, name) => {
     if (!name) return
     const rel = String(name)
-    if (IGNORED.has(rel.split(sep)[0]!) || rel === 'src/fellow.gen.ts.tmp') return
+    if (!isWatchedAppPath(rel)) return
     changed.set(join(root, rel), event)
     clearTimeout(pending)
     const at = performance.now()
@@ -356,7 +375,7 @@ export async function bundleDependencies(root: string, specs: string[]): Promise
   const dir = join(root, '.fellow', 'deps')
   mkdirSync(dir, { recursive: true })
   const files: Record<string, string> = {}
-  for (const spec of specs) files[join(dir, `${depId(spec)}.ts`)] = wrapper(root, spec)
+  for (const spec of specs) files[join(dir, `${depId(spec)}.ts`)] = await wrapper(root, spec)
   const result = await Bun.build({
     entrypoints: Object.keys(files),
     files,
@@ -375,13 +394,39 @@ export async function bundleDependencies(root: string, specs: string[]): Promise
   return outputs
 }
 
-function wrapper(root: string, spec: string): string {
+async function bundleStyleDependency(resolved: string): Promise<string> {
+  if (/\.s[ac]ss$/i.test(resolved)) return compileSass(resolved)
+  try {
+    const built = await Bun.build({ entrypoints: [resolved], target: 'browser', plugins: [sassPlugin()] })
+    const cssOut = built.success ? built.outputs.find((output) => output.path.endsWith('.css')) : undefined
+    if (cssOut) return await cssOut.text()
+  } catch {
+    // Fall back to raw CSS text if Bun.build cannot inline an external asset reference.
+  }
+  return readFileSync(resolved, 'utf8')
+}
+
+async function wrapper(root: string, spec: string): Promise<string> {
   const quoted = JSON.stringify(spec)
   let resolved: string
   try {
     resolved = Bun.resolveSync(spec, root)
   } catch {
     return `throw new Error(${JSON.stringify(`[fellow] cannot resolve dependency "${spec}" from the application`)})`
+  }
+  if (/\.(css|s[ac]ss)$/i.test(resolved)) {
+    const css = await bundleStyleDependency(resolved)
+    const id = `dep:${spec}`
+    return [
+      `const id = ${JSON.stringify(id)}`,
+      `const css = ${JSON.stringify(css)}`,
+      `if (typeof document !== 'undefined') {`,
+      `  let style = document.querySelector('style[data-fellow-css="' + CSS.escape(id) + '"]')`,
+      `  if (!style) { style = document.createElement('style'); style.dataset.fellowCss = id; document.head.appendChild(style) }`,
+      `  style.textContent = css`,
+      `}`,
+      `export default css`,
+    ].join('\n')
   }
   const source = readFileSync(resolved, 'utf8')
   const scan = (() => {

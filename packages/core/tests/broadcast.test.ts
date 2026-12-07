@@ -128,6 +128,46 @@ describe('broadcasting', () => {
     expect(events).toEqual(['first', 'second'])
   })
 
+  test('public channels authorize guests without Bearer auth and support tenant-scoped or global streams', async () => {
+    expect(() => defineChannel({ name: 'live.badpublic', access: 'public' })).toThrow(/authorize/)
+    expect(() => defineChannel({ name: 'live.badperm', access: 'public', permission: 'live.doc.read', authorize: () => true })).toThrow(/permission/)
+
+    defineChannel({
+      name: 'live.lobby.{room}',
+      access: 'public',
+      authorize: ({ params, request }) => {
+        if (!request || new URL(request.url).searchParams.get('guest') !== 'ok') return false
+        return { tenantId: params.room === 'alpha' ? tenantA : tenantB }
+      },
+    })
+    defineChannel({
+      name: 'live.status',
+      access: 'public',
+      authorize: ({ request }) => !!request && new URL(request.url).searchParams.get('k') === '1',
+    })
+
+    const open = (query: string) => eventStreamHandler(new Request(`http://x/__fellow/events?${query}`))
+    expect((await open('channel=live.lobby.alpha')).status).toBe(403)
+    expect((await open('channel=live.status')).status).toBe(403)
+
+    // Guest subscribed to tenant-scoped lobby receives broadcasts from tenantA only.
+    const lobby = await open('channel=live.lobby.alpha&guest=ok')
+    expect(lobby.status).toBe(200)
+    const lobbyFrames = readFrames(lobby, 1)
+    await Bun.sleep(5)
+    await runAsTenant(tenantB, () => broadcast('live.lobby.alpha', 'wrong-tenant'))
+    await runAsTenant(tenantA, () => broadcast('live.lobby.alpha', 'admitted', { token: 'join-1' }))
+    expect((await lobbyFrames).map((f) => JSON.parse(f.split('data: ')[1]!).event)).toEqual(['admitted'])
+
+    // Public global channel broadcasts without a tenant context.
+    const status = await open('channel=live.status&k=1')
+    expect(status.status).toBe(200)
+    const statusFrames = readFrames(status, 1)
+    await Bun.sleep(5)
+    await broadcast('live.status', 'online', { ok: true })
+    expect((await statusFrames).map((f) => JSON.parse(f.split('data: ')[1]!).event)).toEqual(['online'])
+  })
+
   test('the Redis transport fans out across connections', async () => {
     const transport = redisTransport()
     try {
