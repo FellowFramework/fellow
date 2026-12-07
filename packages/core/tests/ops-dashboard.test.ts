@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { opsDashboardHandler, registerApp, renderOpsDashboardHtml, resetApp, signToken } from '../src/index'
+import { opsDashboardHandler, registerApp, renderOpsDashboardHtml, resetApp, resetEnv, signToken } from '../src/index'
 
 const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
 
@@ -11,6 +11,7 @@ test('Web Operations Dashboard is disabled by default (404) and enforces auth + 
   process.env.FELLOW_SECRET = SECRET
   const originalDb = process.env.DATABASE_URL
   delete process.env.DATABASE_URL
+  resetEnv()
   try {
     // 1. Disabled by default.
     const disabled = await opsDashboardHandler(new Request('http://localhost/__fellow/ops'), 'html')
@@ -56,6 +57,7 @@ test('Web Operations Dashboard is disabled by default (404) and enforces auth + 
     expect(json.database.configured).toBe(false)
   } finally {
     if (originalDb !== undefined) process.env.DATABASE_URL = originalDb
+    resetEnv()
   }
 })
 
