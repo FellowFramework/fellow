@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.20 (2026-12-07)
+
+### Fixes & Polish
+
+- **OIDC empty secret & `.env` handling:** `defineConfig()` (with new `.reset()` for tests) and `getEnv()` now treat empty string environment variables (`KEY=` in `.env`) as unset, fixing `500 config.invalid` when `OIDC_CLIENT_SECRET=` is left blank for public PKCE clients; generated `modules/oidc/tests/oidc.test.ts` assigns isolated test values explicitly and passes immediately after `cp .env.example .env`.
+- **OIDC behind HTTPS reverse proxies:** `createOidcClient().exchange()` and `callback()` now reconstruct the callback URL from the canonical `options.redirectUri` plus incoming query parameters, preventing `http://` `redirect_uri` mismatches when TLS is terminated at a reverse proxy.
+- **Real `404` on unknown paths & missing assets:** `@fellowframework/build` (`appNitroConfig`) now sets `renderer: false` so Nitro never serves the HTML shell with `200 OK` on unknown routes or missing `/_fellow/*` chunks.
+- **Complete `--locale` support on `fellow new`:** `fellow new --locale pt-BR|es` now localizes both `Welcome.vue` and `Welcome.tsx` (in addition to `index.html`, `make:resource --page`, and `make:auth`).
+- **`errors.forbidden` custom codes & cleanup:** `errors.forbidden(code, message)` now supports custom 403 error codes (matching `errors.notFound` and `errors.conflict`) while keeping `errors.forbidden(permission?)` backwards compatible; removed the trailing dangling comment in generated `docker/postgres-init.sql`; removed the shared-image `HEALTHCHECK` from the `deployment.md` Dockerfile (so `fellow work` worker containers are never marked `unhealthy`); added `@fellowframework/build` and React guidance to `upgrading.md`.
+
 ## 1.0.0-alpha.19 (2026-12-07)
 
 ### Security & Runtime Fixes

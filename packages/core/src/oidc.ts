@@ -74,7 +74,12 @@ export function createOidcClient(options: OidcOptions) {
      * claims via the provider's `userinfo_endpoint`, and returns both the merged claims and raw tokens.
      */
     async exchange(callbackUrl: URL | string): Promise<OidcTokens> {
-      const url = new URL(callbackUrl)
+      const incoming = new URL(callbackUrl)
+      // Reconstruct the callback URL from the canonical `options.redirectUri` plus incoming query params.
+      // Behind HTTPS reverse proxies (TLS termination), `request.url` arrives as `http://...`, which would
+      // otherwise cause `openid-client` to send an `http://` redirect_uri to the token endpoint.
+      const url = new URL(options.redirectUri)
+      url.search = incoming.search
       const state = url.searchParams.get('state')
       const stored = state ? await cache.global.get<{ verifier: string; nonce: string }>(`oidc:${state}`) : null
       if (!state || !stored) throw new FellowError('auth.oidc_state_invalid', 'Unknown or expired login attempt.', { status: 400 })

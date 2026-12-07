@@ -64,6 +64,9 @@ test('rejects missing permission, missing tenant and invalid input with stable c
   expect(await code(call({ text: '' }, { identity }))).toEqual([422, 'validation.failed'])
   expect(await code(call({ text: 'hi' }, { identity, url: 'http://x/api/notes/7?notify=maybe' }))).toEqual([422, 'validation.failed'])
   expect(await code(call({ text: 'missing' }, { identity }))).toEqual([404, 'notes.note.not_found'])
+  expect(errors.forbidden()).toMatchObject({ status: 403, code: 'auth.forbidden', details: undefined })
+  expect(errors.forbidden('notes.note.delete')).toMatchObject({ status: 403, code: 'auth.forbidden', details: { permission: 'notes.note.delete' } })
+  expect(errors.forbidden('notes.locked', 'This note is locked.')).toMatchObject({ status: 403, code: 'notes.locked', message: 'This note is locked.' })
 })
 
 test('unexpected errors become a generic 500 without leaking internals', async () => {

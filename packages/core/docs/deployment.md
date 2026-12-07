@@ -40,11 +40,12 @@ COPY --from=build /app/app.ts ./app.ts
 COPY --from=build /app/modules ./modules
 USER bun
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=3s CMD bun -e "fetch('http://127.0.0.1:3000/__fellow/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["bun", ".output/server/index.mjs"]
 ```
 
 Run migrations once per release before switching traffic (for example `bun fellow migrate` in a pre-deploy hook or one-off container) and start `bun fellow work` as a separate container from the same image when using background jobs, workflows or schedules.
+
+Because the same release image runs both web (`bun .output/server/index.mjs`) and worker (`bun fellow work`, which does not listen on port 3000), configure HTTP health checks (`/__fellow/health` and `/__fellow/ready`) on the **web** service in your orchestrator (Docker Compose, Swarm, CapRover or Kubernetes) instead of baking an HTTP `HEALTHCHECK` into the shared `Dockerfile`—otherwise worker containers will be marked `unhealthy` and restarted in a loop (if you bake a `HEALTHCHECK` into a web-only image, pass `--no-healthcheck` when running `bun fellow work`).
 
 ## Processes
 

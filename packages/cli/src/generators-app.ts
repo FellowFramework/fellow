@@ -46,9 +46,10 @@ ${fields.map((field) => `  ${field.name}: ${field.nullable ? 'null as string | n
 export type PageFrontend = 'vue' | 'react'
 export type UiLocale = 'en' | 'pt-BR' | 'es'
 
-interface UiCopy {
+export interface UiCopy {
   create: string
   loading: string
+  loadingLower: string
   empty: (entities: string) => string
   previous: string
   page: string
@@ -56,12 +57,17 @@ interface UiCopy {
   signIn: string
   email: string
   password: string
+  welcomeVue: string
+  welcomeReact: string
+  apiStatus: string
+  signedInAs: string
 }
 
-const UI_COPY: Record<UiLocale, UiCopy> = {
+export const UI_COPY: Record<UiLocale, UiCopy> = {
   en: {
     create: 'Create',
     loading: 'Loading…',
+    loadingLower: 'loading…',
     empty: (entities) => `No ${entities} yet.`,
     previous: 'Previous',
     page: 'Page',
@@ -69,10 +75,15 @@ const UI_COPY: Record<UiLocale, UiCopy> = {
     signIn: 'Sign in',
     email: 'E-mail',
     password: 'Password',
+    welcomeVue: 'Fellow Framework is running. Pages live in <code>modules/*/pages</code>, contracts in <code>modules/*/routes</code>.',
+    welcomeReact: 'React 19.3 + Inertia v3 running on Fellow Framework (Bun.build + Nitro 3, no Vite).',
+    apiStatus: 'API status:',
+    signedInAs: 'Signed in as',
   },
   'pt-BR': {
     create: 'Criar',
     loading: 'Carregando…',
+    loadingLower: 'carregando…',
     empty: (entities) => `Nenhum registro de ${entities} ainda.`,
     previous: 'Anterior',
     page: 'Página',
@@ -80,10 +91,15 @@ const UI_COPY: Record<UiLocale, UiCopy> = {
     signIn: 'Entrar',
     email: 'E-mail',
     password: 'Senha',
+    welcomeVue: 'Aplicação Fellow Framework em execução. Telas ficam em <code>modules/*/pages</code> e contratos em <code>modules/*/routes</code>.',
+    welcomeReact: 'React 19.3 + Inertia v3 rodando no Fellow Framework (Bun.build + Nitro 3, sem Vite).',
+    apiStatus: 'Status da API:',
+    signedInAs: 'Conectado como',
   },
   es: {
     create: 'Crear',
     loading: 'Cargando…',
+    loadingLower: 'cargando…',
     empty: (entities) => `Aún no hay registros de ${entities}.`,
     previous: 'Anterior',
     page: 'Página',
@@ -91,6 +107,10 @@ const UI_COPY: Record<UiLocale, UiCopy> = {
     signIn: 'Iniciar sesión',
     email: 'Correo electrónico',
     password: 'Contraseña',
+    welcomeVue: 'Aplicación Fellow Framework en ejecución. Las vistas viven en <code>modules/*/pages</code> y los contratos en <code>modules/*/routes</code>.',
+    welcomeReact: 'React 19.3 + Inertia v3 ejecutándose en Fellow Framework (Bun.build + Nitro 3, sin Vite).',
+    apiStatus: 'Estado de la API:',
+    signedInAs: 'Conectado como',
   },
 }
 
@@ -984,6 +1004,11 @@ export function getOidcClient() {
   return cachedClient
 }
 
+export function resetOidcClient(): void {
+  cachedClient = undefined
+  config.reset()
+}
+
 /**
  * Maps verified OIDC claims (ID token + userinfo) into a Fellow session identity.
  * Customize tenant resolution and role mapping for your identity provider (e.g. Zitadel, Keycloak, Auth0).
@@ -1090,15 +1115,30 @@ export default defineRoute({
       path: `${m}/tests/oidc.test.ts`,
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
-import { mapOidcClaims } from '../services/oidc'
+import { mapOidcClaims, resetOidcClient } from '../services/oidc'
 
 let app: TestApp
+const savedEnv = {
+  OIDC_ISSUER: process.env.OIDC_ISSUER,
+  OIDC_CLIENT_ID: process.env.OIDC_CLIENT_ID,
+  OIDC_CLIENT_SECRET: process.env.OIDC_CLIENT_SECRET,
+}
+
 beforeAll(async () => {
-  process.env.OIDC_ISSUER ??= 'http://127.0.0.1:1'
-  process.env.OIDC_CLIENT_ID ??= 'test-client'
+  process.env.OIDC_ISSUER = 'http://127.0.0.1:1'
+  process.env.OIDC_CLIENT_ID = 'test-client'
+  process.env.OIDC_CLIENT_SECRET = ''
+  resetOidcClient()
   app = await createTestApp()
 })
-afterAll(() => app.close())
+afterAll(async () => {
+  for (const [key, value] of Object.entries(savedEnv)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+  resetOidcClient()
+  await app.close()
+})
 
 test('oidc.me.show requires authentication and returns the verified identity', async () => {
   expect((await app.call('oidc.me.show')).status).toBe(401)

@@ -65,6 +65,7 @@ test('OIDC callback enriches sparse ID token claims from userinfo and works with
 
   let latestNonce = ''
   let userinfoHits = 0
+  let tokenRedirectUri = ''
   let issuer = ''
   const idp = Bun.serve({
     port: 0,
@@ -84,6 +85,8 @@ test('OIDC callback enriches sparse ID token claims from userinfo and works with
       }
       if (url.pathname === '/jwks') return Response.json({ keys: [publicJwk] })
       if (url.pathname === '/token') {
+        const form = new URLSearchParams(await request.text())
+        tokenRedirectUri = form.get('redirect_uri') ?? ''
         const now = Math.floor(Date.now() / 1000)
         // Minimal ID token (like Zitadel default without extra scopes in ID token): only sub, no email or org claim.
         const id_token = await signIdToken({ iss: issuer, sub: 'usr-42', aud: 'public-pkce-client', iat: now, exp: now + 300, nonce: latestNonce })
@@ -100,11 +103,13 @@ test('OIDC callback enriches sparse ID token claims from userinfo and works with
   issuer = `http://127.0.0.1:${idp.port}`
   configureCache(memoryStore())
   try {
-    const client = createOidcClient({ issuer, clientId: 'public-pkce-client', redirectUri: 'http://localhost:3000/api/oidc/callback', allowInsecureRequests: true })
+    // Behind an HTTPS reverse proxy, redirectUri is https:// while request.url arrives over http://.
+    const client = createOidcClient({ issuer, clientId: 'public-pkce-client', redirectUri: 'https://app.example.test/api/oidc/callback', allowInsecureRequests: true })
     const authUrl = await client.authorizationUrl()
     latestNonce = authUrl.searchParams.get('nonce') ?? ''
     const state = authUrl.searchParams.get('state') ?? ''
-    const result = await client.exchange(`http://localhost:3000/api/oidc/callback?code=abc&state=${state}`)
+    const result = await client.exchange(`http://127.0.0.1:3000/api/oidc/callback?code=abc&state=${state}`)
+    expect(tokenRedirectUri).toBe('https://app.example.test/api/oidc/callback')
     expect(userinfoHits).toBe(1)
     expect(result.accessToken).toBe('at-live-123')
     expect(result.claims).toMatchObject({ sub: 'usr-42', email: 'ana@example.test', name: 'Ana', 'urn:zitadel:iam:org:id': 'org-9' })

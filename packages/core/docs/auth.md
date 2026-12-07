@@ -14,6 +14,8 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   10 minutes; the ID token signature, issuer and audience are verified. `clientSecret` is **optional** — omit it for public PKCE clients
   (such as Zitadel or Keycloak PKCE apps). By default (`userinfo: true`), `callback(url)` also fetches the provider's `userinfo_endpoint`
   and merges those claims (e.g. `email`, `name`, organization claims) with the verified ID token claims while preserving `sub`.
+  Both `callback(url)` and `exchange(url)` reconstruct the callback URL from `redirectUri` plus the incoming query parameters,
+  so HTTPS reverse proxies that terminate TLS never cause `http://` `redirect_uri` mismatches.
   Use `redirect(url.href)` in login/callback routes (see `fellow docs routes`), map the claims to a user, then call `startSession`.
 - **Edge OAuth (Google & GitHub)**. `@fellowframework/core/edge` exports `createEdgeAuth` (pure Web Crypto + `fetch`,
   zero Bun/Node imports — runs identically in Cloudflare Workers and Bun) with PKCE S256 for Google and GitHub,

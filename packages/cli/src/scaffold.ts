@@ -10,7 +10,7 @@ import {
   type StackBlueprint,
 } from '@fellowframework/core/stack'
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
-import { DEFAULT_APP, authFiles, detectLocale, oidcAuthFiles, type UiLocale } from './generators-app'
+import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, type UiLocale } from './generators-app'
 import { FELLOW_RANGE, moduleFiles } from './generators'
 import { assertIdentifier } from './names'
 import { executePlan, type PlannedFile } from './plan'
@@ -55,8 +55,9 @@ function defaultAnswersForTemplate(name: string, template: TemplateName, assista
   }
 }
 
-function appFiles(name: string, workspace: boolean): PlannedFile[] {
+function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  const copy = UI_COPY[locale]
   return [
     {
       path: 'package.json',
@@ -220,8 +221,8 @@ const { auth } = useAuth()
   <Head title="" />
   <main class="page">
     <h1>{{ app }}</h1>
-    <p>Fellow Framework is running. Pages live in <code>modules/*/pages</code>, contracts in <code>modules/*/routes</code>.</p>
-    <p v-if="auth">Signed in as {{ auth.name ?? auth.subject }}.</p>
+    <p>${copy.welcomeVue}</p>
+    <p v-if="auth">${copy.signedInAs} {{ auth.name ?? auth.subject }}.</p>
   </main>
 </template>
 `,
@@ -428,8 +429,9 @@ bun fellow build            # build .output/server/index.mjs
   ]
 }
 
-function reactFiles(name: string, workspace: boolean, ask: boolean): PlannedFile[] {
+function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLocale = 'en'): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  const copy = UI_COPY[locale]
   return [
     {
       path: 'package.json',
@@ -632,12 +634,12 @@ export default function Welcome({ app }: { app: string }) {
       <Head title="" />
       <main className="page">
         <h1>{app}</h1>
-        <p>React 19.3 + Inertia v3 running on Fellow Framework (Bun.build + Nitro 3, no Vite).</p>
+        <p>${copy.welcomeReact}</p>
         <p>
-          API status:{' '}
-          <code>{status.data ? \`\${status.data.status} (\${status.data.app})\` : status.error ? status.error.message : 'loading…'}</code>
+          ${copy.apiStatus}{' '}
+          <code>{status.data ? \`\${status.data.status} (\${status.data.app})\` : status.error ? status.error.message : '${copy.loadingLower}'}</code>
         </p>
-        {auth && <p>Signed in as {auth.name ?? auth.subject}.</p>}
+        {auth && <p>${copy.signedInAs} {auth.name ?? auth.subject}.</p>}
       </main>
     </>
   )
@@ -896,7 +898,6 @@ function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
   const needsS3 = answers.storage === 's3'
   if (!answers.docker || (!needsPg && !needsRedis && !needsS3)) return []
 
-  const dbIdent = blueprint.name.replaceAll('-', '_')
   const pgImage = answers.pgvector ? 'pgvector/pgvector:pg19' : 'postgres:19-alpine'
   const services: string[] = []
   const volumes: string[] = []
@@ -954,7 +955,6 @@ GRANT ALL PRIVILEGES ON DATABASE "${blueprint.name}" TO "${blueprint.name}";
 GRANT ALL ON SCHEMA public TO "${blueprint.name}";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "${blueprint.name}";
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "${blueprint.name}";
--- Identifier alias when connecting with underscores (${dbIdent}).
 `,
     })
   }
@@ -1015,10 +1015,10 @@ export function templateFiles(
     template === 'astro'
       ? astroFiles(name, options.workspace, Boolean(bp?.answers.ask))
       : template === 'react'
-        ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask))
+        ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask), locale)
         : template === 'api'
           ? apiFiles(name, options.workspace)
-          : appFiles(name, options.workspace)
+          : appFiles(name, options.workspace, locale)
 
   const files = new Map(base.map((file) => [file.path, file]))
   const add = (entries: PlannedFile[]) => entries.forEach((file) => files.set(file.path, { path: file.path, content: file.content }))

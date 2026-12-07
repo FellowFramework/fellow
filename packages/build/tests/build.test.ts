@@ -180,3 +180,55 @@ test('isWatchedAppPath watches app files and ignores docs, qa, tests and generat
   expect(isWatchedAppPath('src/fellow.gen.ts')).toBe(false)
   expect(isWatchedAppPath('.output/server/index.mjs')).toBe(false)
 })
+
+test('built Nitro server returns 404 on unknown paths and missing /_fellow/* assets instead of 200 HTML shell', async () => {
+  const root = join(import.meta.dir, `.tmp-404-${process.pid}`)
+  mkdirSync(join(root, 'src'), { recursive: true })
+  mkdirSync(join(root, 'modules/home/routes'), { recursive: true })
+  let proc: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'notfound-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), 'export const booted = true\n')
+    writeFileSync(join(root, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n`)
+    writeFileSync(
+      join(root, 'modules/home/module.ts'),
+      `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`,
+    )
+    writeFileSync(
+      join(root, 'modules/home/routes/welcome.page.ts'),
+      `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.welcome', path: '/', component: 'home/Welcome', props: z.object({ ok: z.boolean() }), access: 'public', tenant: 'none', handler: () => ({ ok: true }) })\n`,
+    )
+    const config = await appNitroConfig(root, { dev: false })
+    expect(config.renderer).toBe(false)
+
+    await buildApp(root, { logLevel: 0 })
+    const port = 44100 + (process.pid % 1000)
+    proc = Bun.spawn(['bun', '.output/server/index.mjs'], {
+      cwd: root,
+      env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    let ready = false
+    for (let i = 0; i < 40; i++) {
+      try {
+        if ((await fetch(`http://127.0.0.1:${port}/__fellow/health`)).status === 200) {
+          ready = true
+          break
+        }
+      } catch {}
+      await Bun.sleep(100)
+    }
+    expect(ready).toBe(true)
+
+    expect((await fetch(`http://127.0.0.1:${port}/`)).status).toBe(200)
+    expect((await fetch(`http://127.0.0.1:${port}/does-not-exist`)).status).toBe(404)
+    expect((await fetch(`http://127.0.0.1:${port}/_fellow/missing-chunk.js`)).status).toBe(404)
+    expect((await fetch(`http://127.0.0.1:${port}/api/does-not-exist`)).status).toBe(404)
+  } finally {
+    try { proc?.kill('SIGTERM') } catch {}
+    if (proc) await proc.exited
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 30_000)

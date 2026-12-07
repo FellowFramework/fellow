@@ -21,9 +21,17 @@ export type FellowEnv = z.infer<typeof envSchema>
 
 let cached: FellowEnv | undefined
 
+function cleanEnv(env: NodeJS.ProcessEnv): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = {}
+  for (const [key, value] of Object.entries(env)) {
+    if (value !== '') out[key] = value
+  }
+  return out
+}
+
 export function getEnv(): FellowEnv {
   if (cached) return cached
-  const parsed = envSchema.safeParse(process.env)
+  const parsed = envSchema.safeParse(cleanEnv(process.env))
   if (!parsed.success) {
     throw new FellowError('config.invalid', 'Invalid environment configuration.', {
       details: parsed.error.issues.map((issue) => ({ variable: issue.path.join('.'), message: issue.message })),

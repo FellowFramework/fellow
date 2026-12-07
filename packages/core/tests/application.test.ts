@@ -298,12 +298,28 @@ describe('storage', () => {
 
 describe('module configuration', () => {
   test('validates prefixed variables and reports every problem', () => {
-    const config = defineConfig({ module: 'notes', schema: z.object({ NOTES_LIMIT: z.coerce.number().int().min(1), NOTES_MODE: z.enum(['a', 'b']).default('a') }) })
+    const config = defineConfig({
+      module: 'notes',
+      schema: z.object({
+        NOTES_LIMIT: z.coerce.number().int().min(1),
+        NOTES_MODE: z.enum(['a', 'b']).default('a'),
+        NOTES_SECRET: z.string().min(1).optional(),
+      }),
+    })
     process.env.NOTES_LIMIT = 'zero'
     expect(config.check().map((issue) => issue.variable)).toEqual(['NOTES_LIMIT'])
     expect(() => config()).toThrow('Invalid configuration for module "notes"')
+    // Empty string env vars (e.g. `KEY=` in `.env`) behave as unset for optional/defaulted fields.
     process.env.NOTES_LIMIT = '5'
-    expect(config()).toEqual({ NOTES_LIMIT: 5, NOTES_MODE: 'a' })
+    process.env.NOTES_MODE = ''
+    process.env.NOTES_SECRET = ''
+    expect(config()).toEqual({ NOTES_LIMIT: 5, NOTES_MODE: 'a', NOTES_SECRET: undefined })
+    // Empty string on a required field still fails validation.
+    config.reset()
+    process.env.NOTES_LIMIT = ''
+    expect(config.check().map((issue) => issue.variable)).toEqual(['NOTES_LIMIT'])
     delete process.env.NOTES_LIMIT
+    delete process.env.NOTES_MODE
+    delete process.env.NOTES_SECRET
   })
 })

@@ -4,7 +4,9 @@ Read the notes of every version you cross. Pre-releases (alpha, beta, rc) may br
 from 1.0.0 on only major versions break. The CLI does the mechanical part:
 
 ```bash
-bun add @fellowframework/core@alpha @fellowframework/vue@alpha @fellowframework/cli@alpha
+# Vue projects (replace @fellowframework/vue with @fellowframework/react for React projects; omit both for API-only):
+bun add @fellowframework/core@alpha @fellowframework/vue@alpha
+bun add -d @fellowframework/build@alpha @fellowframework/cli@alpha
 fellow upgrade:check            # what is compatible, what can be rewritten, which notes apply
 fellow upgrade --dry-run        # review the plan
 fellow upgrade                  # rewrite module `fellow` ranges, @fellowframework/* dependencies, installed agent skills, add .mcp.json
@@ -24,6 +26,13 @@ Modules installed from a registry (listed in `fellow.lock.json`) are never rewri
 compatibility. If one does not support the new version, `upgrade:check` reports FW-UPG-001; install a compatible
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
+
+## 1.0.0-alpha.20
+
+- **OIDC empty secret & HTTPS proxy fixes:** `defineConfig()` and `getEnv()` now treat empty string environment variables (`KEY=` in `.env`) as unset so optional fields such as `OIDC_CLIENT_SECRET=` no longer throw `config.invalid` (`500`); `createOidcClient().exchange()`/`callback()` now reconstruct the callback URL from `redirectUri` + query parameters so HTTPS reverse proxies terminating TLS never send `http://` to the token endpoint; generated `modules/oidc/tests/oidc.test.ts` sets isolated test values explicitly and passes even right after `cp .env.example .env`.
+- **Real 404 on unknown paths:** `@fellowframework/build` disables Nitro's catch-all HTML renderer (`renderer: false`), so unknown routes and missing `/_fellow/*` assets return `404` instead of `200 text/html`.
+- **Localized Welcome screens (`--locale`):** `fellow new --locale pt-BR|es` now localizes the initial `Welcome.vue` / `Welcome.tsx` screens in addition to `index.html`, `make:resource --page`, and `make:auth`.
+- **DX & docs polish:** `errors.forbidden(code, message)` now supports custom 403 error codes alongside `errors.forbidden(permission?)`; removed the baked-in HTTP `HEALTHCHECK` from the shared multi-stage `Dockerfile` in `deployment.md` so `bun fellow work` containers are never marked `unhealthy`; removed the trailing comment from `docker/postgres-init.sql`; updated the upgrade command in `upgrading.md` to include `@fellowframework/build` and note `@fellowframework/react`.
 
 ## 1.0.0-alpha.19
 

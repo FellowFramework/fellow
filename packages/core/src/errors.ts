@@ -26,11 +26,18 @@ export class FellowError extends Error {
 export const errors = {
   unauthenticated: (message = 'Authentication is required.') =>
     new FellowError('auth.unauthenticated', message, { status: 401 }),
-  forbidden: (permission?: string) =>
-    new FellowError('auth.forbidden', 'You are not allowed to perform this operation.', {
-      status: 403,
-      details: permission ? { permission } : undefined,
-    }),
+  /**
+   * 403 Forbidden.
+   * - `errors.forbidden()` or `errors.forbidden('mod.resource.action')` → `auth.forbidden` with optional `permission` detail.
+   * - `errors.forbidden('mod.domain_code', 'Custom message.')` → custom 403 error code & message (matching `notFound` and `conflict`).
+   */
+  forbidden: (permissionOrCode?: string, message?: string) =>
+    message !== undefined && permissionOrCode
+      ? new FellowError(permissionOrCode, message, { status: 403 })
+      : new FellowError('auth.forbidden', 'You are not allowed to perform this operation.', {
+          status: 403,
+          details: permissionOrCode ? { permission: permissionOrCode } : undefined,
+        }),
   tenantRequired: () =>
     new FellowError('tenant.required', 'This operation requires a validated tenant context.', { status: 403 }),
   validation: (source: string, issues: unknown) =>

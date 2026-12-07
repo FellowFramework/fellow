@@ -1,8 +1,5 @@
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import { fellowNitro, hasSsrEnabled, prerenderRoutes } from '@fellowframework/core/nitro'
 import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
-import { SHELL_FILE } from './shell'
 
 export const COMPATIBILITY_DATE = '2026-12-03'
 
@@ -30,7 +27,6 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     !options.dev && options.preset === 'static'
       ? { prerender: { routes: await prerenderRoutes(root), crawlLinks: true, failOnError: true, autoSubfolderIndex: false } }
       : {}
-  const shellPath = join(root, SHELL_FILE)
   const ssrEnabled = hasSsrEnabled(root)
   const bunConfig: Record<string, unknown> = {
     // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target
@@ -47,9 +43,9 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     compatibilityDate: COMPATIBILITY_DATE,
     logLevel: options.logLevel ?? 3,
     alias: { '~': root },
-    // Nitro would pick index.html (with the unbuilt /src/main.ts) as its catch-all renderer; use the built shell when
-    // present so URLs without a route still boot the client, while headless API-only apps build cleanly without one.
-    ...(existsSync(shellPath) ? { renderer: { template: shellPath } } : {}),
+    // Disable Nitro's catch-all HTML renderer: every Fellow page is served by its own `definePage` route handler
+    // via `#fellow/shell`, so unmatched URLs (such as `/missing` or `/_fellow/missing.js`) return a real 404.
+    renderer: false as const,
     ...fellow,
     ...prerender,
     ...(Object.keys(bunConfig).length ? { bunConfig } : {}),
