@@ -3,6 +3,17 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.18 (2026-12-07)
+
+### Features & Fixes
+
+- **Cross-lingual technical search in `@fellowframework/ask`:**
+  - Added built-in cross-lingual query expansion (`DEFAULT_SYNONYMS` across Portuguese, Spanish, French, German, Italian, Russian, Chinese, Japanese, and Korean → English technical terms such as `versão`/`suportada` → `version requirements supported`, `banco`/`postgres` → `database postgresql`, `pgvector`/`vetor`/`embeddings` → `pgvector vector embeddings`) and `extraStopWords` so site-specific stop words no longer wipe out multilingual stop words.
+  - Raised default `<fellow-ask>` / `createAsk` retrieval limit from 3 to 5 sections and synced `<fellow-ask>` input state when `ask(question)` is called programmatically.
+- **Explicit supported versions & `pgvector` on PostgreSQL 19 documentation:**
+  - Added `## Supported versions and requirements` and `## pgvector and AI-native vector search` (`pgvector/pgvector:pg19`, `CREATE EXTENSION IF NOT EXISTS vector`, tenant-isolated `vector(1536)` + forced RLS + HNSW index + parameterized `Bun.SQL` cosine similarity `<=>`) to `packages/core/docs/database.md`, plus version summaries in `getting-started.md` and `dependencies.md`.
+- **Test isolation fix:** ensured `ops-dashboard.test.ts` resets cached `getEnv()` after temporarily unsetting `DATABASE_URL` so CI runs cleanly with PostgreSQL 19 enabled.
+
 ## 1.0.0-alpha.17 (2026-12-06)
 
 ### Features

@@ -1,6 +1,15 @@
 # Database
 
-Explicit, parameterized SQL through Bun.SQL on PostgreSQL 19 (recommended default; earlier versions with forced row-level security also work). There is no ORM.
+Explicit, parameterized SQL through `Bun.SQL` on **PostgreSQL 19** (including `pgvector/pgvector:pg19` for AI-native vector search). There is no ORM.
+
+## Supported versions and requirements
+
+| Component | Supported version | Notes |
+|---|---|---|
+| **PostgreSQL** | **PostgreSQL 19** (recommended default) | Earlier PostgreSQL releases supporting `FORCE ROW LEVEL SECURITY` (PG 14+) also work; CI and reference apps test PostgreSQL 19.0 |
+| **pgvector** | **`pgvector` 0.8+ on PostgreSQL 19** (`pgvector/pgvector:pg19`) | Recommended image for AI-Agent-First applications needing vector embeddings + HNSW indexes inside the same RLS-protected database |
+| **Database role** | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Mandatory for application connections; `fellow doctor` and `/__fellow/ready` reject superuser / `BYPASSRLS` roles |
+| **SQL driver** | Built-in `Bun.SQL` (**Bun >= 1.4.4**) | Zero external database drivers ([ADR 0016](adr/0016-keep-bun-sql.md)) |
 
 ```ts
 import { sql, transaction, useTenant } from '@fellowframework/core'
@@ -14,6 +23,49 @@ await transaction(async () => {
 ```
 
 Values in `${}` are always bound as parameters, never interpolated.
+
+## pgvector and AI-native vector search
+
+Because Fellow is **AI-Agent-First**, applications often combine structured business tables, full-text search, and vector embeddings without adding a separate vector database. Using the official `pgvector/pgvector:pg19` image keeps embeddings inside PostgreSQL 19 under the exact same transactional guarantees and **forced Row-Level Security** as the rest of your data.
+
+Enable the extension in a migration and store tenant-scoped embeddings alongside your entity:
+
+```sql
+create extension if not exists vector;
+
+create table knowledge_chunks (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  document_id uuid not null,
+  content text not null,
+  embedding vector(1536) not null,
+  created_at timestamptz not null default now()
+);
+
+alter table knowledge_chunks enable row level security;
+alter table knowledge_chunks force row level security;
+create policy tenant_isolation on knowledge_chunks
+  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+
+create index idx_knowledge_chunks_embedding
+  on knowledge_chunks using hnsw (embedding vector_cosine_ops);
+```
+
+Query nearest neighbors with parameterized `Bun.SQL` (passing the vector literal as a bound parameter — never string interpolation):
+
+```ts
+const vectorLiteral = `[${queryEmbedding.join(',')}]`
+const matches = await sql<{ id: string; content: string; distance: number }>`
+  select id, content, (embedding <=> ${vectorLiteral}::vector) as distance
+  from knowledge_chunks
+  where tenant_id = ${useTenant()}
+  order by embedding <=> ${vectorLiteral}::vector
+  limit ${limit}
+`
+```
+
+Because `pgvector` runs inside PostgreSQL 19 with forced RLS, an agent query can never leak embeddings across tenants, and embeddings update atomically inside `transaction()` when records change. For zero-install CLI code retrieval (`fellow context`), see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).
 
 ## Tenant isolation
 

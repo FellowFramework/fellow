@@ -1,5 +1,11 @@
 # Getting started
 
+## Supported versions
+
+- **Runtime:** Bun `>= 1.4.4` (no Node.js, no Vite)
+- **Database:** PostgreSQL `19` (recommended default — `postgres:19-alpine`, or `pgvector/pgvector:pg19` when using `pgvector` embeddings and vector search) with a `NOSUPERUSER NOBYPASSRLS` application role
+- **Server & front ends:** Nitro `3` (`3.0.261103-rc`), Vue `3` or React `19.3` over Inertia `v3` (with opt-in SSR hydration), Astro `7+` (`@fellowframework/astro`), Zod `4` (or any Standard Schema)
+
 Unsure which template, database or services fit your project? Start with the Stack Advisor (interactive in a terminal, or `--json` for coding agents):
 
 ```bash

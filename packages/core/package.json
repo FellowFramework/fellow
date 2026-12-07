@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.17",
+  "version": "1.0.0-alpha.18",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",

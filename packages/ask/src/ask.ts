@@ -59,7 +59,7 @@ export function createAsk(options: AskOptions = {}): Ask {
   const source = options.source ?? DEFAULT_SOURCE
   const languages = options.languages ?? ['en']
   const io = [{ type: 'text', languages }]
-  const limit = options.limit ?? 3
+  const limit = options.limit ?? 5
   const where = typeof source === 'string' ? ` and point to ${source}` : ''
   const instruction =
     options.instruction ??

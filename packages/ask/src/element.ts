@@ -150,6 +150,8 @@ export class FellowAskElement extends HTMLElement {
   /** Asks a question and shows the answer. Also dispatches `fellow-ask-answer` with the result. */
   async ask(question: string): Promise<AskResult> {
     const labels = this.labels
+    const input = this.#root.querySelector<HTMLInputElement>('input')
+    if (input) input.value = question
     const answer = this.#root.querySelector('.answer')!
     const line = (text: string, className?: string, part?: string) => {
       const p = document.createElement('p')

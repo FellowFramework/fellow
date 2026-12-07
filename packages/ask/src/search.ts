@@ -11,9 +11,11 @@ export interface Hit extends Section {
 }
 
 export interface SearchOptions {
-  /** Words that carry no meaning in questions. Default: common English, Portuguese and Spanish words. */
+  /** Words that carry no meaning in questions. Default: common English, Portuguese, Spanish, German, French, Italian and Russian words. */
   stopWords?: Iterable<string>
-  /** Query expansion: a word, and the words it should also match (`{ price: 'pricing plan' }`). */
+  /** Extra stop words merged on top of the built-in multilingual list. */
+  extraStopWords?: Iterable<string>
+  /** Query expansion merged on top of built-in cross-lingual technical synonyms (`{ price: 'pricing plan' }`). */
   synonyms?: Record<string, string>
   /** Tolerate typos (edit distance) and prefixes when a word has no exact match. Default: `true`. */
   fuzzy?: boolean
@@ -36,12 +38,106 @@ const STOP_WORDS =
 const CJK_SPAN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]+/gu
 const stem = (word: string) => (word.length > 4 && /^[a-z]+s$/.test(word) ? word.slice(0, -1) : word)
 
-export function tokenize(text: string, options: SearchOptions = {}, stop: ReadonlySet<string> = new Set(options.stopWords ?? STOP_WORDS.split(' '))): string[] {
+/** Built-in cross-lingual technical synonyms so non-English questions retrieve English documentation accurately. */
+const DEFAULT_SYNONYMS: Record<string, string> = {
+  // Versions & requirements (PT, ES, FR, DE, IT, RU, ZH, JA, KO)
+  versao: 'version requirements supported',
+  versoes: 'version requirements supported',
+  versiones: 'version requirements supported',
+  versione: 'version requirements supported',
+  suportada: 'supported version requirements',
+  suportado: 'supported version requirements',
+  suportadas: 'supported version requirements',
+  suporte: 'supported requirements',
+  soportada: 'supported version requirements',
+  soporte: 'supported requirements',
+  requisito: 'requirements version',
+  requisitos: 'requirements version',
+  voraussetzungen: 'requirements version',
+  unterstutzt: 'supported version requirements',
+  версия: 'version requirements supported',
+  版本: 'version requirements supported',
+  バージョン: 'version requirements supported',
+  버전: 'version requirements supported',
+  // PostgreSQL & pgvector
+  postgres: 'postgresql database',
+  postgresql: 'postgresql database version',
+  banco: 'database postgresql',
+  dados: 'database postgresql',
+  datenbank: 'database postgresql',
+  数据库: 'database postgresql',
+  データベース: 'database postgresql',
+  pgvector: 'pgvector vector embeddings postgresql',
+  vetor: 'pgvector vector embeddings',
+  vetores: 'pgvector vector embeddings',
+  vetorial: 'pgvector vector embeddings',
+  vector: 'pgvector vector embeddings',
+  embedding: 'pgvector vector embeddings semantic',
+  embeddings: 'pgvector vector embeddings semantic',
+  semantica: 'semantic embeddings pgvector',
+  // Security, auth, tenancy & migrations
+  seguranca: 'security rls tenant auth',
+  seguridad: 'security rls tenant auth',
+  sicherheit: 'security rls tenant auth',
+  isolamento: 'isolation tenant rls',
+  aislamiento: 'isolation tenant rls',
+  inquilino: 'tenant tenancy rls',
+  multitenant: 'multi-tenant tenant rls',
+  autenticacao: 'auth authentication session oauth',
+  autenticacion: 'auth authentication session oauth',
+  login: 'auth session oauth',
+  sessao: 'session cookie csrf',
+  migracao: 'migration migrations sql',
+  migracoes: 'migration migrations sql',
+  migracion: 'migration migrations sql',
+  // Setup, CLI, errors, ops & agents
+  instalacao: 'install quickstart getting-started',
+  instalar: 'install quickstart',
+  comecar: 'getting-started quickstart',
+  erro: 'error exit code diagnostic',
+  erros: 'error exit code diagnostic',
+  codigo: 'exit code diagnostic',
+  saida: 'exit code',
+  fila: 'queue job worker',
+  filas: 'queue job worker',
+  tarefa: 'job workflow task',
+  agente: 'agent agents mcp',
+  agentes: 'agent agents mcp',
+  ferramenta: 'tool tools mcp',
+  ferramentas: 'tool tools mcp',
+  regra: 'rules agent',
+  regras: 'rules agent',
+  gancho: 'hooks hook agent',
+  ganchos: 'hooks hook agent',
+  subagente: 'subagents agent',
+  subagentes: 'subagents agent',
+  comentario: 'comments fellow-comments',
+  comentarios: 'comments fellow-comments',
+}
+
+function buildStopSet(options: SearchOptions): Set<string> {
+  const set = new Set(options.stopWords ?? STOP_WORDS.split(' '))
+  if (options.extraStopWords) for (const word of options.extraStopWords) set.add(word)
+  return set
+}
+
+function buildSynonyms(options: SearchOptions): Record<string, string> {
+  return options.synonyms ? { ...DEFAULT_SYNONYMS, ...options.synonyms } : DEFAULT_SYNONYMS
+}
+
+export function tokenize(
+  text: string,
+  options: SearchOptions = {},
+  stop: ReadonlySet<string> = buildStopSet(options),
+  synonyms: Readonly<Record<string, string>> = buildSynonyms(options),
+): string[] {
   const out: string[] = []
   for (const match of text.matchAll(CJK_SPAN)) {
     const span = match[0]!
     if (span.length <= 2) out.push(span)
     else for (let i = 0; i <= span.length - 2; i++) out.push(span.slice(i, i + 2))
+    const cjkMore = synonyms[span]
+    if (cjkMore) out.push(...cjkMore.split(' '))
   }
   const normalized = text.replace(/ß/g, 'ss').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
   const words = normalized.match(/[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Hangul}\p{Script=Devanagari}\p{M}0-9-]+/gu) ?? []
@@ -54,8 +150,12 @@ export function tokenize(text: string, options: SearchOptions = {}, stop: Readon
         if (part.length >= 2 && !stop.has(part)) out.push(stem(part))
       }
     }
-    const more = options.synonyms?.[word]
-    if (more) out.push(...more.split(' '))
+    const more = synonyms[word] ?? synonyms[base]
+    if (more) {
+      for (const extra of more.split(' ')) {
+        if (extra && !stop.has(extra)) out.push(stem(extra))
+      }
+    }
   }
   return out
 }
@@ -129,11 +229,13 @@ function expandTerm(term: string, frequency: ReadonlyMap<string, number>, vocabu
 }
 
 export function createIndex(source: string | Section[], options: SearchOptions = {}): SectionIndex {
-  const stop = new Set(options.stopWords ?? STOP_WORDS.split(' '))
+  const stop = buildStopSet(options)
+  const synonyms = buildSynonyms(options)
   const fuzzy = options.fuzzy ?? true
   const sections = typeof source === 'string' ? parseSections(source) : source
-  // The title counts twice: a section named after the question is the best answer.
-  const terms = sections.map((section) => tokenize(`${section.title} ${section.title} ${section.body}`, options, stop))
+  // Index sections with exact words only (no query-time synonym bloat in docs); titles count twice.
+  const emptySynonyms: Record<string, string> = {}
+  const terms = sections.map((section) => tokenize(`${section.title} ${section.title} ${section.body}`, options, stop, emptySynonyms))
   const frequency = new Map<string, number>()
   const counts = terms.map((list) => {
     const map = new Map<string, number>()
@@ -146,8 +248,8 @@ export function createIndex(source: string | Section[], options: SearchOptions =
   const average = terms.reduce((sum, list) => sum + list.length, 0) / (count || 1)
   return {
     sections,
-    search(query, limit = 3) {
-      const wanted = [...new Set(tokenize(query, options, stop))]
+    search(query, limit = 5) {
+      const wanted = [...new Set(tokenize(query, options, stop, synonyms))]
       const expanded = wanted.map((term) => expandTerm(term, frequency, vocabulary, fuzzy)).filter((candidates) => candidates.length > 0)
       if (expanded.length === 0) return []
       return sections

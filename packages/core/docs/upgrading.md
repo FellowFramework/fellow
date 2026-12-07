@@ -25,6 +25,11 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.18
+
+- `@fellowframework/ask` now includes built-in cross-lingual technical query expansion (Portuguese, Spanish, French, German, Italian, Russian, Chinese, Japanese, Korean), `extraStopWords`, and default retrieval limit of 5 sections;
+- `fellow docs database`, `fellow docs getting-started`, and `fellow docs dependencies` explicitly document supported runtime/database versions and `pgvector` (`pgvector/pgvector:pg19`) with forced Row-Level Security.
+
 ## 1.0.0-alpha.17
 
 - 5-layer AI-agent architecture for Antigravity and Claude Code ([ADR 0027](adr/0027-layered-agent-architecture.md)): scoped `.agents/rules/` & `.claude/rules/`, 8 official skills (new `fellow-docs` and `fellow-security` with negative triggers), deterministic `fellow hook` (`PreToolUse` / `Stop` / `SessionStart`), isolated verifier/security/docs subagents, `fellow agent:setup`, `fellow agent:check` (`FW-AGENT-001`..`FW-AGENT-006`) and `fellow_agent_check` (20 MCP tools total);

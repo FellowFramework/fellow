@@ -5,7 +5,8 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 
 | Dependency | Package | Why | License | Exit path |
 |---|---|---|---|---|
-| Bun | runtime | Runtime, PostgreSQL/Redis/S3 clients, test runner, bundler, compiler | MIT | Node.js + `postgres`/`ioredis` adapters behind `db.ts`, `cache.ts`, `storage.ts` |
+| Bun (`>= 1.4.4`) | runtime | Runtime, PostgreSQL/Redis/S3 clients, test runner, bundler, compiler | MIT | Node.js + `postgres`/`ioredis` adapters behind `db.ts`, `cache.ts`, `storage.ts` |
+| PostgreSQL `19` (+ optional `pgvector` `0.8+`) | database (`postgres:19-alpine` / `pgvector/pgvector:pg19`) | Primary relational store, forced Row-Level Security, transactional queues/workflows, and tenant-isolated vector search (`pgvector`) | PostgreSQL | Standard SQL migrations and `Bun.SQL` queries |
 | Nitro 3 | `@fellowframework/core` (peer) | HTTP server, routing build, deployment presets | MIT | The pipeline (`runPipeline`) works on `Request`/`Response`; any server that speaks `Request`/`Response` |
 | `@fellowframework/build` (Bun.build, `@vue/compiler-sfc`, `nitro/builder`) | application (dev) | Vue 3 SFC & React 19 `.tsx` client build, SSR server bundling, dev module server with HMR & telemetry, Nitro 3 build, all inside Bun ([ADR 0017](adr/0017-bun-nitro-without-vite.md), [ADR 0024](adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)) | MIT | Any bundler that emits ES modules; the pages map and shell are plain files |
 | Vue 3 | `@fellowframework/vue` (peer) | Vue 3 page components & SSR | MIT | Pages are a protocol (Inertia); another adapter can render them |
