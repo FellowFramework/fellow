@@ -129,7 +129,9 @@ export default defineRoute({ /* ... */ middleware: [rateLimit({ limit: 10, windo
 
 `rateLimit({ limit, window, by?, name? })` is a fixed window on the cache store (Redis in production), keyed
 by client IP by default; exceeding it gives 429 `rate_limit.exceeded` with `Retry-After`. The client IP comes
-from the socket; `x-forwarded-for` is honoured only with `FELLOW_TRUST_PROXY=true`.
+from the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of proxies every request passes through
+(`true` is one): the IP is then read from the right of `X-Forwarded-For`, where those proxies append what they saw,
+so entries a client writes on its own (to the left) never change its rate-limit counter or the audit IP.
 
 ## Errors
 
@@ -150,4 +152,5 @@ Every permission used by a route must be declared in the module manifest.
 
 ## Limitations
 
-- Adding or removing a route file makes `fellow dev` regenerate `src/fellow.gen.ts` and restart Nitro automatically.
+- Adding or removing a route file makes `fellow dev` regenerate `src/fellow.gen.ts` and restart Nitro automatically; so
+  does adding or removing a module manifest, listener, job, workflow, schedule or channel.

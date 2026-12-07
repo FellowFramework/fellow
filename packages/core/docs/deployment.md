@@ -68,7 +68,7 @@ of rotation through `/__fellow/ready` first (see `fellow docs operations`).
 | `FELLOW_CACHE=redis` | several instances | Shared cache (memory is per process) |
 | `FELLOW_BROADCAST=redis` | several processes | Real-time channels across instances and workers |
 | `FELLOW_STORAGE=s3` | optional | Object storage instead of `FELLOW_STORAGE_PATH` on local disk |
-| `FELLOW_TRUST_PROXY=true` | behind a proxy | Client IP from `X-Forwarded-For` (rate limits, audit) |
+| `FELLOW_TRUST_PROXY` | behind a proxy | Number of reverse proxies in front of the server (`true` is one; `2` for a CDN in front of nginx). The client IP (rate limits, audit) is read from the right of `X-Forwarded-For`. Set it to the proxies **every** request passes through: a larger number lets clients that reach the server around a proxy choose their IP |
 | `FELLOW_LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, `error` |
 | `FELLOW_ZOD_COMPILE=0` | optional | Use Zod's runtime parser instead of the compiled fast path (diagnosis only; results are the same) |
 | `FELLOW_SLOW_QUERY_MS` | optional | Slow query threshold (default 500) |

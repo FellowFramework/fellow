@@ -98,6 +98,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-UPG-001 | error | A module does not support the installed Fellow version and cannot be upgraded automatically |
 | FW-UPG-002 | warning | Files can be upgraded automatically (`fellow upgrade`) |
 | FW-UPG-003 | warning | A `@fellowframework/*` range in `package.json` is newer than the CLI (or not comparable), so `fellow upgrade` leaves it unchanged; update `@fellowframework/cli` |
+| FW-BUILD-001 | error | `fellow build` failed; for the client bundle the message lists each error as `file:line:column: reason` with the source line |
 | FW-CLI-001 | error | Invalid command usage |
 | FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |
 | FW-STACK-001 | error | Multi-tenant isolation requires PostgreSQL 19 (forced row-level security) |

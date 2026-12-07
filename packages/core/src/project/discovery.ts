@@ -98,6 +98,15 @@ export function findProjectRoot(from = process.cwd()): string {
 }
 
 /**
+ * Drops a file that did not load (or exported no contract) from Bun's module cache, so the next `loadProject` in the
+ * same process reads it again: `fellow dev` analyses the project on every restart, and a file saved empty first and
+ * filled in afterwards would otherwise stay broken until the process ends.
+ */
+function forget(file: string): void {
+  delete require.cache[file]
+}
+
+/**
  * Loads a Fellow project from its source of truth: the files themselves.
  * Manifests, routes, events and entities are imported; migrations are analyzed statically.
  */
@@ -109,6 +118,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
     try {
       const loaded = (await import(pathToFileURL(join(root, file)).href)).default
       if (!valid(loaded)) {
+        forget(join(root, file))
         project.diagnostics.push({
           id: 'FW-LOAD-002',
           severity: 'error',
@@ -123,6 +133,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
       }
       return loaded as T
     } catch (cause) {
+      forget(join(root, file))
       const error = cause as { message?: string; details?: unknown }
       project.diagnostics.push({
         id: 'FW-LOAD-001',

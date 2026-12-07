@@ -29,6 +29,21 @@ export function vuePlugin(options: { production: boolean; ssr?: boolean }): BunP
   }
 }
 
+/**
+ * Root-relative URLs in stylesheets (`url("/fonts/x.woff2")`, `@import "/theme.css"`) name files in `public/`, served
+ * at the site root: kept as written, as the dev server serves them, instead of being resolved as files on disk.
+ */
+export function publicUrlPlugin(): BunPlugin {
+  return {
+    name: 'fellow:public-url',
+    setup(build) {
+      build.onResolve({ filter: /^\/(?!\/)/ }, ({ path, importer }) =>
+        /\.(?:css|s[ac]ss)$/.test(importer) ? { path, external: true } : undefined,
+      )
+    },
+  }
+}
+
 /** Stubs stylesheet imports inside SSR server bundles (styles are already served from the browser bundle). */
 export function cssStubPlugin(): BunPlugin {
   return {

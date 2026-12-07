@@ -8,20 +8,59 @@ export type FileHashes = Record<string, string>
 
 export const hashContent = (content: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(content).digest('hex').slice(0, 16)
 
-/** Content hashes of every source file in the project (generated and dependency folders excluded). */
+/**
+ * Content hashes of every source file in the project: dependency and generated folders are skipped, and inside a git
+ * repository so is everything `.gitignore` excludes (build output such as `public/_fellow/`, local files).
+ */
 export function hashFiles(root: string): FileHashes {
   const files: FileHashes = {}
+  if (!existsSync(root)) return files
+  const kept = notIgnored(root)
   const walk = (dir: string) => {
     for (const entry of readdirSync(dir).sort()) {
       if (SKIP.has(entry) || entry === '.env' || entry.startsWith('.tmp-')) continue
       const path = join(dir, entry)
+      const rel = relative(root, path).replaceAll('\\', '/')
+      if (rel === 'public/_fellow') continue
       const stat = statSync(path)
       if (stat.isDirectory()) walk(path)
-      else if (stat.isFile() && stat.size < 2_000_000) files[relative(root, path).replaceAll('\\', '/')] = hashContent(readFileSync(path))
+      else if (stat.isFile() && stat.size < 2_000_000 && (!kept || kept.has(rel))) files[rel] = hashContent(readFileSync(path))
     }
   }
-  if (existsSync(root)) walk(root)
+  walk(root)
   return files
+}
+
+/** Files git tracks or would track (untracked but not ignored), relative to `root`; null outside a repository or without git. */
+function notIgnored(root: string): Set<string> | null {
+  try {
+    // A project inside a repository that ignores the project's own folder: nothing would be left to compare.
+    if (Bun.spawnSync(['git', 'check-ignore', '-q', '.'], { cwd: root, stdout: 'ignore', stderr: 'ignore' }).exitCode === 0) return null
+    const result = Bun.spawnSync(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
+    if (result.exitCode !== 0) return null
+    return new Set(result.stdout.toString().split('\0').filter(Boolean))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Drops from a stored snapshot what `hashFiles` now leaves out (build output, files `.gitignore` excludes), so a
+ * baseline taken by an older CLI does not report them as deleted.
+ */
+export function withoutIgnored(root: string, files: FileHashes): FileHashes {
+  const paths = Object.keys(files).filter((path) => path !== 'public/_fellow' && !path.startsWith('public/_fellow/'))
+  let ignored = new Set<string>()
+  try {
+    if (paths.length > 0 && Bun.spawnSync(['git', 'check-ignore', '-q', '.'], { cwd: root, stdout: 'ignore', stderr: 'ignore' }).exitCode !== 0) {
+      const result = Bun.spawnSync(['git', 'check-ignore', '--stdin', '-z'], { cwd: root, stdin: new TextEncoder().encode(paths.join('\0')), stdout: 'pipe', stderr: 'ignore' })
+      // 0: some paths are ignored, 1: none; anything else (no repository, no git) keeps every path.
+      if (result.exitCode === 0) ignored = new Set(result.stdout.toString().split('\0').filter(Boolean))
+    }
+  } catch {
+    // git is not installed: keep every path
+  }
+  return Object.fromEntries(paths.filter((path) => !ignored.has(path)).map((path) => [path, files[path]!]))
 }
 
 export interface FileChanges {

@@ -73,7 +73,8 @@ exist (FW-TASK-005) or to unknown modules (FW-TASK-006). It also predicts the ap
 
 `task:evidence` writes `.fellow/tasks/<id>/evidence.json` and `evidence.md`. It never relies on what the agent says:
 
-- **Files** created, modified and deleted since the baseline, and those **outside the planned scope**.
+- **Files** created, modified and deleted since the baseline, and those **outside the planned scope**. Build output
+  (`public/_fellow/`) and, inside a git repository, whatever `.gitignore` excludes are left out.
 - **Contracts** added, changed or removed: routes, pages, access rules, entities, events, permissions, roles, policies.
 - **Migrations** included, and whether they are destructive.
 - **Verification**: plan, Architecture Validator, type checker, tests.

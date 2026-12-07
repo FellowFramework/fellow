@@ -172,7 +172,10 @@ export default defineChannel({
 subscribeChannel(`meetings.waiting.${joinId}`, onMessage, { query: { token } })
 ```
 
-Inside a transaction a broadcast waits for the commit (`afterCommit`), so clients never see rolled-back data. Broadcasts are notifications without delivery guarantee: reload state on reconnect. With several instances, or workers in separate processes (broadcasts from jobs and workflows), set `FELLOW_BROADCAST=redis` (and `REDIS_URL`) in every process.
+Inside a transaction a broadcast waits for the commit (`afterCommit`), so clients never see rolled-back data. Broadcasts are notifications without delivery guarantee: reload state on reconnect. An open stream gets a `: ping`
+comment every 5 seconds, below Bun's 10-second idle timeout, so a quiet channel is not dropped; a proxy in front needs a
+read timeout above that (nginx's default, 60 s, is enough) and response buffering off (the stream sends
+`X-Accel-Buffering: no`). With several instances, or workers in separate processes (broadcasts from jobs and workflows), set `FELLOW_BROADCAST=redis` (and `REDIS_URL`) in every process.
 
 ## Health
 

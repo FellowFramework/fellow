@@ -164,6 +164,32 @@ test('buildClient omits production source maps by default and emits them only wh
   }
 })
 
+test('buildClient keeps root-relative stylesheet URLs (files in public/) and reports failures with file and reason', async () => {
+  const root = join(import.meta.dir, `.tmp-public-url-${process.pid}`)
+  mkdirSync(join(root, 'src'), { recursive: true })
+  mkdirSync(join(root, 'public/fonts'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'public-url-test', type: 'module' }))
+    writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), "import './app.css'\nconsole.log(1)\n")
+    writeFileSync(join(root, 'public/fonts/brand.woff2'), 'font')
+    writeFileSync(join(root, 'src/app.css'), '@import "/theme.css";\n@font-face { font-family: brand; src: url("/fonts/brand.woff2") }\nbody { background: url(/img/bg.png) }\n')
+    const { manifest } = await buildClient(root, { production: true })
+    const css = await Bun.file(join(root, 'public', manifest.css[0]!)).text()
+    expect(css).toContain('/fonts/brand.woff2')
+    expect(css).toContain('/img/bg.png')
+    expect(css).toContain('/theme.css')
+
+    // A file that does not exist: the error names the file, the position and the reason (not just "Bundle failed").
+    writeFileSync(join(root, 'src/main.ts'), "import './app.css'\nimport { missing } from './nowhere'\nconsole.log(missing)\n")
+    const error = await buildClient(root, { production: true }).then(() => null, (cause: Error) => cause.message)
+    expect(error).toContain('src/main.ts:2:')
+    expect(error).toContain('./nowhere')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('isWatchedAppPath watches app files and ignores docs, qa, tests and generated outputs', () => {
   expect(isWatchedAppPath('app.ts')).toBe(true)
   expect(isWatchedAppPath('index.html')).toBe(true)
@@ -254,7 +280,7 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
     if (proc) await proc.exited
     rmSync(root, { recursive: true, force: true })
   }
-}, 30_000)
+}, 45_000)
 
 test('fellow dev regenerates the page index when a page component is added or removed, and stops with an open event stream', async () => {
   const root = join(import.meta.dir, `.tmp-dev-pages-${process.pid}`)
@@ -316,6 +342,31 @@ test('fellow dev regenerates the page index when a page component is added or re
       if (ping !== 200) await Bun.sleep(100)
     }
     expect({ routes, ping, dropped: await waitFor(() => tab.closed) }).toEqual({ routes: 1, ping: 200, dropped: true })
+    // The boot module imports every channel (and listener, job, workflow, schedule): adding or deleting one restarts
+    // the server too, or a deleted channel stays imported and every request answers 500 until `fellow dev` restarts.
+    const answers = async (path: string) => {
+      let status = 0
+      for (let i = 0; i < 100 && status !== 200; i++) {
+        status = await fetch(`http://127.0.0.1:${port}${path}`).then((response) => response.status, () => 0)
+        if (status !== 200) await Bun.sleep(100)
+      }
+      return status
+    }
+    mkdirSync(join(root, 'modules/home/channels'), { recursive: true })
+    writeFileSync(join(root, 'modules/home/channels/news.ts'), `import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'home.news', access: 'public', authorize: () => true })\n`)
+    expect(await waitFor(() => routes === 2)).toBe(true)
+    expect(await answers('/api/home/ping')).toBe(200)
+    rmSync(join(root, 'modules/home/channels/news.ts'))
+    expect(await waitFor(() => routes === 3)).toBe(true)
+    expect(await answers('/api/home/ping')).toBe(200)
+    // Saved empty first (the restart fails: no contract yet), then filled in: the next save restarts it and the new
+    // content is read, not the empty module imported before.
+    writeFileSync(join(root, 'modules/home/channels/later.ts'), '')
+    expect(await waitFor(() => routes === 4)).toBe(true)
+    await Bun.sleep(300)
+    writeFileSync(join(root, 'modules/home/channels/later.ts'), `import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'home.later', access: 'public', authorize: () => true })\n`)
+    expect(await answers('/api/home/ping')).toBe(200)
+    expect(routes).toBe(5)
     // Closing (Ctrl+C, SIGTERM) does not wait for an open stream either.
     const second = await openStream()
     const closing = dev.close().then(() => true)

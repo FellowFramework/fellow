@@ -14,6 +14,11 @@ export const envSchema = z.object({
     .min(32)
     .optional()
     .describe('Previous FELLOW_SECRET during a rotation: still accepted to verify tokens, never used to sign.'),
+  FELLOW_TRUST_PROXY: z
+    .string()
+    .regex(/^(?:true|false|\d+)$/, 'FELLOW_TRUST_PROXY must be true, false or the number of proxies in front of the server')
+    .optional()
+    .describe('Reverse proxies in front of the server that append to X-Forwarded-For: true is one, a number is that many. The client IP is read from the right of the header.'),
   FELLOW_DB_POOL_MAX: z.coerce.number().int().positive().default(10).describe('Maximum connections in the pool.'),
 })
 

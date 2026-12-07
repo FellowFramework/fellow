@@ -18,6 +18,7 @@ async function fellow(...args: string[]) {
 beforeAll(async () => {
   mkdirSync(join(root, 'modules'), { recursive: true })
   writeFileSync(join(root, 'package.json'), '{"name":"scratch","type":"module"}')
+  writeFileSync(join(root, '.gitignore'), '*.log\n')
   await fellow('make:module', 'tasks', '--description', 'Task tracking.')
   await fellow('make:route', 'tasks.task.archive', '--method', 'POST', '--path', '/api/tasks/:id/archive')
 })
@@ -123,11 +124,22 @@ describe('task planner and evidence', () => {
     writeFileSync(join(root, 'modules/tasks/services/archive.ts'), 'export function archiveTask() {}\n')
     mkdirSync(join(root, 'docs'), { recursive: true })
     writeFileSync(join(root, 'docs/notes.md'), '# Notes\n')
+    // Build output and files .gitignore excludes are not part of the change.
+    mkdirSync(join(root, 'public/_fellow'), { recursive: true })
+    writeFileSync(join(root, 'public/_fellow/main-abc123.js'), 'console.log(1)\n')
+    writeFileSync(join(root, 'debug.log'), 'noise\n')
+    // A baseline taken by an older CLI may list such files; they are not reported as deleted either.
+    const baselineFile = join(root, '.fellow/tasks', id, 'baseline.json')
+    const baseline = JSON.parse(readFileSync(baselineFile, 'utf8'))
+    baseline.files['public/_fellow/old-chunk.js'] = '0'
+    baseline.files['old.log'] = '0'
+    writeFileSync(baselineFile, JSON.stringify(baseline))
     const evidence = await fellow('task:evidence', id, '--no-tests', '--no-types')
     expect(evidence.exitCode).toBe(1)
     const data = evidence.result.data
     expect(data.status).toBe('incomplete')
     expect(data.files.created).toEqual(['docs/notes.md', 'modules/tasks/services/archive.ts'])
+    expect(data.files.deleted).toEqual([])
     expect(data.outOfScope).toEqual(['docs/notes.md'])
     expect(data.acceptance.every((criterion: { status: string }) => criterion.status === 'unverified')).toBe(true)
     expect(data.notVerified).toEqual(expect.arrayContaining(['Tests were not run (--no-tests).', 'Type checking was not run.']))

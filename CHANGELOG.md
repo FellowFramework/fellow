@@ -3,6 +3,17 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.24 (2026-12-07)
+
+### Fixes
+
+- **Client IP behind proxies (security):** with `FELLOW_TRUST_PROXY`, `clientIp()` read the first `X-Forwarded-For` entry, which the client writes, so the IP rate limit could be bypassed and the audit IP forged. It now reads from the right, past the number of trusted proxies (`true` is one, a number is that many); other values fail `getEnv()` and `fellow doctor` (ADR 0029).
+- **Real-time channels no longer drop every ~12 s:** the event stream pulse went from 15 s to 5 s, below Bun's 10-second idle timeout, so a quiet `/__fellow/events` connection stays open and nothing published is lost to a reconnect.
+- **Root-relative URLs in stylesheets:** `url("/fonts/x.woff2")` and `@import "/theme.css"` are kept as written by `fellow build` (files in `public/`), as `fellow dev` serves them, instead of failing with `Could not resolve`.
+- **Client build errors say where and why:** `FW-BUILD-001` lists each error as `file:line:column: reason` with the source line, also with `--json`, instead of only `Bundle failed`.
+- **Deleting a channel in `fellow dev`:** adding or removing a channel, listener, job, workflow, schedule or module manifest restarts the server, as route files do, so a deleted channel no longer leaves every request answering 500 until `fellow dev` is restarted. A restart that fails (a server file saved empty, then filled in) is reported in the terminal and retried on the next save, and the file is read again instead of the broken module imported before.
+- **`task:evidence` ignores build output:** the file snapshot skips `public/_fellow/` and, inside a git repository, everything `.gitignore` excludes; baselines of tasks opened with an older CLI are filtered the same way, so those files are not reported as deleted.
+
 ## 1.0.0-alpha.23 (2026-12-07)
 
 ### Fixes

@@ -4,7 +4,7 @@ import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, loadProject, validateProject, type Intelligence } from '@fellowframework/core/project'
 import { requiredApprovals, type RequiredApproval } from './approvals'
 import { buildItems, search, type SearchResult } from './search'
-import { contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
+import { contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
 import { fullName, runTests, type TestCase, type TestSummary } from './tests'
 
 const KINDS = ['module', 'route', 'page', 'entity', 'event', 'permission', 'role', 'policy', 'notification', 'migration', 'service', 'component', 'job', 'workflow', 'config'] as const
@@ -224,7 +224,7 @@ export async function buildEvidence(
   const plan = planCheck.plan
   const baselineFile = join(taskDir(root, id), 'baseline.json')
   const baseline: Baseline = existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')) : { createdAt: '', files: {}, contracts: null }
-  const files = diffFiles(baseline.files, hashFiles(root))
+  const files = diffFiles(withoutIgnored(root, baseline.files), hashFiles(root))
   const contracts = diffContracts(baseline.contracts, await contractsOf(root))
 
   const project = await loadProject(root)

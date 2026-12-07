@@ -28,6 +28,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.24
+
+- **Behind proxies, the client IP comes from the right of `X-Forwarded-For`** (ADR 0029). With one proxy
+  (`FELLOW_TRUST_PROXY=true`) nothing changes, except that addresses a client writes into the header no longer count.
+  With a CDN in front of the proxy, set `FELLOW_TRUST_PROXY=2`. Values other than `true`, `false` or a number now fail
+  `fellow doctor` and `getEnv()`.
+- Stylesheet URLs starting with `/` (`url("/fonts/x.woff2")`) are kept as written by `fellow build`, as in dev: the file
+  is served from `public/`. If you linked a separate stylesheet only to work around this, you can import it again.
+- Nothing else to change.
+
 ## 1.0.0-alpha.23
 
 - `fellow make:auth --oidc` adds the OIDC variables to `.env.example`; copy them to `.env`.

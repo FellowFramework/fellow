@@ -216,6 +216,13 @@ async function authorizeSubscription(
 }
 
 /**
+ * Interval of the `: ping` comment on an open event stream. Bun.serve closes a connection idle for 10 s (its default
+ * `idleTimeout`), and so would proxies with short read timeouts: a pulse below that keeps channels open, so nothing
+ * published is lost to a reconnect.
+ */
+export const HEARTBEAT_MS = 5_000
+
+/**
  * Server-Sent Events endpoint: `GET /__fellow/events?channel=a&channel=b`.
  * Tenant channels require authentication (session cookie or bearer token) and subscribe only to the caller's tenant;
  * public channels (`access: 'public'`) authorize unauthenticated visitors through their `authorize` callback.
@@ -264,7 +271,7 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
             await subscribeBroadcast(sub.scope, sub.name, (message) => send(`id: ${message.id}\ndata: ${JSON.stringify(message)}\n\n`)),
           )
         }
-        timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? 15_000)
+        timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? HEARTBEAT_MS)
         request.signal.addEventListener('abort', () => {
           void close()
           try {

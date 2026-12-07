@@ -8,7 +8,7 @@ export interface MiddlewareContext {
   identity: Identity | null
   /** Route or page id. */
   routeId: string
-  /** Client IP as reported by the server, or by X-Forwarded-For when FELLOW_TRUST_PROXY=true. */
+  /** Client IP as reported by the server, or from X-Forwarded-For (read from the right) when FELLOW_TRUST_PROXY is set. */
   ip: string
 }
 
@@ -30,12 +30,27 @@ export function runMiddleware(stack: readonly Middleware[], context: MiddlewareC
   return dispatch(0)
 }
 
+/**
+ * The client IP. Without `FELLOW_TRUST_PROXY` it is the socket address. Behind proxies, `X-Forwarded-For` is read
+ * from the right: each proxy appends the address it received the request from, and anything to the left of what
+ * the trusted proxies wrote came from the client and can be forged. `FELLOW_TRUST_PROXY=true` trusts one proxy
+ * (the last entry); a number trusts that many (`2` for a CDN in front of nginx: the second entry from the right).
+ */
 export function clientIp(request: Request, serverIp?: string): string {
-  if (process.env.FELLOW_TRUST_PROXY === 'true') {
-    const forwarded = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    if (forwarded) return forwarded
+  const hops = trustedProxyHops()
+  if (hops > 0) {
+    const chain = (request.headers.get('x-forwarded-for') ?? '').split(',').map((entry) => entry.trim()).filter(Boolean)
+    // A shorter chain means a proxy did not append: every entry present was written by a trusted proxy.
+    if (chain.length > 0) return chain[Math.max(0, chain.length - hops)]!
   }
   return serverIp ?? 'unknown'
+}
+
+/** Proxies trusted to append to X-Forwarded-For: `true` is 1, a positive integer is that many, anything else 0. */
+export function trustedProxyHops(value = process.env.FELLOW_TRUST_PROXY): number {
+  const raw = value?.trim()
+  if (raw === 'true') return 1
+  return raw && /^\d+$/.test(raw) ? Math.min(Number(raw), 32) : 0
 }
 
 export interface RateLimitOptions {
