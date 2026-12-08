@@ -34,3 +34,22 @@ test('createTestApp clears cached module configuration, so a test app sees the c
   expect((await second.call('fwcfg.mode')).body).toEqual({ mode: 'second' })
   await second.close()
 })
+
+test('a test app serves storage.temporaryUrl links, so a route that returns one can be followed in tests', async () => {
+  writeFileSync(
+    join(dir, 'modules/fwcfg/routes/file.get.ts'),
+    `import { defineRoute, storage, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwcfg.file', method: 'GET', path: '/api/fwcfg/file', access: 'public', tenant: 'none', output: z.object({ url: z.string() }), handler: async () => {\n  await storage.global.put('notes/hello.txt', 'hello', { contentType: 'text/plain' })\n  return { url: storage.global.temporaryUrl('notes/hello.txt', 60) }\n} })\n`,
+  )
+  const app = await createTestApp({ root: dir })
+  try {
+    const { url } = (await app.call('fwcfg.file')).body as { url: string }
+    expect(url).toStartWith('/__fellow/files/global/notes/hello.txt?')
+    const file = await app.request('GET', url)
+    expect(file.status).toBe(200)
+    expect(file.body).toBe('hello')
+    expect(file.headers.get('content-disposition')).toStartWith('inline;')
+    expect((await app.request('GET', url.replace('hello.txt', 'other.txt'))).status).toBe(403)
+  } finally {
+    await app.close()
+  }
+})

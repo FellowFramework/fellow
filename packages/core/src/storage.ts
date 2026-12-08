@@ -1,7 +1,11 @@
 import { mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
+import { getEnv, requireEnv } from './config'
 import { getContext } from './context'
-import { FellowError, errors } from './errors'
+import { FellowError, errors, toErrorBody } from './errors'
+import { log } from './logger'
+import { SECURITY_HEADERS } from './middleware'
+import { timingSafeEqual } from './session'
 
 export type StorageData = Blob | ArrayBuffer | Uint8Array | string
 
@@ -13,8 +17,19 @@ export interface StorageDisk {
   delete(path: string): Promise<void>
   /** Lists file paths under a prefix. */
   list(prefix: string): Promise<string[]>
-  /** Temporary URL for direct download, when the disk supports it (S3). */
-  temporaryUrl?(path: string, expiresInSeconds: number): string
+  /**
+   * Its own temporary URL for direct download (S3 presigns one). Disks without it, such as the local disk, get a
+   * URL signed by Fellow and served at `/__fellow/files/...` (`signedFileUrl`).
+   */
+  temporaryUrl?(path: string, expiresInSeconds: number, options?: TemporaryUrlOptions): string
+}
+
+export interface TemporaryUrlOptions {
+  /**
+   * Download the file under this name (`content-disposition: attachment`). Without it, the browser shows images,
+   * PDF, plain text, audio and video, and downloads every other type under the file's own name.
+   */
+  download?: string
 }
 
 /** Local filesystem disk. Paths can never escape `root`. */
@@ -74,7 +89,8 @@ export function s3Disk(options: ConstructorParameters<typeof Bun.S3Client>[0] = 
       const result = await client.list({ prefix })
       return (result.contents ?? []).map((entry) => entry.key).sort()
     },
-    temporaryUrl: (path, expiresIn) => client.presign(path, { expiresIn }),
+    temporaryUrl: (path, expiresIn, options) =>
+      client.presign(path, { expiresIn, ...(options?.download && { contentDisposition: contentDisposition('attachment', options.download) }) }),
   }
 }
 
@@ -124,10 +140,14 @@ function scoped(prefix: () => string) {
       const base = prefix()
       return (await getDisk().list(dir ? `${base}${normalize(dir)}` : base)).map((key) => key.slice(base.length))
     },
-    temporaryUrl(path: string, expiresInSeconds = 300) {
+    /**
+     * A URL that downloads the file without authentication until it expires (default 300 s, at most 7 days).
+     * S3 presigns it; every other disk gets a Fellow URL, relative to the application (`/__fellow/files/...`).
+     */
+    temporaryUrl(path: string, expiresInSeconds = 300, options?: TemporaryUrlOptions) {
       const current = getDisk()
-      if (!current.temporaryUrl) throw new FellowError('storage.unsupported', 'This disk does not support temporary URLs.')
-      return current.temporaryUrl(p(path), expiresInSeconds)
+      checkExpiry(expiresInSeconds)
+      return current.temporaryUrl ? current.temporaryUrl(p(path), expiresInSeconds, options) : signedFileUrl(p(path), expiresInSeconds, options)
     },
   }
 }
@@ -144,6 +164,149 @@ export const storage = Object.assign(
   }),
   { global: scoped(() => 'global/') },
 )
+
+// ── Signed file URLs (`/__fellow/files/...`) ────────────────────────────────
+
+/** Where Fellow serves files of disks that cannot presign a URL themselves. */
+export const FILES_PATH = '/__fellow/files/'
+
+/** S3 presigned URLs last at most 7 days; Fellow's follow the same limit. */
+const MAX_EXPIRY_SECONDS = 7 * 24 * 3600
+
+/** Prefix of every signed message: `FELLOW_SECRET` also signs access tokens, so a file signature can never pass for one. */
+const SIGNING_CONTEXT = 'fellow:file-url:v1'
+
+function checkExpiry(seconds: number): void {
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_EXPIRY_SECONDS) {
+    throw new FellowError('storage.invalid_expiry', `A temporary URL lasts between 1 and ${MAX_EXPIRY_SECONDS} seconds (7 days), got ${seconds}.`, { status: 500 })
+  }
+}
+
+/** The signed message is a JSON array, so no key or download name can shift where one field ends and the next begins. */
+function fileSignature(secret: string, key: string, expires: number, download: string): string {
+  return new Bun.CryptoHasher('sha256', secret).update(JSON.stringify([SIGNING_CONTEXT, key, expires, download])).digest('base64url')
+}
+
+/**
+ * Signs a URL for a key of the configured disk (the full key: `tenants/<id>/...` or `global/...`). The URL is the
+ * permission: whoever has it downloads the file until it expires, without a session. Prefer
+ * `storage.temporaryUrl`, which adds the tenant prefix and uses the disk's own URL when it has one.
+ *
+ * The expiry is rounded up to a tenth of the lifetime (at most an hour), so the same file asked for again within
+ * that window gets the same URL and browsers reuse their cached copy. A URL therefore lives up to 10% longer.
+ */
+export function signedFileUrl(key: string, expiresInSeconds = 300, options: TemporaryUrlOptions = {}): string {
+  checkExpiry(expiresInSeconds)
+  const clean = normalize(key)
+  const step = Math.min(3600, Math.max(1, Math.floor(expiresInSeconds / 10)))
+  const expires = Math.ceil((Math.floor(Date.now() / 1000) + expiresInSeconds) / step) * step
+  const download = options.download ?? ''
+  const query = new URLSearchParams({ expires: String(expires) })
+  if (download) query.set('download', download)
+  query.set('signature', fileSignature(requireEnv('FELLOW_SECRET'), clean, expires, download))
+  return `${FILES_PATH}${clean.split('/').map(encodeURIComponent).join('/')}?${query}`
+}
+
+/** Types a browser shows without running anything; every other type is sent as a download. */
+const INLINE_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'application/pdf',
+  'text/plain',
+  'audio/mpeg',
+  'audio/ogg',
+  'audio/wav',
+  'audio/webm',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+])
+
+/** `content-disposition` with an ASCII fallback and the UTF-8 name (RFC 6266). */
+function contentDisposition(kind: 'inline' | 'attachment', name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, '_')
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+function fileError(code: string, message: string, status: number): Response {
+  return Response.json(toErrorBody(new FellowError(code, message, { status })), {
+    status,
+    headers: { ...SECURITY_HEADERS, 'cache-control': 'no-store' },
+  })
+}
+
+/**
+ * Serves `GET`/`HEAD /__fellow/files/<key>?expires=&signature=[&download=]`: checks the signature (also against
+ * `FELLOW_SECRET_PREVIOUS` during a rotation) and the expiry, then streams the file from the configured disk.
+ * Supports a single byte range (video, audio, large PDFs). Mounted by `fellowNitro()` and by test apps.
+ */
+export async function serveSignedFile(request: Request): Promise<Response> {
+  if (request.method !== 'GET' && request.method !== 'HEAD') return fileError('http.method_not_allowed', 'Only GET and HEAD are allowed.', 405)
+  const url = new URL(request.url)
+  let key: string
+  try {
+    const segments = url.pathname.slice(FILES_PATH.length).split('/').map(decodeURIComponent)
+    if (segments.some((segment) => segment.includes('/') || segment.includes('\\') || segment.includes('\0'))) throw new Error('separator')
+    key = normalize(segments.join('/'))
+  } catch {
+    return fileError('storage.url_invalid', 'Invalid or tampered file URL.', 403)
+  }
+  const expires = Number(url.searchParams.get('expires'))
+  const signature = url.searchParams.get('signature') ?? ''
+  const download = url.searchParams.get('download') ?? ''
+  const now = Math.floor(Date.now() / 1000)
+  const env = getEnv()
+  const secrets = [env.FELLOW_SECRET, env.FELLOW_SECRET_PREVIOUS].filter((secret): secret is string => !!secret)
+  if (!Number.isInteger(expires) || !secrets.some((secret) => timingSafeEqual(signature, fileSignature(secret, key, expires, download)))) {
+    return fileError('storage.url_invalid', 'Invalid or tampered file URL.', 403)
+  }
+  if (expires < now) return fileError('storage.url_expired', 'This file URL has expired. Ask the application for a new one.', 403)
+  let file: Blob | null
+  try {
+    file = await getDisk().get(key)
+  } catch (cause) {
+    log.error('storage.read_failed', { key, error: cause })
+    return fileError('internal.error', 'An unexpected error occurred.', 500)
+  }
+  if (!file) return fileError('storage.not_found', 'File not found.', 404)
+
+  const type = (file.type || 'application/octet-stream').toLowerCase()
+  const baseType = type.split(';')[0]!.trim()
+  const name = download || key.slice(key.lastIndexOf('/') + 1)
+  const headers = new Headers({
+    ...SECURITY_HEADERS,
+    'content-type': type,
+    'content-disposition': contentDisposition(!download && INLINE_TYPES.has(baseType) ? 'inline' : 'attachment', name),
+    // The file is someone's upload served from the application's origin: it must never run as a page.
+    'content-security-policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+    // The URL itself is the permission: do not hand it to other sites.
+    'referrer-policy': 'no-referrer',
+    'cache-control': `private, max-age=${expires - now}`,
+    'accept-ranges': 'bytes',
+  })
+
+  const size = file.size
+  const range = request.headers.get('range')
+  let body: Blob = file
+  let status = 200
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
+    const start = match ? (match[1] ? Number(match[1]) : Math.max(0, size - Number(match[2]))) : NaN
+    const end = match ? (match[1] && match[2] ? Math.min(Number(match[2]), size - 1) : size - 1) : NaN
+    if (!match || (!match[1] && !match[2]) || !(start <= end) || start >= size) {
+      headers.set('content-range', `bytes */${size}`)
+      return new Response(null, { status: 416, headers })
+    }
+    body = file.slice(start, end + 1)
+    status = 206
+    headers.set('content-range', `bytes ${start}-${end}/${size}`)
+  }
+  headers.set('content-length', String(body.size))
+  return new Response(request.method === 'HEAD' ? null : body, { status, headers })
+}
 
 // ── Upload validation ─────────────────────────────────────────────────────
 

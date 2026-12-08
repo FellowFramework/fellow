@@ -5,6 +5,7 @@ import { activeModules } from './lifecycle'
 import { log } from './logger'
 import { dispatch, type JobDefinition } from './queue'
 import { getApp } from './registry'
+import { retentionSchedule } from './retention'
 import { listTenants } from './tenants'
 
 type Field = Set<number>
@@ -94,8 +95,13 @@ export function defineSchedule<S extends z.ZodType>(definition: ScheduleDefiniti
   return definition
 }
 
+/** The application's schedules, plus the worker's daily `fellow.retention` run unless `app.ts` turns it off. */
 export function listSchedules(): { name: string; cron: string; job: string; tenants: 'each' | 'none'; next: Date }[] {
-  return [...schedules.values()].map((s) => ({ name: s.name, cron: s.cron, job: s.job.name, tenants: s.tenants ?? 'each', next: nextRun(s.parsed) }))
+  const listed = [...schedules.values()].map((s) => ({ name: s.name, cron: s.cron, job: s.job.name, tenants: s.tenants ?? 'each' as const, next: nextRun(s.parsed) }))
+  const retention = retentionSchedule()
+  if (!retention) return listed
+  const cron = `0 ${retention.hour} * * *`
+  return [...listed, { name: 'fellow.retention', cron, job: 'fellow.retention', tenants: 'none', next: nextRun(parseCron(cron)) }]
 }
 
 let lastMinute = 0

@@ -94,12 +94,13 @@ export default ${camel(rest.join('_'))}
   },
   {
     name: 'make:schedule',
-    summary: 'Create a cron schedule that queues a job (once per tenant by default, deduplicated across instances).',
-    usage: "fellow make:schedule <module>.<name> --job <module>.<job> [--cron '0 3 * * *']",
+    summary: 'Create a cron schedule that queues a job (once per active tenant by default, or once in all with --tenants none; deduplicated across instances).',
+    usage: "fellow make:schedule <module>.<name> --job <module>.<job> [--cron '0 3 * * *'] [--tenants each|none]",
     options: [
       ...GENERATOR_OPTIONS,
       { name: 'job', type: 'string', description: 'Job to queue: <module>.<job> (a file in modules/<module>/jobs).' },
       { name: 'cron', type: 'string', description: "Cron expression in UTC. Default: '0 3 * * *'." },
+      { name: 'tenants', type: 'string', description: "each: one job per active tenant, in its context (default). none: one job without tenant, for maintenance across the whole application." },
     ],
     mutates: true,
     async run(context) {
@@ -113,14 +114,20 @@ export default ${camel(rest.join('_'))}
       } catch (cause) {
         throw new UsageError((cause as Error).message)
       }
+      const tenants = String(context.flags.tenants ?? 'each')
+      if (tenants !== 'each' && tenants !== 'none') throw new UsageError(`--tenants must be each or none, got "${tenants}".`)
+      const scope =
+        tenants === 'none'
+          ? 'once, without a tenant (maintenance). Tenant tables show the job no rows (RLS): to work per tenant, loop over listTenants() with runAsTenant()'
+          : 'for each active tenant where the module is active, in that tenant\'s context'
       return executePlan(context, [
         {
           path: `modules/${module}/schedules/${rest.join('-')}.ts`,
           content: `import { defineSchedule } from '@fellowframework/core'
 import job from '../jobs/${jobRest.join('.')}'
 
-/** ${words(rest.join('_'))}: '${cron}' (UTC), for each active tenant. \`payload\` is checked against the job payload schema. */
-export default defineSchedule({ name: '${module}.${rest.join('-')}', cron: '${cron}', job })
+/** ${words(rest.join('_'))}: '${cron}' (UTC), ${scope}. \`payload\` is checked against the job payload schema. */
+export default defineSchedule({ name: '${module}.${rest.join('-')}', cron: '${cron}', job${tenants === 'none' ? ", tenants: 'none'" : ''} })
 `,
         },
       ])

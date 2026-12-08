@@ -171,6 +171,49 @@ test('make:factory infers fields from the entity when --fields is omitted', asyn
   expect(code).toContain('notes: null as string | null')
 })
 
+test('make:route --public writes a public route rate limited by IP, adds no permission, and passes check', async () => {
+  const manifest = join(root, 'modules/tasks/module.ts')
+  const before = readFileSync(manifest, 'utf8')
+  expect((await fellow('make:route', 'tasks.task.archive2', '--limit', '5')).exitCode).toBe(2) // --limit needs --public
+  expect((await fellow('make:route', 'tasks.contact.send', '--public', '--limit', '0')).exitCode).toBe(2)
+  const created = await fellow('make:route', 'tasks.contact.send', '--method', 'POST', '--public', '--limit', '5')
+  expect(created.exitCode).toBe(0)
+  expect(readFileSync(manifest, 'utf8')).toBe(before)
+  const route = readFileSync(join(root, 'modules/tasks/routes/contact.send.ts'), 'utf8')
+  expect(route).toContain("access: 'public',")
+  expect(route).toContain("tenant: 'none',")
+  expect(route).toContain("middleware: [rateLimit({ limit: 5, window: 60, by: 'ip' })],")
+  expect(route).toContain('FELLOW_TRUST_PROXY')
+  const test = readFileSync(join(root, 'modules/tasks/tests/contact.send.test.ts'), 'utf8')
+  expect(test).toContain('for (let request = 0; request < 5; request++)')
+  expect(test).toContain('setSystemTime(new Date(')
+  expect(test).toContain('expect(limited.status).toBe(429)')
+  expect(test).not.toContain('testIdentity')
+  const { result } = await fellow('check', '--no-types')
+  expect(result.diagnostics).toEqual([])
+})
+
+test('make:entity --table names the table (module prefix added); make:resource reuses it', async () => {
+  expect((await fellow('make:entity', 'tasks.votacao', '--fields', 'nome:string', '--table', 'Votações')).exitCode).toBe(2)
+  expect((await fellow('make:entity', 'tasks.votacao', '--fields', 'nome:string', '--table', 'x'.repeat(60))).exitCode).toBe(2)
+  const created = await fellow('make:entity', 'tasks.votacao', '--fields', 'nome:string', '--table', 'votacoes')
+  expect(created.exitCode).toBe(0)
+  expect(created.result.data.steps.some((step: { path: string }) => step.path.endsWith('_create_tasks_votacoes.sql'))).toBe(true)
+  expect(readFileSync(join(root, 'modules/tasks/entities/votacao.ts'), 'utf8')).toContain("table: 'tasks_votacoes'")
+  const resource = await fellow('make:resource', 'tasks.votacao', '--fields', 'nome:string', '--dry-run')
+  expect(resource.exitCode).toBe(0)
+  expect(resource.result.data.steps.find((step: { path: string }) => step.path.endsWith('entities/votacao.ts')).action).toBe('unchanged')
+  // No second migration with the English plural; route ids, paths and labels keep it (`tasks.votacaos.create`).
+  expect(resource.result.data.steps.filter((step: { path: string }) => step.path.includes('/migrations/')).map((step: { path: string }) => step.path)).toEqual([
+    expect.stringMatching(/_create_tasks_votacoes\.sql$/),
+  ])
+  // An explicit prefix is kept as written.
+  const prefixed = await fellow('make:entity', 'tasks.pauta', '--fields', 'nome:string', '--table', 'tasks_pautas', '--dry-run')
+  expect(prefixed.result.data.steps.some((step: { path: string }) => step.path.endsWith('_create_tasks_pautas.sql'))).toBe(true)
+  const { result } = await fellow('check', '--no-types')
+  expect(result.diagnostics).toEqual([])
+})
+
 test('make:resource --page and make:auth localize UI copy with --locale and help text is React-aware', async () => {
   const res = await fellow('make:resource', 'tasks.ticket', '--fields', 'subject:string', '--page', '--locale', 'pt-BR')
   expect(res.exitCode).toBe(0)

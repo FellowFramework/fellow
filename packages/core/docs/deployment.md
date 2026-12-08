@@ -74,12 +74,12 @@ Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cac
 | `REDIS_URL` | with Redis | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `FELLOW_CACHE=redis` | several instances | Shared cache (memory is per process) |
 | `FELLOW_BROADCAST=redis` | several processes | Real-time channels across instances and workers |
-| `FELLOW_STORAGE=s3` | optional | Object storage instead of `FELLOW_STORAGE_PATH` on local disk |
+| `FELLOW_STORAGE=s3` | several instances | Object storage instead of `FELLOW_STORAGE_PATH` on local disk. With the local disk, `storage.temporaryUrl` links are served by the instance that has the file, so several web instances need S3 or one shared volume |
 | `FELLOW_TRUST_PROXY` | behind a proxy | Number of reverse proxies in front of the server (`true` is one; `2` for a CDN in front of nginx). The client IP (rate limits, audit) is read from the right of `X-Forwarded-For`. Set it to the proxies **every** request passes through: a larger number lets clients that reach the server around a proxy choose their IP |
 | `FELLOW_LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, `error` |
 | `FELLOW_ZOD_COMPILE=0` | optional | Use Zod's runtime parser instead of the compiled fast path (diagnosis only; results are the same) |
 | `FELLOW_SLOW_QUERY_MS` | optional | Slow query threshold (default 500) |
-| `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows and audit entries |
+| `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows (default 30 days) and audit entries (off unless set), applied daily by `fellow work` |
 | `FELLOW_BACKUP_DATABASE_URL` | for backups | Separate `BYPASSRLS` role used only by `fellow backup` / `fellow restore` |
 | `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` | optional | OpenTelemetry export (see `fellow docs operations`) |
 
@@ -90,4 +90,4 @@ Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cac
 3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`.
 4. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
 5. At least one `fellow work` process; `fellow queue:status` shows live workers.
-6. Scheduled `fellow backup` with `fellow backup:verify`, and `fellow retention:run`.
+6. Scheduled `fellow backup` with `fellow backup:verify`. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.

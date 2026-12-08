@@ -87,7 +87,7 @@ export async function resolveSession(request: Request): Promise<{ identity: Iden
   return { identity, session: { id, csrf: row.csrf } }
 }
 
-/** Removes expired sessions. Run periodically (the scheduler does it in production). */
+/** Removes expired sessions. The worker's daily retention run calls it (`applyRetention`). */
 export async function pruneSessions(): Promise<number> {
   const rows = await getPool()`delete from fellow_sessions where expires_at <= now() returning 1`
   return rows.length

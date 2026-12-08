@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { FELLOW_VERSION, FellowError } from '@fellowframework/core'
+import { configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
 import { findProjectRoot } from '@fellowframework/core/project'
 import { agentCommands } from './agent/commands'
 import { projectCommands, typecheck } from './commands'
@@ -121,6 +121,9 @@ async function main(raw: string[]): Promise<number> {
   }
   const argv = [...options, ...tail]
   const name = options.find((arg) => !arg.startsWith('-')) ?? 'help'
+  // stdout carries one JSON object (--json) or the MCP protocol: application logs (jobs run by `work --once`,
+  // listeners) go to stderr there, still as JSON lines.
+  if (json || name === 'mcp') configureLogger({ write: (entry) => console.error(JSON.stringify(entry)) })
   const started = performance.now()
   const finish = (result: CommandResult): number => {
     const exitCode = result.exitCode ?? EXIT.OK

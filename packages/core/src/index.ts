@@ -59,15 +59,19 @@ export { closeDb, dbHealth, getPool, query, sql, transaction, type DbHealth } fr
 export { cache, closeCache, configureCache, getCacheStore, memoryStore, redisStore, type Cache, type CacheStore } from './cache'
 export {
   configureStorage,
+  FILES_PATH,
   getDisk,
   localDisk,
   memoryDisk,
   s3Disk,
   safeFileName,
+  serveSignedFile,
+  signedFileUrl,
   sniffContentType,
   storage,
   validateUpload,
   type StorageDisk,
+  type TemporaryUrlOptions,
   type UploadRules,
 } from './storage'
 export {
@@ -205,6 +209,18 @@ export {
   type WorkflowRow,
   type WorkflowStatus,
 } from './workflow'
+export {
+  applyRetention,
+  DEFAULT_RETENTION_HOUR,
+  dispatchDailyRetention,
+  resetDailyRetention,
+  retentionJob,
+  retentionOptionsFromEnv,
+  retentionSchedule,
+  type RetentionOptions,
+  type RetentionPolicy,
+  type RetentionResult,
+} from './retention'
 export { cronMatches, defineSchedule, listSchedules, nextRun, parseCron, runDueSchedules, type Cron, type ScheduleDefinition } from './schedule'
 export { pruneIdempotencyKeys, type IdempotencyOptions } from './idempotency'
 export { errorLocation, findErrorGroup, listErrorGroups, recordError, type ErrorGroup } from './error-groups'

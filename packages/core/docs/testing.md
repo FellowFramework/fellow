@@ -20,7 +20,7 @@ test('records.documents.get never crosses tenants', async () => {
 ```
 
 - `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
-- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes).
+- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes). It also serves `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
 - `testIdentity()` creates an identity in a fresh random tenant, so tests do not need to clean the database
   and can run against a shared development database.
 - Omit `identity` for an anonymous call.

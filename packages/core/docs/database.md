@@ -116,4 +116,5 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql`.
 - Applied migrations are immutable: editing one is refused (checksum). Add a new migration instead.
 - Destructive statements (`drop table`, `drop column`, `truncate`, `delete from`, column type changes)
   require `--allow-destructive`, which is a human decision.
-- A module creates only tables prefixed with its id, and no other module may reference them.
+- A module creates only tables prefixed with its id, and no other module may reference them. Generators name the
+  table `<module>_<English plural>`; `--table` on `make:entity` / `make:resource` sets another (`fellow docs cli`).

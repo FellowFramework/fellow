@@ -20,7 +20,7 @@ export default defineModule({
   navigation: [{ label: 'Records', path: '/records/documents', permission: 'records.document.read' }],
   requires: ['database', 'storage'],                // checked by `fellow doctor`
   updatePolicy: 'auto',                             // or 'manual'
-  retention: [{ table: 'records_access_logs', days: 365, description: 'Access logs' }],
+  retention: [{ table: 'records_access_logs', days: 365, description: 'Access logs' }], // applied daily by `fellow work`
 })
 ```
 

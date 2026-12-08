@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { UsageError } from './runtime'
 
 const IDENT = /^[a-z][a-z0-9_]*$/
@@ -36,14 +38,36 @@ export interface ResourceNames {
   entityVar: string
 }
 
-/** Parses `<module>.<entity>` into every name the generators need. */
-export function resourceNames(reference: string): ResourceNames {
+/**
+ * The table of `--table`: the module prefix is added when missing (`votacoes` → `reunioes_votacoes`), because every
+ * table belongs to its module (`fellow docs database`).
+ */
+export function tableName(module: string, value: string): string {
+  const name = value.startsWith(`${module}_`) ? value : `${module}_${value}`
+  if (!IDENT.test(name) || name === `${module}_`) throw new UsageError(`Table "${value}" must be lowercase snake_case (a-z, 0-9, _).`)
+  if (name.length > 63) throw new UsageError(`Table "${name}" has ${name.length} characters; PostgreSQL keeps only 63.`)
+  return name
+}
+
+/** The table an existing entity file maps to (`table: '...'`), so later generators reuse a `--table` given before. */
+function existingTable(root: string, module: string, entity: string): string | undefined {
+  const file = join(root, 'modules', module, 'entities', `${entity}.ts`)
+  return existsSync(file) ? /\btable:\s*'([a-z][a-z0-9_]*)'/.exec(readFileSync(file, 'utf8'))?.[1] : undefined
+}
+
+/**
+ * Parses `<module>.<entity>` into every name the generators need. Names, paths and labels use the English plural
+ * (`plural`); the table is `options.table` when given, else the one an existing entity of that name maps to, else
+ * `<module>_<plural>`.
+ */
+export function resourceNames(reference: string, options: { table?: string; root?: string } = {}): ResourceNames {
   const [module, entity, ...rest] = reference.split('.')
   if (!module || !entity || rest.length > 0) throw new UsageError(`Expected <module>.<entity>, got "${reference}".`)
   assertIdentifier(module, 'Module')
   assertIdentifier(entity, 'Entity')
   const entities = plural(entity)
-  return { module, entity, entities, table: `${module}_${entities}`, Entity: pascal(entity), Entities: pascal(entities), entityVar: camel(entity) }
+  const table = options.table !== undefined ? tableName(module, options.table) : ((options.root && existingTable(options.root, module, entity)) || `${module}_${entities}`)
+  return { module, entity, entities, table, Entity: pascal(entity), Entities: pascal(entities), entityVar: camel(entity) }
 }
 
 export type FieldType = 'string' | 'text' | 'int' | 'number' | 'bool' | 'uuid' | 'timestamp'

@@ -107,8 +107,16 @@ export default defineSchedule({ name: 'records.routing-reminder', cron: '0 11 * 
 ```
 
 Cron has five fields in UTC (or `@hourly`, `@daily`, `@weekly`, `@monthly`). With `tenants: 'each'` (default) the job
-is queued once per active tenant where the module is active; `tenants: 'none'` queues one maintenance job.
-Each run has an idempotency key per schedule, tenant and minute, so several workers never duplicate it.
+is queued once per active tenant where the module is active, and runs in that tenant's context; `tenants: 'none'`
+queues one maintenance job without a tenant. Each run has an idempotency key per schedule, tenant and minute, so
+several workers never duplicate it.
+
+`fellow make:schedule <module>.<name> --job <module>.<job> [--cron '0 3 * * *'] [--tenants each|none]` writes the
+file. A job without a tenant sees **no rows** of tenant tables (row-level security): when maintenance must touch
+every tenant, loop over `listTenants()` and wrap each one in `runAsTenant(tenant.id, ...)`, as retention does.
+
+`fellow schedule:list` (and the operations dashboard) also lists `fellow.retention`, the worker's daily retention
+run described in [Retention](#retention).
 
 ## Workers
 
@@ -119,8 +127,9 @@ fellow work --once               # drain what is ready and exit (cron-driven hos
 ```
 
 The worker boots the application (manifests, `app.ts`, listeners, jobs, workflows, schedules, channels), records a
-heartbeat in `fellow_workers`, runs the scheduler once a minute and reschedules workflows whose wake-up job was
-lost. `SIGTERM` stops claiming, waits for running jobs and exits. Deploy web and worker processes from the same
+heartbeat in `fellow_workers`, runs the scheduler once a minute, queues the daily retention job (see
+[Retention](#retention)) and reschedules workflows whose wake-up job was lost. `--no-scheduler` turns off both the
+cron schedules and the retention in that worker. `SIGTERM` stops claiming, waits for running jobs and exits. Deploy web and worker processes from the same
 release: a delivery for a listener the worker does not have fails with a clear error.
 
 ## Idempotent routes
@@ -256,6 +265,28 @@ platform and complements these logical backups.
 
 ## Retention
 
-`fellow retention:run` also prunes completed and cancelled jobs and workflows and fully delivered events older
-than `FELLOW_OPERATIONS_RETENTION_DAYS` (default 30), and expired idempotency keys. Dead jobs and failed workflows
-are kept for inspection.
+Every `fellow work` applies retention once a day, so what modules declare actually happens without an outside
+scheduler. From the configured UTC hour (default 3), the first worker tick queues one `fellow.retention` job on the
+`default` queue; the idempotency key is the UTC date, so ten workers, or `fellow work --once` run hourly by a host's
+cron, still queue it exactly once a day. The job, in one pass:
+
+1. deletes, for every registered tenant and inside its context (row-level security applies), the rows each module's
+   `retention` declares (`fellow docs tenancy`), and audits every deletion as `retention.applied`;
+2. prunes the audit log of entries older than `FELLOW_AUDIT_RETENTION_DAYS`, when set (off by default);
+3. deletes completed and cancelled jobs and workflows and fully delivered events older than
+   `FELLOW_OPERATIONS_RETENTION_DAYS` (default 30), expired idempotency keys and expired sessions. Dead jobs and
+   failed workflows are kept for inspection.
+
+It retries up to 3 times like any job and logs `retention.completed` with the rows deleted per table.
+
+```ts
+// app.ts
+export default defineApp({
+  retention: { hour: 5 }, // from 05:00 UTC; default 3
+  // retention: false,    // off: you run `fellow retention:run` on your own schedule
+})
+```
+
+`fellow retention:run` does the same at once (with `--dry-run`, counts what module policies would delete and
+touches nothing). A worker serving only other queues (`--queue mail`) still queues the job but does not run it: keep
+one worker on `default`.

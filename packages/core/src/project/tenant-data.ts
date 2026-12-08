@@ -1,9 +1,7 @@
-import { pruneEvents, pruneJobs } from '../queue'
-import { pruneWorkflows } from '../workflow'
-import { pruneIdempotencyKeys } from '../idempotency'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { audit, pruneAudit } from '../audit'
+import { audit } from '../audit'
+import { applyRetention, type RetentionOptions, type RetentionResult } from '../retention'
 import { runAsTenant } from '../context'
 import { query } from '../db'
 import { FellowError } from '../errors'
@@ -20,53 +18,13 @@ function ident(name: string): string {
   return `"${name}"`
 }
 
-export interface RetentionResult {
-  tenant: string
-  module: string
-  table: string
-  days: number
-  rows: number
-}
-
 /**
- * Applies the retention policies of every module (`retention` in the manifest) for every registered
- * tenant, inside that tenant's context (RLS applies). With `dryRun`, counts instead of deleting.
- * `auditDays` also prunes the audit log (from `FELLOW_AUDIT_RETENTION_DAYS`).
+ * Applies the retention policies of every module of the project (`retention` in the manifest) for every registered
+ * tenant: `applyRetention` from `@fellowframework/core` over the project's modules. With `dryRun`, counts instead
+ * of deleting.
  */
-export async function runRetention(project: Project, options: { dryRun?: boolean; auditDays?: number; operationsDays?: number } = {}): Promise<RetentionResult[]> {
-  const results: RetentionResult[] = []
-  const tenants = await listTenants()
-  for (const tenant of tenants) {
-    for (const module of project.modules) {
-      for (const policy of module.manifest?.retention ?? []) {
-        const rows = await runAsTenant(tenant.id, async () => {
-          const where = `where ${ident(policy.column)} < now() - make_interval(days => $1)`
-          const found = options.dryRun
-            ? await query<{ count: string }>(`select count(*) from ${ident(policy.table)} ${where}`, [policy.days])
-            : await query(`delete from ${ident(policy.table)} ${where} returning 1`, [policy.days])
-          const count = options.dryRun ? Number((found[0] as { count: string }).count) : found.length
-          if (!options.dryRun && count > 0) await audit('retention.applied', { resource: { type: 'table', id: policy.table }, actor: 'fellow:retention', data: { days: policy.days, rows: count } })
-          return count
-        })
-        results.push({ tenant: tenant.slug, module: module.id, table: policy.table, days: policy.days, rows })
-      }
-    }
-    if (options.auditDays && !options.dryRun) {
-      const rows = await runAsTenant(tenant.id, () => pruneAudit(options.auditDays!))
-      results.push({ tenant: tenant.slug, module: 'fellow', table: 'fellow_audit_log', days: options.auditDays, rows })
-    }
-  }
-  // Operational records of every tenant: finished jobs and workflows, delivered events, expired idempotency keys.
-  if (!options.dryRun) {
-    const days = options.operationsDays ?? 30
-    results.push(
-      { tenant: '*', module: 'fellow', table: 'fellow_jobs', days, rows: await pruneJobs(days) },
-      { tenant: '*', module: 'fellow', table: 'fellow_workflows', days, rows: await pruneWorkflows(days) },
-      { tenant: '*', module: 'fellow', table: 'fellow_events', days, rows: await pruneEvents(days) },
-      { tenant: '*', module: 'fellow', table: 'fellow_idempotency', days: 0, rows: await pruneIdempotencyKeys() },
-    )
-  }
-  return results
+export function runRetention(project: Project, options: RetentionOptions = {}): Promise<RetentionResult[]> {
+  return applyRetention(project.modules.map((module) => ({ id: module.id, retention: module.manifest?.retention ?? [] })), options)
 }
 
 export interface ExportManifest {

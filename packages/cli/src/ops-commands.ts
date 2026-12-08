@@ -18,6 +18,7 @@ import {
   retryJob,
   runAsTenant,
   runDueSchedules,
+  dispatchDailyRetention,
   runJobs,
   signalWorkflow,
   sql,
@@ -212,13 +213,13 @@ async function runTool(command: string[]): Promise<{ code: number; stdout: strin
 export const opsCommands: Command[] = [
   {
     name: 'work',
-    summary: 'Run a worker: jobs, durable event deliveries, workflows, the cron scheduler and overdue workflow recovery.',
+    summary: 'Run a worker: jobs, durable event deliveries, workflows, the cron scheduler, the daily data retention and overdue workflow recovery.',
     usage: 'fellow work [--queue default,mail] [--concurrency 4] [--once] [--no-scheduler]',
     options: [
       { name: 'queue', type: 'string', description: 'Comma-separated queues. Default: default.' },
       { name: 'concurrency', type: 'string', description: 'Jobs run at the same time. Default: 4.' },
       { name: 'once', type: 'boolean', description: 'Process what is ready, then exit (cron jobs, tests, CI).' },
-      { name: 'no-scheduler', type: 'boolean', description: 'Do not run cron schedules in this worker.' },
+      { name: 'no-scheduler', type: 'boolean', description: 'Do not run cron schedules or the daily retention in this worker.' },
     ],
     mutates: true,
     run: (context) =>
@@ -228,6 +229,7 @@ export const opsCommands: Command[] = [
         const scheduler = !context.flags['no-scheduler']
         if (context.flags.once) {
           const scheduled = scheduler ? await runDueSchedules() : 0
+          const retention = scheduler ? await dispatchDailyRetention() : false
           const resumed = await resumeOverdueWorkflows()
           const totals = { processed: 0, completed: 0, retried: 0, dead: 0 }
           for (;;) {
@@ -235,7 +237,7 @@ export const opsCommands: Command[] = [
             for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += result[key]
             if (result.processed === 0) break
           }
-          return { data: { queues, scheduled, resumed, ...totals }, text: `Processed ${totals.processed} job(s): ${totals.completed} completed, ${totals.retried} retried, ${totals.dead} dead. Scheduled ${scheduled}, resumed ${resumed} workflow(s).` }
+          return { data: { queues, scheduled, retention, resumed, ...totals }, text: `Processed ${totals.processed} job(s): ${totals.completed} completed, ${totals.retried} retried, ${totals.dead} dead. Scheduled ${scheduled}${retention ? ' and the daily retention' : ''}, resumed ${resumed} workflow(s).` }
         }
         let lastMinute = -1
         const worker = startWorker({
@@ -245,7 +247,10 @@ export const opsCommands: Command[] = [
             const minute = Math.floor(Date.now() / 60_000)
             if (minute === lastMinute) return
             lastMinute = minute
-            if (scheduler) await runDueSchedules()
+            if (scheduler) {
+              await runDueSchedules()
+              await dispatchDailyRetention()
+            }
             await resumeOverdueWorkflows()
           },
         })

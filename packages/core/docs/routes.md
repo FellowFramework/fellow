@@ -54,6 +54,35 @@ export default defineRoute({
 
 You can also set headers manually with `appendResponseHeader('location', url)` alongside `status: 302` and `output: z.null()`.
 
+## Public routes (`access: 'public'`)
+
+A route anyone may call without logging in, such as a contact form, a guest check-in or a badge lookup, declares
+`access: 'public'` and `tenant: 'none'` (a public route cannot require a tenant: FW-ROUTE-010). Without a login
+there is no identity to count, so limit requests **per client IP**:
+
+```ts
+import { defineRoute, rateLimit, z } from '@fellowframework/core'
+
+export default defineRoute({
+  id: 'meetings.checkin.create',
+  method: 'POST',
+  path: '/api/meetings/checkin',
+  input: { body: z.object({ code: z.string().length(8), name: z.string().min(1).max(120) }) },
+  output: z.object({ ok: z.boolean() }),
+  access: 'public',
+  tenant: 'none',
+  middleware: [rateLimit({ limit: 30, window: 60, by: 'ip' })],
+  handler: async ({ input }) => checkIn(input.body), // the service finds the tenant from the code
+})
+```
+
+`fellow make:route <module>.<resource>.<action> --public [--limit 30]` writes this route (no permission is added to
+the manifest) and a test that calls it anonymously and proves the 31st request in a minute from one IP gets `429`
+while another IP is unaffected. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` (see [Middleware](#middleware)):
+otherwise every visitor shares the proxy's IP and its budget. Validate every field in `input` and return only what a
+stranger may see; when the work belongs to a tenant, resolve it in the service (from a code, a signed token) and run
+it with `runAsTenant`.
+
 ## External signed webhooks (`signature: 'external'`)
 
 Third-party webhooks often send a non-Bearer `Authorization` header (such as a provider JWT), a custom `content-type` (such as `application/webhook+json`), and require the exact raw body bytes to verify an HMAC or JWT signature. Declare `signature: 'external'` with `access: 'public'` and `tenant: 'none'` (enforced by `FW-ROUTE-012`; satisfies `FW-ROUTE-005` without `input.body`):
@@ -132,6 +161,14 @@ by client IP by default; exceeding it gives 429 `rate_limit.exceeded` with `Retr
 from the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of proxies every request passes through
 (`true` is one): the IP is then read from the right of `X-Forwarded-For`, where those proxies append what they saw,
 so entries a client writes on its own (to the left) never change its rate-limit counter or the audit IP.
+
+## Files
+
+A handler's result is always JSON (or nothing, for `204` and redirects): a route never streams a file. To let the
+browser show or download a stored file, return a temporary URL from `storage.temporaryUrl(path)` in the output, and
+the browser fetches the file from it. On S3 it is a presigned bucket URL; on the local disk and other disks it is a
+Fellow URL (`/__fellow/files/...`) signed with `FELLOW_SECRET` and served with safe headers. Authorization stays in
+the route that returns the URL ([ADR 0031](adr/0031-files-reach-the-browser-through-signed-urls.md), `fellow docs services`).
 
 ## Errors
 

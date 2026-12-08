@@ -258,4 +258,45 @@ describe.skipIf(!enabled)('retention and export', () => {
       await getPool().unsafe('drop table if exists fwtest_events')
     }
   })
+  test('fellow work queues fellow.retention once a day from the UTC hour, and the job applies the registered manifests', async () => {
+    const { dispatchDailyRetention, listSchedules, resetDailyRetention, runJobs } = await import('../src')
+    const key = 'fellow.retention:2199-01-01'
+    await getPool().unsafe(`
+      drop table if exists fwtest_daily;
+      create table fwtest_daily (id serial primary key, tenant_id uuid not null, created_at timestamptz not null);
+      alter table fwtest_daily enable row level security;
+      alter table fwtest_daily force row level security;
+      create policy tenant_isolation on fwtest_daily
+        using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+        with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);`)
+    await getPool()`delete from fellow_jobs where idempotency_key = ${key}`
+    registerApp({
+      modules: [{ id: 'fwdaily', version: '1.0.0', fellow: '^1.0.0-alpha.0', retention: [{ table: 'fwtest_daily', days: 7, description: 'Daily test rows' }] }],
+      retention: { hour: 4 },
+    })
+    try {
+      await asTenant(tenantA, `insert into fwtest_daily (tenant_id, created_at) values ('${tenantA}', now() - interval '8 days'), ('${tenantA}', now())`)
+      resetDailyRetention()
+      expect(await dispatchDailyRetention(new Date('2199-01-01T03:59:00Z'))).toBe(false) // before the hour
+      expect(await dispatchDailyRetention(new Date('2199-01-01T04:00:00Z'))).toBe(true)
+      expect(await dispatchDailyRetention(new Date('2199-01-01T04:01:00Z'))).toBe(false) // already queued here
+      resetDailyRetention() // another worker, or the next `fellow work --once`
+      expect(await dispatchDailyRetention(new Date('2199-01-01T05:00:00Z'))).toBe(false)
+      expect(await getPool()`select count(*)::int as n from fellow_jobs where idempotency_key = ${key}`).toEqual([{ n: 1 }])
+      expect(listSchedules().find((schedule) => schedule.name === 'fellow.retention')).toMatchObject({ cron: '0 4 * * *', job: 'fellow.retention', tenants: 'none' })
+
+      for (let round = 0; round < 10; round++) if ((await runJobs({ queues: ['default'], max: 50 })).processed === 0) break
+      expect(await getPool()`select status from fellow_jobs where idempotency_key = ${key}`).toEqual([{ status: 'completed' }])
+      expect(await asTenant(tenantA, 'select count(*)::int as n from fwtest_daily')).toEqual([{ n: 1 }])
+
+      registerApp({ retention: false })
+      resetDailyRetention()
+      expect(await dispatchDailyRetention(new Date('2199-01-02T12:00:00Z'))).toBe(false)
+      expect(listSchedules().some((schedule) => schedule.name === 'fellow.retention')).toBe(false)
+    } finally {
+      registerApp({ retention: undefined })
+      await getPool()`delete from fellow_jobs where idempotency_key = ${key}`
+      await getPool().unsafe('drop table if exists fwtest_daily')
+    }
+  })
 })

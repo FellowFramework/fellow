@@ -57,6 +57,14 @@ export interface AppDefinition {
    * (queues, workers, dead jobs, workflows, schedules, error groups and audit chain). Off unless set.
    */
   opsDashboard?: boolean | OpsDashboardOptions
+  /**
+   * Data retention run by the worker. Every day, from `hour` (UTC, default 3), `fellow work` queues one
+   * `fellow.retention` job that deletes what each module's `retention` declares, prunes the audit log when
+   * `FELLOW_AUDIT_RETENTION_DAYS` is set, and removes Fellow's finished jobs, workflows, delivered events, expired
+   * idempotency keys and sessions (`FELLOW_OPERATIONS_RETENTION_DAYS`, default 30). `false` turns it off, for
+   * deployments that run `fellow retention:run` on their own schedule. See `fellow docs operations`.
+   */
+  retention?: false | { hour?: number }
   /** Called for every unexpected (5xx) error, after it was logged. */
   onError?: (error: unknown, details: { requestId: string; route?: string }) => void
 }
@@ -120,6 +128,10 @@ export function buildIdentity(input: {
 /** Applies an `app.ts` definition: registers it, then runs its `boot` hook. */
 export async function bootApp(setup: AppDefinition & { boot?: () => void | Promise<void> }): Promise<void> {
   const { boot, ...definition } = setup
+  const hour = definition.retention ? definition.retention.hour : undefined
+  if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
+    throw new Error(`Fellow: retention.hour in app.ts must be a whole UTC hour from 0 to 23, got ${hour}.`)
+  }
   registerApp(definition)
   await boot?.()
 }

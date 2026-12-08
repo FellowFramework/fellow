@@ -28,6 +28,35 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.28
+
+- **Read this first: `fellow work` now deletes expired data once a day (ADR 0032).** If a module declares
+  `retention` and you never scheduled `fellow retention:run`, an upgraded worker deletes every row older than those
+  policies within a minute of starting, if it starts after 03:00 UTC (otherwise at 03:00 UTC that day). The same run deletes finished jobs, workflows and delivered events older than
+  `FELLOW_OPERATIONS_RETENTION_DAYS` (default 30), expired sessions and idempotency keys, and audit entries older
+  than `FELLOW_AUDIT_RETENTION_DAYS` when set. Before upgrading the worker:
+
+  ```bash
+  fellow retention:run --dry-run   # rows each module policy would delete, per tenant
+  ```
+
+  To keep running it yourself, add `retention: false` to `defineApp` in `app.ts`; to move it, `retention: { hour: 5 }`
+  (UTC). If you already run `fellow retention:run` from a cron job, you can remove it (running both is harmless).
+  The two variables keep their meaning, `0` included (`FELLOW_AUDIT_RETENTION_DAYS=0` is off); a value that is not
+  a whole number of days now fails with `config.invalid` instead of being read as `NaN`.
+- With `--json`, and in `fellow mcp`, application logs written during a command now go to stderr, so stdout holds
+  only the JSON object (or the protocol). A script that read `info` log lines from the stdout of `fellow work --json`
+  reads them from stderr.
+- **`storage.temporaryUrl` works on the local disk (ADR 0031).** It used to throw `storage.unsupported` outside S3; it
+  now returns a signed `/__fellow/files/...` URL that the server delivers. Nothing to change. If you worked around it
+  (a file kept as a `data:` URI in a table, a route that returns base64), you can store the file with `storage.put`
+  and return `storage.temporaryUrl(path)` instead (`fellow docs services`). A custom `StorageDisk` with its own
+  `temporaryUrl` receives a third argument, `{ download? }`, which it may ignore. Lifetimes outside 1 second to
+  7 days now throw `storage.invalid_expiry` on every disk (S3 refused longer ones already).
+- New generator options, nothing to migrate: `make:route --public [--limit 30]` (public route rate limited per IP),
+  `make:schedule --tenants none` (one maintenance job instead of one per tenant), and `--table <name>` on
+  `make:entity` / `make:resource` (a table name other than the English plural).
+
 ## 1.0.0-alpha.27
 
 - `fellow task:new` numbers a task after the highest number in `.fellow/tasks/`, so a deleted task, or one that exists

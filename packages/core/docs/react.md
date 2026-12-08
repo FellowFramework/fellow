@@ -83,6 +83,13 @@ export default function Index({ title }: { title: string }) {
 }
 ```
 
+## Showing stored files
+
+A page shows an uploaded file (a logo, a scanned document) through a URL its props carry: the page handler returns
+`storage.temporaryUrl(path)` and the component uses it as is, `<img src={logoUrl} />` or `<a href={minutesUrl}>`.
+Nothing React-specific is involved; the URL is signed for the local disk and presigned on S3
+(`fellow docs services`).
+
 ## Calling routes imperatively (`api.call`)
 
 When triggering a route outside a form or query hook (for example from a button click, effect, or callback), call `api.call(routeId, args)` directly — inputs and return types are inferred from `src/fellow.gen.ts` and the session CSRF token is sent automatically:

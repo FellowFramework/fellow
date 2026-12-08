@@ -21,7 +21,10 @@ async function loadChecked(root: string): Promise<Project> {
   return project
 }
 
-/** Framework endpoints: liveness, readiness, SSE stream, application knowledge and the Web Operations Dashboard. */
+/**
+ * Framework endpoints: liveness, readiness, SSE stream, application knowledge, the Web Operations Dashboard and
+ * signed file downloads (`storage.temporaryUrl` on disks that cannot presign).
+ */
 export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/health', method: 'GET', handler: join(import.meta.dir, 'handlers/health.ts') },
   { route: '/__fellow/ready', method: 'GET', handler: join(import.meta.dir, 'handlers/ready.ts') },
@@ -29,6 +32,7 @@ export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/knowledge.txt', method: 'GET', handler: join(import.meta.dir, 'handlers/knowledge.ts') },
   { route: '/__fellow/ops', method: 'GET', handler: join(import.meta.dir, 'handlers/ops.ts') },
   { route: '/__fellow/ops.json', method: 'GET', handler: join(import.meta.dir, 'handlers/ops-json.ts') },
+  { route: '/__fellow/files/**', method: 'GET', handler: join(import.meta.dir, 'handlers/files.ts') },
 ]
 
 function handlersOf(project: Project): NitroHandlerEntry[] {

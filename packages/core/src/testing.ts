@@ -16,7 +16,7 @@ import { executePage, type FellowPage } from './page'
 import { isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
 import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
-import { configureStorage, memoryDisk } from './storage'
+import { configureStorage, FILES_PATH, memoryDisk, serveSignedFile } from './storage'
 
 export interface CallOptions {
   params?: Record<string, string>
@@ -201,6 +201,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     const url = new URL(request.url)
     if (request.method === 'GET' && url.pathname === '/__fellow/health') return parse(healthHandler())
     if (request.method === 'GET' && url.pathname === '/__fellow/ready') return parse(await readinessHandler())
+    if (url.pathname.startsWith(FILES_PATH)) return parse(await serveSignedFile(request))
     let methodMismatch = false
     for (const { contract, regex } of table) {
       const match = regex.exec(url.pathname)

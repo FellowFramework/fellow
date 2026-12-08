@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/cli",
-  "version": "1.0.0-alpha.27",
+  "version": "1.0.0-alpha.28",
   "description": "Fellow Framework CLI and compact-JSON MCP server: Stack Advisor, generators, native bun check, 11-language context packs, live dev/schema introspection and diagnostics.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/cli",

@@ -3,6 +3,22 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.28 (2026-12-08)
+
+### Features
+
+- **Stored files reach the browser on every disk:** `storage.temporaryUrl(path, seconds, { download })` no longer throws `storage.unsupported` outside S3. On the local disk (the default) and any disk without its own URLs it returns `/__fellow/files/<key>?expires=&signature=`, an HMAC-SHA256 URL signed with `FELLOW_SECRET` (and still accepted under `FELLOW_SECRET_PREVIOUS` during a rotation) that Fellow serves in dev, `bun` builds, the compiled profile and test apps. Images, PDF, text, audio and video show inline; HTML, SVG and other types download. Every response is sandboxed (`Content-Security-Policy: …; sandbox`, `nosniff`, `no-referrer`), privately cached until the URL expires, and supports byte ranges. The expiry is rounded so a page rendered again gets the same URL and the browser cache hits. `download` names the file on S3 too. Routes stay JSON (ADR 0031).
+- **Retention runs daily in `fellow work`:** the worker queues one `fellow.retention` job a day from 03:00 UTC (idempotent per UTC date, so many workers or an hourly `fellow work --once` run it exactly once). It applies module `retention` policies per tenant, `FELLOW_AUDIT_RETENTION_DAYS`, `FELLOW_OPERATIONS_RETENTION_DAYS` and now also prunes expired sessions. `retention: { hour }` in `app.ts` moves it, `retention: false` turns it off; `fellow schedule:list` and the operations dashboard show it (ADR 0032). **It deletes data on the first day after upgrading** if module policies were never run: see the upgrade notes.
+- **`make:route --public [--limit 30]`:** writes a public route (`access: 'public'`, `tenant: 'none'`, `rateLimit` per IP) without adding a permission, and a test that proves anonymous access and the `429` after the limit.
+- **`make:schedule --tenants each|none`:** `none` writes `tenants: 'none'` and a comment on how a maintenance job reaches tenant rows; the comment no longer says "for each active tenant" for it.
+- **`--table <name>` on `make:entity` and `make:resource`:** names the table instead of `<module>_<English plural>` (the module prefix is added when missing; checked for snake_case and 63 characters). Later generators for that entity read the table from the entity file.
+
+### Fixes
+
+- `pruneSessions` said the scheduler ran it; nothing did. The daily retention does now.
+- **`--json` and `fellow mcp` keep stdout clean:** application logs written while a command runs (a job's `log.info` during `fellow work --once --json`, for example) went to stdout and broke the single JSON object, or the MCP protocol. In those modes they go to stderr, still as JSON lines.
+- `FELLOW_AUDIT_RETENTION_DAYS` and `FELLOW_OPERATIONS_RETENTION_DAYS` with a value that is not a whole number of days fail with `config.invalid` instead of being read as `NaN` (`0` keeps its meaning).
+
 ## 1.0.0-alpha.27 (2026-12-08)
 
 ### Fixes

@@ -364,6 +364,18 @@ ${
 // ── Commands ───────────────────────────────────────────────────────────────
 
 const fieldsOption = { name: 'fields', type: 'string' as const, description: 'Comma-separated fields: name:type[?]. Types: string, text, int, number, bool, uuid, timestamp.' }
+const tableOption = {
+  name: 'table',
+  type: 'string' as const,
+  description: 'Table name instead of <module>_<English plural>, e.g. votacoes (the module prefix is added). Route paths and labels keep the English plural.',
+}
+
+function tableFlag(context: { flags: Record<string, unknown> }): string | undefined {
+  const value = context.flags.table
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !value) throw new UsageError('--table needs a name, e.g. --table votacoes.')
+  return value
+}
 
 export const generatorCommands: Command[] = [
   {
@@ -381,11 +393,11 @@ export const generatorCommands: Command[] = [
   {
     name: 'make:entity',
     summary: 'Create an entity: schema plus a tenant-isolated migration.',
-    usage: 'fellow make:entity <module>.<entity> --fields title:string,notes:text?',
-    options: [fieldsOption, ...GENERATOR_OPTIONS],
+    usage: 'fellow make:entity <module>.<entity> --fields title:string,notes:text? [--table <name>]',
+    options: [fieldsOption, tableOption, ...GENERATOR_OPTIONS],
     mutates: true,
     async run(context) {
-      const names = resourceNames(requireArg(context, 0, 'module.entity'))
+      const names = resourceNames(requireArg(context, 0, 'module.entity'), { table: tableFlag(context), root: context.root })
       requireModule(context, names.module)
       return executePlan(context, entityFiles(context, names, parseFields(context.flags.fields as string | undefined)))
     },
@@ -393,16 +405,17 @@ export const generatorCommands: Command[] = [
   {
     name: 'make:resource',
     summary: 'Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.',
-    usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--page] [--locale en|pt-BR|es]',
+    usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--table <name>] [--page] [--locale en|pt-BR|es]',
     options: [
       fieldsOption,
+      tableOption,
       { name: 'page', type: 'boolean', description: 'Also create an index page (list + create form).' },
       { name: 'locale', type: 'string', description: 'UI language for generated pages: en (default), pt-BR, or es.' },
       ...GENERATOR_OPTIONS,
     ],
     mutates: true,
     async run(context) {
-      const names = resourceNames(requireArg(context, 0, 'module.entity'))
+      const names = resourceNames(requireArg(context, 0, 'module.entity'), { table: tableFlag(context), root: context.root })
       requireModule(context, names.module)
       const fields = parseFields(context.flags.fields as string | undefined)
       const notes: Diagnostic[] = []
@@ -428,11 +441,13 @@ export const generatorCommands: Command[] = [
   },
   {
     name: 'make:route',
-    summary: 'Create a route contract with its permission and a test.',
-    usage: 'fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...]',
+    summary: 'Create a route contract and its test: guarded by a new permission, or public and rate limited by IP (--public).',
+    usage: 'fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...] [--public [--limit 30]]',
     options: [
       { name: 'method', type: 'string', description: 'HTTP method. Default: GET.' },
       { name: 'path', type: 'string', description: 'Route path. Default: /api/<module>/<resource>/<action>.' },
+      { name: 'public', type: 'boolean', description: "No login: access 'public', tenant 'none', rate limited by client IP. No permission is added." },
+      { name: 'limit', type: 'string', description: 'With --public: requests per minute allowed from one IP. Default: 30.' },
       ...GENERATOR_OPTIONS,
     ],
     mutates: true,
@@ -447,21 +462,43 @@ export const generatorCommands: Command[] = [
       const path = String(context.flags.path ?? `/api/${module}/${resource}/${action}`)
       const params = [...path.matchAll(/:([A-Za-z_][\w]*)/g)].map((match) => match[1]!)
       const hasBody = ['POST', 'PUT', 'PATCH'].includes(method)
+      const isPublic = !!context.flags.public
+      if (!isPublic && context.flags.limit !== undefined) throw new UsageError('--limit applies to public routes only: add --public.')
+      const limit = Number(context.flags.limit ?? 30)
+      if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) throw new UsageError(`--limit must be a whole number of requests per minute from 1 to 10000, got "${context.flags.limit}".`)
       const input = [
         params.length > 0 ? `params: z.object({ ${params.map((name) => `${name}: z.string().min(1)`).join(', ')} })` : '',
         hasBody ? 'body: z.object({})' : '',
       ].filter(Boolean)
       const notes: Diagnostic[] = []
-      const manifest = addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
-      const call = [
-        `identity: testIdentity({ permissions: ['${id}'] })`,
-        params.length > 0 ? `params: { ${params.map((name) => `${name}: 'sample'`).join(', ')} }` : '',
-        hasBody ? 'body: {}' : '',
-      ].filter(Boolean)
-      const files: PlannedFile[] = [
-        {
-          path: `modules/${module}/routes/${resource}.${action}.ts`,
-          content: `import { defineRoute, z } from '@fellowframework/core'
+      const manifest = isPublic ? null : addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
+      const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: 'sample'`).join(', ')} }` : '', hasBody ? 'body: {}' : ''].filter(Boolean)
+      const call = [`identity: testIdentity({ permissions: ['${id}'] })`, ...sample]
+      const route = isPublic
+        ? `import { defineRoute, rateLimit, z } from '@fellowframework/core'
+
+/**
+ * Public: anyone can call it, without login or tenant. Every request counts against the caller's IP: more than
+ * ${limit} in a minute answers 429 \`rate_limit.exceeded\` with Retry-After. Behind a reverse proxy, set FELLOW_TRUST_PROXY
+ * or every visitor shares the proxy's IP (fellow docs routes). Validate everything in \`input\` and return only what
+ * a stranger may see.
+ */
+export default defineRoute({
+  id: '${id}',
+  method: '${method}',
+  path: '${path}',
+  summary: '${pascal(action)} ${words(resource)}',
+${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.object({ ok: z.boolean() }),
+  access: 'public',
+  tenant: 'none',
+  middleware: [rateLimit({ limit: ${limit}, window: 60, by: 'ip' })],
+  handler: async () => {
+    // TODO: call a service from ../services and return a value matching \`output\`.
+    return { ok: true }
+  },
+})
+`
+        : `import { defineRoute, z } from '@fellowframework/core'
 
 export default defineRoute({
   id: '${id}',
@@ -476,11 +513,39 @@ ${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.obje
     return { ok: true }
   },
 })
-`,
-        },
-        {
-          path: `modules/${module}/tests/${resource}.${action}.test.ts`,
-          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+`
+      const anonymous = `{ ${sample.join(', ')}${sample.length > 0 ? ', ' : ''}`
+      const test = isPublic
+        ? `import { afterAll, beforeAll, expect, setSystemTime, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp()
+})
+afterAll(() => app.close())
+
+test('${id} answers anonymous callers', async () => {
+  const response = await app.call('${id}', ${anonymous}ip: '203.0.113.10' })
+  expect(response.status).toBe(200)
+  expect(response.body).toEqual({ ok: true })
+})
+
+test('${id} allows ${limit} requests a minute per IP, then answers 429', async () => {
+  setSystemTime(new Date('2030-01-01T00:00:01Z')) // one fixed-window minute for the whole test
+  try {
+    const ip = '203.0.113.20' // its own address: the counters are shared with the other tests
+    for (let request = 0; request < ${limit}; request++) expect((await app.call('${id}', ${anonymous}ip })).status).toBe(200)
+    const limited = await app.call('${id}', ${anonymous}ip })
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get('retry-after')).toBeTruthy()
+    expect((await app.call('${id}', ${anonymous}ip: '203.0.113.21' })).status).toBe(200) // another visitor is not affected
+  } finally {
+    setSystemTime()
+  }
+})
+`
+        : `import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
@@ -499,8 +564,10 @@ test('${id} rejects anonymous and unauthorized callers', async () => {
   expect((await app.call('${id}', { ${call.slice(1).join(', ')} })).status).toBe(401)
   expect((await app.call('${id}', { ${['identity: testIdentity()', ...call.slice(1)].join(', ')} })).status).toBe(403)
 })
-`,
-        },
+`
+      const files: PlannedFile[] = [
+        { path: `modules/${module}/routes/${resource}.${action}.ts`, content: route },
+        { path: `modules/${module}/tests/${resource}.${action}.test.ts`, content: test },
       ]
       return executePlan(context, [...(manifest ? [manifest] : []), ...files], notes)
     },

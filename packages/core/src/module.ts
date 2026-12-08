@@ -55,7 +55,7 @@ export const moduleManifestSchema = z.object({
       }),
     )
     .default([])
-    .describe('Data retention: rows of a module table older than `days` (by `column`) are deleted by `fellow retention:run`, per tenant.'),
+    .describe('Data retention: rows of a module table older than `days` (by `column`) are deleted per tenant, every day by `fellow work` (unless `retention: false` in app.ts) and on demand by `fellow retention:run`.'),
 })
 
 export type ModuleManifestInput = z.input<typeof moduleManifestSchema>

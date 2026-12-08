@@ -153,3 +153,7 @@ does exactly that.
 - **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.
 - **Not-found page.** `errorPage` in `app.ts` applies to Fellow's Nitro server only. In an Astro site, write
   `src/pages/404.astro` as usual.
+- **Stored files.** `storage.temporaryUrl` returns a presigned bucket URL on S3, which works anywhere. On the local
+  disk it returns a Fellow URL (`/__fellow/files/...`) that only Fellow's Nitro server serves: an Astro site does not
+  mount it (Astro does not route `src/pages/` entries starting with `_`). Use S3 storage for files an Astro site
+  shows.

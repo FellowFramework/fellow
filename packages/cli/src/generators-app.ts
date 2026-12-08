@@ -1200,7 +1200,7 @@ export const appGeneratorCommands: Command[] = [
     options: [{ name: 'abilities', type: 'string', description: 'Comma-separated abilities. Default: view,update,delete.' }, ...GENERATOR_OPTIONS],
     mutates: true,
     async run(context) {
-      const n = resourceNames(requireArg(context, 0, 'module.entity'))
+      const n = resourceNames(requireArg(context, 0, 'module.entity'), { root: context.root })
       requireModule(context, n.module)
       const abilities = String(context.flags.abilities ?? 'view,update,delete').split(',').map((a) => assertIdentifier(a.trim(), 'Ability'))
       const hasEntity = existsSync(join(context.root, `modules/${n.module}/entities/${n.entity}.ts`))
@@ -1428,7 +1428,7 @@ export default defineConfig({
     options: [fieldsOption, ...GENERATOR_OPTIONS],
     mutates: true,
     async run(context) {
-      const n = resourceNames(requireArg(context, 0, 'module.entity'))
+      const n = resourceNames(requireArg(context, 0, 'module.entity'), { root: context.root })
       requireModule(context, n.module)
       const entityPath = join(context.root, `modules/${n.module}/entities/${n.entity}.ts`)
       if (!existsSync(entityPath)) {

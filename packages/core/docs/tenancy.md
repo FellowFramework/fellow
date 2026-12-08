@@ -119,8 +119,10 @@ Modules declare how long their data lives, in the manifest:
 retention: [{ table: 'records_access_logs', days: 365, column: 'created_at', description: 'Access logs' }],
 ```
 
-`fellow retention:run [--dry-run]` applies the policies per registered tenant, inside its context, and audits each
-deletion. A module can only expire its own tables (FW-MOD-009). `FELLOW_AUDIT_RETENTION_DAYS` also prunes the audit log.
+`fellow work` applies the policies once a day (from 03:00 UTC unless `retention` in `app.ts` says otherwise, or
+`retention: false` turns it off), per registered tenant, inside its context, and audits each deletion as
+`retention.applied`; `fellow retention:run [--dry-run]` does it on demand (`fellow docs operations`). A module can
+only expire its own tables (FW-MOD-009). `FELLOW_AUDIT_RETENTION_DAYS` also prunes the audit log.
 
 ## Export
 

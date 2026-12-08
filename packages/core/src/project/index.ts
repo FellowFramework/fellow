@@ -35,5 +35,6 @@ export {
   type RlsPolicySchema,
   type TableSchema,
 } from './schema'
-export { exportTenant, runRetention, type ExportManifest, type RetentionResult } from './tenant-data'
+export { exportTenant, runRetention, type ExportManifest } from './tenant-data'
+export type { RetentionOptions, RetentionResult } from '../retention'
 export { bootProject } from './boot'

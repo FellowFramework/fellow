@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -31,6 +31,22 @@ describe.skipIf(!enabled)('operations commands', () => {
     const { exitCode, result } = await fellow(example, 'work', '--once')
     expect(exitCode).toBe(0)
     expect(result.data).toMatchObject({ queues: ['default'] })
+  })
+
+  test('work --once queues and runs the daily retention, and its info logs stay off the --json stdout', async () => {
+    const { closeDb, getPool } = await import('@fellowframework/core')
+    const key = `fellow.retention:${new Date().toISOString().slice(0, 10)}`
+    try {
+      if (new Date().getUTCHours() < 3) return // before the default hour the worker does not queue it
+      await getPool()`delete from fellow_jobs where idempotency_key = ${key}`
+      const { exitCode, result } = await fellow(example, 'work', '--once') // JSON.parse fails if a log line reaches stdout
+      expect(exitCode).toBe(0)
+      expect(result.data).toMatchObject({ retention: true })
+      expect(await getPool()`select status from fellow_jobs where idempotency_key = ${key}`).toEqual([{ status: 'completed' }])
+      expect((await fellow(example, 'work', '--once')).result.data.retention).toBe(false) // once a day
+    } finally {
+      await closeDb()
+    }
   })
 
   test('queue:status and schedule:list read the real state', async () => {
@@ -81,6 +97,13 @@ test('make:job, make:workflow, make:schedule and make:channel generate code that
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build', '--cron', 'bad')).exitCode).toBe(2)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'billing.x')).exitCode).toBe(2)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build')).exitCode).toBe(0)
+  expect(readFileSync(join(app, 'modules/reports/schedules/nightly.ts'), 'utf8')).not.toContain('tenants:')
+  expect((await fellow(app, 'make:schedule', 'reports.purge', '--job', 'reports.report.build', '--tenants', 'all')).exitCode).toBe(2)
+  expect((await fellow(app, 'make:schedule', 'reports.purge', '--job', 'reports.report.build', '--tenants', 'none')).exitCode).toBe(0)
+  const purge = readFileSync(join(app, 'modules/reports/schedules/purge.ts'), 'utf8')
+  expect(purge).toContain("tenants: 'none' })")
+  expect(purge).toContain('without a tenant')
+  expect(purge).not.toContain('for each active tenant')
   expect((await fellow(app, 'make:channel', 'reports.reports', '--permission', 'reports.report.read')).exitCode).toBe(0)
   const { result } = await fellow(app, 'check', '--no-types')
   expect(result.diagnostics.filter((d) => d.id.startsWith('FW-JOB') || d.id.startsWith('FW-LOAD'))).toEqual([])

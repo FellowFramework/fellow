@@ -58,6 +58,13 @@ const form = useForm(api, 'records.documents.create', { title: '' }, { schema: d
 </script>
 ```
 
+## Showing stored files
+
+A page shows an uploaded file (a logo, a scanned document) through a URL its props carry: the page handler returns
+`storage.temporaryUrl(path)` and the component uses it as is, `<img :src="logoUrl">` or
+`<a :href="minutesUrl">`. Nothing Vue-specific is involved; the URL is signed for the local disk and presigned on
+S3 (`fellow docs services`).
+
 ## Help inside the application
 
 `<fellow-ask>` answers questions from the application's own `docs/` and contracts, on the user's device. Import
