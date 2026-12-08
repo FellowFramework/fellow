@@ -57,6 +57,13 @@ Because the same release image runs both web (`bun .output/server/index.mjs`) an
 Deploy both from the same release. On `SIGTERM` the worker finishes running jobs; the web process should be taken out
 of rotation through `/__fellow/ready` first (see `fellow docs operations`).
 
+## Caching
+
+The client build writes every script, stylesheet and font under `public/_fellow/` with a content hash in its name,
+and the server sends them with `Cache-Control: public, max-age=31536000, immutable`: a returning visitor reuses them
+without asking the server, and a CDN in front can keep them. A missing `/_fellow/` file is `404` with `no-store`.
+Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cache header, so a deploy shows at once.
+
 ## Environment
 
 | Variable | Required | Meaning |

@@ -21,6 +21,18 @@ modules/<id>/
   tests/<name>.test.ts    bun:test tests.
 ```
 
+## Stylesheets and static files
+
+- A font a stylesheet names with a relative URL (`url("./fonts/inter-latin.woff2")`, in a `.css`, Sass file or Vue
+  `<style>`) becomes its own file in `public/_fellow/assets/`, with a content hash in the name. It is never inlined into
+  the stylesheet as a `data:` URL: the browser fetches only the subsets `unicode-range` asks for and only the first
+  format it supports. Other small assets (icons, images) may still be inlined by Bun.
+- Files in `public/` are referred to by root-relative URL (`url("/favicon.svg")`) and kept as written.
+- Everything under `/_fellow/` is sent with `Cache-Control: public, max-age=31536000, immutable` (see
+  `fellow docs deployment`); a changed file gets a new name, so visitors never get a stale copy.
+- `fellow dev` serves the application's own files to the browser, never dotfiles or dot-directories (`.env`, `.git`),
+  `node_modules`, the root `storage/`, build output, keys or certificates.
+
 ## Naming
 
 - Module ids, entities and fields: lowercase `snake_case`.

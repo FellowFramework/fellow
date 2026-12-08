@@ -25,6 +25,34 @@ const ASSET = /\.(svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|webm|mp3|wa
 const IDENT = /^[A-Za-z_$][\w$]*$/
 
 /**
+ * Files the dev module server may send (`@fs`, `@raw`): inside the application, and never a dotfile or a file in a
+ * dot-directory (`.env`, `.git`, `.output`), in `node_modules`, in the root `storage/` or `dist/`, or a key or
+ * certificate. Anything else in the project, secrets included, stays unreadable through the dev port. A module named
+ * `storage` is still served: only the root directories are refused.
+ */
+export function isServableDevFile(root: string, file: string): boolean {
+  if (!file.startsWith(root + sep)) return false
+  const parts = relative(root, file).split(sep)
+  if (parts.some((part) => part.startsWith('.') || part === 'node_modules')) return false
+  if (parts[0] === 'storage' || parts[0] === 'dist') return false
+  return !/\.(?:pem|key|crt|cer|p12|pfx)$/i.test(file)
+}
+
+/**
+ * In dev a stylesheet reaches the page as a `<style>` element, where a relative `url()` resolves against the page
+ * URL, not the stylesheet. Points each relative `url()` (and `~/`) at the file itself, served raw.
+ */
+export function rewriteCssUrls(css: string, root: string, dir: string): string {
+  return css.replace(/url\(\s*(["']?)([^"')]+?)\1\s*\)/g, (match, _quote: string, url: string) => {
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/|#)/i.test(url)) return match
+    const [, path = url, suffix = ''] = /^([^?#]*)(.*)$/.exec(url) ?? []
+    const file = path.startsWith('~/') ? join(root, path.slice(2)) : resolve(dir, path)
+    if (!isServableDevFile(root, file)) return match
+    return `url("${DEV_PREFIX}/@raw/${encodeURI(relative(root, file).split(sep).join('/'))}${suffix}")`
+  })
+}
+
+/**
  * Returns true only for paths that belong to the running application (`modules/`, `src/`, `server/`,
  * and root config/entry files). Edits outside the app (e.g. `qa/`, `docs/`, `README.md`, or test files)
  * never trigger a dev-server reload.
@@ -265,10 +293,10 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
     let code: string
     if (file.endsWith('.vue')) {
       const sfc = compileSfc(file, readFileSync(file, 'utf8'), { hmr: true })
-      code = hot + (sfc.css ? `__fellowHot.css(${JSON.stringify(sfc.id)}, ${JSON.stringify(sfc.css)})\n` : '') + sfc.code
+      code = hot + (sfc.css ? `__fellowHot.css(${JSON.stringify(sfc.id)}, ${JSON.stringify(rewriteCssUrls(sfc.css, root, dirname(file)))})\n` : '') + sfc.code
     } else if (/\.(css|s[ac]ss)$/.test(file)) {
       const css = file.endsWith('.css') ? readFileSync(file, 'utf8') : await compileSass(file)
-      code = `${hot}__fellowHot.css(${JSON.stringify(rel)}, ${JSON.stringify(css)})\n`
+      code = `${hot}__fellowHot.css(${JSON.stringify(rel)}, ${JSON.stringify(rewriteCssUrls(css, root, dirname(file)))})\n`
     } else if (ASSET.test(file) || query.has('url')) {
       code = `export default ${JSON.stringify(`${DEV_PREFIX}/@raw/${rel}`)}\n`
     } else if (extname(file) === '.tsx' || extname(file) === '.jsx') {
@@ -357,7 +385,7 @@ export function createModuleServer(root: string, options: ModuleServerOptions) {
           }), { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } })
         }
         const file = resolve(root, decodeURIComponent(path.replace(/^\/@(fs|raw)\//, '')))
-        if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) return new Response('not found', { status: 404 })
+        if (!isServableDevFile(root, file) || !existsSync(file) || !statSync(file).isFile()) return new Response('not found', { status: 404 })
         if (path.startsWith('/@raw/')) return new Response(Bun.file(file), { headers: { 'cache-control': 'no-store' } })
         if (path.startsWith('/@fs/')) {
           const result = await transform(file, url.searchParams)

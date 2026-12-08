@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
-import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, startDev } from '../src/dev'
+import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, isServableDevFile, rewriteCssUrls, startDev } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
 
@@ -190,6 +190,83 @@ test('buildClient keeps root-relative stylesheet URLs (files in public/) and rep
   }
 })
 
+test('buildClient writes stylesheet fonts as hashed files instead of data: URLs inlined in the CSS', async () => {
+  const root = join(import.meta.dir, `.tmp-font-file-${process.pid}`)
+  mkdirSync(join(root, 'src/fonts'), { recursive: true })
+  mkdirSync(join(root, 'src/layouts'), { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'font-file-test', type: 'module' }))
+    writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), "import './app.css'\nimport Shell from './layouts/Shell.vue'\nconsole.log(Shell)\n")
+    // Small files: without the plugin Bun inlines both into the stylesheet, so a browser downloads every subset.
+    writeFileSync(join(root, 'src/fonts/latin.woff2'), 'a'.repeat(2048))
+    writeFileSync(join(root, 'src/fonts/ext.woff2'), 'b'.repeat(2048))
+    writeFileSync(
+      join(root, 'src/app.css'),
+      [
+        '@font-face { font-family: x; src: url(./fonts/latin.woff2) format("woff2"); unicode-range: U+0000-00FF }',
+        '@font-face { font-family: x; src: url("fonts/ext.woff2?v=2") format("woff2"); unicode-range: U+0100-024F }',
+        '@font-face { font-family: y; src: url(~/src/fonts/latin.woff2) format("woff2") }',
+      ].join('\n'),
+    )
+    writeFileSync(join(root, 'src/layouts/Shell.vue'), '<template><main /></template>\n<style>@font-face { font-family: z; src: url(../fonts/ext.woff2) }</style>\n')
+    const { manifest } = await buildClient(root, { production: true })
+    const css = (await Promise.all(manifest.css.map((file) => Bun.file(join(root, 'public', file)).text()))).join('\n')
+    expect(css).not.toContain('data:')
+    const assets = readdirSync(join(root, 'public/_fellow/assets')).sort()
+    expect(assets).toEqual([expect.stringMatching(/^ext-\w+\.woff2$/), expect.stringMatching(/^latin-\w+\.woff2$/)])
+    const [ext, latin] = assets as [string, string]
+    expect(css).toContain(`/_fellow/assets/${latin}`)
+    expect(css).toContain(`/_fellow/assets/${ext}?v=2`)
+    expect(css.split(`/_fellow/assets/${ext}`).length - 1).toBe(2) // app.css and the SFC <style>
+    expect(await Bun.file(join(root, 'public/_fellow/assets', latin)).text()).toBe('a'.repeat(2048))
+
+    // The name follows the content: a changed font gets a new URL, so a year-long cache never serves the old one.
+    writeFileSync(join(root, 'src/fonts/latin.woff2'), 'c'.repeat(2048))
+    await buildClient(root, { production: true })
+    expect(readdirSync(join(root, 'public/_fellow/assets'))).not.toContain(latin)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('dev serves no dotfile, key or ignored directory, and points relative stylesheet url() at the file', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-files-${process.pid}`)
+  mkdirSync(join(root, 'src/fonts'), { recursive: true })
+  try {
+    for (const file of ['src/fonts/a.woff2', 'modules/storage/pages/Files.vue', 'src/dist/x.ts', 'public/logo.svg']) {
+      expect({ file, servable: isServableDevFile(root, join(root, file)) }).toEqual({ file, servable: true })
+    }
+    for (const file of ['.env', '.env.local', '.git/config', 'storage/x.txt', 'node_modules/x/index.js', '.output/server/index.mjs', 'certs/server.pem', 'src/tls.key']) {
+      expect({ file, servable: isServableDevFile(root, join(root, file)) }).toEqual({ file, servable: false })
+    }
+    expect(isServableDevFile(root, join(root, '../outside.txt'))).toBe(false)
+    const rewritten = rewriteCssUrls('a{b:url(./fonts/a.woff2)} c{d:url("fonts/b c.woff2?v=1#x")} e{f:url(/logo.svg)} g{h:url(data:image/png;base64,AA)} i{j:url(~/src/fonts/a.woff2)} k{l:url(../.env)}', root, join(root, 'src'))
+    expect(rewritten).toBe(
+      `a{b:url("${DEV_PREFIX}/@raw/src/fonts/a.woff2")} c{d:url("${DEV_PREFIX}/@raw/src/fonts/b%20c.woff2?v=1#x")} e{f:url(/logo.svg)} g{h:url(data:image/png;base64,AA)} i{j:url("${DEV_PREFIX}/@raw/src/fonts/a.woff2")} k{l:url(../.env)}`,
+    )
+
+    writeFileSync(join(root, 'index.html'), '<html><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    writeFileSync(join(root, 'src/main.ts'), "import './app.css'\n")
+    writeFileSync(join(root, 'src/app.css'), '@font-face { font-family: x; src: url(./fonts/a.woff2) }\n')
+    writeFileSync(join(root, 'src/fonts/a.woff2'), 'font')
+    writeFileSync(join(root, '.env'), 'PROBE=not-a-secret\n')
+    const server = createModuleServer(root, { hmr: false, log: () => {} })
+    try {
+      await server.prepare()
+      const get = (path: string) => fetch(`http://127.0.0.1:${server.port}${DEV_PREFIX}${path}`)
+      expect((await get('/@raw/.env')).status).toBe(404)
+      expect((await get('/@fs/.env')).status).toBe(404)
+      expect(await (await get('/@fs/src/app.css')).text()).toContain(`${DEV_PREFIX}/@raw/src/fonts/a.woff2`)
+      expect(await (await get('/@raw/src/fonts/a.woff2')).text()).toBe('font')
+    } finally {
+      server.stop()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('isWatchedAppPath watches app files and ignores docs, qa, tests and generated outputs', () => {
   expect(isWatchedAppPath('app.ts')).toBe(true)
   expect(isWatchedAppPath('index.html')).toBe(true)
@@ -215,7 +292,9 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
   try {
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'notfound-test', private: true, type: 'module' }))
     writeFileSync(join(root, 'index.html'), '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
-    writeFileSync(join(root, 'src/main.ts'), 'export const booted = true\n')
+    writeFileSync(join(root, 'src/main.ts'), "import './app.css'\nexport const booted = true\n")
+    writeFileSync(join(root, 'src/app.css'), '@font-face { font-family: x; src: url(./brand.woff2) }\n')
+    writeFileSync(join(root, 'src/brand.woff2'), 'font')
     writeFileSync(join(root, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n`)
     writeFileSync(
       join(root, 'modules/home/module.ts'),
@@ -237,7 +316,8 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
       stderr: 'pipe',
     })
     let ready = false
-    for (let i = 0; i < 40; i++) {
+    // Up to 10 s: under a full suite run (nice 19) the server can take more than 4 s to listen.
+    for (let i = 0; i < 100; i++) {
       try {
         if ((await fetch(`http://127.0.0.1:${port}/__fellow/health`)).status === 200) {
           ready = true
@@ -252,6 +332,14 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
     expect((await fetch(`http://127.0.0.1:${port}/does-not-exist`)).status).toBe(404)
     expect((await fetch(`http://127.0.0.1:${port}/_fellow/missing-chunk.js`)).status).toBe(404)
     expect((await fetch(`http://127.0.0.1:${port}/api/does-not-exist`)).status).toBe(404)
+
+    // Hashed client files (scripts, styles, fonts) are cached for a year; a miss is never cached.
+    const assets = readdirSync(join(root, 'public/_fellow/assets'))
+    for (const path of [`/_fellow/assets/${assets[0]}`, ...readdirSync(join(root, 'public/_fellow')).filter((file) => /\.(js|css)$/.test(file)).map((file) => `/_fellow/${file}`)]) {
+      const response = await fetch(`http://127.0.0.1:${port}${path}`)
+      expect({ path, status: response.status, cache: response.headers.get('cache-control') }).toEqual({ path, status: 200, cache: 'public, max-age=31536000, immutable' })
+    }
+    expect((await fetch(`http://127.0.0.1:${port}/_fellow/missing-chunk.js`)).headers.get('cache-control')).toBe('no-store')
 
     // A browser visit gets the page shell with the error page, still 404; API, assets and non-HTML clients stay JSON.
     const html = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }

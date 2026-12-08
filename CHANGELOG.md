@@ -3,6 +3,18 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.25 (2026-12-07)
+
+### Performance
+
+- **Fonts are no longer inlined into the stylesheet:** a font named by a relative `url()` in a `.css`, Sass file or Vue `<style>` is written to `public/_fellow/assets/<name>-<hash>.<ext>` instead of the `data:` URL Bun inlines small assets as. The render-blocking stylesheet stays small, and the browser fetches only the `unicode-range` subsets and the format it uses (ADR 0030).
+- **Client files are cached for a year:** `/_fellow/*` (hashed scripts, stylesheets and fonts) is served with `Cache-Control: public, max-age=31536000, immutable`, so returning visitors stop revalidating them; a missing file is `404` with `no-store`.
+
+### Fixes
+
+- **`fellow dev` no longer serves secrets (security):** the dev module server sent any file inside the project, `.env` included, as raw bytes and as a JavaScript module. It now refuses dotfiles and dot-directories, `node_modules`, `storage`, build output, keys and certificates.
+- **Relative `url()` in stylesheets works in `fellow dev`:** stylesheets reach the page as `<style>` elements, where a relative URL resolved against the page instead of the stylesheet, so fonts and images did not load in dev. They now point at the file on the dev server.
+
 ## 1.0.0-alpha.24 (2026-12-07)
 
 ### Fixes

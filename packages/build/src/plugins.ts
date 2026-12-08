@@ -1,4 +1,6 @@
 import type { BunPlugin } from 'bun'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { basename, dirname, extname, join } from 'node:path'
 import { compileSfc } from './vue'
 
 /** `~/x` resolves to `<root>/x`, the alias Fellow applications use in modules and pages. */
@@ -40,6 +42,44 @@ export function publicUrlPlugin(): BunPlugin {
       build.onResolve({ filter: /^\/(?!\/)/ }, ({ path, importer }) =>
         /\.(?:css|s[ac]ss)$/.test(importer) ? { path, external: true } : undefined,
       )
+    },
+  }
+}
+
+const FONT_URL = /\.(?:woff2?|ttf|otf|eot)(?:[?#].*)?$/i
+
+/**
+ * Fonts named by `url()` in stylesheets become files of their own, `assets/<name>-<hash>.<ext>` under `outdir`
+ * (served at `publicBase`), instead of the `data:` URLs Bun inlines small assets as. An inlined font is downloaded
+ * with the stylesheet even when `unicode-range` or a format the browser prefers means it would never be fetched,
+ * and it makes the render-blocking stylesheet larger.
+ */
+export function fontFilePlugin(root: string, outdir: string, publicBase: string): BunPlugin {
+  return {
+    name: 'fellow:font-file',
+    setup(build) {
+      build.onResolve({ filter: FONT_URL }, ({ path, importer }) => {
+        // Only `url()` in stylesheets (a Vue SFC `<style>` arrives as `X.vue?fellow-style.css`): a font imported from
+        // a script keeps Bun's file loader.
+        if (!/\.(?:css|s[ac]ss)$/.test(importer) || /^(?:[a-z][a-z0-9+.-]*:|\/)/i.test(path)) return undefined
+        const stylesheet = importer.replace(/\?fellow-style\.css$/, '')
+        const [, specifier = path, suffix = ''] = /^([^?#]*)(.*)$/.exec(path) ?? []
+        let file: string
+        try {
+          // In CSS, `url(fonts/x.woff2)` is relative to the stylesheet, like `url(./fonts/x.woff2)`.
+          file = specifier.startsWith('~/')
+            ? Bun.resolveSync(`./${specifier.slice(2)}`, root)
+            : Bun.resolveSync(specifier.startsWith('.') ? specifier : `./${specifier}`, dirname(stylesheet))
+        } catch {
+          return undefined // Bun reports the missing file with its position
+        }
+        const bytes = readFileSync(file)
+        const ext = extname(file)
+        const name = `${basename(file, ext)}-${Bun.hash(bytes).toString(36).slice(0, 8)}${ext}`
+        mkdirSync(join(outdir, 'assets'), { recursive: true })
+        writeFileSync(join(outdir, 'assets', name), bytes)
+        return { path: `${publicBase}assets/${name}${suffix}`, external: true }
+      })
     },
   }
 }

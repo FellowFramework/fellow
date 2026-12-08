@@ -28,6 +28,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.25
+
+- Fonts named by relative `url()` in stylesheets are separate files now, no longer `data:` URLs in the CSS (ADR 0030).
+  If you moved fonts to `public/` only to keep the stylesheet small, either way works.
+- `/_fellow/*` is served with a one-year immutable cache. If a CDN or proxy in front set its own rule for those paths,
+  it can stay or go.
+- `fellow dev` no longer serves `.env`, other dotfiles, `node_modules`, the root `storage/`, build output, keys or
+  certificates. An application module that imported one of those from the browser now gets `404`; such a file should
+  not reach the browser.
+
 ## 1.0.0-alpha.24
 
 - **Behind proxies, the client IP comes from the right of `X-Forwarded-For`** (ADR 0029). With one proxy

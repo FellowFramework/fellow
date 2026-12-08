@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
-import { aliasPlugin, publicUrlPlugin, sassPlugin, vuePlugin } from './plugins'
+import { aliasPlugin, fontFilePlugin, publicUrlPlugin, sassPlugin, vuePlugin } from './plugins'
 import { SHELL_FILE, readTemplate, renderShell } from './shell'
 
 export type ClientSourcemap = 'none' | 'linked' | 'external' | 'inline'
@@ -49,7 +49,7 @@ export async function buildClient(root: string, options: { production?: boolean;
     // Bun 1.5 readiness: never rely on Bun.build defaults for JSX mode or NODE_ENV (both are proposed to change).
     jsx: { development: !production },
     define: vueDefines(production),
-    plugins: [publicUrlPlugin(), aliasPlugin(root), vuePlugin({ production }), sassPlugin()],
+    plugins: [publicUrlPlugin(), fontFilePlugin(root, outdir, PUBLIC_BASE), aliasPlugin(root), vuePlugin({ production }), sassPlugin()],
     // Report the failure ourselves: the thrown AggregateError says only "Bundle failed", without file or reason.
     throw: false,
   } as Parameters<typeof Bun.build>[0])

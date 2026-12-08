@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { fellowNitro, hasSsrEnabled, prerenderRoutes } from '@fellowframework/core/nitro'
 import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
 
@@ -48,6 +49,10 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     renderer: false as const,
     ...fellow,
     ...prerender,
+    // Every file the client build writes to public/_fellow/ has a content hash in its name: a year, immutable, so
+    // a returning visitor does not revalidate scripts, styles and fonts on every page (Nitro sends no Cache-Control
+    // for public/ otherwise). Misses there stay 404 with `no-store`.
+    ...(!options.dev ? { publicAssets: [{ dir: join(root, 'public', '_fellow'), baseURL: '/_fellow', maxAge: 31_536_000 }] } : {}),
     ...(Object.keys(bunConfig).length ? { bunConfig } : {}),
     ...(options.dev && options.modulePort ? { devProxy: { '/_fellow/dev/**': { target: `http://127.0.0.1:${options.modulePort}` } } } : {}),
   }
