@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
+import { nextTaskNumber } from '../src/agent/tasks'
 import { parseJunit } from '../src/agent/tests'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
@@ -87,6 +88,17 @@ describe('context engine', () => {
 })
 
 describe('task planner and evidence', () => {
+  test('a new task takes the highest number plus one, so a missing task never makes two share a number', () => {
+    const scratch = join(import.meta.dir, `.tmp-task-number-${process.pid}`)
+    try {
+      expect(nextTaskNumber(scratch)).toBe(1)
+      for (const name of ['0001-a', '0003-c', '0014-n', 'notes']) mkdirSync(join(scratch, '.fellow/tasks', name), { recursive: true })
+      expect(nextTaskNumber(scratch)).toBe(15)
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
   test('a skeleton plan is rejected until it is complete and traceable', async () => {
     const created = await fellow('task:new', 'Arquivar tarefas concluídas')
     expect(created.exitCode).toBe(0)

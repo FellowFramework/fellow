@@ -52,6 +52,17 @@ export function listTasks(root: string): string[] {
   return existsSync(tasksDir(root)) ? readdirSync(tasksDir(root)).filter((name) => existsSync(join(tasksDir(root), name, 'plan.json'))).sort() : []
 }
 
+/**
+ * The highest task number in use plus one, counting every numbered directory (a task directory left without a plan
+ * included). Counting tasks instead reused a number whenever one was missing, such as a task deleted or only present
+ * on another branch.
+ */
+export function nextTaskNumber(root: string): number {
+  if (!existsSync(tasksDir(root))) return 1
+  const numbers = readdirSync(tasksDir(root)).map((name) => /^(\d+)-/.exec(name)?.[1]).filter((digits) => digits !== undefined).map(Number)
+  return Math.max(0, ...numbers) + 1
+}
+
 function slug(text: string): string {
   return text
     .normalize('NFD')
@@ -80,7 +91,7 @@ export function readPlan(root: string, id: string): unknown {
  * context relevant to the request. The agent completes the plan before changing code.
  */
 export async function createTask(root: string, request: string): Promise<{ id: string; planFile: string; context: SearchResult[] }> {
-  const number = String(listTasks(root).length + 1).padStart(4, '0')
+  const number = String(nextTaskNumber(root)).padStart(4, '0')
   const id = `${number}-${slug(request) || 'task'}`
   const dir = taskDir(root, id)
   mkdirSync(dir, { recursive: true })

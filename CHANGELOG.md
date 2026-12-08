@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.27 (2026-12-08)
+
+### Fixes
+
+- **`task:new` no longer repeats a task number:** the number was the count of tasks plus one, so with one missing (deleted, or present only on another branch) the new task took a number already in use. It is now the highest number in `.fellow/tasks/` plus one, as migrations are numbered, counting task directories left without a plan too.
+
 ## 1.0.0-alpha.26 (2026-12-08)
 
 ### Fixes

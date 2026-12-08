@@ -28,6 +28,12 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.27
+
+- `fellow task:new` numbers a task after the highest number in `.fellow/tasks/`, so a deleted task, or one that exists
+  only on another branch, no longer gives two tasks the same number. Tasks that already share a number keep it;
+  rename one directory (and the `id` in its `plan.json`) if the order matters to you.
+
 ## 1.0.0-alpha.26
 
 - Page tests written by `fellow make:page` pass when `app.ts` sets `loginPath` (as `fellow make:auth` does). A test
