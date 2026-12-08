@@ -90,7 +90,22 @@ interface RegisteredSchedule extends ScheduleDefinition {
 
 const schedules = new Map<string, RegisteredSchedule>()
 
+/**
+ * Registers a schedule. Throws `schedule.invalid_cron` for a bad expression and `schedule.invalid_payload` when
+ * `payload` (or `{}` when omitted) fails the job's payload schema: the scheduler would queue that exact payload on
+ * every run and `dispatch()` would refuse it each time, so the mistake is reported when the file loads
+ * (`fellow check`, `fellow dev`, `fellow work`) instead of as a `schedule.failed` log line at run time.
+ */
 export function defineSchedule<S extends z.ZodType>(definition: ScheduleDefinition<S>): ScheduleDefinition<S> {
+  const payload = definition.payload ?? {}
+  const parsed = definition.job.payload.safeParse(payload)
+  if (!parsed.success) {
+    const issues = parsed.error.issues.map((issue) => ({ path: issue.path.join('.') || '(payload)', message: issue.message }))
+    throw new FellowError(
+      'schedule.invalid_payload',
+      `Schedule "${definition.name}" would queue job "${definition.job.name}" with ${definition.payload === undefined ? 'no payload ({})' : 'its payload'}, which the job's payload schema rejects: ${issues.map((i) => `${i.path}: ${i.message}`).join('; ')}. A schedule queues the same payload on every run: set \`payload\` in the schedule, or let the job accept it.`,
+    )
+  }
   schedules.set(definition.name, { ...(definition as unknown as ScheduleDefinition), parsed: parseCron(definition.cron), module: currentRegisteringModule() ?? definition.name.split('.')[0]! })
   return definition
 }

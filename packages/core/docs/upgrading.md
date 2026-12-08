@@ -28,6 +28,19 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.29
+
+- **A schedule whose payload the job rejects now stops the application from starting.** Before, such a schedule
+  loaded, and at every run the scheduler logged `schedule.failed` and queued nothing; `fellow check` passed. Now
+  `defineSchedule` throws `schedule.invalid_payload`, `fellow check` reports FW-LOAD-001 on the schedule file, and
+  `fellow dev`, `fellow build` and `fellow work` stop with that error. The usual case is `make:job` followed by
+  `make:schedule`: the generated job requires `{ id }` and the schedule sends `{}`. Run `fellow check` before
+  deploying; for each schedule it reports, either set `payload` in the schedule or let the job accept it (for
+  example `payload: z.object({})` for a job that finds its own rows). Those schedules never queued anything, so
+  fixing them changes nothing that used to work.
+- `fellow make:schedule` now loads the job first. It stops with a usage error when `modules/<module>/jobs/<job>.ts`
+  does not exist (it used to write an import that did not resolve) or when the job's payload rejects `{}`.
+
 ## 1.0.0-alpha.28
 
 - **Read this first: `fellow work` now deletes expired data once a day (ADR 0032).** If a module declares

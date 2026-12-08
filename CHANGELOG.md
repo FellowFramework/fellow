@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.29 (2026-12-08)
+
+### Fixes
+
+- **A schedule that could never queue its job is caught when it loads.** `make:job` writes a job that requires `{ id }`, and `make:schedule --job` wrote a schedule without `payload`, so every run sent `{}`: `dispatch()` refused it, the scheduler only logged `schedule.failed`, and `fellow check` passed. `defineSchedule` now parses the schedule's payload (`{}` when omitted) with the job's schema and throws `schedule.invalid_payload` naming the rejected fields, which `fellow check` reports as FW-LOAD-001 and which stops `fellow dev`, `fellow build` and `fellow work` until it is fixed. `make:schedule` checks the job before writing and refuses, with a usage error, a job whose payload rejects `{}` or whose file does not exist. **Read the upgrade notes:** an application with such a schedule no longer boots until it is fixed.
+
 ## 1.0.0-alpha.28 (2026-12-08)
 
 ### Features

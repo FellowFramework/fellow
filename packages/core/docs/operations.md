@@ -111,9 +111,20 @@ is queued once per active tenant where the module is active, and runs in that te
 queues one maintenance job without a tenant. Each run has an idempotency key per schedule, tenant and minute, so
 several workers never duplicate it.
 
+A schedule queues the same `payload` on every run, `{}` when it sets none, so it must be a payload the job accepts.
+`defineSchedule` parses it with the job's payload schema when the file loads and throws `schedule.invalid_payload`
+otherwise: `fellow check` reports it as FW-LOAD-001 on the schedule file, and `fellow dev`, `fellow build` and
+`fellow work` stop with that error, instead of the scheduler logging `schedule.failed` at every run while nothing is
+queued. A job that works on one record (`payload: z.object({ id: z.uuid() })`, what `make:job` writes) cannot be
+scheduled as it is: a scheduled job usually finds its own rows (`payload: z.object({})`, or a fixed setting such as
+`{ days: 3 }` above).
+
 `fellow make:schedule <module>.<name> --job <module>.<job> [--cron '0 3 * * *'] [--tenants each|none]` writes the
-file. A job without a tenant sees **no rows** of tenant tables (row-level security): when maintenance must touch
-every tenant, loop over `listTenants()` and wrap each one in `runAsTenant(tenant.id, ...)`, as retention does.
+file. It loads `modules/<module>/jobs/<job>.ts` first and stops with a usage error (exit 2) when that file is
+missing or when its payload schema rejects `{}`, naming the fields it requires: change the job's payload, or write
+the schedule with its `payload` by hand.
+
+A job without a tenant sees **no rows** of tenant tables (row-level security): when maintenance must touch every tenant, loop over `listTenants()` and wrap each one in `runAsTenant(tenant.id, ...)`, as retention does.
 
 `fellow schedule:list` (and the operations dashboard) also lists `fellow.retention`, the worker's daily retention
 run described in [Retention](#retention).

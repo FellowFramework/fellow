@@ -16,6 +16,7 @@ import {
   getPool,
   getWorkflow,
   listJobs,
+  listSchedules,
   memoryStore,
   nextRun,
   onEvent,
@@ -77,6 +78,23 @@ describe('cron', () => {
     expect(nextRun(parseCron('@daily'), new Date('2026-12-03T10:00:00Z')).toISOString()).toBe('2026-12-04T00:00:00.000Z')
     expect(() => parseCron('61 * * * *')).toThrow()
     expect(() => parseCron('* * *')).toThrow()
+  })
+
+  test('a schedule whose payload the job rejects fails when it is defined, not on every run', () => {
+    const job = defineJob({ name: 'ops.cleanup.run', payload: z.object({ id: z.uuid() }), handler: () => undefined })
+    let error: { code?: string; message?: string } = {}
+    try {
+      defineSchedule({ name: 'ops.cleanup', cron: '0 3 * * *', job })
+    } catch (cause) {
+      error = cause as typeof error
+    }
+    expect(error.code).toBe('schedule.invalid_payload')
+    expect(error.message).toContain('"ops.cleanup.run" with no payload ({})')
+    expect(error.message).toContain('id: ')
+    expect(() => defineSchedule({ name: 'ops.cleanup', cron: '0 3 * * *', job, payload: { id: 'not-a-uuid' } })).toThrow('with its payload, which the job')
+    expect(listSchedules().some((s) => s.name === 'ops.cleanup')).toBe(false)
+    const fixed = defineSchedule({ name: 'ops.cleanup', cron: '0 3 * * *', job, payload: { id: crypto.randomUUID() } })
+    expect(fixed.name).toBe('ops.cleanup')
   })
 })
 
@@ -231,6 +249,17 @@ describe.skipIf(!enabled)('scheduler', () => {
     await runJobs()
     expect(ran).toContain(t.id)
     expect(await runDueSchedules(new Date('2026-12-04T03:01:00Z'), { force: true })).toBe(0)
+  })
+
+  test('queues the payload the schedule sets, as the job parses it', async () => {
+    await createTenant({ slug: `ops-digest-${suffix}`, name: 'Ops digest' })
+    const days: number[] = []
+    const job = defineJob({ name: 'ops.digest.send', payload: z.object({ days: z.number().int() }), handler: (payload) => void days.push(payload.days) })
+    defineSchedule({ name: 'ops.weekly-digest', cron: '0 4 * * 1', job, payload: { days: 7 } })
+    expect(await runDueSchedules(new Date('2026-12-07T04:00:10Z'), { force: true })).toBeGreaterThanOrEqual(1)
+    await runJobs()
+    expect(days.length).toBeGreaterThanOrEqual(1)
+    expect(new Set(days)).toEqual(new Set([7]))
   })
 })
 

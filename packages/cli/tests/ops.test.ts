@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -96,6 +96,27 @@ test('make:job, make:workflow, make:schedule and make:channel generate code that
   expect((await fellow(app, 'make:workflow', 'reports.report.approval')).exitCode).toBe(0)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build', '--cron', 'bad')).exitCode).toBe(2)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'billing.x')).exitCode).toBe(2)
+  const missing = await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.missing')
+  expect(missing.exitCode).toBe(2)
+  expect(JSON.stringify(missing.result)).toContain('modules/reports/jobs/report.missing.ts, which does not exist')
+  // --job names the file after the module; the job inside may be named differently (records: routing-reminder.ts).
+  writeFileSync(join(app, 'modules/reports/jobs/report-digest.ts'), "import { defineJob, z } from '@fellowframework/core'\nexport default defineJob({ name: 'reports.report.digest', payload: z.object({ days: z.number().default(7) }), handler: () => undefined })\n")
+  expect((await fellow(app, 'make:schedule', 'reports.digest', '--job', 'reports.report-digest')).exitCode).toBe(0)
+  expect(readFileSync(join(app, 'modules/reports/schedules/digest.ts'), 'utf8')).toContain("import job from '../jobs/report-digest'")
+  // The generated job requires { id }, and a schedule queues {} on every run: refuse instead of writing a dead pair.
+  const dead = await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build')
+  expect(dead.exitCode).toBe(2)
+  expect(JSON.stringify(dead.result)).toContain('needs a payload (id:')
+  expect(existsSync(join(app, 'modules/reports/schedules/nightly.ts'))).toBe(false)
+  // A schedule written by hand without a payload is reported by check, not silently skipped at run time.
+  mkdirSync(join(app, 'modules/reports/schedules'), { recursive: true })
+  writeFileSync(join(app, 'modules/reports/schedules/manual.ts'), "import { defineSchedule } from '@fellowframework/core'\nimport job from '../jobs/report.build'\nexport default defineSchedule({ name: 'reports.manual', cron: '0 3 * * *', job })\n")
+  const manual = (await fellow(app, 'check', '--no-types')).result.diagnostics.filter((d) => (d as { file?: string }).file === 'modules/reports/schedules/manual.ts')
+  expect(manual.map((d) => d.id)).toEqual(['FW-LOAD-001'])
+  expect(manual[0]!.message).toContain('schedule')
+  rmSync(join(app, 'modules/reports/schedules/manual.ts'))
+  const jobFile = join(app, 'modules/reports/jobs/report.build.ts')
+  writeFileSync(jobFile, readFileSync(jobFile, 'utf8').replace('id: z.uuid(),', ''))
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build')).exitCode).toBe(0)
   expect(readFileSync(join(app, 'modules/reports/schedules/nightly.ts'), 'utf8')).not.toContain('tenants:')
   expect((await fellow(app, 'make:schedule', 'reports.purge', '--job', 'reports.report.build', '--tenants', 'all')).exitCode).toBe(2)

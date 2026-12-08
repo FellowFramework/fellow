@@ -108,7 +108,7 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:auth [--oidc] [--locale en\|pt-BR\|es]` | `accounts` module (users, memberships, sign-in/out, login page, tests) or `--oidc` (`oidc` module with PKCE login, callback and userinfo) |
 | `fellow make:job <module>.<name> [--queue]` | Background job |
 | `fellow make:workflow <module>.<name>` | Durable workflow with a step, a compensation and a signal |
-| `fellow make:schedule <module>.<name> --job <module>.<job> [--cron] [--tenants each\|none]` | Cron schedule that queues a job per active tenant, or once without a tenant (`none`) |
+| `fellow make:schedule <module>.<name> --job <module>.<job> [--cron] [--tenants each\|none]` | Cron schedule that queues a job per active tenant, or once without a tenant (`none`); refuses a missing job or one whose payload rejects `{}` |
 | `fellow make:channel <module>.<resource> [--permission]` | Real-time channel (Server-Sent Events) |
 
 `make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project. Both `make:resource --page` and `make:auth` localize generated UI copy via `--locale en|pt-BR|es` (or detect it from `fellow.json` / `<html lang>`).
