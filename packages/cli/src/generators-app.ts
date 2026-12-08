@@ -458,6 +458,7 @@ export default definePage({
     {
       path: `modules/${module}/tests/${slug.join('.')}.page.test.ts`,
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { getApp } from '@fellowframework/core'
 import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core/testing'
 
 let app: TestApp
@@ -474,7 +475,14 @@ test('${id} renders ${component} for an authenticated identity', async () => {
 
 test('${id} rejects anonymous visits', async () => {
   const response = await app.call('${id}', { headers: { 'x-inertia': 'true' } })
-  expect(response.status).toBe(401)
+  // With \`loginPath\` in app.ts the visit is sent to the login page (409 + X-Inertia-Location); without it, 401.
+  const loginPath = getApp().loginPath
+  if (loginPath) {
+    expect(response.status).toBe(409)
+    expect(response.headers.get('x-inertia-location')).toStartWith(\`\${loginPath}?redirect=\`)
+  } else {
+    expect(response.status).toBe(401)
+  }
 })
 `,
     },

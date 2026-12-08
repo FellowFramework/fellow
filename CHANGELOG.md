@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.26 (2026-12-08)
+
+### Fixes
+
+- **`make:page` tests pass with a login page:** the generated test expected `401` from an anonymous visit, but an application with `loginPath` in `app.ts` (every one that ran `fellow make:auth`) sends that visit to the login page with `409` and `X-Inertia-Location`. The test now reads `loginPath` when it runs and expects the redirect when one is set, `401` otherwise.
+
 ## 1.0.0-alpha.25 (2026-12-07)
 
 ### Performance

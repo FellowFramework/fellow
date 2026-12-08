@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileDigest, recordApproval } from '../src/agent/approvals'
 
@@ -139,8 +139,16 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(reactDir, 'modules/home/pages/About.tsx'))).toBe(true)
   expect(readFileSync(join(reactDir, 'modules/home/pages/About.tsx'), 'utf8')).toContain("from '@fellowframework/react'")
   expect((await fellow(reactDir, 'types')).exitCode).toBe(0)
-  const afterPageCheck = await fellow(reactDir, 'check')
+  const afterPageCheck = await fellow(reactDir, 'check', '--tests')
   expect({ exitCode: afterPageCheck.exitCode, diagnostics: afterPageCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  // The generated page test still passes once app.ts redirects anonymous visits to a login page.
+  const appFile = join(reactDir, 'app.ts')
+  const appSource = readFileSync(appFile, 'utf8')
+  expect(appSource).toContain('defineApp({')
+  writeFileSync(appFile, appSource.replace('defineApp({', "defineApp({\n  loginPath: '/sign-in',"))
+  const withLoginCheck = await fellow(reactDir, 'check', '--tests')
+  expect({ exitCode: withLoginCheck.exitCode, diagnostics: withLoginCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  writeFileSync(appFile, appSource)
   const devStatus = await fellow(reactDir, 'dev:status')
   expect(devStatus.exitCode).toBe(0)
   expect(devStatus.result.data.running).toBe(false)
