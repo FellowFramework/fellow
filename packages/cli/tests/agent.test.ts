@@ -19,6 +19,8 @@ beforeAll(async () => {
   mkdirSync(join(root, 'modules'), { recursive: true })
   writeFileSync(join(root, 'package.json'), '{"name":"scratch","type":"module"}')
   writeFileSync(join(root, '.gitignore'), '*.log\n')
+  // Its own repository: .gitignore is honoured only inside one, and CI checks the code out without git metadata.
+  Bun.spawnSync(['git', 'init', '-q'], { cwd: root })
   await fellow('make:module', 'tasks', '--description', 'Task tracking.')
   await fellow('make:route', 'tasks.task.archive', '--method', 'POST', '--path', '/api/tasks/:id/archive')
 })
