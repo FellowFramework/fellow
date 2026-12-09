@@ -121,13 +121,15 @@ retention: [{ table: 'records_access_logs', days: 365, column: 'created_at', des
 
 `fellow work` applies the policies once a day (from 03:00 UTC unless `retention` in `app.ts` says otherwise, or
 `retention: false` turns it off), per registered tenant, inside its context, and audits each deletion as
-`retention.applied`; `fellow retention:run [--dry-run]` does it on demand (`fellow docs operations`). A module can
+`retention.applied`; `fellow retention:run [--dry-run]` does it on demand (`fellow docs operations`). It also prunes
+expired sessions, idempotency keys, and expired/revoked service API keys (`fellow_api_keys`). A module can
 only expire its own tables (FW-MOD-009). `FELLOW_AUDIT_RETENTION_DAYS` also prunes the audit log.
 
 ## Export
 
 `fellow tenant:export <tenant>` writes one NDJSON file per table with tenant data, plus `manifest.json` with row
-counts and SHA-256 of each file. It reads cross-tenant data, so it requires a human approval bound to that tenant:
+counts and SHA-256 of each file (credential tables `fellow_sessions` and `fellow_api_keys` are never exported). It
+reads cross-tenant data, so it requires a human approval bound to that tenant:
 `fellow approve tenant.cross <tenant-id>`. Session hashes are never exported. The export is audited.
 
 ## Verifying isolation

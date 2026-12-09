@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
+import { isPage, loadProject } from '@fellowframework/core/project'
 import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
@@ -636,9 +637,9 @@ export default ${camel(`${entity}_${fact}`)}
   },
   {
     name: 'make:isolation',
-    summary: "Create a cross-tenant isolation test for a module: seeds data as tenant A with one of the module's factories and calls every tenant-scoped route as tenant B.",
+    summary: 'Create a cross-tenant isolation test for a module: seeds data as tenant A (using a factory when present, or a custom seed for route-only modules) and calls every tenant-scoped route as tenant B.',
     usage: 'fellow make:isolation <module> [--factory <name>]',
-    options: [...GENERATOR_OPTIONS, { name: 'factory', type: 'string', description: 'Factory file in modules/<module>/factories (default: the first one).' }],
+    options: [...GENERATOR_OPTIONS, { name: 'factory', type: 'string', description: 'Factory file in modules/<module>/factories (default: the first one, when present).' }],
     mutates: true,
     async run(context) {
       const module = requireArg(context, 0, 'module')
@@ -646,14 +647,20 @@ export default ${camel(`${entity}_${fact}`)}
       requireModule(context, module)
       const dir = join(context.root, 'modules', module, 'factories')
       const factories = existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => file.replace(/\.ts$/, '')).sort() : []
-      const factory = context.flags.factory ? String(context.flags.factory) : factories[0]
-      if (!factory || !factories.includes(factory)) {
-        throw new UsageError(factories.length ? `Unknown factory "${factory}". Factories: ${factories.join(', ')}.` : `Module "${module}" has no factories. Create a resource first (\`fellow make:resource\`).`)
+      const explicitFactory = context.flags.factory ? String(context.flags.factory) : undefined
+      if (explicitFactory && !factories.includes(explicitFactory)) {
+        throw new UsageError(
+          factories.length
+            ? `Unknown factory "${explicitFactory}". Factories: ${factories.join(', ')}.`
+            : `Module "${module}" has no factories. Omit --factory to generate an isolation test with a custom seed, or create a factory first.`,
+        )
       }
-      return executePlan(context, [
-        {
-          path: `modules/${module}/tests/isolation.test.ts`,
-          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+      const factory = explicitFactory ?? factories[0]
+      if (factory) {
+        return executePlan(context, [
+          {
+            path: `modules/${module}/tests/isolation.test.ts`,
+            content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import ${camel(factory)}Factory from '../factories/${factory}'
 
@@ -667,10 +674,54 @@ afterAll(() => app.close())
 // Add path parameters to the seed and bodies for mutating routes as the module grows.
 test('no tenant-scoped route of ${module} reaches another tenant', async () => {
   const report = await app.checkIsolation({
+    module: '${module}',
     seed: async () => {
       const row = await ${camel(factory)}Factory.create()
       return { id: row.id }
     },
+  })
+  expect(report.leaks).toEqual([])
+  expect(report.checked.length).toBeGreaterThan(0)
+})
+`,
+          },
+        ])
+      }
+
+      // Route-only / integration module with no local factories: inspect its tenant-scoped routes and emit a clean,
+      // FW-ARCH-001-compliant isolation test whose `seed(tenantId)` can seed via a public.ts service or app.call().
+      const project = await loadProject(context.root)
+      const mod = project.modules.find((entry) => entry.id === module)
+      const tenantRoutes = (mod?.routes ?? [])
+        .map((entry) => entry.contract)
+        .filter((contract) => !isPage(contract) && contract.tenant === 'required')
+        .sort((a, b) => a.id.localeCompare(b.id))
+      const paramNames = [...new Set(tenantRoutes.flatMap((contract) => [...contract.path.matchAll(/:([^/]+)/g)].map((m) => m[1]!)))]
+      const mutatingRoutes = tenantRoutes.filter((contract) => !['GET', 'HEAD', 'DELETE'].includes(contract.method))
+      const seedReturn = paramNames.length ? `{ ${paramNames.map((name) => `${name}: crypto.randomUUID()`).join(', ')} }` : '{}'
+      const bodiesComment = mutatingRoutes.length
+        ? `\n    // Add valid request bodies to also exercise mutating routes:\n    // bodies: {\n${mutatingRoutes.map((route) => `    //   '${route.id}': {},`).join('\n')}\n    // },`
+        : ''
+      return executePlan(context, [
+        {
+          path: `modules/${module}/tests/isolation.test.ts`,
+          content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+})
+afterAll(() => app.close())
+
+// Tenant B (with every permission) must never read or change tenant A's data through any route of "${module}".
+// Seed a real tenant A record via another module's public.ts service or app.call(..., { identity: testIdentity({ tenantId, permissions: ['*'] }) }).
+test('no tenant-scoped route of ${module} reaches another tenant', async () => {
+  const report = await app.checkIsolation({
+    module: '${module}',
+    seed: async (_tenantId) => {
+      return ${seedReturn}
+    },${bodiesComment}
   })
   expect(report.leaks).toEqual([])
   expect(report.checked.length).toBeGreaterThan(0)

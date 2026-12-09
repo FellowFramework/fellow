@@ -1,7 +1,7 @@
 import { appendResponseHeader, getContext, type Identity } from './context'
 import { isSecureRequest, parseCookies, serializeCookie } from './cookies'
 import { getPool } from './db'
-import { buildIdentity } from './registry'
+import { buildIdentity, getApp } from './registry'
 
 export const SESSION_COOKIE = 'fellow_session'
 const DEFAULT_TTL = 60 * 60 * 8
@@ -25,16 +25,39 @@ export interface StartSessionInput {
   name?: string
 }
 
+export interface SessionOptions {
+  /** Session lifetime in seconds. Default: `28800` (8 hours). */
+  ttlSeconds?: number
+  /**
+   * Cookie `SameSite` attribute. Default: `'Lax'`.
+   * Use `'None'` (automatically paired with `Secure`; combine with `partitioned: true` for CHIPS) only when
+   * the application is embedded in a cross-site iframe alongside `security.frameAncestors`.
+   */
+  sameSite?: 'Lax' | 'Strict' | 'None'
+  /** Add the `Partitioned` (CHIPS) cookie attribute (automatically sets `Secure`). Default: `false`. */
+  partitioned?: boolean
+}
+
+export interface StartSessionOptions {
+  ttlSeconds?: number
+  sameSite?: 'Lax' | 'Strict' | 'None'
+  partitioned?: boolean
+}
+
 /**
  * Starts a server-side session and sets the session cookie on the current response.
  * The cookie holds a random id; only its SHA-256 is stored. Roles are stored, permissions
  * are derived from them on every request, so role changes apply immediately.
  */
-export async function startSession(input: StartSessionInput, options: { ttlSeconds?: number } = {}): Promise<{ csrf: string }> {
+export async function startSession(input: StartSessionInput, options: StartSessionOptions = {}): Promise<{ csrf: string }> {
   const context = getContext()
   // Session fixation: a previous session on this request is always discarded.
   if (context?.session) await getPool()`delete from fellow_sessions where id_hash = ${hash(context.session.id)}`
-  const ttl = options.ttlSeconds ?? DEFAULT_TTL
+  const defaults = getApp().session
+  const ttl = options.ttlSeconds ?? defaults?.ttlSeconds ?? DEFAULT_TTL
+  const sameSite = options.sameSite ?? defaults?.sameSite ?? 'Lax'
+  const partitioned = options.partitioned ?? defaults?.partitioned ?? false
+  const secure = isSecureRequest(context?.request) || sameSite === 'None' || partitioned
   const id = randomToken()
   const csrf = randomToken()
   const data = { roles: input.roles ?? [], permissions: input.permissions ?? [], ...(input.name && { name: input.name }) }
@@ -43,7 +66,7 @@ export async function startSession(input: StartSessionInput, options: { ttlSecon
     values (${hash(id)}, ${input.subject}, ${input.tenantId}, ${data}, ${csrf}, now() + ${`${ttl} seconds`}::interval)`
   appendResponseHeader(
     'set-cookie',
-    serializeCookie(SESSION_COOKIE, id, { maxAge: ttl, secure: isSecureRequest(context?.request), sameSite: 'Lax' }),
+    serializeCookie(SESSION_COOKIE, id, { maxAge: ttl, secure, sameSite, partitioned }),
   )
   if (context) context.session = { id, csrf }
   return { csrf }
@@ -53,7 +76,11 @@ export async function startSession(input: StartSessionInput, options: { ttlSecon
 export async function endSession(): Promise<void> {
   const context = getContext()
   if (context?.session) await getPool()`delete from fellow_sessions where id_hash = ${hash(context.session.id)}`
-  appendResponseHeader('set-cookie', serializeCookie(SESSION_COOKIE, '', { maxAge: 0, secure: isSecureRequest(context?.request) }))
+  const defaults = getApp().session
+  const sameSite = defaults?.sameSite ?? 'Lax'
+  const partitioned = defaults?.partitioned ?? false
+  const secure = isSecureRequest(context?.request) || sameSite === 'None' || partitioned
+  appendResponseHeader('set-cookie', serializeCookie(SESSION_COOKIE, '', { maxAge: 0, secure, sameSite, partitioned }))
   if (context) context.session = undefined
 }
 

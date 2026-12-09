@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { pruneApiKeys } from './api-keys'
 import { audit, pruneAudit } from './audit'
 import { runAsTenant } from './context'
 import { query } from './db'
@@ -91,6 +92,7 @@ export async function applyRetention(modules: readonly { id: string; retention?:
       { tenant: '*', module: 'fellow', table: 'fellow_events', days, rows: await pruneEvents(days) },
       { tenant: '*', module: 'fellow', table: 'fellow_idempotency', days: 0, rows: await pruneIdempotencyKeys() },
       { tenant: '*', module: 'fellow', table: 'fellow_sessions', days: 0, rows: await pruneSessions() },
+      { tenant: '*', module: 'fellow', table: 'fellow_api_keys', days, rows: await pruneApiKeys(days) },
     )
   }
   return results

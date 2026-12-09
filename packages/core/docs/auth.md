@@ -5,10 +5,15 @@
 An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It comes from one of:
 
 - **Session cookie** (browsers). `startSession({ subject, tenantId, roles })` inside a route sets
-  `fellow_session` (HttpOnly, SameSite=Lax, Secure over HTTPS). The cookie holds a random id; only its SHA-256
-  is stored in `fellow_sessions`. Starting a session discards the previous one (fixation). `endSession()` logs
+  `fellow_session` (`HttpOnly`, `SameSite=Lax` by default, `Secure` over HTTPS). The cookie holds a random id; only its
+  SHA-256 is stored in `fellow_sessions`. Starting a session discards the previous one (fixation). `endSession()` logs
   out; `endSessionsOf(subject)` revokes every session (after a password change); `pruneSessions()` deletes expired ones.
-- **Bearer token** (APIs, integrations). `signToken({ subject, tenantId, roles, permissions })`, HS256 with `FELLOW_SECRET`, or an external Bearer authenticator configured via `bearer` in `app.ts` (`jwksBearer`, `userinfoBearer` or a custom function; see below).
+  For applications legitimately embedded inside a trusted cross-site iframe (paired with `security.frameAncestors` in
+  `app.ts`), configure `session: { sameSite: 'None', partitioned: true, ttlSeconds? }` in `defineApp` — Fellow
+  automatically enforces `Secure` and applies the same `SameSite` and `Partitioned` (CHIPS) attributes on `endSession()`.
+- **Bearer token** (APIs, integrations). `signToken({ subject, tenantId, roles, permissions })` (HS256 with
+  `FELLOW_SECRET`), tenant-scoped service API keys (`apiKeyBearer()`), or an external Bearer authenticator configured
+  via `bearer` in `app.ts` (`jwksBearer`, `userinfoBearer` or a custom function; see below).
 - **OpenID Connect**. `createOidcClient({ issuer, clientId, clientSecret?, redirectUri, userinfo? })` gives `authorizationUrl()`,
   `callback(url)` and `exchange(url)`: authorization code with PKCE (`S256`); state and nonce are single-use and kept server-side for
   10 minutes; the ID token signature, issuer and audience are verified. `clientSecret` is **optional** — omit it for public PKCE clients
@@ -65,7 +70,17 @@ export default defineApp({
 Some OIDC providers issue opaque access tokens by default, or only expose email and organization claims on
 `userinfo_endpoint`. `userinfoBearer` discovers `userinfo_endpoint` lazily (requiring the same origin as `issuer` and
 HTTPS unless `allowInsecureRequests: true`), caches verified claims in `cache.global` keyed by the token's SHA-256 hash
-(never the raw token; default 60 seconds), and passes them to `resolve`:
+(never the raw token; default 60 seconds), and protects the IdP from invalid-token floods:
+
+- **Negative cache (`negativeCacheTtlSeconds`, default `15` s, `0` disables):** `401`/`403` rejections are cached under
+  the same SHA-256 key so repeated calls with an expired or invalid token hit the IdP only once. `5xx` responses and
+  network errors are never cached.
+- **Per-IP invalid-token cap (`failureLimit`, default `{ limit: 30, window: 60 }`, `false` disables):** counts only
+  distinct uncached `401`/`403` failures per client IP (valid tokens behind NAT and negative-cache hits do not consume
+  quota). Exceeding the cap returns `429 rate_limit.exceeded` with `Retry-After` without calling the IdP, protecting
+  both application routes and `/__fellow/*` endpoints ([ADR 0036](adr/0036-pre-auth-rate-limits-service-api-keys-and-production-openapi.md)).
+- **Fast-path pre-filter (`match`):** optional `(token, request) => boolean` predicate to skip tokens belonging to
+  another authenticator without touching cache, failure counters or the network.
 
 ```ts
 import { defineApp, userinfoBearer } from '@fellowframework/core'
@@ -74,6 +89,8 @@ export default defineApp({
   bearer: userinfoBearer({
     issuer: process.env.OIDC_ISSUER!,
     cacheTtlSeconds: 60,
+    negativeCacheTtlSeconds: 15,
+    failureLimit: { limit: 30, window: 60 },
     async resolve(claims) {
       const tenantId = await resolveTenantForOrg(claims['org_id'])
       return { subject: claims.sub, tenantId, permissions: ['records.document.read'], name: claims.name }
@@ -85,11 +102,48 @@ export default defineApp({
 `userinfo_endpoint` does not check OAuth2 `aud` (audience): prefer `jwksBearer` when your provider can emit JWT access
 tokens with `aud`, and keep the roles or permissions returned by `resolve` narrowly scoped.
 
+### Service API keys (`apiKeyBearer`)
+
+For machine-to-machine integrations that need revocable, tenant-scoped credentials without an external IdP, Fellow ships
+`fellow_api_keys` (core migration `0009_api_keys`) and `apiKeyBearer()`:
+
+```ts
+import { apiKeyBearer, createApiKey, defineApp, listApiKeys, revokeApiKey, rotateApiKey, userinfoBearer } from '@fellowframework/core'
+
+// Place local authenticators (apiKeyBearer, jwksBearer) before remote ones (userinfoBearer):
+export default defineApp({
+  bearer: [apiKeyBearer(), userinfoBearer({ issuer: process.env.OIDC_ISSUER!, resolve })],
+})
+
+// Inside a tenant-scoped admin route (requires an active tenant via useTenant()):
+const { key, secret } = await createApiKey({
+  name: 'Webmail integration',
+  roles: ['records.clerk'],
+  expiresInDays: 90,
+})
+// `secret` (`flw_live_...`) is returned once; Fellow stores only its SHA-256 hash and non-secret `key.prefix`.
+const keys = await listApiKeys()
+const replacement = await rotateApiKey(key.id)
+await revokeApiKey(replacement!.key.id)
+```
+
+- `apiKeyBearer({ prefix?, cacheTtlSeconds?, touchLastUsed?, updateLastUsedIntervalSeconds? })` short-circuits any
+  token not starting with `prefix` (`'flw_'` by default) with zero database queries, reads `fellow_api_keys` by its
+  unique `key_hash` index (instant revocation across instances by default), and throttles `last_used_at` updates to
+  once per minute.
+- `createApiKey`, `listApiKeys`, `revokeApiKey` and `rotateApiKey` always require and scope to `useTenant()`, write
+  `api_key.created` / `api_key.revoked` audit entries (never logging the secret), and `fellow_api_keys` is never
+  included in `fellow tenant:export`. Daily retention (`fellow work`) prunes expired and revoked keys via
+  `pruneApiKeys`.
+- Introducing `createApiKey`, `rotateApiKey` or `apiKeyBearer` in application source code automatically requires
+  `fellow approve auth.change`.
+
 ### Custom authenticators and chaining
 
-`bearer` accepts any `BearerAuthenticator` function `(token, request) => BearerIdentity | null` — or an array of them
-tried in order (for example `[jwksBearer(...), verifyApiKey]`). Fellow's built-in `FELLOW_SECRET` HS256 tokens
-(`signToken` / `fellow token`) stay accepted automatically alongside configured authenticators.
+`bearer` accepts any `BearerAuthenticator` function `(token, request, context?) => BearerIdentity | null` — or an array
+of them tried in order (for example `[apiKeyBearer(), jwksBearer(...)]`; put cheap local checks before remote ones).
+Fellow's built-in `FELLOW_SECRET` HS256 tokens (`signToken` / `fellow token`) stay accepted automatically alongside
+configured authenticators.
 
 - Return `{ subject, tenantId, roles?, permissions?, name? }` to authenticate (`roles` are expanded from installed
   manifests on every request, and `via` is `'token'`). **Never read `tenantId` from request headers, query or body**:

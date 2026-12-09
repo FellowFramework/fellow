@@ -98,7 +98,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
       ? 'oidc'
       : hasAccounts || /\bloginPath\s*:/.test(appTs)
         ? 'sessions'
-        : hasProtectedRoutes || /\b(?:jwksBearer|userinfoBearer)\b|\bbearer\s*:/.test(appTs)
+        : hasProtectedRoutes || /\b(?:jwksBearer|userinfoBearer|apiKeyBearer)\b|\bbearer\s*:/.test(appTs)
           ? 'bearer'
           : 'none'
 

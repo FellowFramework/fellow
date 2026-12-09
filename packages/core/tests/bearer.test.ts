@@ -7,6 +7,7 @@ import {
   bootApp,
   configureCache,
   defineChannel,
+  defineMiddleware,
   defineRoute,
   errors,
   eventStreamHandler,
@@ -14,12 +15,15 @@ import {
   jwksBearer,
   knowledgeHandler,
   memoryStore,
+  openApiHandler,
   opsDashboardHandler,
+  rateLimit,
   registerApp,
   resetApp,
   resetChannels,
   resetEnv,
   setKnowledge,
+  setOpenApiDocument,
   signToken,
   userinfoBearer,
   type CacheStore,
@@ -555,6 +559,204 @@ export default defineRoute({
       expect((await app.call('ext.item.create', { headers: { authorization: 'Bearer wrong' }, body: { label: 'x' } })).status).toBe(401)
     } finally {
       await app.close()
+    }
+  })
+})
+
+describe('pre-auth IP rate limiting and userinfoBearer abuse protection', () => {
+  test('rateLimit({ by: "ip" }) runs before resolveAuth so invalid-token floods never reach the IdP', async () => {
+    let userinfoHits = 0
+    const idp = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        const url = new URL(request.url)
+        if (url.pathname === '/.well-known/openid-configuration') {
+          return Response.json({ issuer: url.origin, userinfo_endpoint: `${url.origin}/userinfo` })
+        }
+        if (url.pathname === '/userinfo') {
+          userinfoHits++
+          return new Response('unauthorized', { status: 401 })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    try {
+      const issuer = `http://127.0.0.1:${idp.port}`
+      registerApp({
+        bearer: userinfoBearer({
+          issuer,
+          allowInsecureRequests: true,
+          negativeCacheTtlSeconds: 0,
+          failureLimit: false,
+          resolve: (claims) => ({ subject: claims.sub, tenantId: tenantA, roles: ['demo.user'] }),
+        }),
+      })
+      const limitedRoute = defineRoute({
+        id: 'demo.preauth.get',
+        method: 'GET',
+        path: '/api/demo/preauth',
+        output: z.object({ ok: z.boolean() }),
+        access: 'authenticated',
+        tenant: 'required',
+        middleware: [rateLimit({ limit: 2, window: 60, by: 'ip' })],
+        handler: () => ({ ok: true }),
+      })
+
+      // First 2 requests from the same IP hit the IdP and get 401.
+      expect((await executeRoute(limitedRoute.contract, new Request('http://test/api/demo/preauth', { headers: { authorization: 'Bearer fake-1' } }), { ip: '198.51.100.10' })).status).toBe(401)
+      expect((await executeRoute(limitedRoute.contract, new Request('http://test/api/demo/preauth', { headers: { authorization: 'Bearer fake-2' } }), { ip: '198.51.100.10' })).status).toBe(401)
+      expect(userinfoHits).toBe(2)
+
+      // 3rd request from the same IP is stopped BEFORE resolveAuth -> 429 and ZERO new IdP calls.
+      const blocked = await executeRoute(limitedRoute.contract, new Request('http://test/api/demo/preauth', { headers: { authorization: 'Bearer fake-3' } }), { ip: '198.51.100.10' })
+      expect(blocked.status).toBe(429)
+      expect(blocked.headers.get('retry-after')).toBeTruthy()
+      expect(((await blocked.json()) as { error: { code: string } }).error.code).toBe('rate_limit.exceeded')
+      expect(userinfoHits).toBe(2)
+
+      // A different IP still has its own budget.
+      expect((await executeRoute(limitedRoute.contract, new Request('http://test/api/demo/preauth', { headers: { authorization: 'Bearer fake-4' } }), { ip: '198.51.100.11' })).status).toBe(401)
+      expect(userinfoHits).toBe(3)
+    } finally {
+      idp.stop(true)
+    }
+  })
+
+  test('defineMiddleware supports explicit before-auth and after-auth phases in order', async () => {
+    const order: string[] = []
+    registerApp({
+      bearer: async (token) => {
+        order.push('auth')
+        return token === 'good' ? { subject: 'u1', tenantId: tenantA } : null
+      },
+      middleware: [
+        defineMiddleware('after-global', async (ctx, next) => {
+          order.push(`after:${ctx.identity?.subject ?? 'none'}`)
+          return next()
+        }),
+        defineMiddleware(
+          'before-global',
+          async (ctx, next) => {
+            order.push(`before:${ctx.identity?.subject ?? 'none'}`)
+            return next()
+          },
+          { phase: 'before-auth' },
+        ),
+      ],
+    })
+    const route = defineRoute({
+      id: 'demo.phases.get',
+      method: 'GET',
+      path: '/api/demo/phases',
+      output: z.object({ ok: z.boolean() }),
+      access: 'authenticated',
+      tenant: 'required',
+      handler: () => {
+        order.push('handler')
+        return { ok: true }
+      },
+    })
+    const res = await executeRoute(route.contract, new Request('http://test/api/demo/phases', { headers: { authorization: 'Bearer good' } }))
+    expect(res.status).toBe(200)
+    expect(order).toEqual(['before:none', 'auth', 'after:u1', 'handler'])
+  })
+
+  test('userinfoBearer negative-caches 401/403 (never 5xx), enforces per-IP failureLimit, and honours match()', async () => {
+    let userinfoHits = 0
+    let failServer = false
+    const idp = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        const url = new URL(request.url)
+        if (url.pathname === '/.well-known/openid-configuration') {
+          return Response.json({ issuer: url.origin, userinfo_endpoint: `${url.origin}/userinfo` })
+        }
+        if (url.pathname === '/userinfo') {
+          userinfoHits++
+          if (failServer) return new Response('down', { status: 502 })
+          if (request.headers.get('authorization') === 'Bearer good-opaque') {
+            return Response.json({ sub: 'u-good', email: 'good@example.com' })
+          }
+          return new Response('invalid', { status: 401 })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    try {
+      const issuer = `http://127.0.0.1:${idp.port}`
+      expect(() =>
+        userinfoBearer({ issuer, allowInsecureRequests: true, negativeCacheTtlSeconds: -1, resolve: () => null }),
+      ).toThrow('negativeCacheTtlSeconds')
+      expect(() =>
+        userinfoBearer({ issuer, allowInsecureRequests: true, failureLimit: { limit: 0, window: 60 }, resolve: () => null }),
+      ).toThrow('failureLimit')
+
+      registerApp({
+        openapi: { access: 'authenticated' },
+        bearer: userinfoBearer({
+          issuer,
+          allowInsecureRequests: true,
+          cacheTtlSeconds: 60,
+          negativeCacheTtlSeconds: 15,
+          failureLimit: { limit: 2, window: 60 },
+          match: (token) => !token.startsWith('flw_'),
+          resolve: (claims) => ({ subject: claims.sub, tenantId: tenantA, roles: ['demo.user'] }),
+        }),
+      })
+      setOpenApiDocument({ openapi: '3.2.1', info: { title: 't', version: '1.0.0' }, paths: {} })
+
+      const route = defineRoute({
+        id: 'demo.userinfo.get',
+        method: 'GET',
+        path: '/api/demo/items',
+        output: z.object({ ok: z.boolean() }),
+        access: 'authenticated',
+        tenant: 'required',
+        handler: () => ({ ok: true }),
+      })
+
+      // 1. match() returning false skips cache, failureLimit and network completely.
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer flw_live_something' } }), { ip: '198.51.100.20' })).status).toBe(401)
+      expect(userinfoHits).toBe(0)
+
+      // 2. Repeated invalid token hits IdP ONCE, then is served from negative cache (counts as 1 failure total).
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer bad-repeat' } }), { ip: '198.51.100.20' })).status).toBe(401)
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer bad-repeat' } }), { ip: '198.51.100.20' })).status).toBe(401)
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer bad-repeat' } }), { ip: '198.51.100.20' })).status).toBe(401)
+      expect(userinfoHits).toBe(1)
+
+      // 3. 5xx outage is NEVER negative-cached and does not count as an invalid token failure.
+      failServer = true
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer good-opaque' } }), { ip: '198.51.100.20' })).status).toBe(503)
+      failServer = false
+      const recovered = await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer good-opaque' } }), { ip: '198.51.100.20' })
+      expect(recovered.status).toBe(200)
+      expect(userinfoHits).toBe(3) // 1 bad-repeat + 1 502 + 1 recovered good-opaque
+
+      // 4. Second distinct invalid token hits failureLimit=2; third distinct invalid token gets 429 WITHOUT calling IdP!
+      expect((await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer bad-random-2' } }), { ip: '198.51.100.20' })).status).toBe(401)
+      expect(userinfoHits).toBe(4)
+
+      const throttled = await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer bad-random-3' } }), { ip: '198.51.100.20' })
+      expect(throttled.status).toBe(429)
+      expect(throttled.headers.get('retry-after')).toBeTruthy()
+      expect(userinfoHits).toBe(4)
+
+      // 5. Framework endpoints (/ __fellow/openapi.json, /__fellow/events) share the same per-IP failureLimit protection!
+      const throttledOpenApi = await openApiHandler(new Request('http://test/__fellow/openapi.json', { headers: { authorization: 'Bearer bad-random-4' } }), { ip: '198.51.100.20' })
+      expect(throttledOpenApi.status).toBe(429)
+      expect(throttledOpenApi.headers.get('retry-after')).toBeTruthy()
+      expect(userinfoHits).toBe(4)
+
+      // 6. Cached valid token from the SAME IP (NAT user) still succeeds!
+      const natUser = await executeRoute(route.contract, new Request('http://test/api/demo/items', { headers: { authorization: 'Bearer good-opaque' } }), { ip: '198.51.100.20' })
+      expect(natUser.status).toBe(200)
+      expect(userinfoHits).toBe(4)
+    } finally {
+      setOpenApiDocument(null)
+      idp.stop(true)
     }
   })
 })

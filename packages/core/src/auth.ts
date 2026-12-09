@@ -4,6 +4,7 @@ import { cache } from './cache'
 import { getEnv, requireEnv } from './config'
 import type { Identity, SessionInfo } from './context'
 import { FellowError, errors } from './errors'
+import { clientIp } from './middleware'
 import type { OidcClaims } from './oidc'
 import { buildIdentity, getApp } from './registry'
 import { resolveSession } from './session'
@@ -85,6 +86,16 @@ export interface BearerIdentity {
   name?: string
 }
 
+export interface BearerAuthenticatorContext {
+  /** Resolved client IP (honouring `FELLOW_TRUST_PROXY`). */
+  ip: string
+}
+
+export interface ResolveAuthOptions {
+  /** Resolved client IP or socket IP (used for per-IP invalid-token rate limits). */
+  ip?: string
+}
+
 /**
  * Verifies an external `Authorization: Bearer <token>` credential and maps it to a Fellow identity.
  * Return a `BearerIdentity` to authenticate (roles expand from installed manifests), `null`/`undefined`
@@ -94,6 +105,7 @@ export interface BearerIdentity {
 export type BearerAuthenticator = (
   token: string,
   request: Request,
+  context?: BearerAuthenticatorContext,
 ) => Promise<BearerIdentity | null | undefined> | BearerIdentity | null | undefined
 
 export interface JwksBearerClaims {
@@ -142,6 +154,19 @@ export interface UserinfoBearerOptions {
   userinfoEndpoint?: string
   /** Cache verified userinfo claims in `cache.global` keyed by SHA-256 of the token (never the raw token). Default: `60` seconds (`0` disables caching). */
   cacheTtlSeconds?: number
+  /**
+   * Cache `401`/`403` rejections in `cache.global` by SHA-256 of the token to stop repeated lookups for the same
+   * invalid or expired token (`5xx` and network errors are never cached). Default: `15` seconds (`0` disables).
+   */
+  negativeCacheTtlSeconds?: number
+  /**
+   * Per-IP cap on distinct invalid/rejected tokens sent to `userinfo_endpoint` per window. Valid tokens and
+   * negative-cache hits do not count toward this limit; exceeding it responds 429 `rate_limit.exceeded` without
+   * calling the identity provider. Default: `{ limit: 30, window: 60 }`. Pass `false` to disable.
+   */
+  failureLimit?: false | { limit: number; window: number }
+  /** Optional cheap pre-filter; return `false` to skip this authenticator without touching cache, counters or the network. */
+  match?: (token: string, request: Request) => boolean
   /** Network timeout in milliseconds for discovery and userinfo requests. Default: `5000`. */
   timeoutMs?: number
   /** Allow plain `http://` only for local/test identity providers. Default: `false` (HTTPS required). */
@@ -314,8 +339,10 @@ export function jwksBearer(options: JwksBearerOptions): BearerAuthenticator {
 
 /**
  * Verifies external OIDC Bearer tokens (including opaque access tokens) against the provider's `userinfo_endpoint`.
- * Discovers the endpoint lazily (requiring the same origin as `issuer`), caches verified claims by SHA-256 of the
- * token (never the raw token), and returns 503 `auth.idp_unavailable` when the provider cannot be reached.
+ * Discovers the endpoint lazily (requiring the same origin as `issuer`), caches verified claims and short-lived
+ * `401`/`403` rejections by SHA-256 of the token (never the raw token), caps distinct invalid-token probes per IP
+ * (`failureLimit`) so floods cannot hammer the IdP, and returns 503 `auth.idp_unavailable` when the provider cannot
+ * be reached.
  * Note: `userinfo_endpoint` does not check OAuth2 `aud`; prefer `jwksBearer` when the provider issues JWTs with `aud`,
  * and grant least-privilege roles or permissions in `resolve`.
  */
@@ -325,9 +352,20 @@ export function userinfoBearer(options: UserinfoBearerOptions): BearerAuthentica
   const explicitEndpoint = options.userinfoEndpoint ? assertHttpUrl(options.userinfoEndpoint, 'userinfoEndpoint', allowInsecure).href : undefined
   const timeoutMs = options.timeoutMs ?? 5_000
   const cacheTtlSeconds = options.cacheTtlSeconds ?? 60
+  const negativeCacheTtlSeconds = options.negativeCacheTtlSeconds ?? 15
+  const failureLimit = options.failureLimit === false ? null : (options.failureLimit ?? { limit: 30, window: 60 })
   if (!Number.isFinite(cacheTtlSeconds) || cacheTtlSeconds < 0) {
     throw new FellowError('auth.invalid_config', 'userinfoBearer cacheTtlSeconds must be a non-negative number.')
   }
+  if (!Number.isFinite(negativeCacheTtlSeconds) || negativeCacheTtlSeconds < 0) {
+    throw new FellowError('auth.invalid_config', 'userinfoBearer negativeCacheTtlSeconds must be a non-negative number.')
+  }
+  if (failureLimit !== null && (!Number.isInteger(failureLimit.limit) || failureLimit.limit < 1 || !Number.isInteger(failureLimit.window) || failureLimit.window < 1)) {
+    throw new FellowError('auth.invalid_config', 'userinfoBearer failureLimit must have positive integer limit and window.')
+  }
+  const issuerHash = new Bun.CryptoHasher('sha256').update(options.issuer).digest('hex').slice(0, 16)
+
+  type CachedEntry = { ok: true; claims: OidcClaims } | { ok: false } | OidcClaims
 
   let discovered: { url: string; expiresAt: number } | undefined
   let discovering: Promise<string> | undefined
@@ -358,13 +396,47 @@ export function userinfoBearer(options: UserinfoBearerOptions): BearerAuthentica
     return discovering
   }
 
-  return async (token, request) => {
+  return async (token, request, context) => {
+    if (options.match && !options.match(token, request)) return null
     const cacheKey =
-      cacheTtlSeconds > 0
+      cacheTtlSeconds > 0 || negativeCacheTtlSeconds > 0
         ? `userinfo:${new Bun.CryptoHasher('sha256').update(`${options.issuer}\0${token}`).digest('hex')}`
         : null
-    let claims = cacheKey ? await cache.global.get<OidcClaims>(cacheKey) : null
+    let claims: OidcClaims | null = null
+    if (cacheKey) {
+      const cached = await cache.global.get<CachedEntry>(cacheKey)
+      if (cached) {
+        if (cached.ok === false) {
+          if (negativeCacheTtlSeconds > 0) return null
+        } else if (cacheTtlSeconds > 0) {
+          if (cached.ok === true && typeof cached.claims === 'object' && cached.claims !== null) {
+            claims = cached.claims as OidcClaims
+          } else if (typeof (cached as OidcClaims).sub === 'string' && (cached as OidcClaims).sub) {
+            claims = cached as OidcClaims
+          }
+        }
+      }
+    }
     if (!claims) {
+      let failKey: string | null = null
+      if (failureLimit) {
+        const ip = context?.ip ?? clientIp(request)
+        const bucket = Math.floor(Date.now() / 1000 / failureLimit.window)
+        failKey = `userinfo-fail:${issuerHash}:${ip}:${bucket}`
+        const failures = (await cache.global.get<number>(failKey)) ?? 0
+        if (failures >= failureLimit.limit) {
+          const retryAfter = failureLimit.window - (Math.floor(Date.now() / 1000) % failureLimit.window)
+          throw new FellowError('rate_limit.exceeded', 'Too many invalid authentication attempts. Try again later.', {
+            status: 429,
+            details: { retryAfter },
+            headers: { 'retry-after': String(retryAfter) },
+          })
+        }
+      }
+      const recordRejection = async () => {
+        if (cacheKey && negativeCacheTtlSeconds > 0) await cache.global.set(cacheKey, { ok: false }, negativeCacheTtlSeconds)
+        if (failKey && failureLimit) await cache.global.increment(failKey, failureLimit.window)
+      }
       const endpoint = await getEndpoint()
       let response: Response
       try {
@@ -375,7 +447,10 @@ export function userinfoBearer(options: UserinfoBearerOptions): BearerAuthentica
       } catch (cause) {
         throw idpUnavailable(cause)
       }
-      if (response.status === 401 || response.status === 403) return null
+      if (response.status === 401 || response.status === 403) {
+        await recordRejection()
+        return null
+      }
       if (!response.ok) throw idpUnavailable(new Error(`OIDC userinfo returned HTTP ${response.status}.`))
       let parsed: unknown
       try {
@@ -384,10 +459,11 @@ export function userinfoBearer(options: UserinfoBearerOptions): BearerAuthentica
         throw idpUnavailable(cause)
       }
       if (typeof parsed !== 'object' || parsed === null || typeof (parsed as { sub?: unknown }).sub !== 'string' || !(parsed as { sub: string }).sub) {
+        await recordRejection()
         return null
       }
       claims = parsed as OidcClaims
-      if (cacheKey) await cache.global.set(cacheKey, claims, cacheTtlSeconds)
+      if (cacheKey && cacheTtlSeconds > 0) await cache.global.set(cacheKey, { ok: true, claims }, cacheTtlSeconds)
     }
 
     return options.resolve(claims, request)
@@ -439,7 +515,7 @@ function toBearerIdentity(resolved: BearerIdentity): Identity {
  * authenticators configured in `app.ts`), then the session cookie.
  * A present but invalid bearer token is an error; a stale session cookie is simply ignored.
  */
-export async function resolveAuth(request: Request): Promise<ResolvedAuth> {
+export async function resolveAuth(request: Request, options: ResolveAuthOptions = {}): Promise<ResolvedAuth> {
   const header = request.headers.get('authorization')
   if (header) {
     const match = BEARER_HEADER.exec(header.trim())
@@ -456,8 +532,9 @@ export async function resolveAuth(request: Request): Promise<ResolvedAuth> {
       }
     }
 
+    const authContext: BearerAuthenticatorContext = { ip: options.ip ?? clientIp(request) }
     for (const authenticate of authenticators) {
-      const resolved = await authenticate(token, request)
+      const resolved = await authenticate(token, request, authContext)
       if (resolved != null) return { identity: toBearerIdentity(resolved) }
     }
     throw errors.unauthenticated('Invalid or expired access token.')

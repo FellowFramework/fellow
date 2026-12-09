@@ -25,22 +25,62 @@ export {
   verifyPassword,
   verifyToken,
   type BearerAuthenticator,
+  type BearerAuthenticatorContext,
   type BearerIdentity,
   type JwksBearerClaims,
   type JwksBearerOptions,
+  type ResolveAuthOptions,
   type ResolvedAuth,
   type TokenInput,
   type UserinfoBearerOptions,
 } from './auth'
-export { csrfToken, endSession, endSessionsOf, pruneSessions, resolveSession, startSession, SESSION_COOKIE, type StartSessionInput } from './session'
+export {
+  DEFAULT_API_KEY_MATCH_PREFIX,
+  DEFAULT_API_KEY_PREFIX,
+  apiKeyBearer,
+  createApiKey,
+  listApiKeys,
+  pruneApiKeys,
+  revokeApiKey,
+  rotateApiKey,
+  type ApiKeyBearerOptions,
+  type ApiKeyRecord,
+  type CreateApiKeyInput,
+  type CreatedApiKey,
+  type RotateApiKeyOptions,
+} from './api-keys'
+export {
+  csrfToken,
+  endSession,
+  endSessionsOf,
+  pruneSessions,
+  resolveSession,
+  startSession,
+  SESSION_COOKIE,
+  type SessionOptions,
+  type StartSessionInput,
+  type StartSessionOptions,
+} from './session'
 export { createOidcClient, type OidcClaims, type OidcOptions, type OidcTokens } from './oidc'
 export { parseCookies, serializeCookie, type CookieOptions } from './cookies'
 export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ShareContext, type SsrOptions } from './registry'
 export { defineApp, type AppSetup } from './app'
-export { defineMiddleware, rateLimit, SECURITY_HEADERS, type Middleware, type MiddlewareContext, type Next, type RateLimitOptions } from './middleware'
+export {
+  defineMiddleware,
+  rateLimit,
+  resolveSecurityHeaders,
+  SECURITY_HEADERS,
+  type Middleware,
+  type MiddlewareContext,
+  type MiddlewarePhase,
+  type Next,
+  type RateLimitOptions,
+  type SecurityOptions,
+} from './middleware'
 export { definePolicy, type Ability, type Policy, type PolicyDefinition } from './policy'
 export { toJsonSchema, validate, setZodCompile, type Schema, type StandardSchemaV1, type InferInput, type InferOutput, type ValidationIssue, type ValidationResult } from './validation'
 export { KNOWLEDGE_PATH, knowledgeHandler, knowledgeText, setKnowledge, type KnowledgeOptions, type KnowledgeParts, type KnowledgeSource } from './knowledge'
+export { OPENAPI_PATH, getOpenApiDocument, openApiHandler, setOpenApiDocument, type OpenApiDocument, type OpenApiOptions } from './openapi'
 export {
   OPS_DASHBOARD_JSON_PATH,
   OPS_DASHBOARD_PATH,

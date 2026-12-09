@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors } from './diagnostics'
 import type { HttpMethod } from './route'
-import { CLIENT_TYPES_FILE, buildKnowledge, detectClientAdapter, loadProject, validateProject, type Project } from './project'
+import { CLIENT_TYPES_FILE, buildKnowledge, buildOpenApi, detectClientAdapter, loadProject, validateProject, type Project } from './project'
 
 export interface NitroHandlerEntry {
   route: string
@@ -30,6 +30,7 @@ export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/ready', method: 'GET', handler: join(import.meta.dir, 'handlers/ready.ts') },
   { route: '/__fellow/events', method: 'GET', handler: join(import.meta.dir, 'handlers/events.ts') },
   { route: '/__fellow/knowledge.txt', method: 'GET', handler: join(import.meta.dir, 'handlers/knowledge.ts') },
+  { route: '/__fellow/openapi.json', method: 'GET', handler: join(import.meta.dir, 'handlers/openapi.ts') },
   { route: '/__fellow/ops', method: 'GET', handler: join(import.meta.dir, 'handlers/ops.ts') },
   { route: '/__fellow/ops.json', method: 'GET', handler: join(import.meta.dir, 'handlers/ops-json.ts') },
   { route: '/__fellow/files/**', method: 'GET', handler: join(import.meta.dir, 'handlers/files.ts') },
@@ -108,7 +109,19 @@ export async function fellowNitro(root = process.cwd()) {
       '#fellow/ssr': () => ssrModuleCode(root, project),
       // Generated when the server is built: docs/ does not exist in .output, and the contracts are known here.
       '#fellow/knowledge': () => `export default ${JSON.stringify(buildKnowledge(project))}`,
+      '#fellow/openapi': () => `export default ${JSON.stringify(buildOpenApi(project, projectInfo(root)))}`,
     },
+  }
+}
+
+function projectInfo(root: string): { title: string; version: string } {
+  const file = join(root, 'package.json')
+  if (!existsSync(file)) return { title: 'Fellow application', version: '0.0.0' }
+  try {
+    const pkg = JSON.parse(readFileSync(file, 'utf8')) as { name?: string; version?: string }
+    return { title: pkg.name ?? 'Fellow application', version: pkg.version ?? '0.0.0' }
+  } catch {
+    return { title: 'Fellow application', version: '0.0.0' }
   }
 }
 

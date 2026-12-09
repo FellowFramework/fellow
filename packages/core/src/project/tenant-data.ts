@@ -9,8 +9,8 @@ import { listTenants } from '../tenants'
 import type { Project } from './discovery'
 import { tenantIsolationReport } from './isolation'
 
-/** Global tables that are never exported: they hold credentials (session hashes). */
-const NEVER_EXPORTED = new Set(['fellow_sessions'])
+/** Global tables that are never exported: they hold credentials (session hashes, API key hashes). */
+const NEVER_EXPORTED = new Set(['fellow_sessions', 'fellow_api_keys'])
 
 /** Identifiers come from validated manifests or the catalog; quoting is defense in depth. */
 function ident(name: string): string {

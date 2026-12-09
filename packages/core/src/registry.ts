@@ -1,9 +1,11 @@
 import type { BearerAuthenticator } from './auth'
 import type { KnowledgeOptions } from './knowledge'
+import type { OpenApiOptions } from './openapi'
 import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
-import type { Middleware } from './middleware'
+import { resolveSecurityHeaders, type Middleware, type SecurityOptions } from './middleware'
 import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
+import type { SessionOptions } from './session'
 import type { TenancyOptions } from './tenants'
 
 export interface ShareContext {
@@ -54,6 +56,21 @@ export interface AppDefinition {
    * `<fellow-ask>` and for agents. Off unless set. See `fellow docs knowledge`.
    */
   knowledge?: KnowledgeOptions
+  /**
+   * Serve the build-time OpenAPI 3.2.1 document at `/__fellow/openapi.json` (generated from route contracts, works
+   * in `.output/` and compiled binaries). Off unless set; defaults to `access: 'authenticated'`.
+   */
+  openapi?: boolean | OpenApiOptions
+  /**
+   * Response security headers, including iframe embedding via `frameAncestors` (`'none'`, `'self'`, or an explicit
+   * list of allowed ancestor origins). Defaults to `x-frame-options: SAMEORIGIN`.
+   */
+  security?: SecurityOptions
+  /**
+   * Server-side session cookie defaults (`sameSite`, `partitioned` for CHIPS cross-site embeds, `ttlSeconds`).
+   * Defaults to `sameSite: 'Lax'`, `partitioned: false`, `ttlSeconds: 28800`.
+   */
+  session?: SessionOptions
   /**
    * Server-side rendering of Vue 3 and React 19 Inertia pages with client hydration (`hydrateRoot` / `createSSRApp`).
    * Pass `true` (or `{ strict: true }`) to render first visits on the server in Bun/Nitro 3 without Vite.
@@ -143,6 +160,21 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
     const list = Array.isArray(definition.bearer) ? definition.bearer : [definition.bearer]
     if (list.some((fn) => typeof fn !== 'function')) {
       throw new Error('Fellow: bearer in app.ts must be a BearerAuthenticator function or an array of functions.')
+    }
+  }
+  if (definition.security !== undefined) {
+    resolveSecurityHeaders(definition.security)
+  }
+  if (definition.session !== undefined) {
+    const { sameSite, ttlSeconds, partitioned } = definition.session
+    if (sameSite !== undefined && sameSite !== 'Lax' && sameSite !== 'Strict' && sameSite !== 'None') {
+      throw new Error(`Fellow: session.sameSite in app.ts must be 'Lax', 'Strict' or 'None', got ${String(sameSite)}.`)
+    }
+    if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
+      throw new Error(`Fellow: session.ttlSeconds in app.ts must be a positive number, got ${String(ttlSeconds)}.`)
+    }
+    if (partitioned !== undefined && typeof partitioned !== 'boolean') {
+      throw new Error('Fellow: session.partitioned in app.ts must be a boolean.')
     }
   }
   registerApp(definition)

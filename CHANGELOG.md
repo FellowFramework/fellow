@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.34 (2026-12-09)
+
+### Features
+
+- **Pre-auth IP rate limiting and `userinfoBearer` abuse protection (ADR 0036):** `defineMiddleware` accepts `{ phase?: 'before-auth' | 'after-auth' }` and `rateLimit({ by: 'ip' })` runs in `before-auth` automatically so IP floods are rejected with `429 rate_limit.exceeded` before `resolveAuth` touches PostgreSQL or an external IdP. `userinfoBearer` adds `negativeCacheTtlSeconds` (default `15` s for `401`/`403`, never caching `5xx` or network errors), per-IP `failureLimit` (default `{ limit: 30, window: 60 }` on distinct invalid tokens, returning `429` with `Retry-After` without calling the IdP across application routes and `/__fellow/*` endpoints), and an optional `match` fast-path filter.
+- **Built-in tenant-scoped service API keys (`apiKeyBearer` & `fellow_api_keys`):** core migration `0009_api_keys` adds `fellow_api_keys` (SHA-256 hashes only, excluded from `tenant:export`, pruned by daily retention). `@fellowframework/core` exports `createApiKey`, `listApiKeys`, `revokeApiKey`, `rotateApiKey`, `pruneApiKeys` (all scoped strictly to `useTenant()` and audited) and `apiKeyBearer()` (prefix fast-path `'flw_'`, instant revocation by default, throttled `last_used_at`). `createApiKey`, `rotateApiKey` and `apiKeyBearer` automatically trigger `fellow approve auth.change`.
+- **Production OpenAPI 3.2.1 endpoint (`GET /__fellow/openapi.json`):** `fellowNitro` generates `#fellow/openapi` at build time (working in `.output/` and compiled binaries) and serves it at `/__fellow/openapi.json` when enabled via `defineApp({ openapi: true | { access?, title?, version?, servers? } })` (disabled by default → `404`; defaults to `access: 'authenticated'`). `createTestApp()` wires `/__fellow/openapi.json` and `/__fellow/knowledge.txt` in `app.request()`.
+- **Declarative iframe embedding and cross-site session cookies:** `defineApp({ security: { frameAncestors, headers } })` configures `Content-Security-Policy: frame-ancestors` (omitting `x-frame-options` for explicit ancestor lists and validating against header injection at boot) while keeping `x-frame-options: SAMEORIGIN` by default; `defineApp({ session: { sameSite, partitioned, ttlSeconds } })` and `CookieOptions.partitioned` support `SameSite=None; Secure; Partitioned` (CHIPS) cookies consistently on `startSession` and `endSession`.
+- **Factory-optional `make:isolation` and `checkIsolation({ module })`:** `fellow make:isolation <module>` now supports route-only modules without local factories by generating an `FW-ARCH-001`-compliant custom `seed(tenantId)` test; `IsolationOptions` adds `module?: string` and passes tenant A's UUID to `seed(tenantId)`.
+
 ## 1.0.0-alpha.33 (2026-12-09)
 
 ### Features

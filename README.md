@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.33**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.34**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -68,7 +68,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
 - **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
 - **Architecture Validator**: 54 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
-- **Project Intelligence** and **OpenAPI 3.2.1** generated from the code, with no second source of truth.
+- **Project Intelligence** and **OpenAPI 3.2.1** generated from the code (`fellow openapi` and opt-in `GET /__fellow/openapi.json`), with no second source of truth.
 - **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
 - **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).
 - **Vue 3 & React 19 front ends without Vite**: `Bun.build` for client bundles (Vue SFCs and React 19 `.tsx`), Nitro v3 for the server, state-preserving HMR, Inertia v3 pages, and opt-in SSR with client hydration (`ssr: true`, `createSSRApp` / `hydrateRoot`), all in one Bun process without Nuxt, Next.js or Node.js ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md), [ADR 0023](packages/core/docs/adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md), [ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)).

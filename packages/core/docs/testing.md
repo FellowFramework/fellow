@@ -20,7 +20,7 @@ test('records.documents.get never crosses tenants', async () => {
 ```
 
 - `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
-- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes). It also serves `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
+- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes). It also serves `/__fellow/openapi.json`, `/__fellow/knowledge.txt`, and `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
 - `testIdentity()` creates an identity in a fresh random tenant id, so tests do not need to clean the database
   and can run against a shared development database. `testIdentity({ name: 'Ana' })` keeps the display name, for
   routes that show `identity.name`.
@@ -36,7 +36,7 @@ When `app.ts` sets `moduleActivation: true` and tests run against a database (`m
 
 - Use `await app.activate(tenantId, 'records')` (or `await app.activate(tenantId)` for all non-core modules) to activate modules for a test tenant.
 - Mark always-on modules `core: true` in `module.ts`, or pass `createTestApp({ moduleActivation: false })` only when testing a module in isolation.
-- `app.checkIsolation(...)` automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled.
+- `app.checkIsolation({ module?, seed(tenantId), bodies?, markers?, verify?, skip? })` automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled. Pass `module` to limit the check to one module's routes; `fellow make:isolation <module>` generates this test using a local factory when one exists, or a custom `seed(tenantId)` template for route-only integration modules without factories.
 
 ## Configuration in tests (`config.reset()`)
 

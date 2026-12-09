@@ -5,6 +5,7 @@ import { dbHealth, type DbHealth } from './db'
 import { listErrorGroups, type ErrorGroup } from './error-groups'
 import { FellowError, errors, toErrorBody } from './errors'
 import { installedModules } from './lifecycle'
+import { clientIp } from './middleware'
 import { escapeHtml } from './page'
 import { listJobs, queueStats, type QueueStats } from './queue'
 import { getApp } from './registry'
@@ -61,10 +62,11 @@ function resolveOpsConfig(): { permission: string; hours: number } | null {
   }
 }
 
-async function authorizeOps(request: Request, requestId: string): Promise<{ identity: Identity; hours: number }> {
+async function authorizeOps(request: Request, requestId: string, ip?: string): Promise<{ identity: Identity; hours: number }> {
   const config = resolveOpsConfig()
   if (!config) throw errors.notFound('ops.disabled', 'Operations dashboard is not enabled for this application.')
-  const { identity } = await resolveAuth(request)
+  const resolvedIp = clientIp(request, ip ?? (request as Request & { ip?: string }).ip)
+  const { identity } = await resolveAuth(request, { ip: resolvedIp })
   if (!identity) throw errors.unauthenticated()
   if (!hasPermission(identity, config.permission)) {
     if (getApp().auditDenials !== false && identity.tenantId) {
@@ -343,10 +345,10 @@ a{color:inherit}
 }
 
 /** `GET /__fellow/ops` (HTML) or `GET /__fellow/ops.json` (JSON): auth + permission gated operational dashboard. */
-export async function opsDashboardHandler(request: Request, format: 'html' | 'json' = 'html'): Promise<Response> {
+export async function opsDashboardHandler(request: Request, format: 'html' | 'json' = 'html', options: { ip?: string } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   try {
-    const { identity, hours } = await authorizeOps(request, requestId)
+    const { identity, hours } = await authorizeOps(request, requestId, options.ip)
     const snapshot = await collectOpsSnapshot(identity, hours)
     const headers: Record<string, string> = {
       'cache-control': 'private, no-store',
@@ -364,7 +366,7 @@ export async function opsDashboardHandler(request: Request, format: 'html' | 'js
     const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
     return Response.json(
       toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId),
-      { status: error.status },
+      { status: error.status, headers: error.headers },
     )
   }
 }

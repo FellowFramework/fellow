@@ -22,9 +22,9 @@ export default defineRoute({
 
 For every request, in this order:
 
-1. Identity: `Authorization: Bearer <token>` (HS256 with `FELLOW_SECRET`, plus any external `bearer` authenticators configured in `app.ts`) first, then the session cookie (see `auth`). Routes with `signature: 'external'` skip this step so third-party webhooks can send their own `Authorization` header.
-2. Execution context is created (request id, identity, tenant, session).
-3. Middleware: the application's global middleware (`app.ts`), then the route's `middleware`.
+1. Pre-auth middleware: global and route middleware declared with `phase: 'before-auth'` — including `rateLimit({ by: 'ip' })` automatically — runs **before** authentication so IP floods never touch PostgreSQL or an external identity provider.
+2. Identity: `Authorization: Bearer <token>` (HS256 with `FELLOW_SECRET`, plus any `bearer` authenticators configured in `app.ts` such as `apiKeyBearer`, `jwksBearer`, `userinfoBearer`) first, then the session cookie (see `auth`). Routes with `signature: 'external'` skip this step so third-party webhooks can send their own `Authorization` header.
+3. Execution context is created (request id, identity, tenant, session), followed by post-auth global and route middleware (`phase: 'after-auth'`, the default).
 4. `access`: `'public'`, `'authenticated'` (any identity) or `{ permission }`. No identity → 401 `auth.unauthenticated`. Missing permission → 403 `auth.forbidden`.
 5. `tenant: 'required'` takes the tenant from the verified identity → otherwise 403 `tenant.required`. The tenant is never read from headers, query or body.
 6. CSRF: requests authenticated by a session cookie with a method other than GET/HEAD/OPTIONS need `x-csrf-token` → otherwise 403 `auth.csrf_mismatch`. Bearer tokens are exempt.
@@ -144,6 +144,37 @@ export default defineRoute({
 Every response carries `x-request-id` and the security headers (`x-content-type-options: nosniff`,
 `x-frame-options: SAMEORIGIN`, `referrer-policy: strict-origin-when-cross-origin`).
 
+To embed an application in a trusted portal iframe or customize headers, configure `security` in `app.ts`:
+
+```ts
+export default defineApp({
+  security: {
+    frameAncestors: ["'self'", 'https://portal.example.com'], // emits CSP frame-ancestors and omits X-Frame-Options
+  },
+  session: {
+    sameSite: 'None',
+    partitioned: true, // CHIPS cookie (automatically sets Secure)
+  },
+})
+```
+
+`frameAncestors` also accepts `'none'` (`x-frame-options: DENY` + `frame-ancestors 'none'`) and `'self'` (`SAMEORIGIN` +
+`frame-ancestors 'self'`); `security.headers` overrides or removes (`false`) individual headers.
+
+## Serving OpenAPI 3.2.1 in production (`/__fellow/openapi.json`)
+
+The build generates the OpenAPI 3.2.1 contract from your route contracts and bundles it into `.output/` (and compiled
+binaries). Enable `GET /__fellow/openapi.json` in `app.ts` (disabled by default — returns `404`):
+
+```ts
+export default defineApp({
+  openapi: {
+    access: 'authenticated', // default; or 'public' / { permission: 'docs.openapi.read' }
+    servers: [{ url: 'https://api.example.com' }],
+  },
+})
+```
+
 ## Middleware
 
 ```ts
@@ -158,9 +189,12 @@ export const audit = defineMiddleware('records.audit', async ({ request, identit
 export default defineRoute({ /* ... */ middleware: [rateLimit({ limit: 10, window: 60 }), audit] })
 ```
 
-`rateLimit({ limit, window, by?, name? })` is a fixed window on the cache store (Redis in production), keyed
-by client IP by default; exceeding it gives 429 `rate_limit.exceeded` with `Retry-After`. The client IP comes
-from the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of proxies every request passes through
+`rateLimit({ limit, window, by?, name?, beforeAuth? })` is a fixed window on the cache store (Redis in production),
+keyed by identity when authenticated or by client IP otherwise; exceeding it gives 429 `rate_limit.exceeded` with
+`Retry-After`. When `by: 'ip'` is set, `rateLimit` automatically runs in the `before-auth` phase so invalid-token
+floods are cut off before `resolveAuth` calls PostgreSQL or an external IdP (pass `beforeAuth: false` to override, or
+`defineMiddleware(name, handle, { phase: 'before-auth' })` for custom pre-auth middleware). The client IP comes from
+the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of proxies every request passes through
 (`true` is one): the IP is then read from the right of `X-Forwarded-For`, where those proxies append what they saw,
 so entries a client writes on its own (to the left) never change its rate-limit counter or the audit IP.
 

@@ -1,5 +1,5 @@
 import { healthHandler, readinessHandler } from './health'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AppSetup } from './app'
@@ -10,10 +10,12 @@ import { closeDb } from './db'
 import { loadModuleListeners } from './event'
 import { runAsTenant } from './context'
 import { FellowError } from './errors'
+import { KNOWLEDGE_PATH, knowledgeHandler, setKnowledge } from './knowledge'
 import { activateModule, installedModule, recordInstalled } from './lifecycle'
 import { configureNotifications, memoryChannel, type Delivery } from './notification'
+import { OPENAPI_PATH, openApiHandler, setOpenApiDocument } from './openapi'
 import { executePage, type FellowPage } from './page'
-import { isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
+import { buildKnowledge, buildOpenApi, isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
 import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
 import { configureStorage, FILES_PATH, memoryDisk, serveSignedFile } from './storage'
@@ -67,8 +69,13 @@ export interface TestApp {
 }
 
 export interface IsolationOptions {
-  /** Runs as tenant A. Returns path parameter values (`{ id: document.id }`) for the seeded rows. */
-  seed: () => Promise<Record<string, string | number>>
+  /**
+   * Runs as tenant A (`tenantId` is tenant A's UUID, also active via `useTenant()`).
+   * Returns path parameter values (`{ id: document.id }`) for the seeded rows.
+   */
+  seed: (tenantId: string) => Promise<Record<string, string | number>>
+  /** Limit the check to routes belonging to one module (route id prefix `<module>.`). Default: all tenant-scoped routes. */
+  module?: string
   /** Bodies for mutating routes, by route id. Mutating routes without a body are skipped (validation would stop them first). */
   bodies?: Record<string, unknown>
   /** Extra values that must never appear in tenant B's responses (titles, e-mails). */
@@ -93,12 +100,13 @@ async function checkIsolation(app: TestApp, routes: Map<string, Contract>, optio
     await app.activate(a)
     await app.activate(b)
   }
-  const seeded = await runAsTenant(a, options.seed)
+  const seeded = await runAsTenant(a, () => options.seed(a))
   const secrets = [...Object.values(seeded).map(String), ...(options.markers ?? [])].filter((value) => value.length >= 6)
   const intruder = testIdentity({ tenantId: b, permissions: ['*'], subject: 'isolation-intruder' })
   const report: IsolationReport = { tenants: { a, b }, checked: [], skipped: [], leaks: [] }
   for (const contract of [...routes.values()].sort((x, y) => x.id.localeCompare(y.id))) {
     if (contract.tenant !== 'required' || isPage(contract) || options.skip?.includes(contract.id)) continue
+    if (options.module && !contract.id.startsWith(`${options.module}.`)) continue
     const names = [...contract.path.matchAll(/:([^/]+)/g)].map((match) => match[1]!)
     const missing = names.filter((name) => seeded[name] === undefined)
     if (missing.length > 0) {
@@ -160,6 +168,18 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   configureNotifications({ mail: channel, database: channel, sms: channel, whatsapp: channel })
 
   registerApp({ modules: project.modules.flatMap((module) => (module.manifest ? [module.manifest] : [])) })
+  const pkgPath = join(project.root, 'package.json')
+  const pkgInfo = (() => {
+    if (!existsSync(pkgPath)) return { title: 'Fellow application', version: '0.0.0' }
+    try {
+      const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: string; version?: string }
+      return { title: pkg.name ?? 'Fellow application', version: pkg.version ?? '0.0.0' }
+    } catch {
+      return { title: 'Fellow application', version: '0.0.0' }
+    }
+  })()
+  setKnowledge(buildKnowledge(project))
+  setOpenApiDocument(buildOpenApi(project, pkgInfo))
   for (const module of project.modules) {
     await loadModuleListeners(module.id, async () => {
       for (const file of module.runtime) await import(pathToFileURL(join(project.root, file)).href)
@@ -201,6 +221,8 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     const url = new URL(request.url)
     if (request.method === 'GET' && url.pathname === '/__fellow/health') return parse(healthHandler())
     if (request.method === 'GET' && url.pathname === '/__fellow/ready') return parse(await readinessHandler())
+    if (request.method === 'GET' && url.pathname === KNOWLEDGE_PATH) return parse(await knowledgeHandler(request, { ip }))
+    if (request.method === 'GET' && url.pathname === OPENAPI_PATH) return parse(await openApiHandler(request, { ip }))
     if (url.pathname.startsWith(FILES_PATH)) return parse(await serveSignedFile(request))
     let methodMismatch = false
     for (const { contract, regex } of table) {

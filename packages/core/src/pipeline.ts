@@ -3,7 +3,7 @@ import { audit } from './audit'
 import { resolveAuth } from './auth'
 import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
 import { FellowError, errors, toErrorBody } from './errors'
-import { SECURITY_HEADERS, clientIp, runMiddleware, type Middleware } from './middleware'
+import { clientIp, resolveSecurityHeaders, runMiddleware, type Middleware } from './middleware'
 import { log } from './logger'
 import { getApp } from './registry'
 import { timingSafeEqual } from './session'
@@ -175,7 +175,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   const finalize = (response: Response) => {
     const headers = new Headers(response.headers)
     headers.set('x-request-id', requestId)
-    for (const [name, value] of Object.entries(SECURITY_HEADERS)) if (!headers.has(name)) headers.set(name, value)
+    for (const [name, value] of Object.entries(resolveSecurityHeaders(getApp().security))) if (!headers.has(name)) headers.set(name, value)
     for (const [name, value] of responseHeaders) headers.append(name, value)
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
   }
@@ -191,25 +191,33 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   )
 
   async function execute(): Promise<Response> {
-  let identity: Identity | null = null
+  const state: { identity: Identity | null } = { identity: null }
   const ip = clientIp(request, options.ip)
   try {
     const external = contract.signature === 'external'
-    const auth =
-      options.identity !== undefined
-        ? { identity: options.identity }
-        : external
-          ? { identity: null }
-          : await resolveAuth(request)
-    identity = auth.identity
-    const tenantId = contract.tenant === 'required' ? (identity?.tenantId ?? null) : null
-    const context = { requestId, identity, tenantId, request, responseHeaders, session: 'session' in auth ? auth.session : undefined }
+    const allMiddleware = [...getApp().middleware, ...(contract.middleware ?? [])]
+    const beforeAuth = allMiddleware.filter((entry) => entry.phase === 'before-auth')
+    const afterAuth = allMiddleware.filter((entry) => entry.phase !== 'before-auth')
 
-    const response = await runWithContext(context, () =>
-      runMiddleware(
-        [...getApp().middleware, ...(contract.middleware ?? [])],
-        { request, requestId, identity, routeId: contract.id, ip },
-        async () => {
+    const response = await runMiddleware(
+      beforeAuth,
+      { request, requestId, identity: null, routeId: contract.id, ip },
+      async () => {
+        const auth =
+          options.identity !== undefined
+            ? { identity: options.identity }
+            : external
+              ? { identity: null }
+              : await resolveAuth(request, { ip })
+        const identity = (state.identity = auth.identity)
+        const tenantId = contract.tenant === 'required' ? (identity?.tenantId ?? null) : null
+        const context = { requestId, identity, tenantId, request, responseHeaders, session: 'session' in auth ? auth.session : undefined }
+
+        return runWithContext(context, () =>
+          runMiddleware(
+            afterAuth,
+            { request, requestId, identity, routeId: contract.id, ip },
+            async () => {
           if (contract.access !== 'public') {
             if (!identity) throw errors.unauthenticated()
             if (contract.access !== 'authenticated' && !hasPermission(identity, contract.access.permission)) {
@@ -287,6 +295,8 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
           return response
         },
       ),
+        )
+      },
     )
     return finalize(response)
   } catch (cause) {
@@ -299,15 +309,16 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
         message: error.message,
         cause: error.cause instanceof Error ? (error.cause.stack ?? error.cause.message) : error.cause,
       })
-      if (error.code === 'internal.error') await recordError(error.cause ?? error, { route: contract.id, requestId, tenantId: identity?.tenantId })
+      if (error.code === 'internal.error') await recordError(error.cause ?? error, { route: contract.id, requestId, tenantId: state.identity?.tenantId })
       try {
         getApp().onError?.(error.cause ?? error, { requestId, route: contract.id })
       } catch {
         // An error reporter must never break the response.
       }
     }
-    if (error.status === 403 && identity?.tenantId && getApp().auditDenials !== false) {
-      await runWithContext({ requestId, identity, tenantId: identity.tenantId }, () =>
+    if (error.status === 403 && state.identity?.tenantId && getApp().auditDenials !== false) {
+      const deniedIdentity = state.identity
+      await runWithContext({ requestId, identity: deniedIdentity, tenantId: deniedIdentity.tenantId }, () =>
         audit('access.denied', { outcome: 'denied', ip, resource: { type: 'route', id: contract.id }, data: { code: error.code, method: request.method, path: new URL(request.url).pathname } }),
       )
     }

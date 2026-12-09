@@ -1,6 +1,7 @@
 import { resolveAuth } from './auth'
 import { hasPermission } from './context'
 import { FellowError, errors, toErrorBody } from './errors'
+import { clientIp } from './middleware'
 import type { RouteAccess } from './pipeline'
 import { getApp } from './registry'
 
@@ -40,14 +41,15 @@ export function setKnowledge(next: KnowledgeParts): void {
 }
 
 /** `GET /__fellow/knowledge.txt`: answers only when `knowledge` is set in `app.ts`, to whoever its `access` allows. */
-export async function knowledgeHandler(request: Request): Promise<Response> {
+export async function knowledgeHandler(request: Request, handlerOptions: { ip?: string } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   try {
     const options = getApp().knowledge
     if (!options) throw errors.notFound('knowledge.disabled', 'Knowledge is not enabled for this application.')
     const access = options.access ?? 'authenticated'
     if (access !== 'public') {
-      const { identity } = await resolveAuth(request)
+      const ip = clientIp(request, handlerOptions.ip ?? (request as Request & { ip?: string }).ip)
+      const { identity } = await resolveAuth(request, { ip })
       if (!identity) throw errors.unauthenticated()
       if (typeof access === 'object' && !hasPermission(identity, access.permission)) throw errors.forbidden(access.permission)
     }
@@ -60,6 +62,6 @@ export async function knowledgeHandler(request: Request): Promise<Response> {
     })
   } catch (cause) {
     const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
-    return Response.json(toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId), { status: error.status })
+    return Response.json(toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId), { status: error.status, headers: error.headers })
   }
 }

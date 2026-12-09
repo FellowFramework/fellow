@@ -82,10 +82,13 @@ const PUBLIC_BARREL = /^modules\/[^/]+\/public\.[cm]?[jt]sx?$/
 const AUTH_CODE_SIGNALS: readonly { label: string; pattern: RegExp; credential?: boolean }[] = [
   { label: 'signToken', pattern: /\bsignToken\b/, credential: true },
   { label: 'startSession', pattern: /\bstartSession\b/, credential: true },
+  { label: 'createApiKey', pattern: /\bcreateApiKey\b/, credential: true },
+  { label: 'rotateApiKey', pattern: /\brotateApiKey\b/, credential: true },
   { label: 'createOidcClient', pattern: /\bcreateOidcClient\b/ },
   { label: 'createEdgeAuth', pattern: /\bcreateEdgeAuth\b/ },
   { label: 'jwksBearer', pattern: /\bjwksBearer\b/ },
   { label: 'userinfoBearer', pattern: /\buserinfoBearer\b/ },
+  { label: 'apiKeyBearer', pattern: /\bapiKeyBearer\b/ },
   { label: 'buildIdentity', pattern: /\bbuildIdentity\b/ },
   { label: 'definePolicy', pattern: /\bdefinePolicy\b/ },
   { label: "signature: 'external'", pattern: /\bsignature\s*:\s*['"]external['"]/ },

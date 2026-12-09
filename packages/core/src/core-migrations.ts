@@ -271,4 +271,29 @@ create table fellow_errors (
 );
 `,
   },
+  {
+    name: '0009_api_keys',
+    sql: `-- fellow:global fellow_api_keys
+-- Service API keys are looked up by SHA-256 key_hash before a tenant context exists (like fellow_sessions);
+-- creation, listing, rotation and revocation helpers always require and filter by the active tenant.
+create table fellow_api_keys (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  name text not null,
+  prefix text not null,
+  key_hash text not null unique,
+  subject text not null,
+  roles text[] not null default '{}',
+  permissions text[] not null default '{}',
+  created_by text,
+  last_used_at timestamptz,
+  expires_at timestamptz,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index fellow_api_keys_tenant_idx on fellow_api_keys (tenant_id, created_at desc);
+create index fellow_api_keys_expires_idx on fellow_api_keys (expires_at) where expires_at is not null;
+comment on table fellow_api_keys is 'Global by design: looked up by key_hash before the tenant context exists.';
+`,
+  },
 ]

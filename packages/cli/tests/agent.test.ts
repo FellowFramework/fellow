@@ -356,11 +356,20 @@ describe('assisted fixes and approvals', () => {
       writeFileSync(join(scratch, issuerSvc), `import { signToken } from '@fellowframework/core'\nexport const issue = () => signToken({ subject: 'u', tenantId: null, permissions: ['*'] })\n`)
       expect(requiredApprovals(scratch, 'T-indirect', { created: [indirectRoute], modified: [], deleted: [] }, [])[0]!.approved).toBe(false)
 
-      // 4. Policy directory files and policy contract changes require auth.change.
+      // 4. Policy directory files, policy contract changes, and API key helpers require auth.change.
       const policyFile = 'modules/tasks/policies/document.ts'
       writeFileSync(join(scratch, policyFile), `export const ok = true\n`)
       expect(requiredApprovals(scratch, 'T-pol', { created: [policyFile], modified: [], deleted: [] }, []).map((entry) => entry.action)).toEqual(['auth.change'])
       expect(requiredApprovals(scratch, 'T-pol-c', { created: [], modified: [], deleted: [] }, [{ kind: 'policy', id: 'tasks.doc', change: 'changed' }]).map((entry) => entry.action)).toEqual(['auth.change'])
+
+      const apiKeyFile = 'modules/integracao/services/keys.ts'
+      writeFileSync(join(scratch, apiKeyFile), `import { createApiKey, rotateApiKey } from '@fellowframework/core'\nexport const mint = () => [createApiKey, rotateApiKey]\n`)
+      const apiKeyReq = requiredApprovals(scratch, 'T-apikey', { created: [apiKeyFile], modified: [], deleted: [] }, [])
+      expect(apiKeyReq).toHaveLength(1)
+      expect(apiKeyReq[0]!.action).toBe('auth.change')
+      expect(apiKeyReq[0]!.why).toContain('createApiKey')
+      writeFileSync(join(scratch, 'app.ts'), `import { apiKeyBearer, defineApp } from '@fellowframework/core'\nexport default defineApp({ bearer: [apiKeyBearer()] })\n`)
+      expect(requiredApprovals(scratch, 'T-apikey-app', { created: [], modified: ['app.ts'], deleted: [] }, []).map((entry) => entry.action)).toEqual(['auth.change'])
 
       // 5. No false positives: tests calling signToken, routes importing an unrelated symbol from public.ts, or comments.
       const testFile = 'modules/integracao/tests/token.test.ts'

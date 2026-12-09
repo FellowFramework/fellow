@@ -28,6 +28,27 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.34
+
+- **Pre-auth IP rate limiting and `userinfoBearer` abuse protection ([ADR 0036](adr/0036-pre-auth-rate-limits-service-api-keys-and-production-openapi.md)).**
+  `defineMiddleware` accepts `{ phase?: 'before-auth' | 'after-auth' }` and `rateLimit({ by: 'ip' })` runs in
+  `before-auth` automatically so floods stop before `resolveAuth` touches PostgreSQL or an external IdP.
+  `userinfoBearer` adds `negativeCacheTtlSeconds` (default `15` s for `401`/`403`; never caches `5xx`), per-IP
+  `failureLimit` (default `{ limit: 30, window: 60 }` on distinct invalid tokens, returning `429 rate_limit.exceeded`
+  without calling the IdP across routes and `/__fellow/*` endpoints), and an optional `match` predicate.
+- **Built-in tenant-scoped service API keys (`apiKeyBearer`).** Run `fellow migrate` to apply core migration
+  `0009_api_keys` (`fellow_api_keys`). `@fellowframework/core` now exports `createApiKey`, `listApiKeys`,
+  `revokeApiKey`, `rotateApiKey`, `pruneApiKeys` and `apiKeyBearer()` (prefix `'flw_'`, SHA-256 only, audited,
+  excluded from `tenant:export`, pruned by daily retention, and tracked by `fellow approve auth.change`).
+- **Production OpenAPI 3.2.1 endpoint (`GET /__fellow/openapi.json`).** Opt in via `defineApp({ openapi: true | { access?, title?, version?, servers? } })`
+  (disabled by default → `404`; defaults to `access: 'authenticated'`; bundled at build time so it works in `.output/`
+  and compiled binaries).
+- **Iframe embedding (`security.frameAncestors`) and cross-site sessions (`session`).** `defineApp({ security: { frameAncestors, headers }, session: { sameSite, partitioned, ttlSeconds } })`
+  lets apps allow trusted iframe ancestors via CSP `frame-ancestors` (omitting `x-frame-options`) and issue
+  `SameSite=None; Secure; Partitioned` (CHIPS) session cookies consistently on `startSession` and `endSession`.
+- **`make:isolation` works without local factories.** Route-only modules now generate a clean custom-seed
+  `isolation.test.ts` using `app.checkIsolation({ module, seed(tenantId) })`.
+
 ## 1.0.0-alpha.33
 
 - **`fellow new` separates `--template` from `--frontend` ([ADR 0035](adr/0035-separate-templates-from-frontend.md)).**

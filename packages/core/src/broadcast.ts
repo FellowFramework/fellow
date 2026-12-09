@@ -1,4 +1,5 @@
 import { resolveAuth } from './auth'
+import { clientIp } from './middleware'
 import { getContext, hasPermission, runWithContext, type Identity } from './context'
 import { afterCommit } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
@@ -227,14 +228,15 @@ export const HEARTBEAT_MS = 5_000
  * Tenant channels require authentication (session cookie or bearer token) and subscribe only to the caller's tenant;
  * public channels (`access: 'public'`) authorize unauthenticated visitors through their `authorize` callback.
  */
-export async function eventStreamHandler(request: Request, options: { heartbeatMs?: number } = {}): Promise<Response> {
+export async function eventStreamHandler(request: Request, options: { heartbeatMs?: number; ip?: string } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   let unsubscribers: (() => Promise<void>)[] = []
   try {
     const names = [...new Set(new URL(request.url).searchParams.getAll('channel'))]
     const hasAuthHeader = request.headers.has('authorization')
     const hasSessionCookie = request.headers.get('cookie')?.includes('fellow_session=') ?? false
-    const { identity } = hasAuthHeader || hasSessionCookie ? await resolveAuth(request) : { identity: null }
+    const ip = clientIp(request, options.ip ?? (request as Request & { ip?: string }).ip)
+    const { identity } = hasAuthHeader || hasSessionCookie ? await resolveAuth(request, { ip }) : { identity: null }
 
     if (names.length === 0 || names.length > 20) {
       // Preserve 401 when an unauthenticated caller hits /__fellow/events with no channels.
@@ -290,6 +292,6 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
     await Promise.all(unsubscribers.map((unsubscribe) => unsubscribe()))
     const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
     if (error.status >= 500) log.error('broadcast.stream_failed', { requestId, message: error.message })
-    return Response.json(toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId), { status: error.status })
+    return Response.json(toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId), { status: error.status, headers: error.headers })
   }
 }

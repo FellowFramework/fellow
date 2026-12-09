@@ -4,6 +4,8 @@ export interface CookieOptions {
   httpOnly?: boolean
   secure?: boolean
   sameSite?: 'Lax' | 'Strict' | 'None'
+  /** Sets the CHIPS `Partitioned` attribute (for cross-site iframes; requires `Secure`). */
+  partitioned?: boolean
 }
 
 export function parseCookies(header: string | null): Record<string, string> {
@@ -28,6 +30,7 @@ export function serializeCookie(name: string, value: string, options: CookieOpti
   if (options.httpOnly ?? true) parts.push('HttpOnly')
   if (options.secure) parts.push('Secure')
   parts.push(`SameSite=${options.sameSite ?? 'Lax'}`)
+  if (options.partitioned) parts.push('Partitioned')
   return parts.join('; ')
 }
 

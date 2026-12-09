@@ -9,7 +9,7 @@ authors:
 repository-code: "https://github.com/FellowFramework/fellow"
 url: "https://fellow.run"
 license: MIT
-version: "1.0.0-alpha.33"
+version: "1.0.0-alpha.34"
 date-released: "2026-12-09"
 keywords:
   - framework

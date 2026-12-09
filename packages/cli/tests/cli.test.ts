@@ -113,8 +113,32 @@ test('make:isolation creates a cross-tenant test seeded by a factory of the modu
   const { exitCode, result } = await fellow('make:isolation', 'tasks')
   expect(exitCode).toBe(0)
   expect(result.data.steps.map((step: { path: string }) => step.path)).toEqual(['modules/tasks/tests/isolation.test.ts'])
-  expect(readFileSync(join(root, 'modules/tasks/tests/isolation.test.ts'), 'utf8')).toContain("from '../factories/task'")
+  const content = readFileSync(join(root, 'modules/tasks/tests/isolation.test.ts'), 'utf8')
+  expect(content).toContain("from '../factories/task'")
+  expect(content).toContain("module: 'tasks'")
   expect((await fellow('make:isolation', 'tasks', '--factory', 'ghost')).exitCode).toBe(2)
+})
+
+test('make:isolation works on a route-only module without factories and passes check', async () => {
+  try {
+    expect((await fellow('make:module', 'bridge')).exitCode).toBe(0)
+    expect((await fellow('make:route', 'bridge.room.create', '--method', 'POST', '--path', '/api/bridge/rooms/:roomId')).exitCode).toBe(0)
+    expect((await fellow('make:isolation', 'bridge', '--factory', 'missing')).exitCode).toBe(2)
+
+    const created = await fellow('make:isolation', 'bridge')
+    expect(created.exitCode).toBe(0)
+    expect(created.result.data.steps.map((step: { path: string }) => step.path)).toEqual(['modules/bridge/tests/isolation.test.ts'])
+    const code = readFileSync(join(root, 'modules/bridge/tests/isolation.test.ts'), 'utf8')
+    expect(code).toContain("module: 'bridge'")
+    expect(code).toContain('roomId: crypto.randomUUID()')
+    expect(code).toContain("'bridge.room.create'")
+    expect(code).not.toContain('../factories/')
+    const checked = await fellow('check', '--no-types')
+    const bridgeIssues = checked.result.diagnostics.filter((d) => d.file?.startsWith('modules/bridge/') && d.id !== 'FW-MOD-008')
+    expect(bridgeIssues).toEqual([])
+  } finally {
+    rmSync(join(root, 'modules/bridge'), { recursive: true, force: true })
+  }
 })
 
 test('module:pack refuses a version bump smaller than the contract change', async () => {
