@@ -43,3 +43,18 @@
   a shared volume or S3. An Astro site does not mount the handler.
 - A route that must compute a file on the fly (a CSV export) stores it first and returns its URL. Returning files
   from handlers can still be added later without changing this.
+
+## Amendment (1.0.0-alpha.30): choosing not to cache
+
+- **Context.** A file deleted or replaced kept showing to whoever had opened it, until the URL expired, because the
+  response is cached privately for the URL's lifetime. An application that removes a document posted by mistake
+  wants the removal to take effect at the next view.
+- **Decision.** `storage.temporaryUrl(path, seconds, { cache: false })` (and `signedFileUrl`) adds `cache=no-store`
+  to the URL and the response is `Cache-Control: no-store`. The choice is signed: `no-store` is appended to the
+  signed JSON array only when asked, so URLs issued before keep their signature, a `no-store` URL cannot be turned
+  into a cacheable one by dropping the parameter, nor the reverse by adding it, and any other value is refused.
+  Caching stays the default, because most stored files (logos, photos, attachments) change by getting a new path.
+- **S3.** A presigned URL carries no response header Fellow chooses (Bun's `presign` has no `response-cache-control`,
+  and S3 sends the object's stored metadata), so with `cache: false` S3 gets a Fellow URL, served by the application
+  from the bucket. The option means the same on every disk; the cost on S3 is that those bytes pass through the
+  application.

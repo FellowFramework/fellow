@@ -185,7 +185,10 @@ and returned as a generic `internal.error`; internal details never reach the cli
 ## Permissions
 
 Granted permissions support wildcards: `*` and `records.document.*`.
-Every permission used by a route must be declared in the module manifest.
+Every permission used by a route must be declared in the module manifest. `fellow make:route` adds one named after
+the route (`records.documents.export` → permission `records.documents.export`); to guard a new route with a
+permission the module already has, pass it: `fellow make:route records.documents.export --permission
+records.document.read`. The generator checks that `module.ts` declares it and leaves the manifest unchanged.
 
 ## Limitations
 

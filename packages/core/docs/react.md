@@ -25,6 +25,10 @@ bun fellow check --tests && bun fellow dev
 `fellow make:auth` automatically generate `.tsx` components wired to `@fellowframework/react` when the project uses React.
 `fellow dev` regenerates `src/fellow.gen.ts` whenever route files change.
 
+The index page of `make:resource ... --page` has a create form with one control per field: lists (`strings`,
+`uuids`) are a text input split on commas, `json` a textarea that keeps the text until it parses (the schema then
+reports invalid JSON on the field). These controls are a starting point, not a list editor or a JSON editor.
+
 ```tsx
 // src/main.tsx
 import { createFellowApp } from '@fellowframework/react'

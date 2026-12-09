@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, loadProject, validateProject, type Intelligence } from '@fellowframework/core/project'
 import { requiredApprovals, type RequiredApproval } from './approvals'
 import { buildItems, search, type SearchResult } from './search'
-import { contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
+import { compactContracts, contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
 import { fullName, runTests, type TestCase, type TestSummary } from './tests'
 
 const KINDS = ['module', 'route', 'page', 'entity', 'event', 'permission', 'role', 'policy', 'notification', 'migration', 'service', 'component', 'job', 'workflow', 'config'] as const
@@ -39,10 +39,23 @@ export const taskPlanSchema = z.object({
 
 export type TaskPlan = z.infer<typeof taskPlanSchema>
 
+/**
+ * What `task:new` records in `baseline.json`: a hash per project file and a digest per contract (route, page, entity,
+ * permission...), the state `task:check` and `task:evidence` compare against. Machine data, kept small (about 20 KB
+ * for a project of 300 files) because it is versioned with the task.
+ */
 interface Baseline {
+  $note?: string
   createdAt: string
   files: FileHashes
   contracts: Contracts | null
+}
+
+const BASELINE_NOTE = 'Written by `fellow task:new`: hashes of the files and contract digests at the start of the task, for task:check and task:evidence. Not meant to be read; see plan.json and evidence.md.'
+
+function readBaseline(root: string, id: string): Baseline | null {
+  const file = join(taskDir(root, id), 'baseline.json')
+  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Baseline) : null
 }
 
 const tasksDir = (root: string) => join(root, '.fellow', 'tasks')
@@ -90,28 +103,44 @@ export function readPlan(root: string, id: string): unknown {
  * Starts a task: records a baseline of files and contracts, and writes a plan skeleton with the
  * context relevant to the request. The agent completes the plan before changing code.
  */
-export async function createTask(root: string, request: string): Promise<{ id: string; planFile: string; context: SearchResult[] }> {
+export interface QuickPlan {
+  /** Tests that will prove the change: names as the report shows them ("suite > name", or part of it) or test files. */
+  tests: string[]
+  /** Modules the change stays in; each must exist. */
+  modules: string[]
+}
+
+export async function createTask(root: string, request: string, quick?: QuickPlan): Promise<{ id: string; planFile: string; context: SearchResult[]; complete: boolean }> {
   const number = String(nextTaskNumber(root)).padStart(4, '0')
   const id = `${number}-${slug(request) || 'task'}`
   const dir = taskDir(root, id)
-  mkdirSync(dir, { recursive: true })
   const project = await loadProject(root)
   const intel = buildIntelligence(project)
+  if (quick) {
+    const known = new Set(intel.modules.map((module) => module.id))
+    const unknown = quick.modules.filter((module) => !known.has(module))
+    if (unknown.length > 0) throw new TaskInputError(`Unknown module(s): ${unknown.join(', ')}. Modules: ${[...known].join(', ') || '(none)'}.`)
+    const files = quick.tests.filter((test) => isNonTestFile(root, test))
+    if (files.length > 0) throw new TaskInputError(`${files.join(', ')}: not a test file \`fellow test\` runs. ${NON_TEST_FILE_HINT}`)
+  }
   const context = search(buildItems(root, intel), request, 12)
-  const baseline: Baseline = { createdAt: new Date().toISOString(), files: hashFiles(root), contracts: await contractsOf(root) }
+  mkdirSync(dir, { recursive: true })
+  const baseline: Baseline = { $note: BASELINE_NOTE, createdAt: new Date().toISOString(), files: hashFiles(root), contracts: compactContracts(await contractsOf(root)) }
   writeFileSync(join(dir, 'baseline.json'), `${JSON.stringify(baseline)}\n`)
+  // A quick plan (task:new --test ... --module ...) is complete from the start: the request is the requirement and
+  // the acceptance criterion, the tests prove it and the modules bound the scope. The evidence is built as for any task.
   const skeleton = {
     id,
     request,
-    requirements: [{ id: 'R1', text: '' }],
+    requirements: [{ id: 'R1', text: quick ? request : '' }],
     ambiguities: [],
     scope: {
-      items: [],
+      items: quick ? quick.modules.map((module) => ({ kind: 'module' as const, id: module, change: 'modify' as const })) : [],
       files: [],
     },
     steps: [],
     risks: [],
-    acceptance: [{ id: 'A1', criterion: '', requirements: ['R1'], verifiedBy: [] }],
+    acceptance: [{ id: 'A1', criterion: quick ? request : '', requirements: ['R1'], verifiedBy: quick ? quick.tests : [] }],
     $context: {
       note: 'Generated by `fellow task:new`: the elements most relevant to the request. Not part of the plan; read them before planning.',
       modules: intel.modules.map((module) => module.id),
@@ -120,8 +149,11 @@ export async function createTask(root: string, request: string): Promise<{ id: s
   }
   const planFile = join(dir, 'plan.json')
   writeFileSync(planFile, `${JSON.stringify(skeleton, null, 2)}\n`)
-  return { id, planFile: planFile.slice(root.length + 1), context }
+  return { id, planFile: planFile.slice(root.length + 1), context, complete: !!quick }
 }
+
+/** Invalid `task:new` input, raised before anything is written. */
+export class TaskInputError extends Error {}
 
 function existing(intel: Intelligence): Record<string, Set<string>> {
   const sets: Record<string, Set<string>> = Object.fromEntries(KINDS.map((kind) => [kind, new Set<string>()]))
@@ -140,6 +172,57 @@ function existing(intel: Intelligence): Record<string, Set<string>> {
     if (module.config) sets.config!.add(module.id)
   }
   return sets
+}
+
+const CONTRACT_KINDS: Partial<Record<(typeof KINDS)[number], string>> = { module: 'module', route: 'route', page: 'page', entity: 'entity', event: 'event', permission: 'permission', role: 'role', policy: 'policy', notification: 'notification' }
+
+/**
+ * Whether a planned element existed when the task started, read from its baseline: contract kinds by id, the rest by
+ * the file that defines them (unchanged since the baseline: it existed; absent from it: it did not). `undefined` when
+ * the baseline cannot tell, such as a service whose file changed. Without it, `task:check` run after the generators
+ * took what the task itself added for something that was already there (FW-TASK-005).
+ */
+function startState(root: string, baseline: Baseline, intel: Intelligence): (kind: (typeof KINDS)[number], id: string) => boolean | undefined {
+  let now: FileHashes | null = null
+  const current = () => (now ??= hashFiles(root))
+  const byFile = (file: string | undefined, dirs: string[]): boolean | undefined => {
+    if (file) {
+      if (!(file in baseline.files)) return false
+      return baseline.files[file] === current()[file] ? true : undefined
+    }
+    // Not defined now: it existed at the start only if a file where it could live was changed or deleted since.
+    const touched = Object.keys(baseline.files).some((path) => dirs.some((dir) => path.startsWith(dir)) && baseline.files[path] !== current()[path])
+    return touched ? undefined : false
+  }
+  return (kind, id) => {
+    const contractKind = CONTRACT_KINDS[kind]
+    if (contractKind) {
+      if (!baseline.contracts) return undefined
+      const ids = Object.keys(baseline.contracts[contractKind] ?? {})
+      return kind === 'event' ? ids.some((key) => key.replace(/@\d+$/, '') === id) : ids.includes(id)
+    }
+    const module = id.split(/[./]/)[0]!
+    const owner = intel.modules.find((entry) => entry.id === module)
+    switch (kind) {
+      case 'migration': {
+        const found = intel.modules.flatMap((entry) => entry.migrations).find((migration) => migration.file === id || migration.name === id)
+        return byFile(found?.file, owner ? [`${owner.dir}/migrations/`] : intel.modules.map((entry) => `${entry.dir}/migrations/`))
+      }
+      case 'service': {
+        const name = id.includes('.') ? id.slice(id.indexOf('.') + 1) : id
+        const found = intel.modules.flatMap((entry) => entry.services).find((service) => service.exports.includes(name) && (!id.includes('.') || service.file.startsWith(`modules/${module}/`)))
+        return byFile(found?.file, owner ? [`${owner.dir}/services/`] : intel.modules.map((entry) => `${entry.dir}/services/`))
+      }
+      case 'component': {
+        const found = intel.modules.flatMap((entry) => entry.pages).find((page) => page.component === id)
+        return byFile(found?.componentFile, owner ? [`${owner.dir}/pages/`] : [])
+      }
+      case 'config':
+        return byFile(owner?.config?.file, [`modules/${id}/config.ts`])
+      default:
+        return undefined
+    }
+  }
 }
 
 export interface PlanCheck {
@@ -172,17 +255,27 @@ export async function checkPlan(root: string, id: string): Promise<PlanCheck> {
     if (!criterion.criterion.trim()) issue('FW-TASK-001', `Acceptance criterion ${criterion.id} is empty.`, 'Describe the observable behaviour.')
     for (const reference of criterion.requirements) if (!requirementIds.has(reference)) issue('FW-TASK-001', `Acceptance criterion ${criterion.id} references unknown requirement ${reference}.`, 'Reference an existing requirement id.')
     if (criterion.verifiedBy.length === 0) issue('FW-TASK-004', `Acceptance criterion ${criterion.id} names no test that verifies it.`, 'List the test names or test files that will prove it in `verifiedBy`.')
+    for (const expression of criterion.verifiedBy) {
+      if (isNonTestFile(root, expression)) {
+        issue('FW-TASK-007', `Acceptance criterion ${criterion.id}: verifiedBy "${expression}" is a file that \`fellow test\` does not run, so task:evidence will count the criterion as not proven.`, NON_TEST_FILE_HINT, 'warning')
+      }
+    }
   }
   const project = await loadProject(root)
   const intel = buildIntelligence(project)
   const known = existing(intel)
+  const baseline = readBaseline(root, id)
+  // Judge against the project as it was when the task started: the plan describes changes from there, and
+  // task:check also runs after the generators and edits that carry the plan out.
+  const atStart = baseline ? startState(root, baseline, intel) : null
   const plannedModules = new Set(plan.scope.items.filter((item) => item.kind === 'module' && item.change === 'add').map((item) => item.id))
   for (const item of plan.scope.items) {
     const exists = known[item.kind]!.has(item.id)
-    if (item.change !== 'add' && !exists && !['job', 'workflow'].includes(item.kind)) {
+    const existed = atStart ? atStart(item.kind, item.id) : exists
+    if (item.change !== 'add' && !exists && existed === false && !['job', 'workflow'].includes(item.kind)) {
       issue('FW-TASK-005', `${item.kind} "${item.id}" is planned to be ${item.change === 'modify' ? 'modified' : 'removed'} but does not exist.`, `Check the id with \`fellow intel\` or \`fellow context ${item.id}\`.`)
     }
-    if (item.change === 'add' && exists) issue('FW-TASK-005', `${item.kind} "${item.id}" already exists.`, 'Plan it as `modify`, or choose another id.', 'warning')
+    if (item.change === 'add' && existed === true) issue('FW-TASK-005', `${item.kind} "${item.id}" already existed when the task started.`, 'Plan it as `modify`, or choose another id.', 'warning')
     if (item.kind !== 'module' && item.kind !== 'migration' && item.kind !== 'service') {
       const module = item.id.split(/[./]/)[0]!
       if (!known.module!.has(module) && !plannedModules.has(module)) issue('FW-TASK-006', `${item.kind} "${item.id}" belongs to module "${module}", which neither exists nor is planned.`, `Add { "kind": "module", "id": "${module}", "change": "add" } or fix the id.`)
@@ -216,6 +309,23 @@ export interface Evidence {
   diagnostics: Diagnostic[]
 }
 
+/** Files bun's test runner picks up: `*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*`. */
+const TEST_FILE = /[._](test|spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
+const NON_TEST_FILE_HINT = 'Name a test instead, as it appears in the report ("suite > name", or part of it), or a test file such as modules/<module>/tests/<name>.test.ts. A script run by hand (qa/*.mjs, a curl) is not evidence task:evidence can check.'
+
+/**
+ * A `verifiedBy` entry that is an existing file bun will not run as tests. Only files on disk count: test names
+ * often contain dots and slashes too (`records.documents.create`, `GET /api/...`).
+ */
+function isNonTestFile(root: string, expression: string): boolean {
+  if (TEST_FILE.test(expression)) return false
+  try {
+    return statSync(join(root, expression)).isFile()
+  } catch {
+    return false
+  }
+}
+
 function testsMatching(cases: TestCase[], expression: string): TestCase[] {
   return cases.filter((test) => test.file === expression || test.file.endsWith(`/${expression}`) || fullName(test).includes(expression))
 }
@@ -233,8 +343,7 @@ export async function buildEvidence(
   const planCheck = await checkPlan(root, id)
   const raw = readPlan(root, id) as Partial<TaskPlan>
   const plan = planCheck.plan
-  const baselineFile = join(taskDir(root, id), 'baseline.json')
-  const baseline: Baseline = existsSync(baselineFile) ? JSON.parse(readFileSync(baselineFile, 'utf8')) : { createdAt: '', files: {}, contracts: null }
+  const baseline: Baseline = readBaseline(root, id) ?? { createdAt: '', files: {}, contracts: null }
   const files = diffFiles(withoutIgnored(root, baseline.files), hashFiles(root))
   const contracts = diffContracts(baseline.contracts, await contractsOf(root))
 
@@ -279,7 +388,11 @@ export async function buildEvidence(
   const architectureErrors = architecture.filter((d) => d.severity === 'error').length
   const typeErrors = types?.filter((d) => d.severity === 'error').length ?? 0
   const notVerified: string[] = [
-    ...acceptance.filter((criterion) => criterion.status === 'unverified').map((criterion) => `${criterion.id}: ${criterion.criterion || '(empty)'} — no passing test matched ${JSON.stringify((plan?.acceptance.find((entry) => entry.id === criterion.id)?.verifiedBy) ?? [])}`),
+    ...acceptance.filter((criterion) => criterion.status === 'unverified').map((criterion) => {
+      const verifiedBy = plan?.acceptance.find((entry) => entry.id === criterion.id)?.verifiedBy ?? []
+      const files = verifiedBy.filter((expression) => isNonTestFile(root, expression))
+      return `${criterion.id}: ${criterion.criterion || '(empty)'} — no passing test matched ${JSON.stringify(verifiedBy)}${files.length > 0 ? `. ${files.join(', ')} ${files.length > 1 ? 'are files' : 'is a file'} that \`fellow test\` does not run: ${NON_TEST_FILE_HINT}` : ''}`
+    }),
     ...(testRun === null ? ['Tests were not run (--no-tests).'] : testRun.summary.category === 'environment' ? ['Tests could not run: environment not ready.'] : []),
     ...(types === null ? ['Type checking was not run.'] : []),
     'Behaviour in a browser and against production infrastructure is not covered by this report.',

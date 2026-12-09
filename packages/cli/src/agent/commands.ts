@@ -23,7 +23,7 @@ import { startMcpServer } from './mcp'
 import { DOCS_DIR, buildItems, buildPack, search } from './search'
 import { listSkills, readSkill } from './skills'
 import { contractsOf, diffContracts, diffFiles, hashFiles } from './snapshot'
-import { buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
+import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
 
 export interface AgentCommandDeps {
@@ -190,16 +190,32 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     },
     {
       name: 'task:new',
-      summary: 'Start a task: record a baseline and write a plan skeleton with the context relevant to the request.',
-      usage: 'fellow task:new "<request>"',
+      summary: 'Start a task: record a baseline and write a plan skeleton with the context relevant to the request; with --test and --module, a complete plan for a small change.',
+      usage: 'fellow task:new "<request>" [--module <id> --test "<test name>" ...]',
+      options: [
+        { name: 'test', type: 'string', multiple: true, description: 'Small change: a test that will prove it ("suite > name", part of it, or a *.test.ts file). Repeat for more. Needs --module.' },
+        { name: 'module', type: 'string', multiple: true, description: 'Small change: a module the change stays in. Repeat for more. Needs --test.' },
+      ],
       mutates: true,
       async run(context) {
         const request = context.args.join(' ').trim()
         if (!request) throw new UsageError('Describe the request: fellow task:new "<request>".')
-        const task = await createTask(context.root, request)
+        const tests = (context.lists?.test ?? []).map((test) => test.trim()).filter(Boolean)
+        const modules = (context.lists?.module ?? []).flatMap((module) => module.split(',')).map((module) => module.trim()).filter(Boolean)
+        if ((tests.length > 0) !== (modules.length > 0)) throw new UsageError('A small-change plan needs both --test (what proves it) and --module (where it stays): pass both, or neither for a full plan.')
+        let task: Awaited<ReturnType<typeof createTask>>
+        try {
+          task = await createTask(context.root, request, tests.length > 0 ? { tests, modules } : undefined)
+        } catch (cause) {
+          if (cause instanceof TaskInputError) throw new UsageError(cause.message)
+          throw cause
+        }
+        const next = task.complete
+          ? ['Make the change and write the tests named in --test', `fellow task:evidence ${task.id}`]
+          : [`Fill in ${task.planFile}`, `fellow task:check ${task.id}`]
         return {
-          data: { id: task.id, plan: task.planFile, context: task.context, next: [`Fill in ${task.planFile}`, `fellow task:check ${task.id}`] },
-          text: `${paint.bold(`Task ${task.id}`)}\nPlan: ${task.planFile}\n\nRelevant context:\n${task.context.map((result) => `  ${result.kind.padEnd(12)} ${result.name}  ${paint.dim(result.file)}`).join('\n') || '  (nothing matched)'}\n\nNext: fill in the plan, then \`fellow task:check ${task.id}\`.`,
+          data: { id: task.id, plan: task.planFile, complete: task.complete, context: task.context, next },
+          text: `${paint.bold(`Task ${task.id}`)}\nPlan: ${task.planFile}${task.complete ? ' (complete: small change)' : ''}\n\nRelevant context:\n${task.context.map((result) => `  ${result.kind.padEnd(12)} ${result.name}  ${paint.dim(result.file)}`).join('\n') || '  (nothing matched)'}\n\nNext: ${task.complete ? `make the change and its tests, then \`fellow task:evidence ${task.id}\`` : `fill in the plan, then \`fellow task:check ${task.id}\``}.`,
         }
       },
     },

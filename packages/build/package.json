@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/build",
-  "version": "1.0.0-alpha.29",
+  "version": "1.0.0-alpha.30",
   "description": "Fellow Framework build and dev pipeline on Bun and Nitro 3: Vue 3 SFC & React 19 TSX compilation, opt-in SSR bundling, state-preserving HMR and dev telemetry. No Vite, no Node.js.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/deployment",

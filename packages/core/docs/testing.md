@@ -21,8 +21,13 @@ test('records.documents.get never crosses tenants', async () => {
 
 - `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
 - `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes). It also serves `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
-- `testIdentity()` creates an identity in a fresh random tenant, so tests do not need to clean the database
-  and can run against a shared development database.
+- `testIdentity()` creates an identity in a fresh random tenant id, so tests do not need to clean the database
+  and can run against a shared development database. `testIdentity({ name: 'Ana' })` keeps the display name, for
+  routes that show `identity.name`.
+- That random tenant id is not a row of `fellow_tenants`. A test that calls `createTenant` creates a real, active
+  tenant, and it stays: every active tenant gets a job from each `tenants: 'each'` schedule, so a development
+  database with a thousand tenants left by tests queues a thousand jobs a minute for a `* * * * *` schedule. Suspend what a test created when it ends (`await suspendTenant(tenant.id)` in
+  `afterAll`: schedules skip tenants that are not active), or run the tests against their own database.
 - Omit `identity` for an anonymous call.
 
 ## Module activation in tests

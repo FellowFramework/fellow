@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createTestApp } from '../src/testing'
+import { createTestApp, testIdentity } from '../src/testing'
 
 const dir = join(import.meta.dir, `.tmp-testing-config-${process.pid}`)
 afterAll(() => {
@@ -52,4 +52,9 @@ test('a test app serves storage.temporaryUrl links, so a route that returns one 
   } finally {
     await app.close()
   }
+})
+
+test('testIdentity keeps the display name, so a route that shows identity.name can be tested', () => {
+  expect(testIdentity({ name: 'Ana' }).name).toBe('Ana')
+  expect('name' in testIdentity()).toBe(false)
 })

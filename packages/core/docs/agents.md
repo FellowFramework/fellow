@@ -9,7 +9,7 @@ No AI provider is required or assumed.
 | Step | Command | What it guarantees |
 |---|---|---|
 | Understand | `fellow context <terms> --pack` | Minimal context with traceable origin (file, line range, hash) within a token budget |
-| Plan | `fellow task:new "<request>"` then `fellow task:check <id>` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
+| Plan | `fellow task:new "<request>"` then `fellow task:check <id>`; for a small change, `fellow task:new "<request>" --module <id> --test "<test>"` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
 | Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
 | Verify | `fellow check --tests --affected`, `fellow dev:status`, `fellow schema` | Architecture, types, affected tests, live dev errors and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
 | Report | `fellow task:evidence <id>` | Evidence Report built from verifiable facts |
@@ -68,6 +68,45 @@ Files stay deliberately short (under ~35 lines) following modern context-enginee
 `task:check` rejects plans with empty requirements (FW-TASK-001), unresolved ambiguities (FW-TASK-002), requirements
 without acceptance criteria (FW-TASK-003), criteria without tests (FW-TASK-004), references to elements that do not
 exist (FW-TASK-005) or to unknown modules (FW-TASK-006). It also predicts the approvals the change will need.
+
+The plan describes changes from the project **as it was when the task started**, and `task:check` judges it against
+that state, recorded in the baseline: it can run before the change or after it. An element planned as `add` is
+reported only if it already existed at `task:new` (warning FW-TASK-005), never because a generator of the same task
+has since created it; an element planned as `modify` or `remove` is an error only if it did not exist at the start,
+so a removal already carried out passes. For routes, pages, entities, events, permissions, roles, policies,
+notifications and modules the baseline lists the ids; for migrations, services, components and configuration it
+looks at their files, and says nothing when a file changed since and it cannot tell.
+
+`verifiedBy` names tests: as the report shows them (`"suite > name"`, or part of it) or test files that `fellow test`
+runs (`*.test.ts`, `*_test.ts`, `*.spec.ts`). A file it does not run, such as a script run by hand (`qa/check.mjs`),
+is warned about (FW-TASK-007) and can never prove a criterion: the Evidence Report says so in "Not verified".
+
+### Small changes: a complete plan in one command
+
+A fix of a label or a rule inside one module does not need a plan written by hand. Name the module it stays in and
+the test that will prove it:
+
+```bash
+fellow task:new "Archived documents cannot be edited" --module records --test "records.documents.update refuses archived documents"
+# make the change and write that test, then:
+fellow task:evidence 0007-archived-documents-cannot-be-edited
+```
+
+The plan is written complete and `task:check` passes at once: the request is requirement R1 and criterion A1, the
+tests (`--test`, repeatable) verify A1, and the modules (`--module`, repeatable) are the scope. `--test` and
+`--module` go together; an unknown module or a test file that `fellow test` does not run is refused before anything
+is written. Nothing is left out of the evidence: the same diff, contracts, migrations, architecture, types, tests
+and approvals as for a full plan, and the task is `complete` only when that test passes. Changes outside the named
+modules are reported as out of scope, as always. Over MCP, `fellow_task_new` takes the same `tests` and `modules`.
+Use a full plan when the request is ambiguous, touches several modules' contracts, or needs approvals
+([ADR 0033](adr/0033-small-changes-get-a-complete-plan-from-task-new.md)).
+
+### The baseline
+
+`task:new` records `.fellow/tasks/<id>/baseline.json`: a hash per project file and a digest per contract. It is
+machine data for `task:check` and `task:evidence`, versioned with the task, and about 20 KB for a project of 300 files
+(contracts are digests since 1.0.0-alpha.30; baselines written before keep working). There is nothing to read in it:
+read `plan.json` and `evidence.md`.
 
 ## Evidence Report
 

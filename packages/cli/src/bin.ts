@@ -164,10 +164,11 @@ async function main(raw: string[]): Promise<number> {
     const flags = Object.fromEntries(
       Object.entries(parsed.values).map(([key, value]) => [key, Array.isArray(value) ? value.join(',') : value]),
     ) as Record<string, string | boolean | undefined>
+    const lists = Object.fromEntries(Object.entries(parsed.values).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])))
     const root = cwd ? resolve(cwd) : findProjectRoot()
     loadProjectEnv(root)
     const args = PASSTHROUGH.has(command.name) ? rest : parsed.positionals
-    return finish(await command.run({ root, args, flags, json }))
+    return finish(await command.run({ root, args, flags, lists, json }))
   } catch (cause) {
     if (cause instanceof UsageError || (cause as { code?: string })?.code?.startsWith('ERR_PARSE_ARGS')) {
       return fail(EXIT.USAGE, 'FW-CLI-001', (cause as Error).message, 'Run `fellow help <command>`.')

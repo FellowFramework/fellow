@@ -28,6 +28,29 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.30
+
+Nothing to change in application code; these notes say what behaves differently.
+
+- **New optional mail fields:** `replyTo`, `from`, `headers`, `attachments` (`fellow docs services`). They are
+  checked before any channel sees them: a line break in an address or header value fails that channel
+  (`notification.invalid_mail`, in `notify`'s result and the log). Existing messages are not affected: the subject,
+  text and HTML are not checked.
+- **`task:check` judges a plan against the start of the task.** A plan that `add`s something already there before
+  `task:new` still warns (FW-TASK-005, now worded "already existed when the task started"); what the task itself
+  created no longer does, and a `remove` already carried out is no longer an error. A new warning, FW-TASK-007, flags
+  a `verifiedBy` entry that is a file `fellow test` does not run.
+- **Baselines are smaller.** `task:new` stores a digest per contract instead of its JSON (about 20 KB instead of 100
+  KB). Old baselines keep working. An older CLI reading a new baseline would report every contract as changed: use
+  the same CLI version across the team before building evidence.
+- **`testIdentity({ name })` keeps the name.** A test that relied on `identity.name` being absent sees it now.
+- Generators: `make:route --permission <existing>`, field types `strings`, `uuids` and `json`, a clear error for
+  `make:page records.ata` (use `records/Ata`), and `task:new --module <id> --test "<test>"` for small changes
+  ([ADR 0033](adr/0033-small-changes-get-a-complete-plan-from-task-new.md)). Run `fellow upgrade` to refresh the
+  `fellow-feature` skill, which teaches them.
+- `storage.temporaryUrl(path, seconds, { cache: false })` answers `Cache-Control: no-store`; URLs issued by earlier
+  versions keep working (ADR 0031, amended).
+
 ## 1.0.0-alpha.29
 
 - **A schedule whose payload the job rejects now stops the application from starting.** Before, such a schedule

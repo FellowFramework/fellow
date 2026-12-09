@@ -41,7 +41,7 @@ since stdout carries the MCP protocol.
 | `fellow context <terms> [--pack] [--budget n]` | Multilingual (11 languages) ranked context; `--pack` returns excerpts with 1-hop AST import expansion and origin within a token budget |
 | `fellow docs:check [paths...] [--framework]` | Detect outdated documentation (Markdown, text or HTML files) |
 | `fellow fix [--dry-run] [--id]` | Mechanical fixes for diagnostics |
-| `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`) |
+| `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`); `task:new "<request>" --module <id> --test "<test>"` writes a complete plan for a small change |
 | `fellow approve <action> <target>` / `fellow approvals` | Human approvals (interactive only) |
 | `fellow skills [name]` / `fellow skills:install` | Official agent skills |
 | `fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]` | Generate the layered `.agents/` (and native `.claude/`) architecture: scoped rules, skills, custom subagents and hooks |
@@ -94,9 +94,9 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:module <id> [--description]` | Manifest and `public.ts` |
 | `fellow make:entity <module>.<entity> --fields ... [--table <name>]` | Entity schema and tenant-isolated migration; `--table` names the table (module prefix added) |
 | `fellow make:resource <module>.<entity> --fields ... [--table <name>] [--page] [--locale en\|pt-BR\|es]` | Entity, migration, service, create/list/get routes, permissions, tests |
-| `fellow make:route <module>.<resource>.<action> [--method] [--path] [--public [--limit 30]]` | Route, permission and test; `--public`: no login, no tenant, rate limited per IP, no permission |
+| `fellow make:route <module>.<resource>.<action> [--method] [--path] [--permission <id>] [--public [--limit 30]]` | Route, permission and test; `--permission`: guarded by a permission the module already declares, `module.ts` unchanged; `--public`: no login, no tenant, rate limited per IP, no permission |
 | `fellow make:event <module>.<entity>.<fact>` | Versioned event |
-| `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue (`.vue`) or React (`.tsx`) component and test |
+| `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue (`.vue`) or React (`.tsx`) component and test; the name is a component path with slashes (`records/documents/Show`), unlike the dotted names of other generators |
 | `fellow make:policy <module>.<entity>` | Per-record policy and test |
 | `fellow make:middleware <module>.<name>` | Typed middleware |
 | `fellow make:notification <module>.<entity>.<event>` | Notification with mail and in-app channels |
@@ -113,8 +113,25 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 
 `make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project. Both `make:resource --page` and `make:auth` localize generated UI copy via `--locale en|pt-BR|es` (or detect it from `fellow.json` / `<html lang>`).
 
-Fields: `name:type`, comma-separated; append `?` for nullable. Types: `string`, `text`, `int`, `number`,
-`bool`, `uuid`, `timestamp`. `id`, `tenant_id`, `created_at` and `updated_at` are added automatically.
+Fields: `name:type`, comma-separated; append `?` for nullable. `id`, `tenant_id`, `created_at` and `updated_at` are
+added automatically.
+
+| Type | Column | Schema | Form field (`--page`) |
+|---|---|---|---|
+| `string` | `text` | `z.string().min(1).max(255)` | text input |
+| `text` | `text` | `z.string()` | textarea |
+| `int` / `number` | `integer` / `double precision` | `z.int()` / `z.number()` | number input |
+| `bool` | `boolean` | `z.boolean()` | checkbox |
+| `uuid` | `uuid` | `z.uuid()` | text input |
+| `timestamp` | `timestamptz` | `z.date()` (input: `z.coerce.date()`) | date and time |
+| `strings` | `text[]` | `z.array(z.string().min(1).max(255))`, items trimmed on input | text input, comma-separated |
+| `uuids` | `uuid[]` | `z.array(z.uuid())`, items trimmed on input | text input, comma-separated |
+| `json` | `jsonb` | a JSON object or array: `z.union([z.record(z.string(), z.json()), z.array(z.json())])` | textarea with JSON |
+
+`json` takes an object or an array, not a bare number or boolean: the database driver cannot bind those to a `jsonb`
+parameter. There is no list of integers: on Bun 1.4.5, from the second run of the same query on, Bun's PostgreSQL client
+reads an empty `integer[]` back as an object instead of `[]`, which the schema would reject (`text[]` and `uuid[]`
+come back as lists). Keep such lists in `json` or a child table.
 
 Names come from the entity in English: `records.document` gives the table `records_documents`, the routes
 `records.documents.create` and the path `/api/records/documents`. For an entity named in another language, where the

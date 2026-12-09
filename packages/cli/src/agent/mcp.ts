@@ -244,8 +244,18 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_fix', { title: 'Assisted fixes', description: 'Mechanical fixes for diagnostics. Without apply=true only shows the plan.', inputSchema: z.object({ apply: z.boolean().default(false) }), annotations: writesFiles, ...tool }, ({ apply }, ctx) =>
       run('fellow_fix', ['fix', ...(apply ? [] : ['--dry-run'])], { signal: ctx.mcpReq.signal }),
     )
-    server.registerTool('fellow_task_new', { title: 'Start a task', description: 'Record a baseline and create a plan skeleton with relevant context for a business request.', inputSchema: z.object({ request: z.string().min(3) }), annotations: writesFiles, ...tool }, ({ request }, ctx) =>
-      run('fellow_task_new', ['task:new'], { text: [request], signal: ctx.mcpReq.signal }),
+    server.registerTool(
+      'fellow_task_new',
+      {
+        title: 'Start a task',
+        description: 'Record a baseline and create a plan skeleton with relevant context for a business request. For a small change, pass tests (what proves it) and modules (where it stays): the plan is then complete and the next step is fellow_task_evidence.',
+        inputSchema: z.object({ request: z.string().min(3), tests: z.array(z.string().min(1)).optional(), modules: z.array(z.string().min(1)).optional() }),
+        annotations: writesFiles,
+        ...tool,
+      },
+      ({ request, tests, modules }, ctx) =>
+        // `--opt=value`: a value that starts with "-" stays a value.
+        run('fellow_task_new', ['task:new', ...(tests ?? []).map((test) => `--test=${test}`), ...(modules ?? []).map((module) => `--module=${module}`)], { text: [request], signal: ctx.mcpReq.signal }),
     )
     server.registerTool('fellow_task_check', { title: 'Validate a plan', description: 'Validate the task plan: completeness, traceability, consistency with the project, predicted approvals.', inputSchema: z.object({ id: z.string() }), annotations: readOnly, ...tool }, ({ id }, ctx) =>
       run('fellow_task_check', ['task:check'], { text: [id], signal: ctx.mcpReq.signal }),

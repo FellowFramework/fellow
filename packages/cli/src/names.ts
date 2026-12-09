@@ -70,7 +70,7 @@ export function resourceNames(reference: string, options: { table?: string; root
   return { module, entity, entities, table, Entity: pascal(entity), Entities: pascal(entities), entityVar: camel(entity) }
 }
 
-export type FieldType = 'string' | 'text' | 'int' | 'number' | 'bool' | 'uuid' | 'timestamp'
+export type FieldType = 'string' | 'text' | 'int' | 'number' | 'bool' | 'uuid' | 'timestamp' | 'strings' | 'uuids' | 'json'
 
 export interface Field {
   name: string
@@ -86,7 +86,15 @@ export const FIELD_TYPES: Record<FieldType, { sql: string; zod: string; input: s
   bool: { sql: 'boolean', zod: 'z.boolean()', input: 'z.boolean()', sample: 'true' },
   uuid: { sql: 'uuid', zod: 'z.uuid()', input: 'z.uuid()', sample: `'3f2b0c7e-8a41-4c5d-9e6f-1a2b3c4d5e6f'` },
   timestamp: { sql: 'timestamptz', zod: 'z.date()', input: 'z.coerce.date()', sample: `'2026-01-01T00:00:00.000Z'` },
+  // Lists are PostgreSQL arrays; items are trimmed on input so a form can send "a, b" split on commas.
+  strings: { sql: 'text[]', zod: 'z.array(z.string().min(1).max(255))', input: 'z.array(z.string().trim().min(1).max(255))', sample: `['Sample']` },
+  uuids: { sql: 'uuid[]', zod: 'z.array(z.uuid())', input: 'z.array(z.string().trim().pipe(z.uuid()))', sample: `['3f2b0c7e-8a41-4c5d-9e6f-1a2b3c4d5e6f']` },
+  // A JSON object or array (jsonb). Bare numbers and booleans are left out: the database driver cannot bind them to jsonb.
+  json: { sql: 'jsonb', zod: 'z.union([z.record(z.string(), z.json()), z.array(z.json())])', input: 'z.union([z.record(z.string(), z.json()), z.array(z.json())])', sample: `{ key: 'value' }` },
 }
+
+/** What each field type stores, for help text. */
+export const FIELD_TYPE_HELP = 'string, text, int, number, bool, uuid, timestamp; strings and uuids (lists: text[] and uuid[]); json (a JSON object or array: jsonb)'
 
 const RESERVED = new Set(['id', 'tenant_id', 'created_at', 'updated_at'])
 

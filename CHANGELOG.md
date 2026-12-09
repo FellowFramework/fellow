@@ -3,6 +3,27 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.30 (2026-12-08)
+
+### Features
+
+- **Small changes get a complete plan in one command:** `fellow task:new "<request>" --module <id> --test "<test>"` (both repeatable) writes a plan that `task:check` accepts at once (the request is R1 and A1, the tests verify it, the modules are the scope), and `task:evidence` builds the same Evidence Report as for any task. Unknown modules and test files `fellow test` does not run are refused before anything is written. The MCP tool `fellow_task_new` takes `tests` and `modules` (ADR 0033).
+- **`make:route --permission <existing>`** guards the new route with a permission the module already declares, checked against `module.ts`, which is left unchanged.
+- **List and JSON fields:** `make:entity` and `make:resource` take `strings` (`text[]`), `uuids` (`uuid[]`) and `json` (`jsonb`, an object or array), in the migration, the schemas, factories, tests and the `--page` forms of Vue and React.
+- **Mail fields:** a `MailMessage` takes `replyTo`, `from`, `headers` and `attachments` (a calendar invitation is an `.ics` attachment), sent by `smtpChannel`. Before any channel sees them they are checked (`checkMailMessage`): a line break in an address or header value, an invalid header name, or a header the message sets itself (`From`, `Reply-To`...) fails the channel instead of producing a garbled address. `MailMessage` and `MailAttachment` are exported, for channels of your own.
+- **`storage.temporaryUrl(path, seconds, { cache: false })`:** `Cache-Control: no-store`, so a deleted or replaced file stops showing at the next view. The choice is signed; on S3 it gets a Fellow URL, since a presigned URL cannot carry it (ADR 0031, amended).
+- **Smaller task baselines:** a digest per contract instead of its JSON (about 20 KB instead of 100 KB per task), with a note that the file is machine data. Older baselines keep working.
+
+### Fixes
+
+- `task:check` run after the generators of its own task warned that what the task added "already exists", and called a removal already done an element that does not exist (FW-TASK-005). It now judges the plan against the baseline taken at `task:new`.
+- A `verifiedBy` entry naming a file that `fellow test` does not run (a script run by hand) passed `task:check` and then counted as not proven without a reason. `task:check` warns (FW-TASK-007) and the Evidence Report says why.
+- `make:page records.ata` answered `Module "records.ata" does not exist. Run make:module`. It now explains that a page takes a component path and suggests `make:page records/Ata`.
+- `testIdentity({ name })` dropped the name, so a route that shows `identity.name` could not be tested.
+- `MailMessage` was not exported from `@fellowframework/core`.
+- `storage.get` on S3 returned every file as `application/octet-stream`; the type now comes from the extension, as on the local disk.
+- `fellow docs testing` said tests never need to clean the database; a test that calls `createTenant` leaves an active tenant that every `tenants: 'each'` schedule then serves. The page says so and how to avoid it.
+
 ## 1.0.0-alpha.29 (2026-12-08)
 
 ### Fixes

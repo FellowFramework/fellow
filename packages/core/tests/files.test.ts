@@ -53,6 +53,32 @@ describe('storage.temporaryUrl on a disk that cannot presign', () => {
     expect(maxAge).toBeLessThanOrEqual(3960)
   })
 
+  test('cache: false answers no-store, and the choice is signed: it can be neither removed nor added', async () => {
+    const url = await runAsTenant(tenant, () => storage.temporaryUrl('logos/logo.png', 600, { cache: false }))
+    expect(new URL(url, 'http://app.test').searchParams.get('cache')).toBe('no-store')
+    const fresh = await fetchFile(url)
+    expect(fresh.status).toBe(200)
+    expect(fresh.headers.get('cache-control')).toBe('no-store')
+    const withoutChoice = new URL(url, 'http://app.test')
+    withoutChoice.searchParams.delete('cache')
+    expect((await fetchFile(withoutChoice.toString())).status).toBe(403)
+    const cached = new URL(await runAsTenant(tenant, () => storage.temporaryUrl('logos/logo.png', 600)), 'http://app.test')
+    cached.searchParams.set('cache', 'no-store')
+    expect((await fetchFile(cached.toString())).status).toBe(403)
+    const unknown = new URL(url, 'http://app.test')
+    unknown.searchParams.set('cache', 'yes')
+    expect((await fetchFile(unknown.toString())).status).toBe(403)
+  })
+
+  test('URLs issued before the cache option (1.0.0-alpha.28 and .29) keep their signature and still work', async () => {
+    const key = `tenants/${tenant}/logos/logo.png`
+    const expires = Math.floor(Date.now() / 1000) + 600
+    const legacy = new Bun.CryptoHasher('sha256', process.env.FELLOW_SECRET!).update(JSON.stringify(['fellow:file-url:v1', key, expires, ''])).digest('base64url')
+    const response = await fetchFile(`${FILES_PATH}${key}?expires=${expires}&signature=${legacy}`)
+    expect(response.status).toBe(200)
+    expect(response.headers.get('cache-control')).toStartWith('private, max-age=')
+  })
+
   test('the same file asked again within the rounding window (a tenth of the lifetime, at most an hour) gets the same URL', async () => {
     setSystemTime(new Date('2026-12-08T12:05:00Z'))
     const first = await runAsTenant(tenant, () => storage.temporaryUrl('logos/logo.png', 86_400))
@@ -190,5 +216,40 @@ describe('storage.temporaryUrl on a disk that cannot presign', () => {
     expect(url.pathname).toContain('report.pdf')
     expect(url.searchParams.get('X-Amz-Expires')).toBe('600')
     expect(url.searchParams.get('response-content-disposition')).toBe(`attachment; filename="relat_rio.pdf"; filename*=UTF-8''${encodeURIComponent('relatório.pdf')}`)
+  })
+
+  test('on S3, cache: false gets a Fellow URL that streams the object through the application', async () => {
+    // A minimal S3 endpoint: Bun's S3 client asks HEAD (exists) and GET (contents) for the object.
+    const body = new TextEncoder().encode('%PDF-1.7 from the bucket')
+    const requests: string[] = []
+    const bucket = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch(request) {
+        const path = new URL(request.url).pathname
+        requests.push(`${request.method} ${path}`)
+        if (path !== `/files/tenants/${tenant}/report.pdf`) return new Response(null, { status: 404 })
+        const headers = { 'content-type': 'application/pdf', 'content-length': String(body.byteLength), etag: '"1"', 'last-modified': new Date(0).toUTCString() }
+        return new Response(request.method === 'HEAD' ? null : body, { headers })
+      },
+    })
+    try {
+      configureStorage(s3Disk({ accessKeyId: 'test', secretAccessKey: 'test', bucket: 'files', endpoint: `http://127.0.0.1:${bucket.port}` }))
+      expect(await runAsTenant(tenant, () => storage.temporaryUrl('report.pdf', 600))).toStartWith(`http://127.0.0.1:${bucket.port}/`)
+      const url = await runAsTenant(tenant, () => storage.temporaryUrl('report.pdf', 600, { cache: false }))
+      expect(url).toStartWith(`${FILES_PATH}tenants/${tenant}/report.pdf?`)
+      const full = await fetchFile(url)
+      expect(full.status).toBe(200)
+      expect(full.headers.get('cache-control')).toBe('no-store')
+      expect(full.headers.get('content-type')).toBe('application/pdf')
+      expect(new Uint8Array(await full.arrayBuffer())).toEqual(body)
+      const part = await fetchFile(url, { headers: { range: 'bytes=0-3' } })
+      expect(part.status).toBe(206)
+      expect(await part.text()).toBe('%PDF')
+      expect((await fetchFile(url, { method: 'HEAD' })).headers.get('content-length')).toBe(String(body.byteLength))
+      expect(requests.some((line) => line.startsWith('GET /files/'))).toBe(true)
+    } finally {
+      bucket.stop(true)
+    }
   })
 })

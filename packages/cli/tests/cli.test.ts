@@ -193,6 +193,58 @@ test('make:route --public writes a public route rate limited by IP, adds no perm
   expect(result.diagnostics).toEqual([])
 })
 
+test('make:route --permission reuses a permission the module declares and leaves module.ts alone', async () => {
+  const manifest = join(root, 'modules/tasks/module.ts')
+  const before = readFileSync(manifest, 'utf8')
+  const existing = /'(tasks\.[a-z_.]+)':/.exec(before)![1]!
+  const missing = await fellow('make:route', 'tasks.task.export', '--permission', 'tasks.task.nope')
+  expect(missing.exitCode).toBe(2)
+  expect(JSON.stringify(missing.result)).toContain(`It declares: ${existing}`)
+  expect((await fellow('make:route', 'tasks.task.export', '--permission', existing, '--public')).exitCode).toBe(2)
+  const created = await fellow('make:route', 'tasks.task.export', '--permission', existing)
+  expect(created.exitCode).toBe(0)
+  expect(readFileSync(manifest, 'utf8')).toBe(before)
+  expect(readFileSync(join(root, 'modules/tasks/routes/task.export.ts'), 'utf8')).toContain(`access: { permission: '${existing}' },`)
+  expect(readFileSync(join(root, 'modules/tasks/tests/task.export.test.ts'), 'utf8')).toContain(`testIdentity({ permissions: ['${existing}'] })`)
+  const { result } = await fellow('check', '--no-types')
+  expect(result.diagnostics).toEqual([])
+})
+
+test('make:page with a dotted name explains the path form instead of asking for a module', async () => {
+  const dotted = await fellow('make:page', 'tasks.ata')
+  expect(dotted.exitCode).toBe(2)
+  const text = JSON.stringify(dotted.result)
+  expect(text).toContain('fellow make:page tasks/Ata')
+  expect(text).not.toContain('make:module')
+})
+
+test('make:resource takes list and JSON fields: columns, schemas, form controls and an inferred factory', async () => {
+  const created = await fellow('make:resource', 'tasks.agenda', '--fields', 'title:string,tags:strings,refs:uuids?,meta:json', '--page')
+  expect(created.exitCode).toBe(0)
+  const migration = created.result.data.steps.find((step: { path: string }) => step.path.endsWith('_create_tasks_agendas.sql')).path as string
+  const sql = readFileSync(join(root, migration), 'utf8')
+  expect(sql).toContain('tags text[] not null,')
+  expect(sql).toContain('refs uuid[],')
+  expect(sql).toContain('meta jsonb not null,')
+  const entity = readFileSync(join(root, 'modules/tasks/entities/agenda.ts'), 'utf8')
+  expect(entity).toContain('tags: z.array(z.string().min(1).max(255)),')
+  expect(entity).toContain('tags: z.array(z.string().trim().min(1).max(255)),')
+  expect(entity).toContain('refs: z.array(z.string().trim().pipe(z.uuid())).nullable().optional(),')
+  expect(entity).toContain('meta: z.union([z.record(z.string(), z.json()), z.array(z.json())]),')
+  const page = readFileSync(join(root, 'modules/tasks/pages/agendas/Index.vue'), 'utf8')
+  expect(page).toContain('function parseJson(text: string): unknown')
+  expect(page).toContain(".split(',')")
+  expect(page).toContain('tags: [], refs: null, meta: {}')
+  const factory = readFileSync(join(root, 'modules/tasks/factories/agenda.ts'), 'utf8')
+  expect(factory).toContain('tags: [`tags ${sequence}`],')
+  expect(factory).toContain('meta: { sequence },')
+  // make:factory without --fields reads the same types back from the entity file.
+  const inferred = await fellow('make:factory', 'tasks.agenda', '--dry-run')
+  expect(inferred.result.data.steps[0].action).toBe('unchanged')
+  const { result } = await fellow('check', '--no-types')
+  expect(result.diagnostics).toEqual([])
+})
+
 test('make:entity --table names the table (module prefix added); make:resource reuses it', async () => {
   expect((await fellow('make:entity', 'tasks.votacao', '--fields', 'nome:string', '--table', 'Votações')).exitCode).toBe(2)
   expect((await fellow('make:entity', 'tasks.votacao', '--fields', 'nome:string', '--table', 'x'.repeat(60))).exitCode).toBe(2)

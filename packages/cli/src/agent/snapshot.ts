@@ -114,12 +114,25 @@ export async function contractsOf(root: string): Promise<Contracts | null> {
   }
 }
 
+/**
+ * The baseline form of a contract surface: one 16-hex digest per element instead of its JSON (a task baseline went
+ * from ~100 KB to a few KB per contract kind). Change detection only compares values, so nothing is lost.
+ */
+export function compactContracts(contracts: Contracts | null): Contracts | null {
+  if (!contracts) return null
+  return Object.fromEntries(Object.entries(contracts).map(([kind, entries]) => [kind, Object.fromEntries(Object.entries(entries).map(([id, value]) => [id, digestOf(value)]))]))
+}
+
+/** A contract value as a digest: baselines written before 1.0.0-alpha.30 stored the JSON itself. */
+const digestOf = (value: string) => (/^[0-9a-f]{16}$/.test(value) ? value : hashContent(value))
+
 export interface ContractChange {
   kind: string
   id: string
   change: 'added' | 'removed' | 'changed'
 }
 
+/** Elements added, removed or changed between two surfaces; either side may be compact (`compactContracts`). */
 export function diffContracts(before: Contracts | null, after: Contracts | null): ContractChange[] {
   if (!before || !after) return []
   const changes: ContractChange[] = []
@@ -128,7 +141,7 @@ export function diffContracts(before: Contracts | null, after: Contracts | null)
     const b = after[kind] ?? {}
     for (const id of Object.keys(b).sort()) {
       if (!(id in a)) changes.push({ kind, id, change: 'added' })
-      else if (a[id] !== b[id]) changes.push({ kind, id, change: 'changed' })
+      else if (digestOf(a[id]!) !== digestOf(b[id]!)) changes.push({ kind, id, change: 'changed' })
     }
     for (const id of Object.keys(a).sort()) if (!(id in b)) changes.push({ kind, id, change: 'removed' })
   }

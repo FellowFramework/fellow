@@ -54,6 +54,12 @@ export function logoUrl(path: string): string {
   Generate the URL where you already checked that the caller may see the file: in the route or page that returns it.
 - **Download under a name:** `storage.temporaryUrl(path, 300, { download: 'Minutes 2026-12-08.pdf' })` sends
   `Content-Disposition: attachment` with that name (UTF-8 names work), on S3 and on Fellow's URLs alike.
+- **Not cached:** by default the browser keeps the file until the URL expires, so a file deleted or replaced keeps
+  showing to whoever already opened it, for up to the URL's lifetime. When that matters (a document posted by
+  mistake, a file replaced under the same name), pass `{ cache: false }`: the response is `Cache-Control: no-store`
+  and every view downloads the file again. The choice is part of the signature, so it cannot be stripped from the
+  URL. On S3 a presigned URL cannot carry it (the bucket sends the object's stored headers), so `cache: false` gets a
+  Fellow URL instead, which streams the file from S3 through the application.
 
 What Fellow's URL sends (the local disk and other disks without their own URLs):
 
@@ -63,7 +69,7 @@ What Fellow's URL sends (the local disk and other disks without their own URLs):
 | Always a download (`attachment`) | everything else, including HTML, SVG and files without a known extension |
 | `Content-Type` | from the stored file: its extension on the local disk, the `contentType` given to `put` on the memory disk |
 | `Content-Security-Policy` | `default-src 'none'; …; sandbox`: an uploaded file never runs as a page of your origin |
-| `Cache-Control` | `private, max-age=<seconds until the URL expires>`; `Referrer-Policy: no-referrer` |
+| `Cache-Control` | `private, max-age=<seconds until the URL expires>`, or `no-store` with `cache: false`; `Referrer-Policy: no-referrer` |
 | Ranges | one byte range per request (`206`), so video and audio seek and large PDFs open page by page |
 | Errors (JSON, `no-store`) | `403 storage.url_invalid` (tampered or for another file), `403 storage.url_expired`, `404 storage.not_found` |
 
@@ -98,6 +104,34 @@ export default defineNotification({
 
 await notify({ subject: user.id, email: user.email }, assigned, { title })
 ```
+
+A mail renderer returns a `MailMessage`: `subject`, `text` and optionally `html`, plus
+
+| Field | What it does |
+|---|---|
+| `replyTo` | Where replies go, such as the person who triggered the message: `'Ana <ana@example.com>'` |
+| `from` | Sender of this message (`'Name <address>'` or an address) instead of the channel's `from`; the mail provider must accept it |
+| `headers` | Extra headers, such as `{ 'X-SES-CONFIGURATION-SET': 'tracking' }` |
+| `attachments` | `{ filename, content, contentType? }[]`; `content` is a string or bytes (`Uint8Array`) |
+
+```ts
+mail: (p, recipient) => ({
+  subject: `Invitation: ${p.room}`,
+  text: `Join ${p.room} at ${p.url}`,
+  replyTo: p.hostEmail,
+  attachments: [{ filename: 'invite.ics', content: p.ics, contentType: 'text/calendar; method=PUBLISH' }],
+}),
+```
+
+A calendar invitation is an `.ics` attachment: `method=PUBLISH` for an event to add to the calendar, `method=REQUEST`
+for a meeting that asks for an answer (with `ORGANIZER` and `ATTENDEE` lines in the file). Before any channel
+receives it, the message is checked (`checkMailMessage`): a line break in `replyTo`, `from` or a header value is
+refused (nodemailer would fold it into a garbled address, and a channel of your own might pass it on as a new header),
+as are header names that are not valid and headers the message sets itself (`From`, `To`, `Reply-To`, `Subject`,
+`Content-Type`...: use the fields). The subject is not checked; nodemailer folds its line breaks into spaces. A refused message shows up as a failed
+channel in `notify`'s result and in the log, like any other delivery failure. `smtpChannel` sends every field;
+`logChannel` logs attachments by name and size, never their content. Write your own channel against the exported
+`Channel`, `Delivery` and `MailMessage` types.
 
 Channels: `logChannel` (default), `databaseChannel` (in-app, `fellow_notifications`, tenant-isolated;
 `listNotifications`, `markNotificationRead`), `smtpChannel({ url, from })`, `webhookChannel({ url })` for SMS and

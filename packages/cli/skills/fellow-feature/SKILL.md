@@ -1,7 +1,7 @@
 ---
 name: fellow-feature
 description: Implements a business feature in a Fellow application end to end — plan, generate, implement, verify and report evidence. Don't use for pure schema-only migrations, documentation edits, or read-only code reviews (use fellow-migration, fellow-docs, or fellow-review instead).
-version: 1.0.0
+version: 1.1.0
 fellow: ^1.0.0-alpha.0
 ---
 
@@ -19,6 +19,14 @@ bun fellow context "<key terms>" --pack --json
 
 `task:new` records a baseline and writes `.fellow/tasks/<id>/plan.json` with the most relevant elements under `$context`.
 Read the pack: it contains the conventions, the matching contracts and code, with file and line origins.
+Do not read `baseline.json`: it is hashes for the CLI.
+
+**Small change** (one module, no new contracts, nothing ambiguous): give the module and the test that will prove it,
+and the plan is complete. Skip step 2 and go to step 3:
+
+```bash
+bun fellow task:new "<the request, verbatim>" --module <id> --test "<test name>" --json
+```
 
 ## 2. Plan
 
@@ -29,7 +37,8 @@ Fill in `plan.json`:
 - `scope.items`: every module, entity, route, page, permission, role, migration, event, policy or notification added, modified or removed, with the framework ids.
 - `steps`: the commands you will run (generators first).
 - `risks`.
-- `acceptance`: for each requirement, criteria with the **test names** that will prove them in `verifiedBy`.
+- `acceptance`: for each requirement, criteria with the **test names** that will prove them in `verifiedBy` (names as the
+  test report shows them, or `*.test.ts` files; a script run by hand proves nothing to `task:evidence`).
 
 ```bash
 bun fellow task:check <id> --json
@@ -45,6 +54,10 @@ Prefer generators to hand-written boilerplate. Always look at the plan first:
 bun fellow make:resource <module>.<entity> --fields ... --dry-run
 bun fellow make:resource <module>.<entity> --fields ...
 ```
+
+Field types: `string`, `text`, `int`, `number`, `bool`, `uuid`, `timestamp`, `strings` and `uuids` (lists), `json`
+(object or array); `?` makes a field nullable. A route guarded by a permission the module already has:
+`make:route <module>.<resource>.<action> --permission <existing>`. A page is a component path: `make:page <module>/<Path>`.
 
 Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make:policy`, `make:event`, `make:notification`, `make:service`, `make:test`, `make:config`, `make:factory`, `make:middleware`, `make:isolation`, `make:job`, `make:workflow`, `make:schedule`, `make:channel`.
 

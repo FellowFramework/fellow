@@ -273,7 +273,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   return app
 }
 
-/** Builds an identity for tests. Each call gets a fresh random tenant unless one is given. Roles are expanded. */
+/** Builds an identity for tests. Each call gets a fresh random tenant unless one is given. Roles are expanded; `name` is kept. */
 export function testIdentity(overrides: Partial<Identity> = {}): Identity {
   return buildIdentity({
     subject: overrides.subject ?? `user-${crypto.randomUUID()}`,
@@ -281,5 +281,6 @@ export function testIdentity(overrides: Partial<Identity> = {}): Identity {
     permissions: overrides.permissions ?? [],
     roles: overrides.roles ?? [],
     via: 'test',
+    ...(overrides.name !== undefined && { name: overrides.name }),
   })
 }

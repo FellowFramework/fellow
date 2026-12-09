@@ -2,7 +2,7 @@ import { safeFetch } from './net'
 import { log } from './logger'
 import type { z } from 'zod'
 import { getContext } from './context'
-import { errors } from './errors'
+import { FellowError, errors } from './errors'
 import { sql } from './db'
 
 export interface Recipient {
@@ -13,10 +13,52 @@ export interface Recipient {
   name?: string
 }
 
+/** A file attached to an e-mail. A calendar invitation is an `.ics` file with a `text/calendar; method=...` type. */
+export interface MailAttachment {
+  filename: string
+  content: string | Uint8Array
+  /** MIME type. Default: guessed from the file name. */
+  contentType?: string
+}
+
 export interface MailMessage {
   subject: string
   text: string
   html?: string
+  /** Where replies go, such as the person who triggered the message: `ana@example.com` or `Ana <ana@example.com>`. */
+  replyTo?: string
+  /** Sender of this message (`Name <address>` or an address). Default: the channel's `from`. Your mail provider must accept it. */
+  from?: string
+  /** Extra headers, such as `{ 'X-SES-CONFIGURATION-SET': 'tracking' }`. Names are header tokens; values one line. */
+  headers?: Record<string, string>
+  attachments?: MailAttachment[]
+}
+
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/
+/** Headers the message builds itself: setting them through `headers` would duplicate or contradict them. */
+const MANAGED_HEADERS = new Set(['from', 'to', 'cc', 'bcc', 'subject', 'reply-to', 'content-type', 'content-transfer-encoding', 'mime-version'])
+
+/**
+ * Rejects the optional mail fields a channel could not send as given: a line break in an address or header value
+ * (nodemailer folds it into a garbled address such as `"ana@x.test Bcc":evil@x.test`, and a channel of your own might
+ * pass it on as a new header), header names that are not tokens, and headers the message sets itself. The subject
+ * is not checked: nodemailer folds its line breaks into spaces, as it always has.
+ */
+export function checkMailMessage(message: MailMessage): void {
+  const oneLine = (field: string, value: string | undefined) => {
+    if (value !== undefined && /[\r\n]/.test(value)) throw new FellowError('notification.invalid_mail', `Mail ${field} must be a single line.`)
+  }
+  oneLine('replyTo', message.replyTo)
+  oneLine('from', message.from)
+  for (const [name, value] of Object.entries(message.headers ?? {})) {
+    if (!HEADER_NAME.test(name)) throw new FellowError('notification.invalid_mail', `Mail header name "${name}" is not a valid header name.`)
+    if (MANAGED_HEADERS.has(name.toLowerCase())) throw new FellowError('notification.invalid_mail', `Mail header "${name}" is set by the message itself: use ${name.toLowerCase() === 'reply-to' ? 'replyTo' : name.toLowerCase() === 'from' ? 'from' : 'the message fields'}.`)
+    oneLine(`header "${name}"`, value)
+  }
+  for (const attachment of message.attachments ?? []) {
+    if (!attachment.filename || /[\r\n/\\]/.test(attachment.filename)) throw new FellowError('notification.invalid_mail', `Mail attachment name "${attachment.filename}" must be a file name without path or line breaks.`)
+    oneLine(`attachment "${attachment.filename}" type`, attachment.contentType)
+  }
 }
 
 export interface DatabaseMessage {
@@ -68,7 +110,10 @@ export function defineNotification<S extends z.ZodType, C extends ChannelName>(d
 export function logChannel(): Channel {
   return {
     async send(delivery) {
-      log.info('notification', { channel: delivery.channel, notification: delivery.notification, recipient: delivery.recipient.subject, message: delivery.message })
+      const message = delivery.message as MailMessage
+      // Attachments are logged by name and size, never by content.
+      const logged = delivery.channel === 'mail' && message.attachments ? { ...message, attachments: message.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, bytes: typeof a.content === 'string' ? Buffer.byteLength(a.content) : a.content.byteLength })) } : delivery.message
+      log.info('notification', { channel: delivery.channel, notification: delivery.notification, recipient: delivery.recipient.subject, message: logged })
     },
   }
 }
@@ -92,7 +137,10 @@ export function databaseChannel(): Channel {
   }
 }
 
-/** E-mail over SMTP with nodemailer. `url` like `smtp://user:pass@host:587`. */
+/**
+ * E-mail over SMTP with nodemailer. `url` like `smtp://user:pass@host:587`. Sends every `MailMessage` field:
+ * `replyTo`, `from` (instead of the channel's), `headers` and `attachments`.
+ */
 export function smtpChannel(options: { url: string; from: string }): Channel {
   let transport: Promise<{ sendMail(message: object): Promise<unknown> }> | undefined
   return {
@@ -100,7 +148,22 @@ export function smtpChannel(options: { url: string; from: string }): Channel {
       if (!delivery.recipient.email) return
       transport ??= import('nodemailer').then((nodemailer) => nodemailer.createTransport(options.url))
       const message = delivery.message as MailMessage
-      await (await transport).sendMail({ from: options.from, to: delivery.recipient.email, subject: message.subject, text: message.text, html: message.html })
+      await (await transport).sendMail({
+        from: message.from ?? options.from,
+        to: delivery.recipient.email,
+        subject: message.subject,
+        text: message.text,
+        html: message.html,
+        ...(message.replyTo && { replyTo: message.replyTo }),
+        ...(message.headers && { headers: message.headers }),
+        ...(message.attachments && {
+          attachments: message.attachments.map((attachment) => ({
+            filename: attachment.filename,
+            content: typeof attachment.content === 'string' ? attachment.content : Buffer.from(attachment.content),
+            ...(attachment.contentType && { contentType: attachment.contentType }),
+          })),
+        }),
+      })
     },
   }
 }
@@ -162,6 +225,7 @@ export async function notify<S extends z.ZodType, C extends ChannelName>(
   for (const [channel, render] of Object.entries(notification.channels) as [C, (p: unknown, r: Recipient) => unknown][]) {
     try {
       const message = render(parsed.data, recipient)
+      if (channel === 'mail') checkMailMessage(message as MailMessage)
       await (channels[channel] ?? logChannel()).send({ channel, notification: notification.name, recipient, tenantId, message })
       results.push({ channel, ok: true })
     } catch (cause) {

@@ -24,6 +24,7 @@ import {
   resetEnv,
   resetNotifications,
   runAsTenant,
+  smtpChannel,
   startSession,
 } from '../src'
 
@@ -166,6 +167,89 @@ describe('notifications', () => {
     ])
     expect(mail.sent[0]).toMatchObject({ tenantId: tenant, message: { subject: 'Assigned: Memo 1' } })
     await expect(notify({ subject: 'ana' }, assigned, { title: 1 } as never)).rejects.toMatchObject({ code: 'validation.failed' })
+  })
+
+  test('the SMTP channel sends reply-to, sender, headers and attachments, and refuses header injection', async () => {
+    // A minimal SMTP server: enough of the protocol for nodemailer to hand over one message.
+    const messages: string[] = []
+    const server = Bun.listen<{ inData: boolean; buffer: string }>({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        open(socket) {
+          socket.data = { inData: false, buffer: '' }
+          socket.write('220 test ESMTP\r\n')
+        },
+        data(socket, chunk) {
+          socket.data.buffer += chunk.toString()
+          let end: number
+          while ((end = socket.data.buffer.indexOf('\r\n')) >= 0) {
+            const line = socket.data.buffer.slice(0, end)
+            socket.data.buffer = socket.data.buffer.slice(end + 2)
+            if (socket.data.inData) {
+              if (line === '.') {
+                socket.data.inData = false
+                socket.write('250 queued\r\n')
+              } else messages[messages.length - 1] += `${line}\n`
+              continue
+            }
+            const command = line.slice(0, 4).toUpperCase()
+            if (command === 'DATA') {
+              socket.data.inData = true
+              messages.push('')
+              socket.write('354 go on\r\n')
+            } else if (command === 'QUIT') {
+              socket.write('221 bye\r\n')
+              socket.end()
+            } else socket.write('250 ok\r\n')
+          }
+        },
+      },
+    })
+    try {
+      const invite = defineNotification({
+        name: 'rooms.room.invited',
+        payload: z.object({ room: z.string(), host: z.string(), replyTo: z.string() }),
+        channels: {
+          mail: (payload) => ({
+            subject: `Convite: ${payload.room}`,
+            text: `Entre na sala ${payload.room}.`,
+            replyTo: payload.replyTo,
+            from: 'Sala <sala@x.test>',
+            headers: { 'X-SES-CONFIGURATION-SET': 'tracking' },
+            attachments: [{ filename: 'convite.ics', content: 'BEGIN:VCALENDAR\r\nMETHOD:PUBLISH\r\nEND:VCALENDAR\r\n', contentType: 'text/calendar; method=PUBLISH' }],
+          }),
+        },
+      })
+      configureNotifications({ mail: smtpChannel({ url: `smtp://127.0.0.1:${server.port}`, from: 'noreply@x.test' }) })
+      const sent = await notify({ subject: 'bia', email: 'bia@x.test' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'Ana <ana@x.test>' })
+      expect(sent).toEqual([{ channel: 'mail', ok: true }])
+      expect(messages).toHaveLength(1)
+      const raw = messages[0]!
+      expect(raw).toContain('From: Sala <sala@x.test>')
+      expect(raw).toContain('Reply-To: Ana <ana@x.test>')
+      expect(raw).toMatch(/^X-SES-Configuration-Set: tracking$/im) // header names are case-insensitive; nodemailer normalises them
+      expect(raw).toContain('text/calendar; method=PUBLISH')
+      expect(raw).toContain('filename=convite.ics')
+
+      // A line break in a value would start new headers: the message is refused before it reaches the server.
+      const injected = await notify({ subject: 'bia', email: 'bia@x.test' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'ana@x.test\r\nBcc: everyone@x.test' })
+      expect(injected[0]).toMatchObject({ channel: 'mail', ok: false })
+      expect(injected[0]!.error).toContain('replyTo must be a single line')
+      expect(messages).toHaveLength(1)
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test('mail headers the message sets itself cannot be overridden through headers', async () => {
+    const mail = memoryChannel()
+    configureNotifications({ mail })
+    const sneaky = defineNotification({ name: 'notes.note.sneaky', payload: z.object({}), channels: { mail: () => ({ subject: 'x', text: 'x', headers: { 'Reply-To': 'other@x.test' } }) } })
+    const [result] = await notify({ subject: 'ana', email: 'ana@x.test' }, sneaky, {})
+    expect(result).toMatchObject({ ok: false })
+    expect(result!.error).toContain('use replyTo')
+    expect(mail.sent).toEqual([])
   })
 
   test.skipIf(!enabled)('the database channel stores in-app notifications isolated per tenant', async () => {

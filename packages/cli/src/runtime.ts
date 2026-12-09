@@ -26,6 +26,8 @@ export interface CommandContext {
   root: string
   args: string[]
   flags: Record<string, string | boolean | undefined>
+  /** Every value of each repeatable (`multiple`) option, as given: `flags` joins them with commas. */
+  lists?: Record<string, string[]>
   json: boolean
 }
 

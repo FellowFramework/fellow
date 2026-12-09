@@ -3,11 +3,11 @@ import { join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { OIDC_ENV } from '@fellowframework/core/stack'
 import { GENERATOR_OPTIONS, addPermissions, migrationPath, requireModule } from './generators'
-import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
+import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
 
-const fieldsOption = { name: 'fields', type: 'string' as const, description: 'Comma-separated fields: name:type[?]. Types: string, text, int, number, bool, uuid, timestamp.' }
+const fieldsOption = { name: 'fields', type: 'string' as const, description: `Comma-separated fields: name:type[?] (? makes it nullable). Types: ${FIELD_TYPE_HELP}.` }
 
 function splitName(value: string, parts: number, shape: string): string[] {
   const out = value.split('.')
@@ -26,6 +26,9 @@ const SAMPLE: Record<Field['type'], (name: string) => string> = {
   bool: () => 'sequence % 2 === 0',
   uuid: () => 'crypto.randomUUID()',
   timestamp: () => 'new Date(Date.UTC(2026, 0, sequence))',
+  strings: (name) => `[\`${words(name)} \${sequence}\`]`,
+  uuids: () => '[crypto.randomUUID()]',
+  json: () => '{ sequence }',
 }
 
 export function factoryFile(n: ResourceNames, fields: Field[]): PlannedFile {
@@ -171,7 +174,10 @@ export function inferFieldsFromEntity(entityFile: string): Field[] {
     if (!name || !expr || skip.has(name)) continue
     const nullable = /\.nullable\s*\(/.test(expr) || /\.optional\s*\(/.test(expr)
     let type: Field['type'] = 'string'
-    if (/z\.uuid\s*\(|\.uuid\s*\(/.test(expr)) type = 'uuid'
+    // Lists and JSON first: their item schemas (z.uuid(), z.string()) would match the scalar rules below.
+    if (/^z\.array\s*\(/.test(expr)) type = /uuid\s*\(/.test(expr) ? 'uuids' : /^z\.array\s*\(\s*z\.string\s*\(/.test(expr) ? 'strings' : 'json'
+    else if (/^z\.(?:union\s*\(\s*\[\s*z\.record|record|json)\s*\(/.test(expr)) type = 'json'
+    else if (/z\.uuid\s*\(|\.uuid\s*\(/.test(expr)) type = 'uuid'
     else if (/z\.boolean\s*\(/.test(expr)) type = 'bool'
     else if (/z\.int\s*\(|z\.coerce\.int\s*\(|z\.number\s*\([^)]*\)[^,]*\.int\s*\(|z\.coerce\.number\s*\([^)]*\)[^,]*\.int\s*\(/.test(expr)) type = 'int'
     else if (/z\.number\s*\(|z\.coerce\.number\s*\(/.test(expr)) type = 'number'
@@ -199,14 +205,21 @@ export function detectFrontend(root: string): PageFrontend {
 
 function initialValue(field: Field): string {
   if (field.nullable) return 'null'
-  return { string: "''", text: "''", uuid: "''", timestamp: "''", int: '0', number: '0', bool: 'false' }[field.type]
+  const values: Record<Field['type'], string> = { string: "''", text: "''", uuid: "''", timestamp: "''", int: '0', number: '0', bool: 'false', strings: '[]', uuids: '[]', json: '{}' }
+  return values[field.type]
 }
 
 function reactInputFor(field: Field): string {
   const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
   const val = `form.data.${field.name}`
   const control =
-    field.type === 'bool'
+    field.type === 'strings' || field.type === 'uuids'
+      ? // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
+        `<input type="text" placeholder="a, b" value={((${val} ?? []) as string[]).join(',')} onChange={(e) => form.setData('${field.name}', (e.target.value === '' ? [] : e.target.value.split(',')) as never)} />`
+      : field.type === 'json'
+        ? // Kept as text until it parses, so the schema reports invalid JSON instead of the field resetting.
+          `<textarea rows={4} value={typeof ${val} === 'string' ? ${val} : JSON.stringify(${val} ?? null)} onChange={(e) => { const text = e.target.value; let value: unknown = text; try { value = JSON.parse(text) } catch {} form.setData('${field.name}', value as never) }} />`
+        : field.type === 'bool'
       ? `<input type="checkbox" checked={Boolean(${val})} onChange={(e) => form.setData('${field.name}', e.target.checked as never)} />`
       : field.type === 'text'
         ? `<textarea rows={3} value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
@@ -226,7 +239,13 @@ function inputFor(field: Field): string {
   const model = `form.data.${field.name}`
   const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
   const control =
-    field.type === 'bool'
+    field.type === 'strings' || field.type === 'uuids'
+      ? // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
+        `<input :value="((${model} ?? []) as string[]).join(',')" type="text" placeholder="a, b" @input="${model} = ($event.target as HTMLInputElement).value === '' ? [] : ($event.target as HTMLInputElement).value.split(',')" />`
+      : field.type === 'json'
+        ? // Kept as text until it parses, so the schema reports invalid JSON instead of the field resetting.
+          `<textarea :value="typeof ${model} === 'string' ? ${model} : JSON.stringify(${model} ?? null)" rows="4" @input="${model} = parseJson(($event.target as HTMLTextAreaElement).value)" />`
+        : field.type === 'bool'
       ? `<input v-model="${model}" type="checkbox" />`
       : field.type === 'text'
         ? `<textarea v-model="${model}" rows="3" />`
@@ -360,7 +379,16 @@ const form = useForm(
       list.refresh()
     },
   },
-)
+)${fields.some((field) => field.type === 'json') ? `
+
+/** A JSON field's text: the parsed value once it is valid JSON, the text itself until then (the schema reports it). */
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}` : ''}
 </script>
 
 <template>
@@ -1189,6 +1217,12 @@ export const appGeneratorCommands: Command[] = [
     mutates: true,
     async run(context) {
       const component = requireArg(context, 0, 'module/Path')
+      if (!component.includes('/')) {
+        // Other generators name things with dots (make:route records.documents.list); a page is a component path.
+        const [module, ...rest] = component.split('.')
+        const suggestion = module && rest.length > 0 ? ` Did you mean \`fellow make:page ${module}/${rest.map((part) => pascal(part)).join('/')}\`?` : ''
+        throw new UsageError(`make:page takes the page component path <module>/<Path>, with slashes and a PascalCase file name (e.g. records/documents/Show), not "${component}".${suggestion}`)
+      }
       requireModule(context, component.split('/')[0]!)
       return executePlan(context, pageFiles(component, detectFrontend(context.root)))
     },

@@ -22,6 +22,10 @@ bun fellow migrate && bun fellow dev
 `fellow make:page <module>/<Path>` (for example `records/documents/Show`) writes the contract, the component and a test. `fellow dev` regenerates
 `src/fellow.gen.ts` when a contract changes and keeps component state across edits (HMR).
 
+`fellow make:resource ... --page` adds an index page with a create form, one control per field: lists (`strings`,
+`uuids`) are a text input split on commas, `json` a textarea that keeps the text until it parses (the schema then
+reports invalid JSON on the field). These controls are a starting point, not a list editor or a JSON editor.
+
 ```ts
 // src/main.ts
 import { createFellowApp } from '@fellowframework/vue'

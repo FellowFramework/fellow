@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
-import { FIELD_TYPES, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
+import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
 
@@ -23,6 +24,25 @@ export function requireModule(context: CommandContext, module: string): void {
   if (!existsSync(join(context.root, 'modules', module, 'module.ts'))) {
     throw new UsageError(`Module "${module}" does not exist. Run \`fellow make:module ${module}\` first.`)
   }
+}
+
+/**
+ * Refuses a `--permission` the module does not declare: FW-ROUTE-008 requires a route's permission in its own
+ * module's manifest. Reads the manifest the way `fellow check` does, by loading `module.ts`.
+ */
+export async function requireDeclaredPermission(context: CommandContext, module: string, permission: string): Promise<void> {
+  const file = join(context.root, 'modules', module, 'module.ts')
+  let declared: string[]
+  try {
+    declared = Object.keys(((await import(pathToFileURL(file).href)).default as { permissions?: Record<string, string> })?.permissions ?? {})
+  } catch (cause) {
+    throw new UsageError(`Could not load modules/${module}/module.ts to check --permission: ${(cause as Error).message}. Fix it (fellow check) and run the command again.`)
+  } finally {
+    delete require.cache[file]
+  }
+  if (declared.includes(permission)) return
+  const sameModule = declared.length > 0 ? ` It declares: ${declared.join(', ')}.` : ' It declares none yet.'
+  throw new UsageError(`--permission "${permission}" is not declared in modules/${module}/module.ts, and a route's permission must be declared by its own module.${sameModule} Leave --permission out to add one named after the route.`)
 }
 
 /** Adds permissions to a module manifest, preserving everything else. Returns null when nothing changes. */
@@ -363,7 +383,7 @@ ${
 
 // ── Commands ───────────────────────────────────────────────────────────────
 
-const fieldsOption = { name: 'fields', type: 'string' as const, description: 'Comma-separated fields: name:type[?]. Types: string, text, int, number, bool, uuid, timestamp.' }
+const fieldsOption = { name: 'fields', type: 'string' as const, description: `Comma-separated fields: name:type[?] (? makes it nullable). Types: ${FIELD_TYPE_HELP}.` }
 const tableOption = {
   name: 'table',
   type: 'string' as const,
@@ -441,11 +461,12 @@ export const generatorCommands: Command[] = [
   },
   {
     name: 'make:route',
-    summary: 'Create a route contract and its test: guarded by a new permission, or public and rate limited by IP (--public).',
-    usage: 'fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...] [--public [--limit 30]]',
+    summary: 'Create a route contract and its test: guarded by a permission (a new one named after the route, or an existing one with --permission), or public and rate limited by IP (--public).',
+    usage: 'fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...] [--permission <module>.<...>] [--public [--limit 30]]',
     options: [
       { name: 'method', type: 'string', description: 'HTTP method. Default: GET.' },
       { name: 'path', type: 'string', description: 'Route path. Default: /api/<module>/<resource>/<action>.' },
+      { name: 'permission', type: 'string', description: "A permission the module already declares in module.ts, instead of adding one named after the route (e.g. --permission records.document.manage). module.ts is left unchanged." },
       { name: 'public', type: 'boolean', description: "No login: access 'public', tenant 'none', rate limited by client IP. No permission is added." },
       { name: 'limit', type: 'string', description: 'With --public: requests per minute allowed from one IP. Default: 30.' },
       ...GENERATOR_OPTIONS,
@@ -464,6 +485,12 @@ export const generatorCommands: Command[] = [
       const hasBody = ['POST', 'PUT', 'PATCH'].includes(method)
       const isPublic = !!context.flags.public
       if (!isPublic && context.flags.limit !== undefined) throw new UsageError('--limit applies to public routes only: add --public.')
+      const existingPermission = context.flags.permission === undefined ? null : String(context.flags.permission)
+      if (existingPermission !== null) {
+        if (isPublic) throw new UsageError('--permission and --public exclude each other: a public route needs no permission.')
+        await requireDeclaredPermission(context, module, existingPermission)
+      }
+      const permission = existingPermission ?? id
       const limit = Number(context.flags.limit ?? 30)
       if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) throw new UsageError(`--limit must be a whole number of requests per minute from 1 to 10000, got "${context.flags.limit}".`)
       const input = [
@@ -471,9 +498,9 @@ export const generatorCommands: Command[] = [
         hasBody ? 'body: z.object({})' : '',
       ].filter(Boolean)
       const notes: Diagnostic[] = []
-      const manifest = isPublic ? null : addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
+      const manifest = isPublic || existingPermission ? null : addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
       const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: 'sample'`).join(', ')} }` : '', hasBody ? 'body: {}' : ''].filter(Boolean)
-      const call = [`identity: testIdentity({ permissions: ['${id}'] })`, ...sample]
+      const call = [`identity: testIdentity({ permissions: ['${permission}'] })`, ...sample]
       const route = isPublic
         ? `import { defineRoute, rateLimit, z } from '@fellowframework/core'
 
@@ -506,7 +533,7 @@ export default defineRoute({
   path: '${path}',
   summary: '${pascal(action)} ${words(resource)}',
 ${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.object({ ok: z.boolean() }),
-  access: { permission: '${id}' },
+  access: { permission: '${permission}' },
   tenant: 'required',
   handler: async () => {
     // TODO: call a service from ../services and return a value matching \`output\`.

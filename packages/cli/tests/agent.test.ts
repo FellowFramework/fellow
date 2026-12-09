@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
@@ -160,6 +160,104 @@ describe('task planner and evidence', () => {
     expect(readFileSync(join(root, data.report.markdown), 'utf8')).toContain('**Status:** incomplete')
     const list = await fellow('task:list')
     expect(list.result.data.tasks[0]).toMatchObject({ id, status: 'incomplete' })
+  })
+})
+
+describe('plans checked against the start of the task', () => {
+  test('what the task adds or removes is not reported as already there or missing once it is done', async () => {
+    await fellow('make:route', 'tasks.task.snooze', '--method', 'POST')
+    const created = await fellow('task:new', 'Lembrar tarefas atrasadas')
+    const id = created.result.data.id as string
+    const dir = join(root, '.fellow/tasks', id)
+    const baselineText = readFileSync(join(dir, 'baseline.json'), 'utf8')
+    const baseline = JSON.parse(baselineText)
+    expect(baseline.$note).toContain('Not meant to be read')
+    expect(Object.values(baseline.contracts.route as Record<string, string>).every((digest) => /^[0-9a-f]{16}$/.test(digest))).toBe(true)
+    expect(Object.keys(baseline.contracts.route)).toContain('tasks.task.snooze')
+
+    // Carry the plan out first, as an agent does: generators, then deleting the route the task removes.
+    expect((await fellow('make:route', 'tasks.reminder.send', '--method', 'POST')).exitCode).toBe(0)
+    expect((await fellow('make:entity', 'tasks.reminder', '--fields', 'note:text')).exitCode).toBe(0)
+    rmSync(join(root, 'modules/tasks/routes/task.snooze.ts'))
+    rmSync(join(root, 'modules/tasks/tests/task.snooze.test.ts'))
+    mkdirSync(join(root, 'qa'), { recursive: true })
+    writeFileSync(join(root, 'qa/check.mjs'), 'console.log("by hand")\n')
+    const migration = readdirSync(join(root, 'modules/tasks/migrations')).find((file) => file.endsWith('_create_tasks_reminders.sql'))!.replace(/\.sql$/, '')
+    const plan = {
+      id,
+      request: 'Lembrar tarefas atrasadas',
+      requirements: [{ id: 'R1', text: 'Overdue tasks get a reminder.' }],
+      ambiguities: [],
+      scope: {
+        items: [
+          { kind: 'route', id: 'tasks.reminder.send', change: 'add' },
+          { kind: 'entity', id: 'tasks.reminder', change: 'add' },
+          { kind: 'route', id: 'tasks.task.snooze', change: 'remove' },
+          { kind: 'route', id: 'tasks.task.archive', change: 'add' },
+          // By file: the migration make:entity just wrote is new; the service existed before task:new.
+          { kind: 'migration', id: migration, change: 'add' },
+          { kind: 'service', id: 'tasks.archiveTask', change: 'add' },
+        ],
+        files: [],
+      },
+      acceptance: [{ id: 'A1', criterion: 'A reminder is sent', requirements: ['R1'], verifiedBy: ['tasks.reminder.send succeeds', 'qa/check.mjs'] }],
+    }
+    writeFileSync(join(dir, 'plan.json'), JSON.stringify(plan))
+    const check = await fellow('task:check', id)
+    expect(check.exitCode).toBe(0)
+    const found = check.result.diagnostics.map((d) => `${d.id} ${d.message}`)
+    // Only what existed before the task started is reported, and the hand-run script is flagged.
+    expect(found.filter((line) => line.startsWith('FW-TASK-005'))).toEqual([
+      'FW-TASK-005 route "tasks.task.archive" already existed when the task started.',
+      'FW-TASK-005 service "tasks.archiveTask" already existed when the task started.',
+    ])
+    expect(found.filter((line) => line.startsWith('FW-TASK-007'))).toHaveLength(1)
+    expect(found.find((line) => line.startsWith('FW-TASK-007'))).toContain('"qa/check.mjs" is a file that `fellow test` does not run')
+
+    const evidence = await fellow('task:evidence', id, '--no-tests', '--no-types')
+    const notVerified = (evidence.result.data.notVerified as string[]).find((line) => line.startsWith('A1:'))
+    expect(notVerified).toContain('qa/check.mjs is a file that `fellow test` does not run')
+    expect(evidence.result.data.contracts).toEqual(expect.arrayContaining([{ kind: 'route', id: 'tasks.reminder.send', change: 'added' }, { kind: 'route', id: 'tasks.task.snooze', change: 'removed' }]))
+    expect(evidence.result.data.contracts.filter((change: { change: string }) => change.change === 'changed')).toEqual([])
+  })
+
+  test('a small change gets a complete plan from task:new --test --module, and the usual evidence', async () => {
+    expect((await fellow('task:new', 'Corrigir rótulo', '--test', 'archive')).exitCode).toBe(2) // --test needs --module
+    const before = readdirSync(join(root, '.fellow/tasks')).length
+    const unknown = await fellow('task:new', 'Corrigir rótulo', '--test', 'archive', '--module', 'ghost')
+    expect(unknown.exitCode).toBe(2)
+    expect(JSON.stringify(unknown.result)).toContain('Unknown module(s): ghost')
+    expect((await fellow('task:new', 'Corrigir rótulo', '--test', 'qa/check.mjs', '--module', 'tasks')).exitCode).toBe(2)
+    expect(readdirSync(join(root, '.fellow/tasks')).length).toBe(before) // nothing written for refused input
+
+    const created = await fellow('task:new', 'Corrigir rótulo do arquivamento', '--module', 'tasks', '--test', 'tasks.task.archive succeeds', '--test=-x, with a comma')
+    expect(created.exitCode).toBe(0)
+    expect(created.result.data.complete).toBe(true)
+    const id = created.result.data.id as string
+    const plan = JSON.parse(readFileSync(join(root, '.fellow/tasks', id, 'plan.json'), 'utf8'))
+    expect(plan.requirements).toEqual([{ id: 'R1', text: 'Corrigir rótulo do arquivamento' }])
+    expect(plan.acceptance[0]).toMatchObject({ criterion: 'Corrigir rótulo do arquivamento', verifiedBy: ['tasks.task.archive succeeds', '-x, with a comma'] })
+    expect(plan.scope.items).toEqual([{ kind: 'module', id: 'tasks', change: 'modify' }])
+    const check = await fellow('task:check', id)
+    expect({ exitCode: check.exitCode, diagnostics: check.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+
+    // A change inside the module is in scope; the evidence is the same as for a full plan.
+    writeFileSync(join(root, 'modules/tasks/services/label.ts'), 'export const label = "Arquivar"\n')
+    const evidence = await fellow('task:evidence', id, '--no-tests', '--no-types')
+    expect(evidence.result.data.files.created).toContain('modules/tasks/services/label.ts')
+    expect(evidence.result.data.outOfScope.filter((path: string) => path.startsWith('modules/tasks/'))).toEqual([])
+    expect(evidence.result.data.checks.plan.valid).toBe(true)
+    expect(evidence.result.data.status).toBe('incomplete') // tests were not run, so nothing is proven
+  })
+
+  test('a baseline written before compact digests compares equal to the same project', async () => {
+    const { compactContracts, contractsOf, diffContracts } = await import('../src/agent/snapshot')
+    const full = await contractsOf(root)
+    expect(full).not.toBeNull()
+    const compact = compactContracts(full)
+    expect(diffContracts(full, compact)).toEqual([])
+    expect(diffContracts(compact, full)).toEqual([])
+    expect(JSON.stringify(compact).length).toBeLessThan(JSON.stringify(full).length)
   })
 })
 

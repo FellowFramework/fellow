@@ -30,6 +30,13 @@ export interface TemporaryUrlOptions {
    * PDF, plain text, audio and video, and downloads every other type under the file's own name.
    */
   download?: string
+  /**
+   * `false`: the browser keeps no copy (`Cache-Control: no-store`), so a file deleted or replaced stops showing at
+   * the next request, at the cost of downloading it again each time. Default `true`: cached privately until the URL
+   * expires. Part of the signature, so it cannot be removed from a URL. A disk that cannot carry it in its own URL
+   * (S3: a presigned URL takes the object's stored headers) gets a Fellow URL instead, served by the application.
+   */
+  cache?: boolean
 }
 
 /** Local filesystem disk. Paths can never escape `root`. */
@@ -79,7 +86,10 @@ export function s3Disk(options: ConstructorParameters<typeof Bun.S3Client>[0] = 
     },
     async get(path) {
       const file = client.file(path)
-      return (await file.exists()) ? new Blob([await file.arrayBuffer()], { type: file.type }) : null
+      if (!(await file.exists())) return null
+      // Bun's S3 file reports application/octet-stream; take the type from the extension, as the local disk does.
+      const type = file.type && file.type !== 'application/octet-stream' ? file.type : Bun.file(path).type
+      return new Blob([await file.arrayBuffer()], { type })
     },
     exists: (path) => client.file(path).exists(),
     async delete(path) {
@@ -142,12 +152,14 @@ function scoped(prefix: () => string) {
     },
     /**
      * A URL that downloads the file without authentication until it expires (default 300 s, at most 7 days).
-     * S3 presigns it; every other disk gets a Fellow URL, relative to the application (`/__fellow/files/...`).
+     * S3 presigns it; every other disk, and S3 with `cache: false`, gets a Fellow URL, relative to the application
+     * (`/__fellow/files/...`).
      */
     temporaryUrl(path: string, expiresInSeconds = 300, options?: TemporaryUrlOptions) {
       const current = getDisk()
       checkExpiry(expiresInSeconds)
-      return current.temporaryUrl ? current.temporaryUrl(p(path), expiresInSeconds, options) : signedFileUrl(p(path), expiresInSeconds, options)
+      // A disk's own URL cannot promise `no-store` (an S3 presign has no response-cache-control): Fellow serves it.
+      return current.temporaryUrl && options?.cache !== false ? current.temporaryUrl(p(path), expiresInSeconds, options) : signedFileUrl(p(path), expiresInSeconds, options)
     },
   }
 }
@@ -182,9 +194,12 @@ function checkExpiry(seconds: number): void {
   }
 }
 
-/** The signed message is a JSON array, so no key or download name can shift where one field ends and the next begins. */
-function fileSignature(secret: string, key: string, expires: number, download: string): string {
-  return new Bun.CryptoHasher('sha256', secret).update(JSON.stringify([SIGNING_CONTEXT, key, expires, download])).digest('base64url')
+/**
+ * The signed message is a JSON array, so no key or download name can shift where one field ends and the next begins.
+ * `no-store` is appended only when the URL asks for it: URLs issued before the option existed keep their signature.
+ */
+function fileSignature(secret: string, key: string, expires: number, download: string, cache = true): string {
+  return new Bun.CryptoHasher('sha256', secret).update(JSON.stringify([SIGNING_CONTEXT, key, expires, download, ...(cache ? [] : ['no-store'])])).digest('base64url')
 }
 
 /**
@@ -201,9 +216,11 @@ export function signedFileUrl(key: string, expiresInSeconds = 300, options: Temp
   const step = Math.min(3600, Math.max(1, Math.floor(expiresInSeconds / 10)))
   const expires = Math.ceil((Math.floor(Date.now() / 1000) + expiresInSeconds) / step) * step
   const download = options.download ?? ''
+  const cache = options.cache !== false
   const query = new URLSearchParams({ expires: String(expires) })
   if (download) query.set('download', download)
-  query.set('signature', fileSignature(requireEnv('FELLOW_SECRET'), clean, expires, download))
+  if (!cache) query.set('cache', 'no-store')
+  query.set('signature', fileSignature(requireEnv('FELLOW_SECRET'), clean, expires, download, cache))
   return `${FILES_PATH}${clean.split('/').map(encodeURIComponent).join('/')}?${query}`
 }
 
@@ -239,7 +256,7 @@ function fileError(code: string, message: string, status: number): Response {
 }
 
 /**
- * Serves `GET`/`HEAD /__fellow/files/<key>?expires=&signature=[&download=]`: checks the signature (also against
+ * Serves `GET`/`HEAD /__fellow/files/<key>?expires=&signature=[&download=][&cache=no-store]`: checks the signature (also against
  * `FELLOW_SECRET_PREVIOUS` during a rotation) and the expiry, then streams the file from the configured disk.
  * Supports a single byte range (video, audio, large PDFs). Mounted by `fellowNitro()` and by test apps.
  */
@@ -257,10 +274,16 @@ export async function serveSignedFile(request: Request): Promise<Response> {
   const expires = Number(url.searchParams.get('expires'))
   const signature = url.searchParams.get('signature') ?? ''
   const download = url.searchParams.get('download') ?? ''
+  const cacheParam = url.searchParams.get('cache')
+  const cache = cacheParam !== 'no-store'
   const now = Math.floor(Date.now() / 1000)
   const env = getEnv()
   const secrets = [env.FELLOW_SECRET, env.FELLOW_SECRET_PREVIOUS].filter((secret): secret is string => !!secret)
-  if (!Number.isInteger(expires) || !secrets.some((secret) => timingSafeEqual(signature, fileSignature(secret, key, expires, download)))) {
+  if (
+    !Number.isInteger(expires) ||
+    (cacheParam !== null && cache) ||
+    !secrets.some((secret) => timingSafeEqual(signature, fileSignature(secret, key, expires, download, cache)))
+  ) {
     return fileError('storage.url_invalid', 'Invalid or tampered file URL.', 403)
   }
   if (expires < now) return fileError('storage.url_expired', 'This file URL has expired. Ask the application for a new one.', 403)
@@ -284,7 +307,7 @@ export async function serveSignedFile(request: Request): Promise<Response> {
     'content-security-policy': "default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; sandbox",
     // The URL itself is the permission: do not hand it to other sites.
     'referrer-policy': 'no-referrer',
-    'cache-control': `private, max-age=${expires - now}`,
+    'cache-control': cache ? `private, max-age=${expires - now}` : 'no-store',
     'accept-ranges': 'bytes',
   })
 

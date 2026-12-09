@@ -72,8 +72,9 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-TASK-002 | error | Task plan has an unresolved ambiguity |
 | FW-TASK-003 | error | Requirement without acceptance criterion |
 | FW-TASK-004 | error | Acceptance criterion without verifying tests |
-| FW-TASK-005 | error/warning | Plan references an element that does not exist (or adds one that does) |
+| FW-TASK-005 | error/warning | Plan modifies or removes an element that did not exist when the task started (error), or adds one that already existed then (warning) |
 | FW-TASK-006 | error | Plan references a module that neither exists nor is planned |
+| FW-TASK-007 | warning | An acceptance criterion's `verifiedBy` names a file that `fellow test` does not run, so it can never prove the criterion |
 | FW-APPROVAL-001 | error | High-risk action without a matching human approval (destructive migration, tenant export, module uninstall, backup restore, module publish) |
 | FW-APPROVAL-002 | error | Approval attempted non-interactively |
 | FW-DOCS-001 | error | Documentation mentions a command that does not exist |
