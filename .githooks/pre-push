@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Blocks pushing commits that carry Claude / Anthropic authorship or attribution trailers.
+# Supports both SHA-1 and SHA-256 repositories.
+# Enable locally with: git config core.hooksPath .githooks
+set -euo pipefail
+
+check_commit() {
+  local sha="$1"
+  local an ae cn ce body
+  an=$(git show -s --format='%an' "$sha")
+  ae=$(git show -s --format='%ae' "$sha")
+  cn=$(git show -s --format='%cn' "$sha")
+  ce=$(git show -s --format='%ce' "$sha")
+  body=$(git show -s --format='%B' "$sha")
+
+  if printf '%s\n%s\n' "$ae" "$ce" | grep -qiE '@anthropic\.com|^claude@'; then
+    echo "ERROR (.githooks/pre-push): commit $sha has disallowed author/committer email ($ae / $ce)." >&2
+    return 1
+  fi
+  if printf '%s\n%s\n' "$an" "$cn" | grep -qiE '^claude([[:space:]]|$)'; then
+    echo "ERROR (.githooks/pre-push): commit $sha has disallowed author/committer name ($an / $cn)." >&2
+    return 1
+  fi
+  if printf '%s\n' "$body" | grep -qiE '^[[:space:]]*co-authored-by:[[:space:]]*.*(claude|anthropic)|^[[:space:]]*claude-session:|generated with \[?claude code|@anthropic\.com'; then
+    echo "ERROR (.githooks/pre-push): commit $sha contains disallowed Claude/Anthropic attribution in its commit message." >&2
+    return 1
+  fi
+  return 0
+}
+
+failed=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ -z "${local_sha:-}" ] && continue
+  # Ref deletion (all-zero OID for SHA-1 or SHA-256)
+  if printf '%s' "$local_sha" | grep -qE '^0+$'; then
+    continue
+  fi
+
+  if printf '%s' "$remote_sha" | grep -qE '^0+$' || ! git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    commits=$(git rev-list "$local_sha" --not --remotes)
+  else
+    commits=$(git rev-list "${remote_sha}..${local_sha}")
+  fi
+
+  for sha in $commits; do
+    if ! check_commit "$sha"; then
+      failed=1
+    fi
+  done
+done
+
+if [ "$failed" -ne 0 ]; then
+  echo "Push rejected: rewrite offending commits to remove AI authorship/trailers before pushing." >&2
+  exit 1
+fi
+
+exit 0

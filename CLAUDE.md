@@ -24,6 +24,11 @@ the `latest` commands left for the maintainer. Afterwards read `npm view @fellow
 every package: after two releases in a row npm may apply the `latest` moves out of order, so re-run
 `npm dist-tag add @fellowframework/<package>@<version> latest` where it lags.
 
+## Commits and attribution
+- Never add `Co-Authored-By`, `Claude-Session`, `Generated with Claude Code`, or any AI attribution trailer or footer to commits, PRs, issues, or tags (in local or remote/web sessions).
+- Never set git author/committer name or email to Claude/Anthropic; keep commits under the maintainer's GitHub noreply identity.
+- Enable the versioned git hooks on local clones with `git config core.hooksPath .githooks`.
+
 ## Traps
 - Nitro with `builder: 'bun'` targets `node` outside the `bun` preset: dev and the `static` preset need
   `bunConfig.target = 'bun'` (`packages/build/src/nitro.ts`), or the build fails on `node:bun`.

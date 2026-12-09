@@ -9,3 +9,4 @@
 - Docs in `packages/core/docs` ship with the package and are read by `fellow docs` / `fellow context`. Update them with the code.
 - Record relevant decisions as ADRs in `packages/core/docs/adr` (shipped with the package).
 - After changing the agent workflow (tasks, evidence, generators, skills), run the reference benchmark: `DATABASE_URL=... bun benchmarks/agent/run.ts --reference`.
+- Commits must never carry AI authorship, `Co-Authored-By`, `Claude-Session`, or similar assistant attribution trailers; enable local git hooks with `git config core.hooksPath .githooks`.

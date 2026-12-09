@@ -1,4 +1,9 @@
 {
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -7,6 +12,16 @@
           {
             "type": "command",
             "command": "bun packages/cli/src/bin.ts hook pre-tool --format claude",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash .githooks/claude-pre-tool-no-attribution.sh",
             "timeout": 10
           }
         ]

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Blocks commits that attribute authorship or co-authorship to Claude / Anthropic
+# (via author/committer identity or trailers such as Co-Authored-By / Claude-Session).
+# Enable locally with: git config core.hooksPath .githooks
+set -euo pipefail
+
+msg_file="${1:-}"
+if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
+  exit 0
+fi
+
+fail() {
+  echo "ERROR (.githooks/commit-msg): $1" >&2
+  exit 1
+}
+
+check_ident() {
+  local role="$1"
+  local name="$2"
+  local email="$3"
+  if printf '%s\n' "$email" | grep -qiE '@anthropic\.com|^claude@'; then
+    fail "disallowed $role email: $email"
+  fi
+  if printf '%s\n' "$name" | grep -qiE '^claude([[:space:]]|$)'; then
+    fail "disallowed $role name: $name"
+  fi
+}
+
+author_ident=$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)
+committer_ident=$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)
+
+author_name="${GIT_AUTHOR_NAME:-$(printf '%s' "$author_ident" | sed -E 's/ <.*$//')}"
+author_email="${GIT_AUTHOR_EMAIL:-$(printf '%s' "$author_ident" | sed -E 's/^.*<([^>]*)>.*$/\1/')}"
+committer_name="${GIT_COMMITTER_NAME:-$(printf '%s' "$committer_ident" | sed -E 's/ <.*$//')}"
+committer_email="${GIT_COMMITTER_EMAIL:-$(printf '%s' "$committer_ident" | sed -E 's/^.*<([^>]*)>.*$/\1/')}"
+
+check_ident "author" "$author_name" "$author_email"
+check_ident "committer" "$committer_name" "$committer_email"
+
+# Strip comment lines (lines starting with #) before checking the message body.
+clean_msg=$(grep -v '^#' "$msg_file" || true)
+
+if printf '%s\n' "$clean_msg" | grep -qiE '^[[:space:]]*co-authored-by:[[:space:]]*.*(claude|anthropic)'; then
+  fail "commit message contains a Claude/Anthropic Co-Authored-By trailer."
+fi
+if printf '%s\n' "$clean_msg" | grep -qiE '^[[:space:]]*claude-session:'; then
+  fail "commit message contains a Claude-Session trailer."
+fi
+if printf '%s\n' "$clean_msg" | grep -qiE 'generated with \[?claude code'; then
+  fail "commit message contains a 'Generated with Claude Code' footer."
+fi
+if printf '%s\n' "$clean_msg" | grep -qiE '@anthropic\.com'; then
+  fail "commit message references an @anthropic.com address."
+fi
+
+exit 0

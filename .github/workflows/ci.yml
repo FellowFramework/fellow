@@ -17,6 +17,84 @@ permissions:
   contents: read
 
 jobs:
+  commit-attribution:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject AI authorship or attribution trailers
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          event = os.environ["EVENT_NAME"]
+
+          def gh_ndjson(endpoint, jq_expr, paginate=False):
+              cmd = ["gh", "api", endpoint, "--jq", jq_expr]
+              if paginate:
+                  cmd.append("--paginate")
+              out = subprocess.check_output(cmd, stderr=subprocess.PIPE).decode()
+              return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+          commits = []
+          if event == "pull_request":
+              pr = os.environ["PR_NUMBER"]
+              commits = gh_ndjson(f"repos/{repo}/pulls/{pr}/commits?per_page=100", ".[]", paginate=True)
+          elif event == "push":
+              before = os.environ.get("BEFORE_SHA", "")
+              after = os.environ["AFTER_SHA"]
+              if before and not re.fullmatch(r"0+", before):
+                  try:
+                      commits = gh_ndjson(f"repos/{repo}/compare/{before}...{after}", ".commits[]")
+                  except subprocess.CalledProcessError:
+                      commits = []
+              if not commits:
+                  commits = gh_ndjson(f"repos/{repo}/commits/{after}", ".")
+          else:
+              commits = gh_ndjson(f"repos/{repo}/commits?sha={os.environ['AFTER_SHA']}&per_page=20", ".[]")
+
+          bad_email = re.compile(r"@anthropic\.com|^claude@", re.I)
+          bad_name = re.compile(r"^claude(\s|$)", re.I)
+          bad_login = re.compile(r"^claude$", re.I)
+          bad_msg = re.compile(
+              r"(?im)^\s*co-authored-by:\s*.*(?:claude|anthropic)"
+              r"|(?im)^\s*claude-session:"
+              r"|(?i)generated with \[?claude code"
+              r"|(?i)@anthropic\.com"
+          )
+
+          errors = []
+          for c in commits:
+              sha = c.get("sha", "?")[:12]
+              commit = c.get("commit", {})
+              msg = commit.get("message", "") or ""
+              for role in ("author", "committer"):
+                  info = commit.get(role) or {}
+                  name = info.get("name") or ""
+                  email = info.get("email") or ""
+                  login = (c.get(role) or {}).get("login") or ""
+                  if bad_email.search(email):
+                      errors.append(f"{sha}: disallowed {role} email '{email}'")
+                  if bad_name.search(name):
+                      errors.append(f"{sha}: disallowed {role} name '{name}'")
+                  if bad_login.search(login):
+                      errors.append(f"{sha}: disallowed {role} GitHub login '{login}'")
+              if bad_msg.search(msg):
+                  errors.append(f"{sha}: commit message contains disallowed Claude/Anthropic attribution trailer or footer")
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}")
+              sys.exit(1)
+
+          print(f"Checked {len(commits)} commit(s): no AI authorship or attribution trailers found.")
+          PY
+
   verify:
     runs-on: ubuntu-latest
     services:
