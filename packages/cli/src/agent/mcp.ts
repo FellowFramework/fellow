@@ -248,14 +248,28 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       'fellow_task_new',
       {
         title: 'Start a task',
-        description: 'Record a baseline and create a plan skeleton with relevant context for a business request. For a small change, pass tests (what proves it) and modules (where it stays): the plan is then complete and the next step is fellow_task_evidence.',
-        inputSchema: z.object({ request: z.string().min(3), tests: z.array(z.string().min(1)).optional(), modules: z.array(z.string().min(1)).optional() }),
+        description: 'Record a baseline and create a plan skeleton with relevant context for a business request. For a small change, pass tests (what proves it) and modules and/or files (where it stays): the plan is then complete and the next step is fellow_task_evidence.',
+        inputSchema: z.object({
+          request: z.string().min(3),
+          tests: z.array(z.string().min(1)).optional(),
+          modules: z.array(z.string().min(1)).optional(),
+          files: z.array(z.string().min(1)).optional(),
+        }),
         annotations: writesFiles,
         ...tool,
       },
-      ({ request, tests, modules }, ctx) =>
+      ({ request, tests, modules, files }, ctx) =>
         // `--opt=value`: a value that starts with "-" stays a value.
-        run('fellow_task_new', ['task:new', ...(tests ?? []).map((test) => `--test=${test}`), ...(modules ?? []).map((module) => `--module=${module}`)], { text: [request], signal: ctx.mcpReq.signal }),
+        run(
+          'fellow_task_new',
+          [
+            'task:new',
+            ...(tests ?? []).map((test) => `--test=${test}`),
+            ...(modules ?? []).map((module) => `--module=${module}`),
+            ...(files ?? []).map((file) => `--file=${file}`),
+          ],
+          { text: [request], signal: ctx.mcpReq.signal },
+        ),
     )
     server.registerTool('fellow_task_check', { title: 'Validate a plan', description: 'Validate the task plan: completeness, traceability, consistency with the project, predicted approvals.', inputSchema: z.object({ id: z.string() }), annotations: readOnly, ...tool }, ({ id }, ctx) =>
       run('fellow_task_check', ['task:check'], { text: [id], signal: ctx.mcpReq.signal }),

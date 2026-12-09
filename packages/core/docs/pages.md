@@ -22,6 +22,7 @@ export default definePage({
 - Partial reloads (`router.reload({ only: ['stats'] })`) run only the requested props.
 - Every page receives `auth` (subject, name, tenant, permissions, roles), `csrfToken`, `errors` and what `app.ts`'s `share()` returns.
 - Unauthenticated visits redirect to `loginPath` (set in `app.ts`) with `?redirect=`.
+- Calling `return redirect('/target', 301 | 302)` inside a page `handler` redirects immediately (without validating `props`); cross-origin redirects during Inertia visits emit `409` + `X-Inertia-Location` automatically.
 - Other errors render the `fellow/Error` component with the status.
 - A browser visit (GET or HEAD accepting `text/html`) to a URL that no page or route handles gets the page shell with
   the same error component and status `404`; an in-app link (`<Link>`) to such a URL loads it in full and shows the
@@ -56,6 +57,8 @@ export default defineApp({
   `src/ssr.ts` (Vue) or `src/ssr.tsx` (React).
 - If a component throws during SSR (for example by touching `window`), Fellow logs `page.ssr.fallback` and falls back to
   client rendering unless `ssr: { strict: true }` is set.
+- Override SSR per page with `ssr: false` (client-only even when `ssr: true` in `app.ts`) or `ssr: true` (opt a single
+  public/SEO page into SSR even when global SSR is off).
 - `document.body` continues to work for lightweight static-HTML overrides and `--preset static` exports without hydration.
 
 ## Content readable without JavaScript: `document`
@@ -84,7 +87,8 @@ export default definePage({
 })
 ```
 
-- `head` and `body` are trusted HTML: escape every value with `escapeHtml`. `title` is escaped for you.
+- `head` and `body` are trusted HTML: escape every value with `escapeHtml`. `title` is escaped for you. Any `<meta name="...">`, `<meta property="...">` or `<link rel="canonical">` tag emitted in `document.head` (or SSR `<Head>`) replaces the matching default tag from `index.html` instead of producing duplicates.
+- Multiple pages can share the same Vue/React page component (`fellow make:page <module>/<Name> --path /p/:code --component <module>/<Existing>`). For UI widgets shared across modules without crossing module boundaries (`FW-ARCH-001`), place shared components in `src/components/`.
 - There is no hydration: the component replaces `body` when it mounts. Render the same content in both, for
   example by passing the rendered HTML as a prop.
 - `document` runs only on first visits, never on Inertia navigations, and does not see deferred props.

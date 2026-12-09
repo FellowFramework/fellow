@@ -601,6 +601,47 @@ test('${id} rejects anonymous and unauthorized callers', async () => {
     },
   },
   {
+    name: 'make:migration',
+    summary: 'Create a numbered SQL migration in a module (modules/<module>/migrations/NNNN_<name>.sql).',
+    usage: 'fellow make:migration <module> <name> [--global]',
+    options: [
+      { name: 'global', type: 'boolean', description: 'Add a reminder comment for shared/global tables (-- fellow:global) instead of tenant RLS.' },
+      ...GENERATOR_OPTIONS,
+    ],
+    mutates: true,
+    async run(context) {
+      const first = requireArg(context, 0, 'module')
+      let module = first
+      let rawName = context.args[1]
+      if (!rawName && first.includes('.')) {
+        const dot = first.indexOf('.')
+        module = first.slice(0, dot)
+        rawName = first.slice(dot + 1)
+      }
+      if (!rawName) throw new UsageError('Missing argument <name>. Usage: fellow make:migration <module> <name> [--global].')
+      assertIdentifier(module, 'Module')
+      requireModule(context, module)
+      const normalized = rawName.trim().toLowerCase().replace(/-/g, '_')
+      if (!/^[a-z][a-z0-9_]*$/.test(normalized)) {
+        throw new UsageError(`Migration name must be snake_case (letters, digits, underscores), got "${rawName}".`)
+      }
+      const isGlobal = Boolean(context.flags.global)
+      const path = migrationPath(context, module, normalized)
+      const content = isGlobal
+        ? `-- Migration: ${normalized} (${module})
+-- Mark any shared table without tenant_id with: -- fellow:global ${module}_<table>
+-- Note: migrations run without app.tenant_id; never rely on bare UPDATE/DELETE on RLS-enforced tables.
+
+`
+        : `-- Migration: ${normalized} (${module})
+-- Tenant tables must declare tenant_id uuid not null, enable + force row level security, and create a tenant_isolation policy.
+-- Note: migrations run without app.tenant_id; backfill rows on RLS tables via a job using listTenants() + runAsTenant().
+
+`
+      return executePlan(context, [{ path, content }])
+    },
+  },
+  {
     name: 'make:event',
     summary: 'Create a typed, versioned event.',
     usage: 'fellow make:event <module>.<entity>.<fact>',

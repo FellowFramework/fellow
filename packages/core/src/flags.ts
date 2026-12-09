@@ -13,7 +13,7 @@ export interface FlagDefinition {
 
 const definitions = new Map<string, FlagDefinition>()
 
-/** Declares a feature flag. Modules export them from `flags/*.ts`; the validator checks the prefix. */
+/** Declares a feature flag (`<module>.<flag>`). Modules declare flags alongside their services or config. */
 export function defineFlag(definition: FlagDefinition): FlagDefinition {
   definitions.set(definition.name, definition)
   return definition
@@ -47,8 +47,9 @@ async function rows(flag: string): Promise<FlagRow[]> {
 }
 
 /**
- * Whether a flag is on for a tenant (default: the current one). Precedence: tenant override,
- * then the global setting (with optional percentage rollout), then the declared default.
+ * Whether a flag is on for a tenant (default: the current one, or `null` on routes with `tenant: 'none'`).
+ * Precedence: tenant override (when a tenant is present), then the global setting (`tenant_id IS NULL`, with optional
+ * percentage rollout when a tenant is present), then the declared default.
  */
 export async function isEnabled(flag: string, tenantId: string | null = getContext()?.tenantId ?? getContext()?.identity?.tenantId ?? null): Promise<boolean> {
   const definition = definitions.get(flag)
@@ -69,7 +70,7 @@ export async function isEnabled(flag: string, tenantId: string | null = getConte
   return definition?.default ?? false
 }
 
-/** Flags enabled for the current tenant, among the declared ones (shared with pages as `features`). */
+/** Flags enabled for the current context (tenant or global), among the declared ones. */
 export async function enabledFlags(): Promise<string[]> {
   const out: string[] = []
   for (const definition of definitions.values()) if (await isEnabled(definition.name)) out.push(definition.name)

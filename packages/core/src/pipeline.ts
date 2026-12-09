@@ -9,7 +9,7 @@ import { getApp } from './registry'
 import { timingSafeEqual } from './session'
 import { verifyTenant } from './tenants'
 import { isEnabled } from './flags'
-import { assertModuleAccess } from './lifecycle'
+import { assertModuleAccess, assertModuleEnabled } from './lifecycle'
 import { recordError } from './error-groups'
 import { completeIdempotencyKey, releaseIdempotencyKey, reserveIdempotencyKey, type IdempotencyOptions, type Reservation } from './idempotency'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
@@ -162,7 +162,7 @@ export interface PipelineHooks<C extends BaseContract> {
   /** Runs after authentication and validation, inside the execution context. Returns the success response (or response + validated output). */
   run(prepared: Prepared, contract: C): Promise<PipelineRunResult>
   /** Converts an error into a response. Default: the JSON error body. */
-  onError?(error: FellowError, requestId: string): Response | Promise<Response> | undefined
+  onError?(error: FellowError, requestId: string): Response | undefined | Promise<Response | undefined>
 }
 
 /**
@@ -193,15 +193,34 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   async function execute(): Promise<Response> {
   const state: { identity: Identity | null } = { identity: null }
   const ip = clientIp(request, options.ip)
+  const rawParams: Record<string, string> = options.params ?? {}
   try {
+    const trailingSlash = getApp().trailingSlash ?? 'ignore'
+    if (trailingSlash !== 'ignore' && (request.method === 'GET' || request.method === 'HEAD')) {
+      const reqUrl = new URL(request.url)
+      if (trailingSlash === 'strip' && reqUrl.pathname.length > 1 && reqUrl.pathname.endsWith('/')) {
+        const target = `${reqUrl.pathname.replace(/\/+$/, '') || '/'}${reqUrl.search}`
+        return finalize(new Response(null, { status: 301, headers: { location: target } }))
+      }
+      if (
+        trailingSlash === 'add' &&
+        (contract as { kind?: string }).kind === 'page' &&
+        !reqUrl.pathname.endsWith('/') &&
+        !/\.[^/]+$/.test(reqUrl.pathname)
+      ) {
+        return finalize(new Response(null, { status: 301, headers: { location: `${reqUrl.pathname}/${reqUrl.search}` } }))
+      }
+    }
+
     const external = contract.signature === 'external'
     const allMiddleware = [...getApp().middleware, ...(contract.middleware ?? [])]
     const beforeAuth = allMiddleware.filter((entry) => entry.phase === 'before-auth')
-    const afterAuth = allMiddleware.filter((entry) => entry.phase !== 'before-auth')
+    const afterAuth = allMiddleware.filter((entry) => !entry.phase || entry.phase === 'after-auth')
+    const afterInput = allMiddleware.filter((entry) => entry.phase === 'after-input')
 
     const response = await runMiddleware(
       beforeAuth,
-      { request, requestId, identity: null, routeId: contract.id, ip },
+      { request, requestId, identity: null, routeId: contract.id, ip, params: rawParams },
       async () => {
         const auth =
           options.identity !== undefined
@@ -216,7 +235,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
         return runWithContext(context, () =>
           runMiddleware(
             afterAuth,
-            { request, requestId, identity, routeId: contract.id, ip },
+            { request, requestId, identity, routeId: contract.id, ip, params: rawParams },
             async () => {
           if (contract.access !== 'public') {
             if (!identity) throw errors.unauthenticated()
@@ -224,10 +243,13 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
               throw errors.forbidden(contract.access.permission)
             }
           }
+          const moduleId = contract.id.split('.')[0]!
           if (contract.tenant === 'required') {
             if (!identity?.tenantId) throw errors.tenantRequired()
             await verifyTenant(identity.tenantId, request, getApp().tenancy ?? {})
-            if (getApp().moduleActivation) await assertModuleAccess(contract.id.split('.')[0]!, identity.tenantId)
+            if (getApp().moduleActivation) await assertModuleAccess(moduleId, identity.tenantId)
+          } else if (getApp().moduleActivation) {
+            await assertModuleEnabled(moduleId)
           }
           checkCsrf(request, context.session)
           const url = new URL(request.url)
@@ -256,43 +278,51 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
             parsedBody = contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract.maxBodyBytes), 'body') : undefined
           }
           const input = {
-            params: parseInput(contract.input?.params, options.params ?? {}, 'params'),
+            params: parseInput(contract.input?.params, rawParams, 'params'),
             query: parseInput(contract.input?.query, Object.fromEntries(url.searchParams), 'query'),
             body: parsedBody,
           }
-          if (contract.flag && !(await isEnabled(contract.flag))) throw new FellowError('route.not_found', 'Not found.', { status: 404 })
-          if (contract.authorize && !(await contract.authorize({ identity, input, request: handlerRequest }))) throw errors.forbidden()
-          const reservation: Reservation =
-            contract.idempotent && !SAFE_METHODS.has(request.method)
-              ? await reserveIdempotencyKey(request, `${identity?.tenantId ?? '-'}:${identity?.subject ?? `ip:${ip}`}:${contract.id}`, input, contract.idempotent === true ? {} : contract.idempotent)
-              : { kind: 'none' }
-          if (reservation.kind === 'replay') return reservation.response
-          let response: Response
-          let outputValue: unknown
-          try {
-            const ran = await hooks.run({ identity, input, rawBody, request: handlerRequest }, contract)
-            const rawResponse = ran instanceof Response ? ran : ran.response
-            outputValue = ran instanceof Response ? undefined : ran.output
-            response = await completeIdempotencyKey(reservation, rawResponse)
-          } catch (cause) {
-            await releaseIdempotencyKey(reservation)
-            throw cause
-          }
-          if (contract.audit && response.status < 400) {
-            const auditCfg = typeof contract.audit === 'object' ? contract.audit : undefined
-            const action = typeof contract.audit === 'string' ? contract.audit : auditCfg?.action ?? contract.id
-            const rawId = auditCfg?.resourceId
-              ? auditCfg.resourceId(outputValue, input)
-              : (input.params as { id?: unknown } | undefined)?.id ??
-                (outputValue && typeof outputValue === 'object' ? (outputValue as { id?: unknown }).id : undefined)
-            const resourceId = typeof rawId === 'string' ? rawId : typeof rawId === 'number' ? String(rawId) : null
-            await audit(action, {
-              resource: { type: contract.id.split('.').slice(0, 2).join('.'), id: resourceId },
-              ip,
-              data: { route: contract.id, method: contract.method, status: response.status },
-            })
-          }
-          return response
+          const validatedParams =
+            input.params && typeof input.params === 'object' ? (input.params as Record<string, unknown>) : rawParams
+          return runMiddleware(
+            afterInput,
+            { request: handlerRequest, requestId, identity, routeId: contract.id, ip, params: validatedParams, input },
+            async () => {
+              if (contract.flag && !(await isEnabled(contract.flag))) throw new FellowError('route.not_found', 'Not found.', { status: 404 })
+              if (contract.authorize && !(await contract.authorize({ identity, input, request: handlerRequest }))) throw errors.forbidden()
+              const reservation: Reservation =
+                contract.idempotent && !SAFE_METHODS.has(request.method)
+                  ? await reserveIdempotencyKey(request, `${identity?.tenantId ?? '-'}:${identity?.subject ?? `ip:${ip}`}:${contract.id}`, input, contract.idempotent === true ? {} : contract.idempotent)
+                  : { kind: 'none' }
+              if (reservation.kind === 'replay') return reservation.response
+              let response: Response
+              let outputValue: unknown
+              try {
+                const ran = await hooks.run({ identity, input, rawBody, request: handlerRequest }, contract)
+                const rawResponse = ran instanceof Response ? ran : ran.response
+                outputValue = ran instanceof Response ? undefined : ran.output
+                response = await completeIdempotencyKey(reservation, rawResponse)
+              } catch (cause) {
+                await releaseIdempotencyKey(reservation)
+                throw cause
+              }
+              if (contract.audit && response.status < 400) {
+                const auditCfg = typeof contract.audit === 'object' ? contract.audit : undefined
+                const action = typeof contract.audit === 'string' ? contract.audit : auditCfg?.action ?? contract.id
+                const rawId = auditCfg?.resourceId
+                  ? auditCfg.resourceId(outputValue, input)
+                  : (input.params as { id?: unknown } | undefined)?.id ??
+                    (outputValue && typeof outputValue === 'object' ? (outputValue as { id?: unknown }).id : undefined)
+                const resourceId = typeof rawId === 'string' ? rawId : typeof rawId === 'number' ? String(rawId) : null
+                await audit(action, {
+                  resource: { type: contract.id.split('.').slice(0, 2).join('.'), id: resourceId },
+                  ip,
+                  data: { route: contract.id, method: contract.method, status: response.status },
+                })
+              }
+              return response
+            },
+          )
         },
       ),
         )

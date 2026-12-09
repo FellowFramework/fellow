@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors } from './diagnostics'
 import type { HttpMethod } from './route'
-import { CLIENT_TYPES_FILE, buildKnowledge, buildOpenApi, detectClientAdapter, loadProject, validateProject, type Project } from './project'
+import { CLIENT_TYPES_FILE, buildKnowledge, buildOpenApi, detectClientAdapter, isPage, loadProject, validateProject, type Project } from './project'
 
 export interface NitroHandlerEntry {
   route: string
@@ -66,9 +66,12 @@ export function bootModuleCode(project: Project): string {
   return lines.join('\n')
 }
 
-/** True when the project opts into SSR via `src/ssr.ts(x)` or `ssr: true` in `app.ts`. */
-export function hasSsrEnabled(root: string): boolean {
+/** True when the project opts into SSR via `src/ssr.ts(x)`, `ssr: true` in `app.ts`, or `ssr: true` on any page. */
+export function hasSsrEnabled(root: string, project?: Project): boolean {
   if (existsSync(join(root, 'src/ssr.tsx')) || existsSync(join(root, 'src/ssr.ts'))) return true
+  if (project?.modules.some((m) => m.routes.some((r) => isPage(r.contract) && (r.contract as { ssr?: boolean }).ssr === true))) {
+    return true
+  }
   const appFile = join(root, 'app.ts')
   if (!existsSync(appFile)) return false
   const code = readFileSync(appFile, 'utf8')
@@ -81,7 +84,7 @@ export function ssrModuleCode(root: string, project: Project): string {
     const abs = join(root, rel)
     if (existsSync(abs)) return `export { default } from ${JSON.stringify(abs)}\n`
   }
-  if (!hasSsrEnabled(root)) return 'export default null\n'
+  if (!hasSsrEnabled(root, project)) return 'export default null\n'
   const genFile = join(root, CLIENT_TYPES_FILE)
   if (!existsSync(genFile)) return 'export default null\n'
   const adapter = detectClientAdapter(project)

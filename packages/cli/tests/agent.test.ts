@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { readApprovals, recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
 import { nextTaskNumber, resolveTask } from '../src/agent/tasks'
-import { parseJunit } from '../src/agent/tests'
+import { parseJunit, resolveTestEnv } from '../src/agent/tests'
 import { UsageError, confirmInteractive, isAffirmative } from '../src/runtime'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
@@ -118,7 +118,7 @@ describe('task planner and evidence', () => {
       request: 'Arquivar tarefas concluídas',
       requirements: [{ id: 'R1', text: 'Done tasks can be archived.' }, { id: 'R2', text: 'Only owners archive.' }],
       ambiguities: [{ question: 'Can archived tasks be restored?', resolution: null }],
-      scope: { items: [{ kind: 'route', id: 'tasks.task.archive', change: 'modify' }, { kind: 'route', id: 'billing.invoice.pay', change: 'add' }, { kind: 'entity', id: 'tasks.ghost', change: 'modify' }], files: [] },
+      scope: { items: [{ kind: 'route', id: 'tasks.task.archive', change: 'modify' }, { kind: 'route', id: 'billing.invoice.pay', change: 'add' }, { kind: 'entity', id: 'tasks.ghost', change: 'modify' }] as { kind: string; id: string; change: string; note?: string }[], files: [] },
       acceptance: [{ id: 'A1', criterion: 'Archiving works', requirements: ['R1'], verifiedBy: ['succeeds for an authorized identity'] }],
     }
     writeFileSync(file, JSON.stringify(plan))
@@ -126,8 +126,16 @@ describe('task planner and evidence', () => {
     expect(ids).toEqual(expect.arrayContaining(['FW-TASK-002', 'FW-TASK-003', 'FW-TASK-005', 'FW-TASK-006']))
 
     plan.ambiguities[0]!.resolution = 'No.' as never
-    plan.scope.items = [{ kind: 'route', id: 'tasks.task.archive', change: 'modify' }]
+    // Modifying a route's body/handler without touching access must NOT over-predict auth.change.
+    plan.scope.items = [{ kind: 'route', id: 'tasks.task.archive', change: 'modify', note: 'add optional reason field to body' }]
     plan.acceptance.push({ id: 'A2', criterion: 'Others are refused', requirements: ['R2'], verifiedBy: ['rejects anonymous and unauthorized callers'] })
+    writeFileSync(file, JSON.stringify(plan))
+    const ordinary = await fellow('task:check', id)
+    expect(ordinary.result.diagnostics).toEqual([])
+    expect(ordinary.result.data.predictedApprovals).toEqual([])
+
+    // Modifying a route's access rules (or touching roles/policies/permissions) DOES predict auth.change.
+    plan.scope.items = [{ kind: 'route', id: 'tasks.task.archive', change: 'modify', note: 'restrict access to owners' }]
     writeFileSync(file, JSON.stringify(plan))
     const valid = await fellow('task:check', id)
     expect(valid.result.diagnostics).toEqual([])
@@ -545,6 +553,69 @@ describe('test orchestrator', () => {
     expect(affectedTests(project, ['modules/reports/x.ts']).modules).toEqual(['reports'])
     expect(affectedTests(project, ['app.ts']).all).toBe(true)
     expect(affectedTests(project, ['docs/readme.md', 'src/fellow.gen.ts']).files).toEqual([])
+  })
+
+  test('resolveTestEnv lets .env.test override values Bun auto-loaded from .env while preserving explicit shell overrides', () => {
+    const scratch = join(import.meta.dir, `.tmp-env-test-${process.pid}`)
+    try {
+      mkdirSync(scratch, { recursive: true })
+      writeFileSync(join(scratch, '.env'), 'DATABASE_URL=postgres://dev\nFELLOW_SECRET=dev-secret\nONLY_DEV=1\n')
+      writeFileSync(join(scratch, '.env.test'), 'DATABASE_URL=postgres://test\nFELLOW_SECRET=test-secret\nONLY_TEST=2\n')
+
+      // Simulate Bun having loaded .env into process.env before running `fellow test`.
+      const envFromDev = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://dev', FELLOW_SECRET: 'dev-secret', ONLY_DEV: '1' })
+      expect(envFromDev.DATABASE_URL).toBe('postgres://test')
+      expect(envFromDev.FELLOW_SECRET).toBe('test-secret')
+      expect(envFromDev.ONLY_TEST).toBe('2')
+      expect(envFromDev.ONLY_DEV).toBe('1')
+
+      // Explicit shell override (different from .env) still wins over .env.test.
+      const envFromShell = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://explicit-shell', FELLOW_SECRET: 'dev-secret' })
+      expect(envFromShell.DATABASE_URL).toBe('postgres://explicit-shell')
+      expect(envFromShell.FELLOW_SECRET).toBe('test-secret')
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('task:new accepts test directories and --file scope prefixes, and rejects directories with no tests', async () => {
+    const scratch = join(import.meta.dir, `.tmp-task-dirs-${process.pid}`)
+    try {
+      mkdirSync(join(scratch, 'modules/home/tests'), { recursive: true })
+      mkdirSync(join(scratch, 'modules/home/services'), { recursive: true })
+      mkdirSync(join(scratch, '.agents/skills/fellow-architect'), { recursive: true })
+      writeFileSync(join(scratch, 'package.json'), '{"name":"task-dirs","type":"module","version":"0.1.0"}')
+      writeFileSync(join(scratch, 'modules/home/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', version: '1.0.0', name: 'Home', description: 'Home.', fellow: '^1.0.0-alpha.0' })\n`)
+      writeFileSync(join(scratch, 'modules/home/services/helper.ts'), 'export const x = 1\n')
+      writeFileSync(join(scratch, 'modules/home/tests/home.test.ts'), `import { expect, test } from 'bun:test'\ntest('home works', () => { expect(1).toBe(1) })\n`)
+      writeFileSync(join(scratch, '.agents/skills/fellow-architect/SKILL.md'), 'old skill\n')
+      Bun.spawnSync(['git', 'init', '-q'], { cwd: scratch })
+
+      const runHere = async (...args: string[]) => {
+        const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', scratch], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' } })
+        const stdout = await new Response(child.stdout).text()
+        return { exitCode: await child.exited, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; message: string }[] } }
+      }
+
+      // Directory with NO tests is rejected right at task:new.
+      const badDir = await runHere('task:new', 'Bad dir test', '--module', 'home', '--test', 'modules/home/services')
+      expect(badDir.exitCode).toBe(2)
+
+      // Directory WITH tests + --file root files (no --module needed!) passes task:new and closes evidence cleanly with 0 outOfScope.
+      const created = await runHere('task:new', 'Upgrade packages and skills', '--file', 'package.json', '--file', '.agents/skills/', '--test', 'modules/home/tests')
+      expect(created.exitCode).toBe(0)
+      const id = created.result.data.id as string
+      writeFileSync(join(scratch, 'package.json'), '{"name":"task-dirs","type":"module","version":"0.2.0"}')
+      writeFileSync(join(scratch, '.agents/skills/fellow-architect/SKILL.md'), 'new skill\n')
+
+      const ev = await runHere('task:evidence', id, '--no-types')
+      expect(ev.exitCode).toBe(0)
+      expect(ev.result.data.status).toBe('complete')
+      expect(ev.result.data.outOfScope).toEqual([])
+      expect(ev.result.data.acceptance[0]).toMatchObject({ status: 'verified', tests: ['home works'] })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })
 

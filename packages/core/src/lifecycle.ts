@@ -110,6 +110,36 @@ export async function moduleAccess(moduleId: string, tenantId: string): Promise<
   return 'ok'
 }
 
+interface GlobalSnapshot {
+  epoch: number
+  installed: Record<string, ModuleStatus>
+}
+
+async function globalSnapshot(): Promise<GlobalSnapshot> {
+  const epoch = (await cache.global.get<number>('modules:epoch')) ?? 0
+  const cached = await cache.global.get<GlobalSnapshot>('modules:global')
+  if (cached && cached.epoch === epoch) return cached
+  const installed = (await getPool()`select id, status from fellow_modules`) as { id: string; status: ModuleStatus }[]
+  const value: GlobalSnapshot = {
+    epoch,
+    installed: Object.fromEntries(installed.map((row) => [row.id, row.status])),
+  }
+  await cache.global.set('modules:global', value, CACHE_TTL)
+  return value
+}
+
+/**
+ * Checks global module availability for non-core routes/pages without a tenant (`tenant: 'none'`) when `moduleActivation` is on.
+ * Core modules are always active. Globally disabled or uninstalled non-core modules return 404; updating modules return 503.
+ */
+export async function assertModuleEnabled(moduleId: string): Promise<void> {
+  if (manifestOf(moduleId)?.core) return
+  const state = await globalSnapshot()
+  const status = state.installed[moduleId]
+  if (status === 'disabled' || status === 'uninstalled') throw new FellowError('route.not_found', 'Not found.', { status: 404 })
+  if (status === 'updating') throw new FellowError('module.updating', 'This module is being updated. Try again shortly.', { status: 503 })
+}
+
 /** Throws the error a request gets when a module cannot serve the tenant. Inactive modules look absent (404). */
 export async function assertModuleAccess(moduleId: string, tenantId: string): Promise<void> {
   const access = await moduleAccess(moduleId, tenantId)

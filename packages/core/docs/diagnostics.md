@@ -55,6 +55,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-MIG-003 | error | Table with `tenant_id` without enabled and forced row-level security |
 | FW-MIG-004 | warning | Destructive statement; needs human approval to run |
 | FW-MIG-005 | warning | Table without `tenant_id` (shared across tenants). Silence it by marking the table with `-- fellow:global <table>` in the migration |
+| FW-MIG-006 | warning | `UPDATE` or `DELETE` on an RLS-enforced table in a migration without `set_config('app.tenant_id', ...)` (matches 0 rows under `FORCE ROW LEVEL SECURITY`) |
 | FW-TEST-001 | warning | Route not referenced by any test |
 | FW-CODE-001 | warning | Module file longer than 400 lines |
 | FW-CODE-002 | error | Decorator in module code |

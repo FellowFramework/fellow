@@ -109,12 +109,19 @@ Outside a request (scripts, jobs, tests) use `runAsTenant(tenantId, fn)`.
 
 ## Migrations
 
-Plain SQL files in `modules/<id>/migrations/NNNN_description.sql`.
+Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one with `fellow make:migration <module> <name> [--global]`).
 
 - `fellow migrate --dry-run` shows the plan; `fellow migrate` applies it; `fellow migrate:status` lists states.
 - Order: module dependencies first, then file name. Each migration runs in its own transaction.
 - Applied migrations are immutable: editing one is refused (checksum). Add a new migration instead.
 - Destructive statements (`drop table`, `drop column`, `truncate`, `delete from`, column type changes)
   require `--allow-destructive`, which is a human decision.
+- **Data migrations under RLS (`FW-MIG-006`):** migrations run without `app.tenant_id`, so a bare `UPDATE` or `DELETE`
+  on a table with `FORCE ROW LEVEL SECURITY` silently matches zero rows. `fellow check` warns with `FW-MIG-006`;
+  backfill tenant rows in a job/script via `listTenants()` + `runAsTenant()`, or iterate `fellow_tenants` calling
+  `set_config('app.tenant_id', ..., true)` inside a `DO $$` block.
+- **Rolling `ADD COLUMN` migrations:** `sql`, `query` and outer `transaction` automatically retry PostgreSQL `0A000`
+  (`cached plan must not change result type`) when an existing connection holds a cached `SELECT *` plan across a live
+  schema migration; explicit column lists remain recommended in production queries.
 - A module creates only tables prefixed with its id, and no other module may reference them. Generators name the
   table `<module>_<English plural>`; `--table` on `make:entity` / `make:resource` sets another (`fellow docs cli`).

@@ -10,22 +10,31 @@ export interface MiddlewareContext {
   routeId: string
   /** Client IP as reported by the server, or from X-Forwarded-For (read from the right) when FELLOW_TRUST_PROXY is set. */
   ip: string
+  /** Route path parameters (raw before validation; validated object in `phase: 'after-input'`). */
+  params: Record<string, unknown>
+  /** Validated `{ params, query, body }` input, populated when the middleware runs in `phase: 'after-input'`. */
+  input?: { params: unknown; query: unknown; body: unknown }
 }
 
 export type Next = () => Promise<Response>
 
-export type MiddlewarePhase = 'before-auth' | 'after-auth'
+export type MiddlewarePhase = 'before-auth' | 'after-auth' | 'after-input'
 
 export interface Middleware {
   name: string
-  /** When the middleware runs in the pipeline. Default: `'after-auth'`. Use `'before-auth'` for IP rate limits that must run before `resolveAuth`. */
+  /**
+   * When the middleware runs in the pipeline. Default: `'after-auth'`.
+   * - `'before-auth'`: before `resolveAuth` (IP rate limits; `identity` is `null`).
+   * - `'after-auth'`: after `resolveAuth`, before access/tenant/input validation (`params` are raw path params).
+   * - `'after-input'`: after access, tenant, CSRF and input validation (`input` and `params` are validated).
+   */
   phase?: MiddlewarePhase
   handle(context: MiddlewareContext, next: Next): Promise<Response>
 }
 
 /**
  * Declares a typed middleware. Runs after authentication by default (`phase: 'after-auth'`).
- * Pass `{ phase: 'before-auth' }` to run before `resolveAuth` (`context.identity` is `null`).
+ * Pass `{ phase: 'before-auth' }` to run before `resolveAuth` or `{ phase: 'after-input' }` to run after access and input validation.
  */
 export function defineMiddleware(name: string, handle: Middleware['handle'], options?: { phase?: MiddlewarePhase }): Middleware {
   return options?.phase ? { name, phase: options.phase, handle } : { name, handle }

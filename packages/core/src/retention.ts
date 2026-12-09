@@ -31,6 +31,8 @@ export interface RetentionResult {
 export interface RetentionOptions {
   /** Count the rows that would be deleted instead of deleting them. Framework records are left alone. */
   dryRun?: boolean
+  /** Limit per-tenant retention and audit pruning to specific tenant ids or slugs (useful in tests and targeted runs). Default: every tenant. */
+  tenantIds?: readonly string[]
   /** Also prune the audit log of every tenant (`FELLOW_AUDIT_RETENTION_DAYS`). Off unless set; `0` is off too. */
   auditDays?: number
   /** Age of finished jobs, workflows and delivered events to delete (`FELLOW_OPERATIONS_RETENTION_DAYS`). Default: 30; `0` deletes every finished one. */
@@ -62,7 +64,9 @@ function ident(name: string): string {
  */
 export async function applyRetention(modules: readonly { id: string; retention?: readonly RetentionPolicy[] }[], options: RetentionOptions = {}): Promise<RetentionResult[]> {
   const results: RetentionResult[] = []
-  const tenants = await listTenants()
+  const allTenants = await listTenants()
+  const filter = options.tenantIds ? new Set(options.tenantIds) : null
+  const tenants = filter ? allTenants.filter((tenant) => filter.has(tenant.id) || filter.has(tenant.slug)) : allTenants
   for (const tenant of tenants) {
     for (const module of modules) {
       for (const policy of module.retention ?? []) {

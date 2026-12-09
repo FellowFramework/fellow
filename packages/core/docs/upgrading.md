@@ -21,12 +21,39 @@ fellow check --tests
 - `@fellowframework/*` ranges in `package.json` older than the CLI (never `workspace:` ones; a range newer than the CLI,
   or one it cannot compare, is left as it is with FW-UPG-003);
 - skills installed with `fellow skills:install`, so agents do not learn outdated commands;
+- `.fellow/stack.json`'s recorded `fellow` version so stack metadata stays aligned with the installed framework;
 - `.mcp.json`, created when the project has none, so MCP clients find `fellow mcp` (an existing one is left alone).
 
 Modules installed from a registry (listed in `fellow.lock.json`) are never rewritten: their publisher declares
 compatibility. If one does not support the new version, `upgrade:check` reports FW-UPG-001; install a compatible
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
+
+## 1.0.0-alpha.36
+
+- **Agent-first contract completions ([ADR 0037](adr/0037-agent-first-contract-completions-and-product-boundary.md)).**
+  - **Routes & pages:** `defineRoute({ contentType })` writes raw XML/text/binary responses (for `/sitemap.xml`,
+    `/robots.txt`, etc.) and emits the exact media type in OpenAPI 3.2.1; non-API `GET`/`HEAD` routes returning `404`
+    render the HTML error page when browsers send `Accept: text/html`; `definePage` now supports `redirect()` before
+    props validation, per-page `ssr?: boolean`, and deduplicates `<meta name>`, `<meta property>` and
+    `<link rel="canonical">` in `document.head` against `index.html`; `defineApp({ trailingSlash })` adds `'strip'`
+    and `'add'` 301 canonicalization.
+  - **Middleware & global module disable:** `MiddlewareContext` always exposes `params`, and
+    `defineMiddleware(..., { phase: 'after-input' })` runs after access, tenant, CSRF and input validation with
+    validated `params` and `input`. With `moduleActivation: true`, `fellow module:disable <id>` (and `updating` /
+    `uninstalled`) now also applies to `tenant: 'none'` public routes and pages (`assertModuleEnabled`).
+  - **Database & migrations:** `sql`, `query` and outer `transaction` automatically retry PostgreSQL `0A000`
+    (`cached plan must not change result type`) after live `ADD COLUMN` migrations; `fellow check` warns with
+    `FW-MIG-006` when a migration runs `UPDATE`/`DELETE` on an RLS-enforced table without `app.tenant_id`.
+  - **Testing & retention:** `TestApp.request()` now follows Nitro's `rou3` route precedence; `app.createTenant()`
+    tracks created tenants and cleans them up on `app.close()`; `applyRetention` / `runRetention` / `fellow retention:run --tenant`
+    accept `tenantIds`; `fellow test` honours `.env.test` over values Bun loaded from `.env` while preserving explicit
+    shell overrides.
+  - **CLI ergonomics:** new `fellow make:migration <module> <name> [--global]`; `fellow make:page` accepts `--path` and
+    `--component`; `fellow make:schedule` reports full import/symbol errors on broken jobs; `fellow upgrade` updates
+    `.fellow/stack.json`; `fellow task:new` accepts test directories (`modules/<m>/tests`) and `--file` scope prefixes
+    (including directory prefixes like `.agents/skills/`); `fellow task:check` no longer over-predicts `auth.change` on
+    ordinary route body/handler edits.
 
 ## 1.0.0-alpha.35
 

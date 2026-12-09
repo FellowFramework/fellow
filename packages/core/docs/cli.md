@@ -41,7 +41,7 @@ since stdout carries the MCP protocol.
 | `fellow context <terms> [--pack] [--budget n]` | Multilingual (11 languages) ranked context; `--pack` returns excerpts with 1-hop AST import expansion and origin within a token budget |
 | `fellow docs:check [paths...] [--framework]` | Detect outdated documentation (Markdown, text or HTML files) |
 | `fellow fix [--dry-run] [--id]` | Mechanical fixes for diagnostics |
-| `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`); `task:new "<request>" --module <id> --test "<test>"` writes a complete plan for a small change |
+| `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`); `task:new "<request>" --module <id> [--file <path>] --test "<test>"` writes a complete plan for a small change |
 | `fellow approve <action> <target>` / `fellow approvals` | Human approvals (interactive only) |
 | `fellow skills [name]` / `fellow skills:install` | Official agent skills |
 | `fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]` | Generate the layered `.agents/` (and native `.claude/`) architecture: scoped rules, skills, custom subagents and hooks |
@@ -65,7 +65,7 @@ since stdout carries the MCP protocol.
 | `fellow tenant:export <tenant> [--out]` | NDJSON export with manifest; needs `fellow approve tenant.cross <tenant-id>` |
 | `fellow flag:set <flag> (--on\|--off\|--clear) [--tenant] [--rollout]` / `flag:list` | Feature flags |
 | `fellow audit <tenant> [--action] [--actor] [--limit] [--verify]` | Audit log; `--verify` checks the hash chain |
-| `fellow retention:run [--dry-run]` | Apply module retention policies per tenant now, and prune finished jobs, workflows, events and expired sessions (`fellow work` already does it daily) |
+| `fellow retention:run [--dry-run] [--tenant <id\|slug>]` | Apply module retention policies per tenant (or selected `--tenant` ids/slugs) now, and prune finished jobs, workflows, events and expired sessions (`fellow work` already does it daily) |
 | `fellow work [--queue] [--concurrency] [--once] [--no-scheduler]` | Worker: jobs, durable event deliveries, workflows, cron schedules and the daily retention (see `fellow docs operations`) |
 | `fellow queue:status` / `queue:list [--status] [--name]` | Queue depth, live workers, jobs |
 | `fellow queue:retry <id>` / `queue:retry --dead [--name]` / `queue:cancel <id>` | Retry dead jobs, cancel pending ones |
@@ -95,8 +95,9 @@ Generators print a plan and write nothing with `--dry-run`. Re-running one is sa
 | `fellow make:entity <module>.<entity> --fields ... [--table <name>]` | Entity schema and tenant-isolated migration; `--table` names the table (module prefix added) |
 | `fellow make:resource <module>.<entity> --fields ... [--table <name>] [--page] [--locale en\|pt-BR\|es]` | Entity, migration, service, create/list/get routes, permissions, tests |
 | `fellow make:route <module>.<resource>.<action> [--method] [--path] [--permission <id>] [--public [--limit 30]]` | Route, permission and test; `--permission`: guarded by a permission the module already declares, `module.ts` unchanged; `--public`: no login, no tenant, rate limited per IP, no permission |
+| `fellow make:migration <module> <name> [--global]` | Numbered SQL migration (`modules/<module>/migrations/NNNN_<name>.sql`); also accepts `<module>.<name>` |
 | `fellow make:event <module>.<entity>.<fact>` | Versioned event |
-| `fellow make:page <module>/<Path>` | Page contract (path derived from the component), Vue (`.vue`) or React (`.tsx`) component and test; the name is a component path with slashes (`records/documents/Show`), unlike the dotted names of other generators |
+| `fellow make:page <module>/<Path> [--path /custom/:param] [--component <module>/<Component>]` | Page contract, Vue (`.vue`) or React (`.tsx`) component and test; `--path` sets a custom URL (inferring param schemas) and `--component` reuses an existing component without overwriting it |
 | `fellow make:policy <module>.<entity>` | Per-record policy and test |
 | `fellow make:middleware <module>.<name>` | Typed middleware |
 | `fellow make:notification <module>.<entity>.<event>` | Notification with mail and in-app channels |

@@ -77,28 +77,31 @@ so a removal already carried out passes. For routes, pages, entities, events, pe
 notifications and modules the baseline lists the ids; for migrations, services, components and configuration it
 looks at their files, and says nothing when a file changed since and it cannot tell.
 
-`verifiedBy` names tests: as the report shows them (`"suite > name"`, or part of it) or test files that `fellow test`
-runs (`*.test.ts`, `*_test.ts`, `*.spec.ts`). A file it does not run, such as a script run by hand (`qa/check.mjs`),
-is warned about (FW-TASK-007) and can never prove a criterion: the Evidence Report says so in "Not verified".
+`verifiedBy` names tests: as the report shows them (`"suite > name"`, or part of it), test files (`*.test.ts`,
+`*_test.ts`, `*.spec.ts`), or directories containing test files (`modules/<module>/tests`). A non-test file (such as
+`qa/check.mjs`) or a directory containing no test files is refused by `task:new`, warned about by `task:check`
+(FW-TASK-007) and can never prove a criterion: the Evidence Report says so in "Not verified".
 
 ### Small changes: a complete plan in one command
 
-A fix of a label or a rule inside one module does not need a plan written by hand. Name the module it stays in and
-the test that will prove it:
+A fix of a label, a rule inside one module, or a framework upgrade touching root files does not need a plan written by
+hand. Name where the change stays (`--module` and/or `--file`) and the tests that will prove it:
 
 ```bash
 fellow task:new "Archived documents cannot be edited" --module records --test "records.documents.update refuses archived documents"
-# make the change and write that test, then:
+fellow task:new "Upgrade Fellow" --file package.json --file bun.lock --file .fellow/stack.json --file .agents/skills/ --test modules/home/tests
+# make the change and write/run the tests, then:
 fellow task:evidence 0007-archived-documents-cannot-be-edited
 ```
 
 The plan is written complete and `task:check` passes at once: the request is requirement R1 and criterion A1, the
-tests (`--test`, repeatable) verify A1, and the modules (`--module`, repeatable) are the scope. `--test` and
-`--module` go together; an unknown module or a test file that `fellow test` does not run is refused before anything
-is written. Nothing is left out of the evidence: the same diff, contracts, migrations, architecture, types, tests
-and approvals as for a full plan, and the task is `complete` only when that test passes. Changes outside the named
-modules are reported as out of scope, as always. Over MCP, `fellow_task_new` takes the same `tests` and `modules`.
-Use a full plan when the request is ambiguous, touches several modules' contracts, or needs approvals
+tests (`--test`, repeatable) verify A1, and `--module` / `--file` (both repeatable; `--file` also accepts directory
+prefixes such as `.agents/skills/`) define the scope. `--test` requires at least one `--module` or `--file`; an unknown
+module, a non-test file, or a directory with no tests is refused before anything is written. Nothing is left out of the
+evidence: the same diff, contracts, migrations, architecture, types, tests and approvals as for a full plan, and the
+task is `complete` only when those tests pass. Changes outside the named modules/files are reported as out of scope, as
+always. Over MCP, `fellow_task_new` takes `tests`, `modules` and `files`. Use a full plan when the request is ambiguous,
+touches several modules' contracts, or needs approvals
 ([ADR 0033](adr/0033-small-changes-get-a-complete-plan-from-task-new.md)).
 
 ### The baseline

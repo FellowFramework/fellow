@@ -72,6 +72,13 @@ export interface AppDefinition {
    */
   session?: SessionOptions
   /**
+   * Trailing slash handling for `GET`/`HEAD` requests:
+   * - `'ignore'` (default): accept both `/path` and `/path/`.
+   * - `'strip'`: 301-redirect `/path/` → `/path` (preserving query string; `/` is untouched).
+   * - `'add'`: 301-redirect page URLs without an extension `/path` → `/path/`.
+   */
+  trailingSlash?: 'ignore' | 'strip' | 'add'
+  /**
    * Server-side rendering of Vue 3 and React 19 Inertia pages with client hydration (`hydrateRoot` / `createSSRApp`).
    * Pass `true` (or `{ strict: true }`) to render first visits on the server in Bun/Nitro 3 without Vite.
    */
@@ -176,6 +183,9 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
     if (partitioned !== undefined && typeof partitioned !== 'boolean') {
       throw new Error('Fellow: session.partitioned in app.ts must be a boolean.')
     }
+  }
+  if (definition.trailingSlash !== undefined && definition.trailingSlash !== 'ignore' && definition.trailingSlash !== 'strip' && definition.trailingSlash !== 'add') {
+    throw new Error(`Fellow: trailingSlash in app.ts must be 'ignore', 'strip' or 'add', got ${String(definition.trailingSlash)}.`)
   }
   registerApp(definition)
   await boot?.()

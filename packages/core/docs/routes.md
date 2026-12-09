@@ -180,14 +180,28 @@ export default defineApp({
 ```ts
 import { defineMiddleware, rateLimit } from '@fellowframework/core'
 
-export const audit = defineMiddleware('records.audit', async ({ request, identity }, next) => {
+export const audit = defineMiddleware('records.audit', async ({ request, identity, params }, next) => {
   const response = await next()
-  console.info(request.method, identity?.subject, response.status)
+  console.info(request.method, identity?.subject, params, response.status)
   return response
 })
 
-export default defineRoute({ /* ... */ middleware: [rateLimit({ limit: 10, window: 60 }), audit] })
+export const normalizeCode = defineMiddleware(
+  'records.normalize',
+  async ({ params, input }, next) => {
+    // Runs after access, tenant, CSRF and input validation (`input` and `params` are validated).
+    return next()
+  },
+  { phase: 'after-input' },
+)
+
+export default defineRoute({ /* ... */ middleware: [rateLimit({ limit: 10, window: 60 }), audit, normalizeCode] })
 ```
+
+Middleware supports three phases via `defineMiddleware(name, handle, { phase })`:
+- `'before-auth'`: before `resolveAuth` (IP rate limits; `identity` is `null`; `params` are raw path params).
+- `'after-auth'` (default): after `resolveAuth`, before access/tenant/input validation (`params` are raw path params).
+- `'after-input'`: after access, tenant, CSRF and input validation (`input` and `params` carry the validated values).
 
 `rateLimit({ limit, window, by?, name?, beforeAuth? })` is a fixed window on the cache store (Redis in production),
 keyed by identity when authenticated or by client IP otherwise; exceeding it gives 429 `rate_limit.exceeded` with
@@ -198,11 +212,17 @@ the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of pr
 (`true` is one): the IP is then read from the right of `X-Forwarded-For`, where those proxies append what they saw,
 so entries a client writes on its own (to the left) never change its rate-limit counter or the audit IP.
 
+## Non-JSON responses, trailing slashes and HTML 404
+
+- **Non-JSON routes (`contentType`):** set `contentType` on `defineRoute` (for example `contentType: 'application/xml; charset=utf-8'` with `output: z.string()` for `/sitemap.xml`, or `'text/plain; charset=utf-8'` for `/robots.txt`). Strings and `Uint8Array` outputs are written directly without JSON serialization, and `fellow openapi` emits the declared media type.
+- **Trailing slashes (`trailingSlash`):** set `trailingSlash: 'strip' | 'add' | 'ignore'` (default `'ignore'`) in `defineApp` to 301-redirect `GET`/`HEAD` URLs consistently while leaving `/`, non-GET methods and dotted filenames untouched.
+- **Catch-all HTML 404:** when a non-API `GET`/`HEAD` route (outside `/api/`, `/_fellow/`, `/__fellow/`) throws a 404 error (`errors.notFound()`) and the browser sends `Accept: text/html`, Fellow renders the application's HTML 404 error page (`errorPage`, matching `nitro-error.ts`) while API and JSON clients keep receiving JSON errors.
+- **Feature flags without a tenant:** `flag: '<module>.<flag>'` on a route or page works both with a tenant and on `tenant: 'none'` public routes (reading the global `tenant_id IS NULL` row or the flag's declared `default`).
+
 ## Files
 
-A handler's result is always JSON (or nothing, for `204` and redirects): a route never streams a file. To let the
-browser show or download a stored file, return a temporary URL from `storage.temporaryUrl(path)` in the output, and
-the browser fetches the file from it. On S3 it is a presigned bucket URL; on the local disk and other disks it is a
+For stored user files, return a temporary URL from `storage.temporaryUrl(path)` in a JSON route output rather than
+streaming large files through a handler, and let the browser fetch it from there. On S3 it is a presigned bucket URL; on the local disk and other disks it is a
 Fellow URL (`/__fellow/files/...`) signed with `FELLOW_SECRET` and served with safe headers. Authorization stays in
 the route that returns the URL ([ADR 0031](adr/0031-files-reach-the-browser-through-signed-urls.md), `fellow docs services`).
 

@@ -421,21 +421,50 @@ ${fields.map(inputFor).join('\n')}
   ]
 }
 
-function pageFiles(component: string, frontend: PageFrontend = 'vue'): PlannedFile[] {
-  const segments = component.split('/')
+function pageFiles(
+  pageTarget: string,
+  frontend: PageFrontend = 'vue',
+  options: { path?: string; component?: string; root?: string } = {},
+): PlannedFile[] {
+  const segments = pageTarget.split('/')
   const [module, ...rest] = segments
-  if (!module || rest.length === 0) throw new UsageError(`Expected <module>/<Path>, got "${component}".`)
+  if (!module || rest.length === 0) throw new UsageError(`Expected <module>/<Path>, got "${pageTarget}".`)
   assertIdentifier(module, 'Module')
   for (const segment of rest) if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(segment)) throw new UsageError(`Invalid page path segment "${segment}".`)
   const slug = rest.map((segment) => segment.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase())
   const id = `${module}.${slug.join('.')}`
-  const path = `/${module}/${slug.filter((part) => part !== 'index').join('/')}`.replace(/\/$/, '') || `/${module}`
+  const inferredPath = `/${module}/${slug.filter((part) => part !== 'index').join('/')}`.replace(/\/$/, '') || `/${module}`
+  const path = options.path ?? inferredPath
+  if (!path.startsWith('/')) throw new UsageError(`--path must start with "/", got "${path}".`)
+
+  const component = options.component ?? pageTarget
+  const compSegments = component.split('/')
+  const [compModule, ...compRest] = compSegments
+  if (!compModule || compRest.length === 0) throw new UsageError(`--component must be <module>/<Path>, got "${component}".`)
+  assertIdentifier(compModule, 'Component module')
+  for (const segment of compRest) if (!/^[A-Za-z][A-Za-z0-9_]*$/.test(segment)) throw new UsageError(`Invalid component segment "${segment}".`)
+
+  const paramNames = [...path.matchAll(/:([A-Za-z_][A-Za-z0-9_]*)/g)].map((match) => match[1]!)
+  const inputBlock =
+    paramNames.length > 0
+      ? `  input: { params: z.object({ ${paramNames.map((param) => `${param}: z.string().min(1)`).join(', ')} }) },\n`
+      : ''
+  const sampleParams = paramNames.length > 0 ? `params: { ${paramNames.map((param) => `${param}: 'sample'`).join(', ')} }, ` : ''
+
   const file = `${slug.join('.')}.page.ts`
-  const pageName = rest.at(-1)!
+  const pageName = compRest.at(-1)!
+  const componentExt = frontend === 'react' ? 'tsx' : 'vue'
+  const componentPath = `modules/${compModule}/pages/${compRest.join('/')}.${componentExt}`
+  const altComponentPath = `modules/${compModule}/pages/${compRest.join('/')}.${frontend === 'react' ? 'vue' : 'tsx'}`
+  const reuseExistingComponent =
+    options.component !== undefined &&
+    options.root !== undefined &&
+    (existsSync(join(options.root, componentPath)) || existsSync(join(options.root, altComponentPath)))
+
   const componentFile: PlannedFile =
     frontend === 'react'
       ? {
-          path: `modules/${module}/pages/${rest.join('/')}.tsx`,
+          path: componentPath,
           content: `import { Head } from '@fellowframework/react'
 
 export default function ${pageName}({ title }: { title: string }) {
@@ -451,7 +480,7 @@ export default function ${pageName}({ title }: { title: string }) {
 `,
         }
       : {
-          path: `modules/${module}/pages/${rest.join('/')}.vue`,
+          path: componentPath,
           content: `<script setup lang="ts">
 import { Head } from '@fellowframework/vue'
 
@@ -475,14 +504,14 @@ export default definePage({
   id: '${id}',
   path: '${path}',
   component: '${component}',
-  props: z.object({ title: z.string() }),
+${inputBlock}  props: z.object({ title: z.string() }),
   access: 'authenticated',
   tenant: 'required',
   handler: () => ({ title: '${pageName}' }),
 })
 `,
     },
-    componentFile,
+    ...(reuseExistingComponent ? [] : [componentFile]),
     {
       path: `modules/${module}/tests/${slug.join('.')}.page.test.ts`,
       content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
@@ -496,13 +525,13 @@ beforeAll(async () => {
 afterAll(() => app.close())
 
 test('${id} renders ${component} for an authenticated identity', async () => {
-  const response = await app.call('${id}', { identity: testIdentity(), headers: { 'x-inertia': 'true' } })
+  const response = await app.call('${id}', { ${sampleParams}identity: testIdentity(), headers: { 'x-inertia': 'true' } })
   expect(response.status).toBe(200)
   expect(response.body.component).toBe('${component}')
 })
 
 test('${id} rejects anonymous visits', async () => {
-  const response = await app.call('${id}', { headers: { 'x-inertia': 'true' } })
+  const response = await app.call('${id}', { ${sampleParams}headers: { 'x-inertia': 'true' } })
   // With \`loginPath\` in app.ts the visit is sent to the login page (409 + X-Inertia-Location); without it, 401.
   const loginPath = getApp().loginPath
   if (loginPath) {
@@ -1212,19 +1241,34 @@ export const appGeneratorCommands: Command[] = [
   {
     name: 'make:page',
     summary: 'Create a page: contract (Inertia protocol), page component (.vue or .tsx) and test.',
-    usage: 'fellow make:page <module>/<Path>   e.g. records/documents/Show',
-    options: GENERATOR_OPTIONS,
+    usage: 'fellow make:page <module>/<Path> [--path /custom/:param] [--component <module>/<Component>]',
+    options: [
+      { name: 'path', type: 'string', description: 'Custom URL path (e.g. /p/:code). Default: inferred from <module>/<Path>.' },
+      { name: 'component', type: 'string', description: 'Reuse an existing page component (<module>/<Name>) without overwriting or duplicating it.' },
+      ...GENERATOR_OPTIONS,
+    ],
     mutates: true,
     async run(context) {
-      const component = requireArg(context, 0, 'module/Path')
-      if (!component.includes('/')) {
+      const target = requireArg(context, 0, 'module/Path')
+      if (!target.includes('/')) {
         // Other generators name things with dots (make:route records.documents.list); a page is a component path.
-        const [module, ...rest] = component.split('.')
+        const [module, ...rest] = target.split('.')
         const suggestion = module && rest.length > 0 ? ` Did you mean \`fellow make:page ${module}/${rest.map((part) => pascal(part)).join('/')}\`?` : ''
-        throw new UsageError(`make:page takes the page component path <module>/<Path>, with slashes and a PascalCase file name (e.g. records/documents/Show), not "${component}".${suggestion}`)
+        throw new UsageError(`make:page takes the page component path <module>/<Path>, with slashes and a PascalCase file name (e.g. records/documents/Show), not "${target}".${suggestion}`)
       }
-      requireModule(context, component.split('/')[0]!)
-      return executePlan(context, pageFiles(component, detectFrontend(context.root)))
+      requireModule(context, target.split('/')[0]!)
+      const customPath = context.flags.path ? String(context.flags.path) : undefined
+      const customComponent = context.flags.component ? String(context.flags.component) : undefined
+      if (customComponent) {
+        if (!customComponent.includes('/')) {
+          throw new UsageError(`--component must be <module>/<Path> (e.g. ${target.split('/')[0]}/Show), got "${customComponent}".`)
+        }
+        requireModule(context, customComponent.split('/')[0]!)
+      }
+      return executePlan(
+        context,
+        pageFiles(target, detectFrontend(context.root), { path: customPath, component: customComponent, root: context.root }),
+      )
     },
   },
   {

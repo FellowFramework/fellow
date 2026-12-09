@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { hasPermission, type Identity } from './context'
+import { getContext, hasPermission, type Identity } from './context'
 import { FellowError } from './errors'
 import { log } from './logger'
 import type { Middleware } from './middleware'
@@ -49,8 +49,13 @@ export interface PageContract<
   errors?: string[]
   /** Audit successful renders (`true`: the page id is the action). */
   audit?: boolean | string
-  /** Feature flag that must be on for the tenant; otherwise the page answers 404. */
+  /** Feature flag that must be on for the tenant (or globally when `tenant: 'none'`); otherwise the page answers 404. */
   flag?: string
+  /**
+   * Override server-side rendering for this page: `false` disables SSR even when `ssr: true` in `app.ts`,
+   * `true` enables SSR for this page even when global SSR is off (provided an SSR renderer is available).
+   */
+  ssr?: boolean
   /**
    * Server-rendered parts of the HTML document of a first visit, from the validated props: what crawlers, agents
    * and browsers without JavaScript read. The client replaces `body` when it mounts (there is no hydration), so
@@ -58,8 +63,9 @@ export interface PageContract<
    */
   document?: (args: { props: z.output<S>; request: Request }) => PageDocument | Promise<PageDocument>
   handler: (args: { input: { params: Infer<P>; query: Infer<Q> }; identity: Identity | null; request: Request }) =>
-    | Promise<PropsInput<S>>
+    | Promise<PropsInput<S> | null>
     | PropsInput<S>
+    | null
 }
 
 export interface FellowPage<P = unknown, Q = unknown, S = unknown> {
@@ -124,6 +130,49 @@ function escapeJson(page: PageObject): string {
   return JSON.stringify(page).replace(/</g, '\\u003c').replace(/>/g, '\\u003e').replace(/&/g, '\\u0026').replace(/\u2028|\u2029/g, '')
 }
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * Merges `extraHead` into the shell's `<head>`, replacing any existing `<meta name="...">`,
+ * `<meta property="...">` or `<link rel="canonical">` tags with the same key so per-page metadata
+ * overrides `index.html` defaults instead of producing duplicate tags.
+ */
+function mergeHead(shell: string, extraHead: string): string {
+  if (!extraHead) return shell
+  const headClose = shell.search(/<\/head>/i)
+  if (headClose === -1) return shell
+  let head = shell.slice(0, headClose)
+  const rest = shell.slice(headClose)
+
+  const metaNames = new Set<string>()
+  const metaProps = new Set<string>()
+  for (const tag of extraHead.matchAll(/<meta\b([^>]+)>/gi)) {
+    const attrs = tag[1]!
+    const name = /\bname\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+    if (name) metaNames.add((name[1] ?? name[2]!).toLowerCase())
+    const prop = /\bproperty\s*=\s*(?:"([^"]+)"|'([^']+)')/i.exec(attrs)
+    if (prop) metaProps.add((prop[1] ?? prop[2]!).toLowerCase())
+  }
+  const hasCanonical = /<link\b[^>]*\brel\s*=\s*(?:"canonical"|'canonical')[^>]*>/i.test(extraHead)
+
+  for (const name of metaNames) {
+    const pattern = new RegExp(`<meta\\b[^>]*\\bname\\s*=\\s*(?:"${escapeRegex(name)}"|'${escapeRegex(name)}')[^>]*>\\s*`, 'gi')
+    head = head.replace(pattern, '')
+  }
+  for (const prop of metaProps) {
+    const pattern = new RegExp(`<meta\\b[^>]*\\bproperty\\s*=\\s*(?:"${escapeRegex(prop)}"|'${escapeRegex(prop)}')[^>]*>\\s*`, 'gi')
+    head = head.replace(pattern, '')
+  }
+  if (hasCanonical) {
+    head = head.replace(/<link\b[^>]*\brel\s*=\s*(?:"canonical"|'canonical')[^>]*>\s*/gi, '')
+  }
+  return `${head}${extraHead}${rest}`
+}
+
 async function renderHtml(
   request: Request,
   page: PageObject,
@@ -143,7 +192,7 @@ async function renderHtml(
     shell = /<title>[\s\S]*?<\/title>/i.test(shell) ? shell.replace(/<title>[\s\S]*?<\/title>/i, () => ssrTitle) : shell.replace('</head>', () => `${ssrTitle}</head>`)
   }
   const extraHead = [...ssrOtherHead, ...(document.head ? [document.head] : [])].join('\n')
-  if (extraHead) shell = shell.replace('</head>', () => `${extraHead}</head>`)
+  if (extraHead) shell = mergeHead(shell, extraHead)
   if (ssr && !document.body) {
     const html = /<div\s+id="app">\s*<\/div>/i.test(shell)
       ? shell.replace(/<div\s+id="app">\s*<\/div>/i, () => ssr.body)
@@ -161,7 +210,7 @@ async function renderHtml(
 
 const version = () => getApp().version ?? process.env.FELLOW_ASSET_VERSION ?? '1'
 
-async function renderErrorPage(request: Request, url: string, status: number, code: string, message: string): Promise<Response> {
+export async function renderErrorPage(request: Request, url: string, status: number, code: string, message: string): Promise<Response> {
   // The error page renders as for an anonymous visitor: `navigation` and `share()` props (with identity null) are there
   // for an app layout, `auth` and `csrfToken` are not. A failing `share()` must not hide the error itself.
   const shared = await sharedProps(null, request).catch(() => ({}))
@@ -234,14 +283,33 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
       if (inertia && request.headers.get('x-inertia-version') && request.headers.get('x-inertia-version') !== version()) {
         return new Response(null, { status: 409, headers: { 'x-inertia-location': url.href } })
       }
-      const raw = (await contract.handler({ input: input as never, identity, request })) as Record<string, unknown>
+      const raw = await contract.handler({ input: input as never, identity, request })
+      const redirectStatus = getContext()?.redirectStatus
+      if (redirectStatus && REDIRECT_STATUSES.has(redirectStatus)) {
+        const headers = getContext()?.responseHeaders
+        const location = headers?.get('location')
+        if (inertia && location && /^https?:\/\//i.test(location)) {
+          try {
+            if (new URL(location).origin !== url.origin) {
+              headers?.delete('location')
+              return new Response(null, { status: 409, headers: { 'x-inertia-location': location } })
+            }
+          } catch {
+            // Fall through to standard HTTP redirect.
+          }
+        }
+        return new Response(null, { status: redirectStatus })
+      }
+      if (!raw || typeof raw !== 'object') {
+        throw new FellowError('contract.output_invalid', 'The page produced props that violate its contract.')
+      }
       const partial = inertia && request.headers.get('x-inertia-partial-component') === contract.component
       const only = partial ? (request.headers.get('x-inertia-partial-data') ?? '').split(',').filter(Boolean) : []
       const except = partial ? (request.headers.get('x-inertia-partial-except') ?? '').split(',').filter(Boolean) : []
 
       const props: Record<string, unknown> = {}
       const deferredProps: Record<string, string[]> = {}
-      for (const [key, value] of Object.entries(raw)) {
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
         const requested = partial ? (only.length ? only.includes(key) : true) && !except.includes(key) : true
         if (!requested) continue
         if (isDeferred(value)) {
@@ -267,8 +335,9 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
       const document = contract.document ? await contract.document({ props: parsed.value as never, request }) : undefined
       let ssr: PageSsrResult | null = null
       const ssrConfig = getApp().ssr
-      const ssrDisabled = ssrConfig === false || (typeof ssrConfig === 'object' && ssrConfig.enabled === false)
-      if (!document?.body && pageRenderer && !ssrDisabled) {
+      const globalSsrEnabled = !(ssrConfig === false || (typeof ssrConfig === 'object' && ssrConfig.enabled === false))
+      const ssrEnabled = contract.ssr ?? globalSsrEnabled
+      if (!document?.body && pageRenderer && ssrEnabled) {
         try {
           ssr = await pageRenderer(page, request)
         } catch (cause) {

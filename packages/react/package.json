@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/react",
-  "version": "1.0.0-alpha.35",
+  "version": "1.0.0-alpha.36",
   "description": "Fellow Framework React 19 integration: typed client, forms with shared validation, pages over Inertia v3 and opt-in SSR hydration.",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/react",

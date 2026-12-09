@@ -3,6 +3,28 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.36 (2026-12-09)
+
+### Features
+
+- **Routes, pages & middleware contract completions (ADR 0037):**
+  - `defineRoute({ contentType })` writes raw string/`Uint8Array` responses (for `/sitemap.xml`, `/robots.txt`, XML/CSV/plain text) without JSON serialization and emits the exact media type in OpenAPI 3.2.1.
+  - Non-API `GET`/`HEAD` routes returning `404` render the application's HTML 404 page (`errorPage`) when browsers send `Accept: text/html` (`409` + `X-Inertia-Location` on Inertia visits), keeping JSON for `/api/*` and JSON clients.
+  - `definePage` now supports `redirect()` before props validation (including `409` + `X-Inertia-Location` for cross-origin Inertia redirects), per-page `ssr?: boolean` overrides (also detected automatically by `fellowNitro`), and deduplicates `<meta name>`, `<meta property>` and `<link rel="canonical">` tags in `document.head` / SSR `<Head>` against `index.html`.
+  - `defineApp({ trailingSlash: 'ignore' | 'strip' | 'add' })` adds canonical 301 trailing-slash handling on `GET`/`HEAD` without touching `/`, non-GET methods or dotted filenames.
+  - `MiddlewareContext` now exposes `params`, and `defineMiddleware(..., { phase: 'after-input' })` runs after access, tenant, CSRF and input validation with validated `params` and `input`.
+- **Global module disable on public routes:** with `moduleActivation: true`, `fellow module:disable <id>`, `updating` (`503`) and `uninstalled` (`404`) states are now also enforced on `tenant: 'none'` public routes and pages (`assertModuleEnabled`).
+- **New CLI generators & options:** `fellow make:migration <module> <name> [--global]` (also accepts `<module>.<name>`); `fellow make:page` accepts `--path /custom/:param` (inferring param schemas and test params) and `--component <module>/<Existing>` (reusing an existing component without overwriting it); `fellow retention:run --tenant <id|slug>` and `RetentionOptions.tenantIds` scope retention runs to specific tenants; `fellow task:new` accepts repeatable `--file <path>` (including directory prefixes like `.agents/skills/`) and test directories (`modules/<m>/tests`) matching `task:evidence`.
+- **RLS data-migration warning (`FW-MIG-006`):** `fellow check` now warns when a SQL migration runs `UPDATE` or `DELETE` on an RLS-enforced table without `set_config('app.tenant_id', ...)`, explaining that migrations run without a tenant context and affect 0 rows under `FORCE ROW LEVEL SECURITY`.
+
+### Fixes
+
+- **PostgreSQL `0A000` cached-plan recovery on live `ADD COLUMN` migrations:** `sql`, `query` and outer `transaction` automatically retry PostgreSQL `0A000` (`cached plan must not change result type`) so running connection pools recover transparently after schema additions.
+- **`TestApp` parity & tenant cleanup:** `TestApp.request()` now sorts routes using Nitro's `rou3` precedence (static > `:param` > `*` > `**` catch-all) regardless of file order; `app.createTenant()` tracks created test tenants and removes them automatically on `app.close()`.
+- **`.env.test` precedence in `fellow test`:** `resolveTestEnv` lets `.env.test` override values Bun auto-loaded from `.env` into the CLI process while preserving explicit shell overrides.
+- **`fellow upgrade` updates `.fellow/stack.json`:** keeps `.fellow/stack.json`'s `fellow` field aligned with the installed framework version.
+- **`fellow make:schedule` error reporting & `task:check` predictions:** `make:schedule` now formats Bun import/resolve/aggregate errors with exact file/symbol details instead of opaque errors; `task:check` no longer over-predicts `auth.change` for ordinary route body/handler modifications without auth/access changes; cleaned up outdated comments in `flags.ts`.
+
 ## 1.0.0-alpha.35 (2026-12-09)
 
 ### Improvements

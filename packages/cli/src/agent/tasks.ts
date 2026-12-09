@@ -114,10 +114,12 @@ export function readPlan(root: string, id: string): unknown {
  * context relevant to the request. The agent completes the plan before changing code.
  */
 export interface QuickPlan {
-  /** Tests that will prove the change: names as the report shows them ("suite > name", or part of it) or test files. */
+  /** Tests that will prove the change: names as the report shows them ("suite > name", or part of it), test files, or test directories. */
   tests: string[]
   /** Modules the change stays in; each must exist. */
   modules: string[]
+  /** Files or directory prefixes outside modules included in the planned scope (e.g. `package.json`, `bun.lock`, `.agents/skills/`). */
+  files?: string[]
 }
 
 export async function createTask(root: string, request: string, quick?: QuickPlan): Promise<{ id: string; planFile: string; context: SearchResult[]; complete: boolean }> {
@@ -146,7 +148,7 @@ export async function createTask(root: string, request: string, quick?: QuickPla
     ambiguities: [],
     scope: {
       items: quick ? quick.modules.map((module) => ({ kind: 'module' as const, id: module, change: 'modify' as const })) : [],
-      files: [],
+      files: quick?.files ?? [],
     },
     steps: [],
     risks: [],
@@ -294,12 +296,14 @@ export async function checkPlan(root: string, id: string): Promise<PlanCheck> {
   const predictedApprovals: PlanCheck['predictedApprovals'] = []
   const destructive = plan.scope.items.filter((item) => item.change === 'remove' && ['entity', 'migration', 'module'].includes(item.kind))
   if (destructive.length > 0) predictedApprovals.push({ action: 'migration.destructive', why: `Removes ${destructive.map((item) => `${item.kind} ${item.id}`).join(', ')}` })
+  const AUTH_NOTE = /\b(access|auth|permission|role|policy|tenant|session|token|credential|signature|api[\s_-]?key|owner)\b/i
   const auth = plan.scope.items.filter(
     (item) =>
       item.kind === 'role' ||
       item.kind === 'policy' ||
       (item.kind === 'permission' && item.change !== 'add') ||
-      ((item.kind === 'route' || item.kind === 'page') && item.change !== 'add'),
+      ((item.kind === 'route' || item.kind === 'page') &&
+        (item.change === 'remove' || (item.change === 'modify' && Boolean(item.note && AUTH_NOTE.test(item.note))))),
   )
   const authScopeFiles = plan.scope.files.filter(
     (path) => path === 'app.ts' || /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/.test(path),
@@ -332,23 +336,48 @@ export interface Evidence {
 
 /** Files bun's test runner picks up: `*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*`. */
 const TEST_FILE = /[._](test|spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
-const NON_TEST_FILE_HINT = 'Name a test instead, as it appears in the report ("suite > name", or part of it), or a test file such as modules/<module>/tests/<name>.test.ts. A script run by hand (qa/*.mjs, a curl) is not evidence task:evidence can check.'
+const NON_TEST_FILE_HINT = 'Name a test instead, as it appears in the report ("suite > name", or part of it), a test file (modules/<module>/tests/<name>.test.ts), or a directory containing test files (modules/<module>/tests). A script run by hand (qa/*.mjs, a curl) is not evidence task:evidence can check.'
+
+function directoryHasTests(dir: string): boolean {
+  try {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isFile() && TEST_FILE.test(entry.name)) return true
+      if (entry.isDirectory() && entry.name !== 'node_modules' && directoryHasTests(join(dir, entry.name))) return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
 
 /**
- * A `verifiedBy` entry that is an existing file bun will not run as tests. Only files on disk count: test names
- * often contain dots and slashes too (`records.documents.create`, `GET /api/...`).
+ * A `verifiedBy` entry that points to an existing non-test file or a directory with no tests bun will run.
+ * Non-existent strings are allowed because test names often contain dots and slashes (`records.documents.create`, `GET /api/...`).
  */
 function isNonTestFile(root: string, expression: string): boolean {
   if (TEST_FILE.test(expression)) return false
+  const clean = expression.replace(/\/+$/, '')
+  if (!clean) return false
   try {
-    return statSync(join(root, expression)).isFile()
+    const abs = join(root, clean)
+    const stats = statSync(abs)
+    if (stats.isFile()) return true
+    if (stats.isDirectory()) return !directoryHasTests(abs)
+    return false
   } catch {
     return false
   }
 }
 
 function testsMatching(cases: TestCase[], expression: string): TestCase[] {
-  return cases.filter((test) => test.file === expression || test.file.endsWith(`/${expression}`) || fullName(test).includes(expression))
+  const clean = expression.replace(/\/+$/, '')
+  return cases.filter(
+    (test) =>
+      test.file === clean ||
+      (clean.length > 0 && test.file.startsWith(`${clean}/`)) ||
+      test.file.endsWith(`/${clean}`) ||
+      fullName(test).includes(expression),
+  )
 }
 
 /**
@@ -374,11 +403,16 @@ export async function buildEvidence(
   const testRun = options.tests === false ? null : await runTests(root, { cases: true })
 
   const scopeModules = new Set((plan?.scope.items ?? []).map((item) => (item.kind === 'module' ? item.id : item.id.split(/[./]/)[0]!)))
-  const allowedFiles = new Set(plan?.scope.files ?? [])
+  const allowedFiles = (plan?.scope.files ?? []).map((entry) => entry.replace(/^\.\//, ''))
+  const isAllowedFile = (path: string) =>
+    allowedFiles.some((allowed) => {
+      const clean = allowed.replace(/\/+$/, '')
+      return path === clean || (clean.length > 0 && path.startsWith(`${clean}/`))
+    })
   const changed = [...files.created, ...files.modified, ...files.deleted]
   const outOfScope = changed.filter((path) => {
     const module = moduleOfFile(path)
-    if (allowedFiles.has(path) || path === 'src/fellow.gen.ts') return false
+    if (isAllowedFile(path) || path === 'src/fellow.gen.ts') return false
     return module ? !scopeModules.has(module) : true
   })
 

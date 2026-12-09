@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { closeDb, dbHealth, getEnv, type Diagnostic } from '@fellowframework/core'
+import { closeDb, dbHealth, getEnv, resetEnv, type Diagnostic } from '@fellowframework/core'
 import { loadProject, type Project } from '@fellowframework/core/project'
 import { moduleOfFile } from './snapshot'
 
@@ -61,15 +61,55 @@ export function parseJunit(xml: string): TestCase[] {
 
 export const fullName = (test: { suite: string; name: string }) => (test.suite ? `${test.suite} > ${test.name}` : test.name)
 
-async function spawnCapture(root: string, command: string[]) {
-  const child = Bun.spawn(command, { cwd: root, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', env: process.env })
+function parseEnvFile(file: string): Record<string, string> {
+  if (!existsSync(file)) return {}
+  const parsed: Record<string, string> = {}
+  for (const line of readFileSync(file, 'utf8').split('\n')) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line)
+    if (!match) continue
+    let value = match[2]!
+    if (/^(['"]).*\1$/.test(value)) value = value.slice(1, -1)
+    else value = value.replace(/\s+#.*$/, '')
+    parsed[match[1]!] = value
+  }
+  return parsed
+}
+
+/**
+ * Builds the environment for running project tests: `.env.test` overrides values that Bun auto-loaded from `.env`
+ * into the CLI process, while still allowing explicit shell overrides (e.g. `DATABASE_URL=... fellow test`) to win.
+ */
+export function resolveTestEnv(root: string, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
+  const testFile = parseEnvFile(join(root, '.env.test'))
+  if (Object.keys(testFile).length === 0) return { ...baseEnv }
+  const devFile = parseEnvFile(join(root, '.env'))
+  const env: Record<string, string | undefined> = { ...baseEnv }
+  for (const [key, value] of Object.entries(testFile)) {
+    if (!(key in baseEnv) || baseEnv[key] === undefined || (key in devFile && baseEnv[key] === devFile[key])) {
+      env[key] = value
+    }
+  }
+  return env
+}
+
+async function spawnCapture(root: string, command: string[], env: Record<string, string | undefined> = process.env) {
+  const child = Bun.spawn(command, { cwd: root, stdout: 'pipe', stderr: 'pipe', stdin: 'ignore', env })
   const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
   return { exitCode: await child.exited, stdout, stderr }
 }
 
 /** Checks that the services tests depend on are reachable before running them. */
-async function environmentProblem(project: Project): Promise<string | null> {
+async function environmentProblem(project: Project, testEnv: Record<string, string | undefined>): Promise<string | null> {
   if (!project.modules.some((module) => module.migrations.length > 0)) return null
+  const previous = new Map<string, string | undefined>()
+  for (const [key, value] of Object.entries(testEnv)) {
+    if (process.env[key] !== value) {
+      previous.set(key, process.env[key])
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  if (previous.size > 0) resetEnv()
   try {
     if (!getEnv().DATABASE_URL) return 'DATABASE_URL is not set.'
     const health = await dbHealth()
@@ -78,6 +118,11 @@ async function environmentProblem(project: Project): Promise<string | null> {
     return (cause as Error).message
   } finally {
     await closeDb()
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    if (previous.size > 0) resetEnv()
   }
 }
 
@@ -95,7 +140,8 @@ export interface RunTestsOptions {
 export async function runTests(root: string, options: RunTestsOptions = {}): Promise<{ summary: TestSummary; diagnostics: Diagnostic[] }> {
   const project = await loadProject(root)
   const empty = { tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
-  const problem = await environmentProblem(project)
+  const testEnv = resolveTestEnv(root)
+  const problem = await environmentProblem(project, testEnv)
   if (problem) {
     return {
       summary: { category: 'environment', ...empty },
@@ -104,7 +150,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   }
   const report = join(root, '.fellow', 'test-results.xml')
   mkdirSync(dirname(report), { recursive: true })
-  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...(options.extra ?? []), ...(options.files ?? [])])
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
   const failedCases = cases.filter((test) => test.status === 'fail')
   const infrastructure = failedCases.length > 0 && failedCases.every((test) => INFRASTRUCTURE.test(test.message ?? ''))

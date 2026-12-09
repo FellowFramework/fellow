@@ -360,12 +360,13 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
       }
       const secured = contract.access !== 'public'
       const status = contract.status ?? 200
+      const mediaType = contract.contentType ? contract.contentType.split(';')[0]!.trim() : 'application/json'
       const successResponse =
         status === 204
           ? { description: 'No Content' }
           : {
               description: 'Success',
-              content: { 'application/json': { schema: toJsonSchema(contract.output, 'output') } },
+              content: { [mediaType]: { schema: toJsonSchema(contract.output, 'output') } },
             }
       ;(paths[path] ??= {})[contract.method.toLowerCase()] = {
         operationId: contract.id,

@@ -6,7 +6,7 @@ import type { AppSetup } from './app'
 import type { Identity } from './context'
 import { closeCache, configureCache, memoryStore } from './cache'
 import { resetEnv } from './config'
-import { closeDb } from './db'
+import { closeDb, getPool } from './db'
 import { loadModuleListeners } from './event'
 import { runAsTenant } from './context'
 import { FellowError } from './errors'
@@ -19,6 +19,7 @@ import { buildKnowledge, buildOpenApi, isPage, loadProject, migrate, sortModules
 import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
 import { configureStorage, FILES_PATH, memoryDisk, serveSignedFile } from './storage'
+import { createTenant as registerTenant, type Tenant } from './tenants'
 
 export interface CallOptions {
   params?: Record<string, string>
@@ -60,6 +61,19 @@ export interface TestApp {
    */
   activate(tenantId: string, ...moduleIds: string[]): Promise<void>
   /**
+   * Creates a real tenant row in `fellow_tenants` and tracks it so `app.close()` removes it (and its
+   * framework metadata) automatically, preventing test tenants from accumulating in the local database.
+   */
+  createTenant(options?: {
+    slug?: string
+    name?: string
+    domains?: string[]
+    limits?: Record<string, number>
+    settings?: Record<string, unknown>
+    /** Activate non-core modules for the new tenant (`true` = all, or a list of module ids). Default: false. */
+    activate?: boolean | string[]
+  }): Promise<Tenant>
+  /**
    * Cross-tenant check of every tenant-scoped route: `seed` creates data as tenant A and returns
    * values for path parameters (e.g. `{ id }`); each route is then called as tenant B with every
    * permission. See `IsolationOptions`.
@@ -93,9 +107,16 @@ export interface IsolationReport {
   leaks: { route: string; status: number; reason: string }[]
 }
 
-async function checkIsolation(app: TestApp, routes: Map<string, Contract>, options: IsolationOptions): Promise<IsolationReport> {
+async function checkIsolation(
+  app: TestApp,
+  routes: Map<string, Contract>,
+  options: IsolationOptions,
+  trackedTenants: Set<string>,
+): Promise<IsolationReport> {
   const a = crypto.randomUUID()
   const b = crypto.randomUUID()
+  trackedTenants.add(a)
+  trackedTenants.add(b)
   if (getApp().moduleActivation) {
     await app.activate(a)
     await app.activate(b)
@@ -135,9 +156,45 @@ type Contract = DiscoveredRoute['contract']
 function compile(path: string): RegExp {
   const pattern = path
     .split('/')
-    .map((part) => (part === '**' ? '.*' : part.startsWith(':') ? `(?<${part.slice(1)}>[^/]+)` : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    .map((part) => {
+      if (part === '**') return '.*'
+      if (part.startsWith('**:')) return `(?<${part.slice(3)}>.*)`
+      if (part === '*') return '[^/]+'
+      if (part.startsWith(':')) return `(?<${part.slice(1)}>[^/]+)`
+      return part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    })
     .join('/')
   return new RegExp(`^${pattern}/?$`)
+}
+
+/**
+ * Ranks routes to match Nitro's `rou3` precedence: non-catch-all before catch-all, then segment by segment
+ * with static (3) > `:param` (2) > `*` (1) > `**` (0), then more static segments, then more segments.
+ */
+function segmentRank(part: string): number {
+  if (part === '**' || part.startsWith('**:')) return 0
+  if (part === '*') return 1
+  if (part.startsWith(':')) return 2
+  return 3
+}
+
+function compareRoutePrecedence(a: Contract, b: Contract): number {
+  const segA = a.path.split('/').filter(Boolean)
+  const segB = b.path.split('/').filter(Boolean)
+  const catchA = segA.some((part) => segmentRank(part) === 0)
+  const catchB = segB.some((part) => segmentRank(part) === 0)
+  if (catchA !== catchB) return catchA ? 1 : -1
+
+  const limit = Math.min(segA.length, segB.length)
+  for (let i = 0; i < limit; i++) {
+    const diff = segmentRank(segB[i]!) - segmentRank(segA[i]!)
+    if (diff !== 0) return diff
+  }
+  const staticA = segA.filter((part) => segmentRank(part) === 3).length
+  const staticB = segB.filter((part) => segmentRank(part) === 3).length
+  if (staticA !== staticB) return staticB - staticA
+  if (segA.length !== segB.length) return segB.length - segA.length
+  return a.id.localeCompare(b.id)
 }
 
 async function parse(response: Response): Promise<CallResult> {
@@ -208,9 +265,10 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     }
   }
 
+  const trackedTenants = new Set<string>()
   const routes = new Map<string, Contract>()
   for (const module of project.modules) for (const route of module.routes) routes.set(route.contract.id, route.contract)
-  const table = [...routes.values()].map((contract) => ({ contract, regex: compile(contract.path) }))
+  const table = [...routes.values()].sort(compareRoutePrecedence).map((contract) => ({ contract, regex: compile(contract.path) }))
 
   const run = (contract: Contract, request: Request, params: Record<string, string>, identity?: Identity | null, ip = '127.0.0.1') =>
     isPage(contract)
@@ -241,7 +299,21 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     project,
     notifications: channel.sent,
     activate,
-    checkIsolation: (options) => checkIsolation(app, routes, options),
+    async createTenant(tenantOptions = {}) {
+      const slug = tenantOptions.slug ?? `test-${crypto.randomUUID().slice(0, 8)}`
+      const tenant = await registerTenant({
+        slug,
+        name: tenantOptions.name ?? slug,
+        ...(tenantOptions.domains && { domains: tenantOptions.domains }),
+        ...(tenantOptions.limits && { limits: tenantOptions.limits }),
+        ...(tenantOptions.settings && { settings: tenantOptions.settings }),
+      })
+      trackedTenants.add(tenant.id)
+      if (tenantOptions.activate === true) await activate(tenant.id)
+      else if (Array.isArray(tenantOptions.activate) && tenantOptions.activate.length > 0) await activate(tenant.id, ...tenantOptions.activate)
+      return tenant
+    },
+    checkIsolation: (options) => checkIsolation(app, routes, options, trackedTenants),
     async call(routeId, call = {}) {
       const contract = routes.get(routeId)
       if (!contract) throw new Error(`Unknown route "${routeId}". Known routes: ${[...routes.keys()].join(', ') || '(none)'}`)
@@ -294,6 +366,23 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
       }
     },
     async close() {
+      if (trackedTenants.size > 0 && process.env.DATABASE_URL) {
+        const ids = [...trackedTenants]
+        trackedTenants.clear()
+        try {
+          const pool = getPool()
+          for (const id of ids) {
+            await pool`delete from fellow_tenant_modules where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_entitlements where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_sessions where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_api_keys where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_feature_flags where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_tenants where id = ${id}`.catch(() => undefined)
+          }
+        } catch {
+          // Best-effort cleanup: DB-less tests or custom schemas must never fail on close().
+        }
+      }
       await closeDb()
       await closeCache()
     },

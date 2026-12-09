@@ -477,3 +477,57 @@ test('fellow dev and registry:serve exit 3 (FW-ENV-007) with clean --json when t
     rmSync(regDir, { recursive: true, force: true })
   }
 }, 30_000)
+
+test('make:migration, make:page --path --component, and make:schedule broken-import diagnostics', async () => {
+  const scratch = join(import.meta.dir, `.tmp-gen-ergo-${process.pid}`)
+  mkdirSync(join(scratch, 'modules'), { recursive: true })
+  writeFileSync(join(scratch, 'package.json'), '{"name":"gen-ergo","type":"module"}')
+  const runHere = async (...args: string[]) => {
+    const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', scratch], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' } })
+    const stdout = await new Response(child.stdout).text()
+    return { exitCode: await child.exited, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; message: string }[] } }
+  }
+  try {
+    expect((await runHere('make:module', 'rooms', '--description', 'Rooms.')).exitCode).toBe(0)
+
+    // 1. make:migration supports both `<module> <name>` and `<module>.<name>` plus --global and sequential numbering.
+    const m1 = await runHere('make:migration', 'rooms', 'add_kind')
+    expect(m1.exitCode).toBe(0)
+    expect(m1.result.data.steps[0].path).toBe('modules/rooms/migrations/0001_add_kind.sql')
+    expect(readFileSync(join(scratch, 'modules/rooms/migrations/0001_add_kind.sql'), 'utf8')).toContain('listTenants() + runAsTenant()')
+
+    const m2 = await runHere('make:migration', 'rooms.add_settings', '--global')
+    expect(m2.exitCode).toBe(0)
+    expect(m2.result.data.steps[0].path).toBe('modules/rooms/migrations/0002_add_settings.sql')
+    expect(readFileSync(join(scratch, 'modules/rooms/migrations/0002_add_settings.sql'), 'utf8')).toContain('-- fellow:global rooms_<table>')
+
+    // 2. make:page --path --component generates typed params and reuses an existing component without conflict.
+    expect((await runHere('make:page', 'rooms/Room', '--path', '/r/:code')).exitCode).toBe(0)
+    expect(readFileSync(join(scratch, 'modules/rooms/routes/room.page.ts'), 'utf8')).toContain("path: '/r/:code'")
+    expect(readFileSync(join(scratch, 'modules/rooms/routes/room.page.ts'), 'utf8')).toContain('code: z.string().min(1)')
+
+    const reused = await runHere('make:page', 'rooms/Plenary', '--path', '/p/:code', '--component', 'rooms/Room')
+    expect(reused.exitCode).toBe(0)
+    expect(reused.result.data.steps.map((s: { path: string }) => s.path)).toEqual([
+      'modules/rooms/routes/plenary.page.ts',
+      'modules/rooms/tests/plenary.page.test.ts',
+    ])
+    expect(readFileSync(join(scratch, 'modules/rooms/routes/plenary.page.ts'), 'utf8')).toContain("component: 'rooms/Room'")
+    expect(readFileSync(join(scratch, 'modules/rooms/tests/plenary.page.test.ts'), 'utf8')).toContain("params: { code: 'sample' }")
+
+    // 3. make:schedule surfaces the exact missing symbol/file when the job fails to import.
+    mkdirSync(join(scratch, 'modules/rooms/services'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/rooms/jobs'), { recursive: true })
+    writeFileSync(join(scratch, 'modules/rooms/services/a.ts'), 'export const ok = 1\n')
+    writeFileSync(
+      join(scratch, 'modules/rooms/jobs/sync.ts'),
+      `import { defineJob, z } from '@fellowframework/core'\nimport { missingHelper } from '../services/a'\nexport default defineJob({ name: 'rooms.sync', payload: z.object({}), async handler() { missingHelper() } })\n`,
+    )
+    const sched = await runHere('make:schedule', 'rooms.daily', '--job', 'rooms.sync')
+    expect(sched.exitCode).toBe(2)
+    expect(sched.result.diagnostics[0]!.message).toContain('modules/rooms/jobs/sync.ts')
+    expect(sched.result.diagnostics[0]!.message).toContain('missingHelper')
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})

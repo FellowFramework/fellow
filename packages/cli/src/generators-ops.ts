@@ -22,6 +22,20 @@ function qualified(context: CommandContext, what: string): { module: string; res
  * (the generated import would not resolve) or whose payload schema rejects `{}` (every run would fail validation),
  * so the generated pair always loads and runs. `defineSchedule` repeats the check at load time for edited files.
  */
+function formatImportError(cause: unknown): string {
+  const describe = (entry: unknown): string => {
+    if (!entry || typeof entry !== 'object') return String(entry)
+    const err = entry as { message?: string; specifier?: string; position?: { file?: string; line?: number } }
+    const loc = err.position?.file ? `${err.position.file}${err.position.line ? `:${err.position.line}` : ''}: ` : ''
+    const msg = err.message?.trim() || (err.specifier ? `Cannot resolve "${err.specifier}"` : String(entry))
+    return `${loc}${msg}`.replace(/\.+$/, '')
+  }
+  if (cause && typeof cause === 'object' && Array.isArray((cause as { errors?: unknown[] }).errors) && (cause as { errors: unknown[] }).errors.length > 0) {
+    return (cause as { errors: unknown[] }).errors.map(describe).join('; ')
+  }
+  return describe(cause)
+}
+
 async function assertSchedulable(context: CommandContext, module: string, file: string, job: string): Promise<void> {
   const path = `modules/${module}/jobs/${file}.ts`
   const absolute = join(context.root, path)
@@ -32,7 +46,7 @@ async function assertSchedulable(context: CommandContext, module: string, file: 
   try {
     definition = (await import(pathToFileURL(absolute).href)).default
   } catch (cause) {
-    throw new UsageError(`Could not load ${path} to check its payload: ${(cause as Error).message}. Fix it (fellow check) and run the command again.`)
+    throw new UsageError(`Could not load ${path} to check its payload: ${formatImportError(cause)}. Fix the import or syntax error (run \`fellow check\`) and try again.`)
   } finally {
     // Read the file again on the next call in this process, after it is edited.
     delete require.cache[absolute]

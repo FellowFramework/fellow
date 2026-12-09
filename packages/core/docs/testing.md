@@ -20,14 +20,15 @@ test('records.documents.get never crosses tenants', async () => {
 ```
 
 - `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
-- `app.request(method, path, init)` dispatches a raw HTTP request through path matching (useful for testing external webhooks, custom headers, or status codes). It also serves `/__fellow/openapi.json`, `/__fellow/knowledge.txt`, and `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
+- `app.request(method, path, init)` dispatches a raw HTTP request through path matching using the same specificity rules as Nitro's `rou3` router (static segments > `:param` > `*` > `**` catch-alls). It also serves `/__fellow/openapi.json`, `/__fellow/knowledge.txt`, and `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
 - `testIdentity()` creates an identity in a fresh random tenant id, so tests do not need to clean the database
   and can run against a shared development database. `testIdentity({ name: 'Ana' })` keeps the display name, for
   routes that show `identity.name`.
-- That random tenant id is not a row of `fellow_tenants`. A test that calls `createTenant` creates a real, active
-  tenant, and it stays: every active tenant gets a job from each `tenants: 'each'` schedule, so a development
-  database with a thousand tenants left by tests queues a thousand jobs a minute for a `* * * * *` schedule. Suspend what a test created when it ends (`await suspendTenant(tenant.id)` in
-  `afterAll`: schedules skip tenants that are not active), or run the tests against their own database.
+- That random tenant id is not a row of `fellow_tenants`. When a test needs a real tenant row (for retention, schedules
+  or `tenancy.requireRegistered`), prefer `const tenant = await app.createTenant({ activate?: true | ['records'] })`:
+  `app.close()` automatically removes every tenant created through `app.createTenant()` (and its `fellow_*` metadata) so
+  test tenants never pile up in the local database. In retention tests you can also scope to specific tenants with
+  `runRetention(project, { tenantIds: [tenant.id] })` (or `applyRetention(modules, { tenantIds })`).
 - Omit `identity` for an anonymous call. When `identity` is omitted and `headers` includes `Authorization` or `Cookie`, `app.call()` runs `resolveAuth` (including any `bearer` authenticators configured in `app.ts`); pass `identity: null` explicitly to bypass header authentication.
 
 ## Module activation in tests
@@ -99,6 +100,7 @@ Success, invalid input (422), anonymous (401), missing permission (403) and cros
 
 ## Running
 
-- `fellow test [bun test args]`: runs tests. Exit 1 means tests failed (code); exit 3 means they could
-  not run (environment, e.g. database unreachable).
+- `fellow test [bun test args]`: runs tests. When `.env.test` exists in the project root, its variables override
+  values that Bun loaded from `.env` (while explicit shell overrides like `DATABASE_URL=... fellow test` still win).
+  Exit 1 means tests failed (code); exit 3 means they could not run (environment, e.g. database unreachable).
 - `fellow check --tests`: architecture rules, native `bun check` type checker and tests in one command; add `--affected` during agent iteration loops to run only affected tests.

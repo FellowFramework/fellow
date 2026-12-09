@@ -517,6 +517,20 @@ export function validateProject(project: Project): Diagnostic[] {
           suggestion: 'Requires human approval: it only runs with `fellow migrate --allow-destructive`.',
         })
       }
+      for (const dml of migration.analysis.dmlTargets) {
+        if (!forced.has(dml.table)) continue
+        add({
+          id: 'FW-MIG-006',
+          severity: 'warning',
+          rule: 'rls-dml-in-migration',
+          module: module.id,
+          file: migration.file,
+          line: dml.line,
+          message: `${dml.action.toUpperCase()} on RLS-enforced table "${dml.table}" runs without app.tenant_id and affects 0 rows under FORCE ROW LEVEL SECURITY.`,
+          suggestion: `Backfill tenant rows in a job or script using listTenants() + runAsTenant(), or loop over fellow_tenants calling set_config('app.tenant_id', ..., true) inside a DO $$ block.`,
+          data: { table: dml.table, action: dml.action },
+        })
+      }
     }
   }
 

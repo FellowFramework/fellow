@@ -197,13 +197,21 @@ export const tenancyCommands: Command[] = [
   },
   {
     name: 'retention:run',
-    summary: 'Apply module retention policies for every tenant now, FELLOW_AUDIT_RETENTION_DAYS to the audit log and FELLOW_OPERATIONS_RETENTION_DAYS (default 30) to finished jobs, workflows and events. `fellow work` already does it once a day.',
-    usage: 'fellow retention:run [--dry-run]',
-    options: [{ name: 'dry-run', type: 'boolean', description: 'Count rows that would be deleted.' }],
+    summary: 'Apply module retention policies for every tenant (or selected --tenant ids/slugs) now, FELLOW_AUDIT_RETENTION_DAYS to the audit log and FELLOW_OPERATIONS_RETENTION_DAYS (default 30) to finished jobs, workflows and events. `fellow work` already does it once a day.',
+    usage: 'fellow retention:run [--dry-run] [--tenant <id|slug>]',
+    options: [
+      { name: 'dry-run', type: 'boolean', description: 'Count rows that would be deleted.' },
+      { name: 'tenant', type: 'string', multiple: true, description: 'Limit retention to specific tenant id(s) or slug(s) (repeatable).' },
+    ],
     mutates: true,
     run: (context) => withDb(async () => {
       const project = await loadProject(context.root)
-      const results = await runRetention(project, { dryRun: !!context.flags['dry-run'], ...retentionOptionsFromEnv() })
+      const tenantIds = (context.lists?.tenant ?? []).flatMap((entry) => entry.split(',')).map((entry) => entry.trim()).filter(Boolean)
+      const results = await runRetention(project, {
+        dryRun: !!context.flags['dry-run'],
+        ...(tenantIds.length > 0 && { tenantIds }),
+        ...retentionOptionsFromEnv(),
+      })
       return { data: { dryRun: !!context.flags['dry-run'], results }, text: results.map((r) => `${r.tenant.padEnd(20)} ${r.table.padEnd(32)} ${r.days}d  ${r.rows} row(s)${context.flags['dry-run'] ? ' would be deleted' : ' deleted'}`).join('\n') || 'No retention policies.' }
     }),
   },

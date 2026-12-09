@@ -143,6 +143,22 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
     }
   }
 
+  // Keep .fellow/stack.json's recorded framework version aligned with the installed Fellow version.
+  const stackFile = join(context.root, '.fellow', 'stack.json')
+  if (existsSync(stackFile)) {
+    try {
+      const rawStack = readFileSync(stackFile, 'utf8')
+      const parsed = JSON.parse(rawStack) as Record<string, unknown>
+      if (typeof parsed.fellow === 'string' && parsed.fellow !== FELLOW_VERSION) {
+        const updated = `${JSON.stringify({ ...parsed, fellow: FELLOW_VERSION }, null, 2)}\n`
+        plan.push({ path: '.fellow/stack.json', content: updated, intent: 'update', reason: `.fellow/stack.json: fellow ${parsed.fellow} → ${FELLOW_VERSION}` })
+        if (seen.length === 0 && Bun.semver.order(parsed.fellow, FELLOW_VERSION) < 0) seen.push(parsed.fellow)
+      }
+    } catch {
+      // Malformed stack.json is reported by `fellow doctor` / `fellow stack`; leave it untouched here.
+    }
+  }
+
   // Applications created before 1.0.0-alpha.8 have no MCP client configuration; an existing one is the owner's.
   if (!existsSync(join(context.root, MCP_CONFIG_FILE))) plan.push({ path: MCP_CONFIG_FILE, content: MCP_CONFIG, intent: 'create', reason: 'declare the fellow MCP server for MCP clients' })
 

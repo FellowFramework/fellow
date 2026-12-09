@@ -1,6 +1,7 @@
 import { validate, type InferInput, type InferOutput, type Schema } from './validation'
 import { getContext, type Identity } from './context'
 import { FellowError } from './errors'
+import { renderErrorPage } from './page'
 import { runPipeline, type AuditOption, type BaseContract, type ExecuteOptions, type HttpMethod, type RouteAccess } from './pipeline'
 import type { IdempotencyOptions } from './idempotency'
 import type { Middleware } from './middleware'
@@ -11,6 +12,7 @@ type Infer<S> = InferOutput<S>
 type InferIn<S> = InferInput<S>
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const NON_HTML_PREFIXES = /^\/(?:api|_fellow|__fellow)(?:\/|$)/
 
 export interface RouteContract<
   P extends Schema | undefined = Schema | undefined,
@@ -40,6 +42,12 @@ export interface RouteContract<
   maxBodyBytes?: number
   /** Success status code. Defaults to 200. */
   status?: number
+  /**
+   * Custom response `Content-Type` for non-JSON routes (e.g. `'application/xml; charset=utf-8'` for `/sitemap.xml`
+   * or `'text/plain; charset=utf-8'` for `/robots.txt`). Strings and `Uint8Array` outputs are written directly
+   * without JSON serialization, and `fellow openapi` emits this exact media type.
+   */
+  contentType?: string
   /** Stable codes of the domain errors this route may return. */
   errors?: string[]
   /**
@@ -110,8 +118,40 @@ export function executeRoute(contract: RouteContract, request: Request, options:
       const redirectStatus = getContext()?.redirectStatus
       const status = redirectStatus ?? contract.status ?? 200
       const empty = status === 204 || (REDIRECT_STATUSES.has(status) && (output.value === null || output.value === undefined))
-      const response = empty ? new Response(null, { status }) : Response.json(output.value ?? null, { status })
+      let response: Response
+      if (empty) {
+        response = new Response(null, { status })
+      } else if (contract.contentType) {
+        const headers = { 'content-type': contract.contentType }
+        const value = output.value
+        if (value instanceof Uint8Array || value instanceof ArrayBuffer) {
+          response = new Response(value as BodyInit, { status, headers })
+        } else if (typeof value === 'string') {
+          response = new Response(value, { status, headers })
+        } else if (contract.contentType.toLowerCase().includes('json')) {
+          response = new Response(JSON.stringify(value ?? null), { status, headers })
+        } else {
+          response = new Response(String(value ?? ''), { status, headers })
+        }
+      } else {
+        response = Response.json(output.value ?? null, { status })
+      }
       return { response, output: output.value }
+    },
+    async onError(error) {
+      // Non-API GET/HEAD routes (such as catch-all or short-link redirects) render the HTML 404 page
+      // when a browser visits them with Accept: text/html, matching nitro-error.ts.
+      if (error.status !== 404) return undefined
+      if (request.method !== 'GET' && request.method !== 'HEAD') return undefined
+      if (!(request.headers.get('accept') ?? '').includes('text/html')) return undefined
+      const pathname = new URL(request.url).pathname
+      if (NON_HTML_PREFIXES.test(pathname)) return undefined
+      if (request.headers.has('x-inertia')) {
+        return new Response(null, { status: 409, headers: { 'x-inertia-location': request.url } })
+      }
+      const response = await renderErrorPage(request, pathname, 404, error.code, error.message)
+      response.headers.set('vary', 'Accept, X-Inertia')
+      return request.method === 'HEAD' ? new Response(null, { status: 404, headers: response.headers }) : response
     },
   })
 }

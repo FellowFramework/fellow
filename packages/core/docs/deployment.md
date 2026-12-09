@@ -87,7 +87,9 @@ Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cac
 
 1. `fellow check --tests` and `fellow build` in CI; `fellow upgrade:check` when the framework changes.
 2. `fellow doctor` against the production database once (RLS role, migrations, isolation).
-3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`.
+3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`. Fellow automatically retries
+   PostgreSQL `0A000` (`cached plan must not change result type`) if a running instance holds a cached `SELECT *` plan
+   during a live `ADD COLUMN` migration, though listing explicit columns in queries remains best practice for zero-downtime rollouts.
 4. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
 5. At least one `fellow work` process; `fellow queue:status` shows live workers.
 6. Scheduled `fellow backup` with `fellow backup:verify`. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.

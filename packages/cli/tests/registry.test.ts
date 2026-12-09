@@ -246,4 +246,22 @@ describe('upgrade tools', () => {
     // The older range is still upgraded; the two newer ones are left as they were.
     expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.999', '@fellowframework/build': '1.0.0-alpha.999', '@fellowframework/vue': '^1.0.0-alpha.0' })
   })
+
+  test('upgrade updates .fellow/stack.json recorded fellow version to the installed CLI version', async () => {
+    const withStack = join(base, 'with-stack')
+    app(withStack, {})
+    mkdirSync(join(withStack, '.fellow'), { recursive: true })
+    writeFileSync(join(withStack, '.fellow/stack.json'), `${JSON.stringify({ fellow: '1.0.0-alpha.18', template: 'saas' }, null, 2)}\n`)
+
+    const check = await fellow(withStack, 'upgrade:check')
+    expect(check.exitCode).toBe(1)
+    expect(check.result.data.codemods.map((c: { path: string }) => c.path)).toContain('.fellow/stack.json')
+
+    expect((await fellow(withStack, 'upgrade')).exitCode).toBe(0)
+    const updated = JSON.parse(readFileSync(join(withStack, '.fellow/stack.json'), 'utf8'))
+    const { FELLOW_VERSION } = await import('@fellowframework/core')
+    expect(updated.fellow).toBe(FELLOW_VERSION)
+    expect(updated.template).toBe('saas')
+    expect((await fellow(withStack, 'upgrade:check')).exitCode).toBe(0)
+  })
 })

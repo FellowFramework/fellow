@@ -26,6 +26,23 @@ async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> 
   if (tenantId) await tx`select set_config('app.tenant_id', ${tenantId}, true)`
 }
 
+function isCachedPlanError(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false
+  const err = cause as { errno?: unknown; message?: unknown }
+  return err.errno === '0A000' && typeof err.message === 'string' && err.message.includes('cached plan must not change result type')
+}
+
+async function retryOnCachedPlan<T>(fn: () => Promise<T>, maxRetries: number): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn()
+    } catch (cause) {
+      if (attempt >= maxRetries || !isCachedPlanError(cause)) throw cause
+      log.warn('db.cached_plan_retry', { attempt: attempt + 1, message: (cause as Error).message })
+    }
+  }
+}
+
 /**
  * Runs `fn` in a database transaction that carries the current tenant context.
  * Every `sql` call inside `fn` (at any depth) joins this transaction. Nested calls join the outer one.
@@ -33,11 +50,14 @@ async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> 
 export async function transaction<T>(fn: () => Promise<T>): Promise<T> {
   const context = getContext() ?? { requestId: crypto.randomUUID(), identity: null, tenantId: null }
   if (context.tx) return fn()
-  const pending: (() => unknown)[] = []
-  const result = (await getPool().begin(async (tx) => {
-    await bindTenant(tx as unknown as Executor, context.tenantId)
-    return runWithContext({ ...context, tx, afterCommit: pending }, fn)
-  })) as T
+  let pending: (() => unknown)[] = []
+  const result = (await retryOnCachedPlan(async () => {
+    pending = []
+    return getPool().begin(async (tx) => {
+      await bindTenant(tx as unknown as Executor, context.tenantId)
+      return runWithContext({ ...context, tx, afterCommit: pending }, fn)
+    })
+  }, 1)) as T
   for (const callback of pending) {
     try {
       await runWithContext(context, callback)
@@ -85,13 +105,18 @@ async function timed<T>(text: () => string, promise: Promise<T>): Promise<T> {
 function runSql<T>(strings: TemplateStringsArray, values: unknown[]): Promise<T[]> {
   const context = getContext()
   if (context?.tx) return (context.tx as Executor)(strings, ...values) as Promise<T[]>
+  const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return getPool().begin(async (tx) => {
-      await bindTenant(tx as unknown as Executor, context.tenantId)
-      return (tx as unknown as Executor)(strings, ...values)
-    }) as Promise<T[]>
+    return retryOnCachedPlan(
+      () =>
+        getPool().begin(async (tx) => {
+          await bindTenant(tx as unknown as Executor, context.tenantId)
+          return (tx as unknown as Executor)(strings, ...values)
+        }) as Promise<T[]>,
+      maxRetries,
+    )
   }
-  return (getPool() as unknown as Executor)(strings, ...values) as Promise<T[]>
+  return retryOnCachedPlan(() => (getPool() as unknown as Executor)(strings, ...values) as Promise<T[]>, maxRetries)
 }
 
 export interface DbHealth {
@@ -135,11 +160,16 @@ function runQuery<T>(text: string, values: unknown[]): Promise<T[]> {
   type Unsafe = { unsafe(text: string, values: unknown[]): Promise<unknown> }
   const context = getContext()
   if (context?.tx) return (context.tx as Unsafe).unsafe(text, values) as Promise<T[]>
+  const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return getPool().begin(async (tx) => {
-      await bindTenant(tx as unknown as Executor, context.tenantId)
-      return (tx as unknown as Unsafe).unsafe(text, values)
-    }) as Promise<T[]>
+    return retryOnCachedPlan(
+      () =>
+        getPool().begin(async (tx) => {
+          await bindTenant(tx as unknown as Executor, context.tenantId)
+          return (tx as unknown as Unsafe).unsafe(text, values)
+        }) as Promise<T[]>,
+      maxRetries,
+    )
   }
-  return (getPool() as unknown as Unsafe).unsafe(text, values) as Promise<T[]>
+  return retryOnCachedPlan(() => (getPool() as unknown as Unsafe).unsafe(text, values) as Promise<T[]>, maxRetries)
 }

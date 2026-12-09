@@ -55,7 +55,9 @@ export default defineApp({ moduleActivation: true })
 ```
 
 With activation on, a route or page of a non-core module answers only when the module is installed and enabled,
-active for the tenant and every entitlement is valid. Otherwise: 404 (inactive, disabled, not installed),
+active for the tenant and every entitlement is valid. Globally disabled (`fellow module:disable <id>`), uninstalled or
+updating modules are also enforced on `tenant: 'none'` public routes and pages (`404` or `503 module.updating`).
+Otherwise: 404 (inactive, disabled, not installed),
 403 `module.suspended` or `module.not_entitled`, 503 `module.updating`. Events are not delivered to listeners
 of modules inactive for the tenant. Pages receive `navigation`: the entries of the modules serving the tenant
 that the user may see. Activation requires every dependency to be active; deactivation is refused while active

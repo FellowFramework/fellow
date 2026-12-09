@@ -8,7 +8,7 @@ A Fellow application is a set of business modules on top of Nitro 3 (server), Bu
 index.html                Page shell template; its module script names the client entry (src/main.ts or src/main.tsx).
 app.ts                    Application configuration (defineApp).
 public/                   Static files served at the site root (favicon, fonts, images). Stylesheets refer to them by root-relative URL (url("/fonts/brand.woff2")), kept as written by `fellow dev` and `fellow build`.
-src/                      Front-end entry (src/main.ts or src/main.tsx; optional src/ssr.ts or src/ssr.tsx) and generated src/fellow.gen.ts (typed client, pages map).
+src/                      Front-end entry (src/main.ts or src/main.tsx; optional src/ssr.ts or src/ssr.tsx), application-wide shared UI components (src/components/), and generated src/fellow.gen.ts (typed client, pages map).
 modules/<id>/
   module.ts               Manifest: id, version, dependencies, permissions.
   public.ts               The only file other modules may import.

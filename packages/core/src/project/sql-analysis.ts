@@ -9,6 +9,8 @@ export interface MigrationAnalysis {
   rlsTables: string[]
   /** Statements that destroy data or structure. */
   destructive: { statement: string; line: number }[]
+  /** Top-level UPDATE or DELETE statements that run without setting `app.tenant_id`. */
+  dmlTargets: { action: 'update' | 'delete'; table: string; line: number; statement: string }[]
 }
 
 function stripComments(source: string): string {
@@ -44,16 +46,27 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     ;(match[2]!.toLowerCase() === 'enable' ? enabled : forced).add(match[1]!.toLowerCase())
   }
   const destructive: MigrationAnalysis['destructive'] = []
+  const dmlTargets: MigrationAnalysis['dmlTargets'] = []
+  const hasTenantSession = /set_config\s*\(\s*['"]app\.tenant_id['"]/i.test(sql)
+  const updateRe = new RegExp(String.raw`\bupdate\s+(?:only\s+)?${name}\s+set\b`, 'gi')
+  const deleteRe = new RegExp(String.raw`\bdelete\s+from\s+(?:only\s+)?${name}\b`, 'gi')
   let offset = 0
   for (const statement of sql.split(';')) {
+    const leading = statement.length - statement.trimStart().length
+    const line = sql.slice(0, offset + leading).split('\n').length
+    const compact = statement.trim().replace(/\s+/g, ' ')
     if (DESTRUCTIVE.some((pattern) => pattern.test(statement))) {
-      const leading = statement.length - statement.trimStart().length
-      destructive.push({
-        statement: statement.trim().replace(/\s+/g, ' '),
-        line: sql.slice(0, offset + leading).split('\n').length,
-      })
+      destructive.push({ statement: compact, line })
+    }
+    if (!hasTenantSession) {
+      for (const match of statement.matchAll(updateRe)) {
+        dmlTargets.push({ action: 'update', table: match[1]!.toLowerCase(), line, statement: compact })
+      }
+      for (const match of statement.matchAll(deleteRe)) {
+        dmlTargets.push({ action: 'delete', table: match[1]!.toLowerCase(), line, statement: compact })
+      }
     }
     offset += statement.length + 1
   }
-  return { creates, tenantTables, globalTables, rlsTables: [...enabled].filter((table) => forced.has(table)), destructive }
+  return { creates, tenantTables, globalTables, rlsTables: [...enabled].filter((table) => forced.has(table)), destructive, dmlTargets }
 }
