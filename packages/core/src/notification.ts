@@ -138,8 +138,18 @@ export function databaseChannel(): Channel {
 }
 
 /**
+ * The recipient as `Name <address>` when it has a name. Nodemailer quotes or encodes the name and always delivers to
+ * the address; line breaks and runs of spaces in a stored name become one space, and an empty name is left out.
+ */
+function mailbox(recipient: Recipient): string | { name: string; address: string } {
+  const name = recipient.name?.replace(/\s+/g, ' ').trim()
+  return name ? { name, address: recipient.email! } : recipient.email!
+}
+
+/**
  * E-mail over SMTP with nodemailer. `url` like `smtp://user:pass@host:587`. Sends every `MailMessage` field:
- * `replyTo`, `from` (instead of the channel's), `headers` and `attachments`.
+ * `replyTo`, `from` (instead of the channel's), `headers` and `attachments`, to `Name <address>` when the recipient
+ * has a `name`.
  */
 export function smtpChannel(options: { url: string; from: string }): Channel {
   let transport: Promise<{ sendMail(message: object): Promise<unknown> }> | undefined
@@ -150,7 +160,7 @@ export function smtpChannel(options: { url: string; from: string }): Channel {
       const message = delivery.message as MailMessage
       await (await transport).sendMail({
         from: message.from ?? options.from,
-        to: delivery.recipient.email,
+        to: mailbox(delivery.recipient),
         subject: message.subject,
         text: message.text,
         html: message.html,

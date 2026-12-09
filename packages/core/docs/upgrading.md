@@ -28,6 +28,12 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.31
+
+- **`smtpChannel` addresses the recipient by name.** When the recipient given to `notify` has a `name`, the `To`
+  header is `Name <address>` instead of the bare address. Nothing to change; if a test reads the raw `To` header
+  from a fake SMTP server, expect the name there.
+
 ## 1.0.0-alpha.30
 
 Nothing to change in application code; these notes say what behaves differently.

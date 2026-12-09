@@ -172,6 +172,7 @@ describe('notifications', () => {
   test('the SMTP channel sends reply-to, sender, headers and attachments, and refuses header injection', async () => {
     // A minimal SMTP server: enough of the protocol for nodemailer to hand over one message.
     const messages: string[] = []
+    const envelope: string[] = []
     const server = Bun.listen<{ inData: boolean; buffer: string }>({
       hostname: '127.0.0.1',
       port: 0,
@@ -194,6 +195,7 @@ describe('notifications', () => {
               continue
             }
             const command = line.slice(0, 4).toUpperCase()
+            if (command === 'RCPT') envelope.push(line)
             if (command === 'DATA') {
               socket.data.inData = true
               messages.push('')
@@ -231,6 +233,16 @@ describe('notifications', () => {
       expect(raw).toMatch(/^X-SES-Configuration-Set: tracking$/im) // header names are case-insensitive; nodemailer normalises them
       expect(raw).toContain('text/calendar; method=PUBLISH')
       expect(raw).toContain('filename=convite.ics')
+      expect(raw).toMatch(/^To: bia@x\.test$/m)
+
+      // A recipient with a name gets `Name <address>`; a stored name is folded onto one line and quoted when needed,
+      // and the message is still delivered to the address alone.
+      await notify({ subject: 'bia', email: 'bia@x.test', name: 'Silva,\r\n  Bia' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'ana@x.test' })
+      expect(messages[1]).toMatch(/^To: "Silva, Bia" <bia@x\.test>$/m)
+      expect(envelope.at(-1)).toBe('RCPT TO:<bia@x.test>')
+      await notify({ subject: 'bia', email: 'bia@x.test', name: '  ' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'ana@x.test' })
+      expect(messages[2]).toMatch(/^To: bia@x\.test$/m)
+      messages.length = 1
 
       // A line break in a value would start new headers: the message is refused before it reaches the server.
       const injected = await notify({ subject: 'bia', email: 'bia@x.test' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'ana@x.test\r\nBcc: everyone@x.test' })

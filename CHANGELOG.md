@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.31 (2026-12-08)
+
+### Features
+
+- **`smtpChannel` sends to `Name <address>`** when the recipient passed to `notify` has a `name`, as hand-written channels often did. Nodemailer quotes or encodes the name (`"Silva, Ana" <ana@example.com>`), line breaks and runs of spaces in a stored name become one space, an empty name is left out, and delivery always goes to the address alone.
+
 ## 1.0.0-alpha.30 (2026-12-08)
 
 ### Features

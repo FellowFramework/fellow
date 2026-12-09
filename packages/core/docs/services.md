@@ -129,7 +129,9 @@ receives it, the message is checked (`checkMailMessage`): a line break in `reply
 refused (nodemailer would fold it into a garbled address, and a channel of your own might pass it on as a new header),
 as are header names that are not valid and headers the message sets itself (`From`, `To`, `Reply-To`, `Subject`,
 `Content-Type`...: use the fields). The subject is not checked; nodemailer folds its line breaks into spaces. A refused message shows up as a failed
-channel in `notify`'s result and in the log, like any other delivery failure. `smtpChannel` sends every field;
+channel in `notify`'s result and in the log, like any other delivery failure. `smtpChannel` sends every field, to
+`Name <address>` when the recipient passed to `notify` has a `name` (quoted or encoded as needed; line breaks in a
+stored name become spaces, and delivery always goes to the address alone);
 `logChannel` logs attachments by name and size, never their content. Write your own channel against the exported
 `Channel`, `Delivery` and `MailMessage` types.
 
