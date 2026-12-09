@@ -28,6 +28,25 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.32
+
+- **External Bearer authenticators (`bearer` in `app.ts`, [ADR 0034](adr/0034-external-bearer-authenticators.md)).**
+  `defineApp({ bearer })` now accepts a `BearerAuthenticator` (or an array of them) alongside Fellow's built-in HS256
+  tokens, covering routes, pages, SSE channels (`/__fellow/events`), `/__fellow/knowledge.txt` and `/__fellow/ops`.
+  `@fellowframework/core` ships `jwksBearer` (asymmetric OIDC/OAuth2 JWTs via JWKS) and `userinfoBearer` (OIDC access
+  tokens via `userinfo_endpoint` with same-origin enforcement and SHA-256 caching). If you worked around external
+  Bearer tokens with `signature: 'external'` or a token-exchange route, move verification into `bearer` in `app.ts`
+  and declare real `access` and `tenant: 'required'` on your routes (`fellow docs auth`).
+- **`app.call()` honours `Authorization` and `Cookie` headers when `identity` is omitted.** Existing tests that omit
+  both `identity` and auth headers stay anonymous; tests that pass `identity: null` explicitly still bypass header
+  parsing.
+- **Credential-issuing code now requires `fellow approve auth.change`.** `task:evidence` and `fellow approve` inspect
+  created and modified non-test source files for `signToken`, `startSession`, `createOidcClient`, `createEdgeAuth`,
+  `jwksBearer`, `userinfoBearer`, `buildIdentity`, `definePolicy` and `signature: 'external'` (plus routes calling a
+  service that invokes `signToken` or `startSession`), as well as `policies/**` files and `policy` contract changes.
+  Nothing changes for running applications; new tasks that mint credentials or add `signature: 'external'` routes now
+  pause in `awaiting-approval` until approved (`fellow docs agents`).
+
 ## 1.0.0-alpha.31
 
 - **`smtpChannel` addresses the recipient by name.** When the recipient given to `notify` has a `name`, the `To`

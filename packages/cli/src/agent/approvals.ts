@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 import { analyzeMigration } from '@fellowframework/core/project'
 import type { ContractChange, FileChanges } from './snapshot'
 import { hashContent } from './snapshot'
@@ -73,6 +73,157 @@ export function fileDigest(root: string, path: string): string | null {
   return existsSync(file) ? hashContent(readFileSync(file)) : null
 }
 
+const AUTH_FILE_PATTERN = /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/
+const TEST_FILE = /(^|\/)tests\/|[._](test|spec)\.[cm]?[jt]sx?$/
+const ROUTE_FILE = /^modules\/[^/]+\/routes\/.+\.[cm]?[jt]sx?$/
+const PUBLIC_BARREL = /^modules\/[^/]+\/public\.[cm]?[jt]sx?$/
+
+const AUTH_CODE_SIGNALS: readonly { label: string; pattern: RegExp; credential?: boolean }[] = [
+  { label: 'signToken', pattern: /\bsignToken\b/, credential: true },
+  { label: 'startSession', pattern: /\bstartSession\b/, credential: true },
+  { label: 'createOidcClient', pattern: /\bcreateOidcClient\b/ },
+  { label: 'createEdgeAuth', pattern: /\bcreateEdgeAuth\b/ },
+  { label: 'jwksBearer', pattern: /\bjwksBearer\b/ },
+  { label: 'userinfoBearer', pattern: /\buserinfoBearer\b/ },
+  { label: 'buildIdentity', pattern: /\bbuildIdentity\b/ },
+  { label: 'definePolicy', pattern: /\bdefinePolicy\b/ },
+  { label: "signature: 'external'", pattern: /\bsignature\s*:\s*['"]external['"]/ },
+]
+
+function isAppSource(path: string): boolean {
+  return SOURCE_FILE.test(path) && !TEST_FILE.test(path) && path !== 'src/fellow.gen.ts'
+}
+
+/** Strips line and block comments so JSDoc or prose mentioning auth helpers never triggers a false positive. */
+function withoutComments(code: string): string {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
+    .replace(/(^|[^:'"`])\/\/.*$/gm, (_, before: string) => before)
+}
+
+function scanAuthSignals(code: string, credentialOnly = false): string[] {
+  const stripped = withoutComments(code)
+  return AUTH_CODE_SIGNALS.filter((signal) => (!credentialOnly || signal.credential) && signal.pattern.test(stripped)).map((signal) => signal.label)
+}
+
+function resolveLocalFile(root: string, fromRel: string, specifier: string): string | null {
+  if (!specifier.startsWith('.')) return null
+  const base = normalize(join(dirname(fromRel), specifier))
+    .replaceAll('\\', '/')
+    .replace(/\.[cm]?[jt]sx?$/, '')
+  for (const candidate of [`${base}.ts`, `${base}.tsx`, `${base}.mts`, `${base}.js`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    if (existsSync(join(root, candidate))) return candidate
+  }
+  return null
+}
+
+interface LocalImport {
+  specifier: string
+  /** Named runtime bindings imported from `specifier`, or null for default/namespace/side-effect imports. */
+  names: Set<string> | null
+}
+
+function extractLocalImports(code: string): LocalImport[] {
+  const stripped = withoutComments(code)
+  const imports: LocalImport[] = []
+  const statement = /\bimport\s+(type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]|\bimport\s+['"]([^'"]+)['"]/g
+  for (const match of stripped.matchAll(statement)) {
+    const [, typeOnly, clause, fromSpec, sideEffectSpec] = match
+    if (typeOnly) continue
+    const specifier = fromSpec ?? sideEffectSpec
+    if (!specifier || !specifier.startsWith('.')) continue
+    if (!clause) {
+      imports.push({ specifier, names: null })
+      continue
+    }
+    const trimmed = clause.trim()
+    // Pure named import `{ a, b as c }` (no default or namespace binding).
+    const namedOnly = /^\{([\s\S]*)\}$/.exec(trimmed)
+    if (namedOnly) {
+      const names = new Set<string>()
+      for (const part of namedOnly[1]!.split(',')) {
+        const entry = part.trim()
+        if (!entry || /^type\s+/.test(entry)) continue
+        const exported = entry.split(/\s+as\s+/)[0]!.trim()
+        if (exported) names.add(exported)
+      }
+      if (names.size > 0) imports.push({ specifier, names })
+    } else {
+      imports.push({ specifier, names: null })
+    }
+  }
+  return imports
+}
+
+/** Follows only the re-exports in a module's `public.ts` that expose one of `wanted` symbols. */
+function resolvePublicReexports(root: string, publicPath: string, code: string, wanted: Set<string>): string[] {
+  const stripped = withoutComments(code)
+  const targets: string[] = []
+  const reexport = /\bexport\s+(type\s+)?(?:\*\s+from|\{([\s\S]*?)\}\s+from)\s+['"]([^'"]+)['"]/g
+  for (const match of stripped.matchAll(reexport)) {
+    const [, typeOnly, list, specifier] = match
+    if (typeOnly || !specifier?.startsWith('.')) continue
+    let matches = list === undefined // `export * from ...`
+    if (list !== undefined) {
+      for (const part of list.split(',')) {
+        const entry = part.trim()
+        if (!entry || /^type\s+/.test(entry)) continue
+        const pieces = entry.split(/\s+as\s+/)
+        const exported = (pieces[1] ?? pieces[0])!.trim()
+        if (wanted.has(exported)) {
+          matches = true
+          break
+        }
+      }
+    }
+    if (!matches) continue
+    const resolved = resolveLocalFile(root, publicPath, specifier)
+    if (resolved) targets.push(resolved)
+  }
+  return targets
+}
+
+/**
+ * Traces local imports from a created/modified route to detect calls to services that issue credentials
+ * (`signToken` / `startSession`), even when that service already existed before the task started.
+ */
+function findReachedCredentialServices(root: string, routePath: string, routeCode: string): { file: string; signals: string[] }[] {
+  const findings: { file: string; signals: string[] }[] = []
+  const visited = new Set<string>([routePath])
+  const visitedPublic = new Set<string>()
+  const queue: { path: string; code: string }[] = [{ path: routePath, code: routeCode }]
+  while (queue.length > 0) {
+    const current = queue.shift()!
+    for (const entry of extractLocalImports(current.code)) {
+      const target = resolveLocalFile(root, current.path, entry.specifier)
+      if (!target || !isAppSource(target) || visited.has(target)) continue
+      const targetCode = readFileSync(join(root, target), 'utf8')
+      if (PUBLIC_BARREL.test(target) && entry.names !== null) {
+        const unseen = new Set([...entry.names].filter((name) => !visitedPublic.has(`${target}:${name}`)))
+        if (unseen.size === 0) continue
+        for (const name of unseen) visitedPublic.add(`${target}:${name}`)
+        const direct = scanAuthSignals(targetCode, true)
+        if (direct.length > 0 && !findings.some((hit) => hit.file === target)) findings.push({ file: target, signals: direct })
+        for (const reexported of resolvePublicReexports(root, target, targetCode, unseen)) {
+          if (!isAppSource(reexported) || visited.has(reexported)) continue
+          visited.add(reexported)
+          const reexportedCode = readFileSync(join(root, reexported), 'utf8')
+          const signals = scanAuthSignals(reexportedCode, true)
+          if (signals.length > 0) findings.push({ file: reexported, signals })
+          queue.push({ path: reexported, code: reexportedCode })
+        }
+        continue
+      }
+      visited.add(target)
+      const signals = scanAuthSignals(targetCode, true)
+      if (signals.length > 0) findings.push({ file: target, signals })
+      queue.push({ path: target, code: targetCode })
+    }
+  }
+  return findings
+}
+
 /**
  * Approvals a change needs, derived from what actually changed (not from what the agent says it did).
  * `target` for change-level approvals is the task id.
@@ -87,17 +238,50 @@ export function requiredApprovals(root: string, task: string, files: FileChanges
       required.push({ action: 'migration.destructive', target: path, digest: fileDigest(root, path)!, why: `Destructive statement at line ${destructive[0]!.line}: ${destructive[0]!.statement.slice(0, 80)}` })
     }
   }
-  // Adding a route or permission is ordinary work; changing or removing existing access rules is not.
-  const auth = contracts.filter((change) => change.kind === 'role' || ((change.kind === 'permission' || change.kind === 'access') && change.change !== 'added'))
-  const authFiles = [...files.created, ...files.modified, ...files.deleted].filter((path) => /^modules\/accounts\//.test(path) || /(^|\/)(auth|session|policies?)[^/]*\.ts$/.test(path) || path === 'app.ts')
+  // Adding an ordinary route or permission needs no approval; changing existing access rules, roles, policies,
+  // authentication files or introducing credential issuance / external-signature bypasses does.
+  const auth = contracts.filter(
+    (change) => change.kind === 'role' || change.kind === 'policy' || ((change.kind === 'permission' || change.kind === 'access') && change.change !== 'added'),
+  )
+  const authFiles = [...files.created, ...files.modified, ...files.deleted].filter((path) => AUTH_FILE_PATTERN.test(path) || path === 'app.ts')
+  const codeFindings = new Map<string, string>()
+  const extraDigestPaths = new Set<string>()
+  for (const path of [...files.created, ...files.modified]) {
+    if (!isAppSource(path)) continue
+    const abs = join(root, path)
+    if (!existsSync(abs)) continue
+    const code = readFileSync(abs, 'utf8')
+    const direct = scanAuthSignals(code)
+    const reasons: string[] = []
+    if (direct.length > 0) reasons.push(`${path} uses ${direct.join(', ')}`)
+    if (ROUTE_FILE.test(path)) {
+      for (const hit of findReachedCredentialServices(root, path, code)) {
+        extraDigestPaths.add(hit.file)
+        reasons.push(`${path} calls credential-issuing service ${hit.file} (${hit.signals.join(', ')})`)
+      }
+    }
+    if (reasons.length > 0) codeFindings.set(path, reasons.join('; '))
+  }
   const authRelevant = auth
-  if (authRelevant.length > 0 || authFiles.length > 0) {
-    const subject = JSON.stringify([authRelevant, authFiles.map((path) => [path, fileDigest(root, path)])])
+  const subjectPaths = [...authFiles]
+  const seenPaths = new Set(subjectPaths)
+  for (const path of [...codeFindings.keys(), ...extraDigestPaths].sort()) {
+    if (!seenPaths.has(path)) {
+      seenPaths.add(path)
+      subjectPaths.push(path)
+    }
+  }
+  if (authRelevant.length > 0 || subjectPaths.length > 0) {
+    const subject = JSON.stringify([authRelevant, subjectPaths.map((path) => [path, fileDigest(root, path)])])
+    const fileReasons = [
+      ...codeFindings.values(),
+      ...authFiles.filter((path) => !codeFindings.has(path)).map((path) => `${path} changed`),
+    ]
     required.push({
       action: 'auth.change',
       target: task,
       digest: hashContent(subject),
-      why: [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...authFiles.map((path) => `${path} changed`)].slice(0, 6).join('; '),
+      why: [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...fileReasons].slice(0, 6).join('; '),
     })
   }
   return required.map((entry) => {

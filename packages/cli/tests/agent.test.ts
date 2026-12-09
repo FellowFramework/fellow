@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
@@ -297,6 +297,136 @@ describe('assisted fixes and approvals', () => {
     // Adding a permission or a route is ordinary work.
     expect(requiredApprovals(root, 'T1', { created: [], modified: [], deleted: [] }, [{ kind: 'permission', id: 'tasks.task.x', change: 'added' }])).toEqual([])
     rmSync(join(root, migration))
+  })
+
+  test('code that issues credentials, configures external auth or declares signature: external requires auth.change without test or public.ts false positives', () => {
+    const scratch = join(import.meta.dir, `.tmp-auth-approvals-${process.pid}`)
+    mkdirSync(join(scratch, 'modules/integracao/routes'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/integracao/services'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/integracao/tests'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/contas/services'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/tasks/policies'), { recursive: true })
+    try {
+      // 1. A newly added route minting a token with signToken + signature: 'external' requires auth.change.
+      const tokenRoute = 'modules/integracao/routes/token.create.ts'
+      writeFileSync(
+        join(scratch, tokenRoute),
+        `import { defineRoute, signToken, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'integracao.token.create', method: 'POST', path: '/api/integracao/token', signature: 'external', access: 'public', tenant: 'none', output: z.object({ token: z.string() }), handler: async () => ({ token: await signToken({ subject: 'u', tenantId: null }) }) })\n`,
+      )
+      const direct = requiredApprovals(scratch, 'T-token', { created: [tokenRoute], modified: [], deleted: [] }, [])
+      expect(direct).toHaveLength(1)
+      expect(direct[0]).toMatchObject({ action: 'auth.change', approved: false })
+      expect(direct[0]!.why).toContain('signToken')
+      expect(direct[0]!.why).toContain("signature: 'external'")
+
+      // 2. Services introducing startSession, createOidcClient, jwksBearer, userinfoBearer, buildIdentity or definePolicy require auth.change.
+      for (const [name, snippet] of [
+        ['startSession', `import { startSession } from '@fellowframework/core'\nexport const go = () => startSession({ subject: 'u', tenantId: null })\n`],
+        ['createOidcClient', `import { createOidcClient } from '@fellowframework/core'\nexport const c = createOidcClient({ issuer: 'https://a', clientId: 'x', redirectUri: 'https://a/cb' })\n`],
+        ['jwksBearer', `import { jwksBearer } from '@fellowframework/core'\nexport const b = jwksBearer({ issuer: 'https://a', audience: 'api', resolve: () => null })\n`],
+        ['userinfoBearer', `import { userinfoBearer } from '@fellowframework/core'\nexport const b = userinfoBearer({ issuer: 'https://a', resolve: () => null })\n`],
+        ['definePolicy', `import { definePolicy } from '@fellowframework/core'\nexport const p = definePolicy({ name: 'integracao.x', abilities: {} })\n`],
+      ] as const) {
+        const svc = `modules/integracao/services/check-${name}.ts`
+        writeFileSync(join(scratch, svc), snippet)
+        const hits = requiredApprovals(scratch, `T-${name}`, { created: [svc], modified: [], deleted: [] }, [])
+        expect(hits.map((entry) => entry.action)).toEqual(['auth.change'])
+        expect(hits[0]!.why).toContain(name)
+      }
+
+      // 3. A new route calling a pre-existing credential-issuing service (direct or via public.ts) requires auth.change,
+      //    and editing the pre-existing service invalidates the recorded approval digest.
+      const issuerSvc = 'modules/contas/services/issuer.ts'
+      const helperSvc = 'modules/contas/services/url.ts'
+      const contasPublic = 'modules/contas/public.ts'
+      writeFileSync(join(scratch, issuerSvc), `import { signToken } from '@fellowframework/core'\nexport const issue = () => signToken({ subject: 'u', tenantId: null })\n`)
+      writeFileSync(join(scratch, helperSvc), `export const publicUrl = () => 'https://app.example'\n`)
+      writeFileSync(join(scratch, contasPublic), `export { issue } from './services/issuer'\nexport { publicUrl } from './services/url'\n`)
+
+      const indirectRoute = 'modules/integracao/routes/exchange.create.ts'
+      writeFileSync(
+        join(scratch, indirectRoute),
+        `import { issue } from '../../contas/public'\nexport const run = () => issue()\n`,
+      )
+      const indirect = requiredApprovals(scratch, 'T-indirect', { created: [indirectRoute], modified: [], deleted: [] }, [])
+      expect(indirect).toHaveLength(1)
+      expect(indirect[0]!.why).toContain('calls credential-issuing service modules/contas/services/issuer.ts (signToken)')
+      recordApproval(scratch, { action: 'auth.change', target: 'T-indirect', digest: indirect[0]!.digest, approvedBy: 'Ana', approvedAt: new Date().toISOString() })
+      expect(requiredApprovals(scratch, 'T-indirect', { created: [indirectRoute], modified: [], deleted: [] }, [])[0]!.approved).toBe(true)
+      writeFileSync(join(scratch, issuerSvc), `import { signToken } from '@fellowframework/core'\nexport const issue = () => signToken({ subject: 'u', tenantId: null, permissions: ['*'] })\n`)
+      expect(requiredApprovals(scratch, 'T-indirect', { created: [indirectRoute], modified: [], deleted: [] }, [])[0]!.approved).toBe(false)
+
+      // 4. Policy directory files and policy contract changes require auth.change.
+      const policyFile = 'modules/tasks/policies/document.ts'
+      writeFileSync(join(scratch, policyFile), `export const ok = true\n`)
+      expect(requiredApprovals(scratch, 'T-pol', { created: [policyFile], modified: [], deleted: [] }, []).map((entry) => entry.action)).toEqual(['auth.change'])
+      expect(requiredApprovals(scratch, 'T-pol-c', { created: [], modified: [], deleted: [] }, [{ kind: 'policy', id: 'tasks.doc', change: 'changed' }]).map((entry) => entry.action)).toEqual(['auth.change'])
+
+      // 5. No false positives: tests calling signToken, routes importing an unrelated symbol from public.ts, or comments.
+      const testFile = 'modules/integracao/tests/token.test.ts'
+      const safeRoute = 'modules/integracao/routes/list.get.ts'
+      writeFileSync(join(scratch, testFile), `import { signToken, startSession } from '@fellowframework/core'\nexport const t = [signToken, startSession]\n`)
+      writeFileSync(
+        join(scratch, safeRoute),
+        `// Unlike signToken or signature: 'external', this route only reads publicUrl.\nimport { publicUrl } from '../../contas/public'\nexport const run = () => publicUrl()\n`,
+      )
+      expect(requiredApprovals(scratch, 'T-safe', { created: [testFile, safeRoute], modified: [], deleted: [] }, [])).toEqual([])
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('task:evidence returns awaiting-approval when a task adds a route calling signToken', async () => {
+    const scratch = join(import.meta.dir, `.tmp-evidence-auth-${process.pid}`)
+    mkdirSync(join(scratch, 'modules/integracao/routes'), { recursive: true })
+    mkdirSync(join(scratch, 'modules/integracao/tests'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(scratch, 'node_modules'), 'dir')
+    writeFileSync(join(scratch, 'package.json'), '{"name":"evidence-auth","type":"module"}')
+    writeFileSync(
+      join(scratch, 'modules/integracao/module.ts'),
+      `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'integracao', name: 'Integracao', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`,
+    )
+    writeFileSync(join(scratch, 'modules/integracao/public.ts'), 'export {}\n')
+    const runHere = async (...args: string[]) => {
+      const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', scratch], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
+      const stdout = await new Response(child.stdout).text()
+      return { exitCode: await child.exited, result: JSON.parse(stdout) as { ok: boolean; data: any } }
+    }
+    try {
+      const created = await runHere('task:new', 'Emitir token curto', '--module', 'integracao', '--test', 'integracao.token.create mints token')
+      expect(created.exitCode).toBe(0)
+      const id = created.result.data.id as string
+      writeFileSync(
+        join(scratch, 'modules/integracao/routes/token.create.ts'),
+        `import { defineRoute, signToken, z } from '@fellowframework/core'
+export default defineRoute({
+  id: 'integracao.token.create',
+  method: 'POST',
+  path: '/api/integracao/token',
+  signature: 'external',
+  access: 'public',
+  tenant: 'none',
+  output: z.object({ token: z.string() }),
+  handler: async () => ({ token: await signToken({ subject: 'u1', tenantId: null }) }),
+})
+`,
+      )
+      writeFileSync(
+        join(scratch, 'modules/integracao/tests/token.create.test.ts'),
+        `import { expect, test } from 'bun:test'
+test('integracao.token.create mints token', () => {
+  expect('integracao.token.create').toBeTruthy()
+})
+`,
+      )
+      const evidence = await runHere('task:evidence', id, '--no-types')
+      expect(evidence.result.data.status).toBe('awaiting-approval')
+      expect(evidence.result.data.approvals).toContainEqual(expect.objectContaining({ action: 'auth.change', approved: false }))
+      expect(evidence.result.data.approvals[0].why).toContain('signToken')
+      expect(evidence.result.data.approvals[0].why).toContain("signature: 'external'")
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 })
 

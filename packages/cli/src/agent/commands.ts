@@ -22,7 +22,7 @@ import { renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
 import { DOCS_DIR, buildItems, buildPack, search } from './search'
 import { listSkills, readSkill } from './skills'
-import { contractsOf, diffContracts, diffFiles, hashFiles } from './snapshot'
+import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
 import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
 
@@ -296,7 +296,12 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         } else {
           const id = resolveTask(context.root, target)
           const baseline = JSON.parse(readFileSync(join(context.root, '.fellow', 'tasks', id, 'baseline.json'), 'utf8'))
-          const required = requiredApprovals(context.root, id, diffFiles(baseline.files, hashFiles(context.root)), diffContracts(baseline.contracts, await contractsOf(context.root))).find((entry) => entry.action === action)
+          const required = requiredApprovals(
+            context.root,
+            id,
+            diffFiles(withoutIgnored(context.root, baseline.files), hashFiles(context.root)),
+            diffContracts(baseline.contracts, await contractsOf(context.root)),
+          ).find((entry) => entry.action === action)
           digest = required?.digest ?? (await import('./snapshot')).hashContent(`${action}:${id}`)
           why = required?.why ?? 'declared by the task plan'
         }

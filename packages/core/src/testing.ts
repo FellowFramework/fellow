@@ -234,7 +234,13 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
         headers: { ...(call.body !== undefined && !isForm && !isRawExternal && !hasContentType && { 'content-type': 'application/json' }), ...call.headers },
         ...(call.body !== undefined && { body: isForm ? (call.body as FormData) : isRawExternal ? (call.body as string) : JSON.stringify(call.body) }),
       })
-      const identityOpt = !isPage(contract) && (contract as RouteContract).signature === 'external' && call.identity === undefined ? undefined : (call.identity ?? null)
+      const hasAuthHeader = Object.keys(call.headers ?? {}).some((k) => k.toLowerCase() === 'authorization' || k.toLowerCase() === 'cookie')
+      const identityOpt =
+        call.identity !== undefined
+          ? call.identity
+          : hasAuthHeader || (!isPage(contract) && (contract as RouteContract).signature === 'external')
+            ? undefined
+            : null
       return parse(await run(contract, request, call.params ?? {}, identityOpt, call.ip))
     },
     request: (method, path, init = {}) => dispatch(new Request(new URL(path, 'http://fellow.test'), { ...init, method })),

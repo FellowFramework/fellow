@@ -28,7 +28,7 @@ test('records.documents.get never crosses tenants', async () => {
   tenant, and it stays: every active tenant gets a job from each `tenants: 'each'` schedule, so a development
   database with a thousand tenants left by tests queues a thousand jobs a minute for a `* * * * *` schedule. Suspend what a test created when it ends (`await suspendTenant(tenant.id)` in
   `afterAll`: schedules skip tenants that are not active), or run the tests against their own database.
-- Omit `identity` for an anonymous call.
+- Omit `identity` for an anonymous call. When `identity` is omitted and `headers` includes `Authorization` or `Cookie`, `app.call()` runs `resolveAuth` (including any `bearer` authenticators configured in `app.ts`); pass `identity: null` explicitly to bypass header authentication.
 
 ## Module activation in tests
 

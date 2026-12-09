@@ -15,7 +15,23 @@ export {
 } from './context'
 export { envSchema, getEnv, requireEnv, resetEnv, type FellowEnv } from './config'
 export { defineConfig, type ConfigIssue, type ModuleConfig } from './module-config'
-export { hashPassword, resolveAuth, resolveIdentity, signToken, verifyPassword, verifyToken, type TokenInput } from './auth'
+export {
+  hashPassword,
+  jwksBearer,
+  resolveAuth,
+  resolveIdentity,
+  signToken,
+  userinfoBearer,
+  verifyPassword,
+  verifyToken,
+  type BearerAuthenticator,
+  type BearerIdentity,
+  type JwksBearerClaims,
+  type JwksBearerOptions,
+  type ResolvedAuth,
+  type TokenInput,
+  type UserinfoBearerOptions,
+} from './auth'
 export { csrfToken, endSession, endSessionsOf, pruneSessions, resolveSession, startSession, SESSION_COOKIE, type StartSessionInput } from './session'
 export { createOidcClient, type OidcClaims, type OidcOptions, type OidcTokens } from './oidc'
 export { parseCookies, serializeCookie, type CookieOptions } from './cookies'

@@ -134,6 +134,12 @@ invalidates the approval.
 control and an audit trail, not a security boundary against someone with shell access.
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
+`auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing
+permissions or route/page access rules, edits `app.ts`, `modules/accounts/**`, `policies/**` or `*auth*`/`*session*`/`*policy*`
+files, introduces or modifies non-test code that issues credentials or touches authentication boundaries (`signToken`,
+`startSession`, `createOidcClient`, `createEdgeAuth`, `jwksBearer`, `userinfoBearer`, `buildIdentity`, `definePolicy`,
+`signature: 'external'`), or adds/modifies a route that calls a service issuing credentials (`signToken`/`startSession`).
+
 ## Test orchestrator
 
 - `fellow test --affected [--since <ref>]`: tests of modules changed according to git, and of every module that depends on them.

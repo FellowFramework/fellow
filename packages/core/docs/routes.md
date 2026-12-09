@@ -22,7 +22,7 @@ export default defineRoute({
 
 For every request, in this order:
 
-1. Identity: `Authorization: Bearer <token>` (HS256, `FELLOW_SECRET`) first, then the session cookie (see `auth`). Routes with `signature: 'external'` skip this step so third-party webhooks can send their own `Authorization` header.
+1. Identity: `Authorization: Bearer <token>` (HS256 with `FELLOW_SECRET`, plus any external `bearer` authenticators configured in `app.ts`) first, then the session cookie (see `auth`). Routes with `signature: 'external'` skip this step so third-party webhooks can send their own `Authorization` header.
 2. Execution context is created (request id, identity, tenant, session).
 3. Middleware: the application's global middleware (`app.ts`), then the route's `middleware`.
 4. `access`: `'public'`, `'authenticated'` (any identity) or `{ permission }`. No identity → 401 `auth.unauthenticated`. Missing permission → 403 `auth.forbidden`.
@@ -111,6 +111,8 @@ export default defineRoute({
 ```
 
 Fellow still enforces `maxBodyBytes` (413 on oversized payloads), supplies `rawBody` directly to the handler, and passes a fresh `request` whose body has not been consumed (so `await request.text()` also works).
+
+For APIs authenticated with an external `Authorization: Bearer <token>` (OIDC/OAuth2 JWTs, opaque access tokens or API keys), do **not** use `signature: 'external'`: configure `bearer` in `app.ts` (`jwksBearer`, `userinfoBearer` or a custom `BearerAuthenticator` — see `fellow docs auth`) so routes keep full `access`, `tenant: 'required'`, RLS and audit enforcement.
 
 ## Schemas: Zod by default, any Standard Schema accepted
 

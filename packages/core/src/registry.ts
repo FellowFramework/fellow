@@ -1,3 +1,4 @@
+import type { BearerAuthenticator } from './auth'
 import type { KnowledgeOptions } from './knowledge'
 import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
@@ -20,6 +21,12 @@ export interface SsrOptions {
 export interface AppDefinition {
   /** Installed module manifests (roles, permissions, versions). */
   modules?: (ModuleManifest | ModuleManifestInput)[]
+  /**
+   * External `Authorization: Bearer <token>` authenticators, tried in order after Fellow's built-in HS256 token.
+   * Return `{ subject, tenantId, roles?, permissions?, name? }` (roles expand from installed manifests),
+   * `null` to decline the token, or throw a `FellowError` to fail immediately.
+   */
+  bearer?: BearerAuthenticator | BearerAuthenticator[]
   /** Middleware applied to every route and page, before route middleware. */
   middleware?: Middleware[]
   /** Props shared with every page (merged over the built-in `auth` and `csrfToken`). */
@@ -131,6 +138,12 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
   const hour = definition.retention ? definition.retention.hour : undefined
   if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
     throw new Error(`Fellow: retention.hour in app.ts must be a whole UTC hour from 0 to 23, got ${hour}.`)
+  }
+  if (definition.bearer !== undefined) {
+    const list = Array.isArray(definition.bearer) ? definition.bearer : [definition.bearer]
+    if (list.some((fn) => typeof fn !== 'function')) {
+      throw new Error('Fellow: bearer in app.ts must be a BearerAuthenticator function or an array of functions.')
+    }
   }
   registerApp(definition)
   await boot?.()

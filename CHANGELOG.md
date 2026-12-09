@@ -3,6 +3,20 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.32 (2026-12-09)
+
+### Features
+
+- **External Bearer authenticators (`bearer` in `app.ts`):** `defineApp({ bearer })` accepts a `BearerAuthenticator` (or an array of them) tried in order alongside Fellow's built-in `FELLOW_SECRET` HS256 tokens, covering routes, pages, SSE channels (`/__fellow/events`), `/__fellow/knowledge.txt` and `/__fellow/ops` with full permission expansion, `tenant: 'required'`, RLS, `verifyTenant`, `moduleActivation`, auditing and CSRF exemption (ADR 0034).
+- **`jwksBearer(options)` and `userinfoBearer(options)` in `@fellowframework/core`:** ready-made external Bearer authenticators for OIDC/OAuth2 asymmetric JWTs via JWKS (lazy OIDC discovery with outage recovery, `issuer`/`audience`/`exp`/`typ` checks, asymmetric-only algorithm allowlist) and opaque OIDC access tokens via `userinfo_endpoint` (same-origin discovery enforcement, SHA-256 keyed caching in `cache.global` without storing raw tokens, `503 auth.idp_unavailable` on provider failures).
+- **Code-level `auth.change` approval detection:** `task:evidence` and `fellow approve` now inspect created and modified non-test source files for credential issuance and authentication boundaries (`signToken`, `startSession`, `createOidcClient`, `createEdgeAuth`, `jwksBearer`, `userinfoBearer`, `buildIdentity`, `definePolicy` and `signature: 'external'`), trace newly added or modified routes through local imports (symbol-aware across `public.ts`) to services calling `signToken`/`startSession`, and also catch `policies/**` files and `policy` contract changes.
+
+### Fixes
+
+- `app.call()` in `@fellowframework/core/testing` now runs `resolveAuth` whenever `identity` is omitted and `Authorization` or `Cookie` headers are provided (explicit `identity: null` still overrides).
+- `fellow approve` now applies `withoutIgnored` to the task baseline so its approval digest always matches `task:evidence`.
+- `FW-ROUTE-012` now points callers toward `bearer` in `app.ts` when authenticating external `Authorization: Bearer` tokens instead of `signature: 'external'`.
+
 ## 1.0.0-alpha.31 (2026-12-08)
 
 ### Features

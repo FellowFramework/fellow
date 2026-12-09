@@ -284,8 +284,19 @@ export async function checkPlan(root: string, id: string): Promise<PlanCheck> {
   const predictedApprovals: PlanCheck['predictedApprovals'] = []
   const destructive = plan.scope.items.filter((item) => item.change === 'remove' && ['entity', 'migration', 'module'].includes(item.kind))
   if (destructive.length > 0) predictedApprovals.push({ action: 'migration.destructive', why: `Removes ${destructive.map((item) => `${item.kind} ${item.id}`).join(', ')}` })
-  const auth = plan.scope.items.filter((item) => item.kind === 'role' || (item.kind === 'permission' && item.change !== 'add') || ((item.kind === 'route' || item.kind === 'page') && item.change !== 'add'))
-  if (auth.length > 0 || plan.scope.items.some((item) => item.id.startsWith('accounts.'))) predictedApprovals.push({ action: 'auth.change', why: 'Changes roles, permissions, existing access rules or the accounts module.' })
+  const auth = plan.scope.items.filter(
+    (item) =>
+      item.kind === 'role' ||
+      item.kind === 'policy' ||
+      (item.kind === 'permission' && item.change !== 'add') ||
+      ((item.kind === 'route' || item.kind === 'page') && item.change !== 'add'),
+  )
+  const authScopeFiles = plan.scope.files.filter(
+    (path) => path === 'app.ts' || /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/.test(path),
+  )
+  if (auth.length > 0 || authScopeFiles.length > 0 || plan.scope.items.some((item) => item.id.startsWith('accounts.'))) {
+    predictedApprovals.push({ action: 'auth.change', why: 'Changes roles, policies, permissions, existing access rules or authentication files.' })
+  }
   return { valid: !hasErrors(diagnostics), plan, diagnostics, predictedApprovals }
 }
 

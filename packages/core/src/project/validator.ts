@@ -278,7 +278,8 @@ export function validateProject(project: Project): Diagnostic[] {
           severity: 'error',
           rule: 'external-signature-public-only',
           message: "Route with `signature: 'external'` must declare `access: 'public'` and `tenant: 'none'`.",
-          suggestion: "Set `access: 'public'` and `tenant: 'none'`, then verify the external signature against `rawBody` inside the handler.",
+          suggestion:
+            "Set `access: 'public'` and `tenant: 'none'` for raw-body webhooks, or remove `signature: 'external'` and configure `bearer` in app.ts for external Authorization: Bearer tokens.",
         })
       }
       if (/:[^/]+/.test(String(contract.path)) && !contract.input?.params) {

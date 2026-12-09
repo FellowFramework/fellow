@@ -8,7 +8,7 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   `fellow_session` (HttpOnly, SameSite=Lax, Secure over HTTPS). The cookie holds a random id; only its SHA-256
   is stored in `fellow_sessions`. Starting a session discards the previous one (fixation). `endSession()` logs
   out; `endSessionsOf(subject)` revokes every session (after a password change); `pruneSessions()` deletes expired ones.
-- **Bearer token** (APIs, integrations). `signToken({ subject, tenantId, roles, permissions })`, HS256 with `FELLOW_SECRET`.
+- **Bearer token** (APIs, integrations). `signToken({ subject, tenantId, roles, permissions })`, HS256 with `FELLOW_SECRET`, or an external Bearer authenticator configured via `bearer` in `app.ts` (`jwksBearer`, `userinfoBearer` or a custom function; see below).
 - **OpenID Connect**. `createOidcClient({ issuer, clientId, clientSecret?, redirectUri, userinfo? })` gives `authorizationUrl()`,
   `callback(url)` and `exchange(url)`: authorization code with PKCE (`S256`); state and nonce are single-use and kept server-side for
   10 minutes; the ID token signature, issuer and audience are verified. `clientSecret` is **optional** — omit it for public PKCE clients
@@ -28,6 +28,79 @@ page and tests. Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modul
 `OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`, and adds the variables
 `.env.example` does not list yet. It is application code: edit it. Copy the new lines to `.env` and fill them in:
 `fellow doctor` reports the ones still missing.
+
+## External Bearer tokens (`bearer` in `app.ts`)
+
+When another service, mobile app or identity provider sends its own `Authorization: Bearer <token>`, configure `bearer`
+in `app.ts` instead of working around it with `signature: 'external'`. Every route, page, real-time channel
+(`/__fellow/events`), `/__fellow/knowledge.txt` and `/__fellow/ops` then runs through the normal pipeline with full
+permission checks, `tenant: 'required'`, RLS, `verifyTenant`, `moduleActivation`, auditing and CSRF exemption
+([ADR 0034](adr/0034-external-bearer-authenticators.md)).
+
+### OIDC / OAuth2 JWTs (`jwksBearer`)
+
+For providers that issue asymmetric JWT access tokens (RS256/PS256/ES256/EdDSA), use `jwksBearer`. It discovers
+`jwks_uri` lazily from `<issuer>/.well-known/openid-configuration` (or takes an explicit `jwksUri`), caches and rotates
+keys, enforces `issuer`, `audience`, expiry and asymmetric-only algorithms (`HS*` and `none` are rejected), and
+short-circuits non-JWTs or other issuers locally without a network call:
+
+```ts
+import { defineApp, errors, jwksBearer } from '@fellowframework/core'
+
+export default defineApp({
+  bearer: jwksBearer({
+    issuer: process.env.OIDC_ISSUER!,
+    audience: process.env.OIDC_AUDIENCE!,
+    async resolve(claims) {
+      if (claims.email_verified !== true) throw errors.forbidden('accounts.email_unverified', 'Verify your email first.')
+      const tenantId = await resolveTenantForOrg(claims['org_id'])
+      return { subject: claims.sub, tenantId, roles: ['records.clerk'], name: claims.name }
+    },
+  }),
+})
+```
+
+### Opaque OIDC access tokens (`userinfoBearer`)
+
+Some OIDC providers issue opaque access tokens by default, or only expose email and organization claims on
+`userinfo_endpoint`. `userinfoBearer` discovers `userinfo_endpoint` lazily (requiring the same origin as `issuer` and
+HTTPS unless `allowInsecureRequests: true`), caches verified claims in `cache.global` keyed by the token's SHA-256 hash
+(never the raw token; default 60 seconds), and passes them to `resolve`:
+
+```ts
+import { defineApp, userinfoBearer } from '@fellowframework/core'
+
+export default defineApp({
+  bearer: userinfoBearer({
+    issuer: process.env.OIDC_ISSUER!,
+    cacheTtlSeconds: 60,
+    async resolve(claims) {
+      const tenantId = await resolveTenantForOrg(claims['org_id'])
+      return { subject: claims.sub, tenantId, permissions: ['records.document.read'], name: claims.name }
+    },
+  }),
+})
+```
+
+`userinfo_endpoint` does not check OAuth2 `aud` (audience): prefer `jwksBearer` when your provider can emit JWT access
+tokens with `aud`, and keep the roles or permissions returned by `resolve` narrowly scoped.
+
+### Custom authenticators and chaining
+
+`bearer` accepts any `BearerAuthenticator` function `(token, request) => BearerIdentity | null` — or an array of them
+tried in order (for example `[jwksBearer(...), verifyApiKey]`). Fellow's built-in `FELLOW_SECRET` HS256 tokens
+(`signToken` / `fellow token`) stay accepted automatically alongside configured authenticators.
+
+- Return `{ subject, tenantId, roles?, permissions?, name? }` to authenticate (`roles` are expanded from installed
+  manifests on every request, and `via` is `'token'`). **Never read `tenantId` from request headers, query or body**:
+  derive it only from verified token claims or a server-side lookup.
+- Return `null` (or `undefined`) when an authenticator does not recognize or accept the token; Fellow tries the next
+  authenticator and returns `401 auth.unauthenticated` if none accepts it. A present but invalid `Authorization` header
+  never falls back to the session cookie.
+- Throw a `FellowError` (such as `errors.forbidden(...)`) to stop the chain and return that exact error. Provider
+  outages in `jwksBearer` and `userinfoBearer` return `503 auth.idp_unavailable`.
+- Reserve `signature: 'external'` on a route for third-party signed webhooks that send a non-Bearer `Authorization`
+  header or require `rawBody` for HMAC verification (`fellow docs routes`).
 
 ## CSRF
 
