@@ -409,27 +409,29 @@ test('listenFailure and parsePort classify bind errors as FW-ENV-007 (exit 3) wi
 })
 
 test('fellow dev and registry:serve exit 3 (FW-ENV-007) with clean --json when the port is occupied', async () => {
-  const examplesRecords = join(import.meta.dir, '../../../examples/records')
-  const blocker = Bun.serve({ port: 0, hostname: 'localhost', fetch: () => new Response('busy') })
-  const port = blocker.port!
+  const scratch = join(import.meta.dir, `.tmp-dev-busy-${process.pid}`)
   const regDir = join(import.meta.dir, `.tmp-reg-busy-${process.pid}`)
+  mkdirSync(join(scratch, 'modules'), { recursive: true })
+  writeFileSync(join(scratch, 'package.json'), '{"name":"scratch-dev","type":"module"}')
+  const blocker = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('busy') })
+  const port = blocker.port!
   try {
     // 1. Invalid --port exits 2 (usage error).
-    const badPort = Bun.spawn(['bun', bin, 'dev', '--cwd', examplesRecords, '--port', 'not-a-port', '--json'], { stdout: 'pipe', stderr: 'pipe' })
+    const badPort = Bun.spawn(['bun', bin, 'dev', '--cwd', scratch, '--port', 'not-a-port', '--json'], { stdout: 'pipe', stderr: 'pipe' })
     const badPayload = JSON.parse(await new Response(badPort.stdout).text()) as { exitCode: number; diagnostics: { id: string }[] }
     expect(await badPort.exited).toBe(2)
     expect(badPayload.diagnostics[0]!.id).toBe('FW-CLI-001')
 
     // 2. Occupied port in `fellow dev` exits 3 (FW-ENV-007), never 70 (FW-CLI-070), and keeps --json stdout pure.
-    const devProc = Bun.spawn(['bun', bin, 'dev', '--cwd', examplesRecords, '--port', String(port), '--json'], { stdout: 'pipe', stderr: 'pipe' })
+    const devProc = Bun.spawn(['bun', bin, 'dev', '--cwd', scratch, '--host', '127.0.0.1', '--port', String(port), '--json'], { stdout: 'pipe', stderr: 'pipe' })
     const devStdout = await new Response(devProc.stdout).text()
     expect(await devProc.exited).toBe(3)
-    const devPayload = JSON.parse(devStdout) as { ok: boolean; exitCode: number; data: { code: string; port: number }; diagnostics: { id: string; message: string; suggestion: string }[] }
+    const devPayload = JSON.parse(devStdout) as { ok: boolean; exitCode: number; data: { code: string; hostname: string; port: number }; diagnostics: { id: string; message: string; suggestion: string }[] }
     expect(devPayload.ok).toBe(false)
     expect(devPayload.exitCode).toBe(3)
-    expect(devPayload.data).toMatchObject({ code: 'EADDRINUSE', port })
+    expect(devPayload.data).toMatchObject({ code: 'EADDRINUSE', hostname: '127.0.0.1', port })
     expect(devPayload.diagnostics[0]!.id).toBe('FW-ENV-007')
-    expect(devPayload.diagnostics[0]!.message).toContain(`localhost:${port}`)
+    expect(devPayload.diagnostics[0]!.message).toContain(`127.0.0.1:${port}`)
     expect(devPayload.diagnostics[0]!.suggestion).toContain(`--port ${port + 1}`)
 
     // 3. Occupied port in `fellow registry:serve` also exits 3 (FW-ENV-007).
@@ -447,6 +449,7 @@ test('fellow dev and registry:serve exit 3 (FW-ENV-007) with clean --json when t
     }
   } finally {
     blocker.stop(true)
+    rmSync(scratch, { recursive: true, force: true })
     rmSync(regDir, { recursive: true, force: true })
   }
 }, 30_000)
