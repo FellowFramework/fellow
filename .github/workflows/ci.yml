@@ -62,10 +62,11 @@ jobs:
           bad_name = re.compile(r"^claude(\s|$)", re.I)
           bad_login = re.compile(r"^claude$", re.I)
           bad_msg = re.compile(
-              r"(?im)^\s*co-authored-by:\s*.*(?:claude|anthropic)"
-              r"|(?im)^\s*claude-session:"
-              r"|(?i)generated with \[?claude code"
-              r"|(?i)@anthropic\.com"
+              r"^\s*co-authored-by:\s*.*(?:claude|anthropic)"
+              r"|^\s*claude-session:"
+              r"|generated with \[?claude code"
+              r"|@anthropic\.com",
+              re.I | re.M,
           )
 
           errors = []
