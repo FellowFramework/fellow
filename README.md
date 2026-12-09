@@ -67,7 +67,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
 - **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
-- **Architecture Validator**: 54 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
+- **Architecture Validator**: 55 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
 - **Project Intelligence** and **OpenAPI 3.2.1** generated from the code (`fellow openapi` and opt-in `GET /__fellow/openapi.json`), with no second source of truth.
 - **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
 - **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).
