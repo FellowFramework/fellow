@@ -61,8 +61,13 @@ export async function setModuleStatus(id: string, status: ModuleStatus): Promise
 
 /** Changes in the module tables are visible to other processes after at most CACHE_TTL seconds. */
 async function invalidateModuleCache(tenantId?: string): Promise<void> {
-  if (tenantId) await cache.global.delete(accessKey(tenantId))
-  else await cache.global.set('modules:epoch', Date.now(), 0)
+  if (tenantId) {
+    await cache.global.delete(accessKey(tenantId))
+    return
+  }
+  await cache.global.delete('modules:global')
+  const previous = (await cache.global.get<number>('modules:epoch')) ?? 0
+  await cache.global.set('modules:epoch', Math.max(Date.now(), previous + 1), 0)
 }
 
 interface TenantSnapshot {
