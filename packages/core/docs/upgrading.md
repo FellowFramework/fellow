@@ -28,6 +28,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.35
+
+- **Simpler `[y/N]` interactive confirmation in `fellow approve` and `fellow registry:trust`.** Both commands now
+  print the resolved target and ask for a single `[y/N]` confirmation (default No: Enter, `n` or Ctrl+D cancels;
+  `y` or `yes` confirms) instead of asking you to retype the full target string or `"trust"`.
+- **Short task prefixes in `fellow approve`.** Passing a unique task prefix (such as `0037` or `37`) to task-level
+  approvals like `fellow approve auth.change 0037` now displays and records the canonical full task id in
+  `.fellow/approvals.json`, so it always matches `fellow task:evidence`. Unknown or ambiguous task prefixes now fail
+  with exit 2 (`FW-CLI-001`) instead of an internal error (`FW-CLI-070`).
+
 ## 1.0.0-alpha.34
 
 - **Pre-auth IP rate limiting and `userinfoBearer` abuse protection ([ADR 0036](adr/0036-pre-auth-rate-limits-service-api-keys-and-production-openapi.md)).**

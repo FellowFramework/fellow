@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { recordApproval, requiredApprovals } from '../src/agent/approvals'
+import { PassThrough } from 'node:stream'
+import { readApprovals, recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
-import { nextTaskNumber } from '../src/agent/tasks'
+import { nextTaskNumber, resolveTask } from '../src/agent/tasks'
 import { parseJunit } from '../src/agent/tests'
+import { UsageError, confirmInteractive, isAffirmative } from '../src/runtime'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -433,6 +435,93 @@ test('integracao.token.create mints token', () => {
       expect(evidence.result.data.approvals).toContainEqual(expect.objectContaining({ action: 'auth.change', approved: false }))
       expect(evidence.result.data.approvals[0].why).toContain('signToken')
       expect(evidence.result.data.approvals[0].why).toContain("signature: 'external'")
+
+      // Interactive approval in a real PTY accepts a short task prefix (`0001`), defaults to No on Enter/`n`,
+      // and approves on `y`, recording the canonical full task id so `task:evidence` becomes complete.
+      const runPty = async (args: string[], reply: string) => {
+        const chunks: string[] = []
+        let sent = false
+        const proc = Bun.spawn(['bun', bin, ...args, '--cwd', scratch], {
+          env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' },
+          terminal: {
+            cols: 120,
+            rows: 30,
+            data(term, data) {
+              chunks.push(Buffer.from(data).toString('utf8'))
+              if (!sent && chunks.join('').includes('Approve? [y/N]:')) {
+                sent = true
+                term.write(reply)
+              }
+            },
+          },
+        })
+        const exitCode = await proc.exited
+        proc.terminal?.close()
+        return { exitCode, output: chunks.join('') }
+      }
+
+      const empty = await runPty(['approve', 'auth.change', '0001'], '\n')
+      expect(empty.exitCode).toBe(1)
+      expect(empty.output).toContain(`target: ${id}`)
+      expect(empty.output).toContain('Approve? [y/N]:')
+      expect(empty.output).toContain('Not approved.')
+      expect(readApprovals(scratch)).toEqual([])
+
+      const declined = await runPty(['approve', 'auth.change', '1'], 'n\n')
+      expect(declined.exitCode).toBe(1)
+      expect(declined.output).toContain('Not approved.')
+      expect(readApprovals(scratch)).toEqual([])
+
+      const accepted = await runPty(['approve', 'auth.change', '0001', '--reason', 'Reviewed in PTY test'], 'y\n')
+      expect(accepted.exitCode).toBe(0)
+      expect(accepted.output).toContain(`target: ${id}`)
+      expect(accepted.output).toContain('Recorded in .fellow/approvals.json.')
+      expect(readApprovals(scratch)).toEqual([
+        expect.objectContaining({ action: 'auth.change', target: id, reason: 'Reviewed in PTY test' }),
+      ])
+
+      const completed = await runHere('task:evidence', '0001', '--no-types')
+      expect(completed.exitCode).toBe(0)
+      expect(completed.result.data.status).toBe('complete')
+      expect(completed.result.data.approvals).toContainEqual(expect.objectContaining({ action: 'auth.change', target: id, approved: true }))
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('interactive confirmation defaults to No and resolveTask rejects ambiguous or unknown prefixes cleanly', async () => {
+    for (const yes of ['y', 'Y', 'yes', 'YES', ' Yes ']) expect(isAffirmative(yes)).toBe(true)
+    for (const no of ['', ' ', 'n', 'N', 'no', 'NO', 'yup', 'y x', '0037']) expect(isAffirmative(no)).toBe(false)
+
+    const ask = async (chunks: string[], closeWithoutNewline = false) => {
+      const input = new PassThrough()
+      const written: string[] = []
+      const pending = confirmInteractive('Approve? [y/N]: ', input, { write: (chunk: string | Uint8Array) => (written.push(String(chunk)), true) })
+      for (const chunk of chunks) input.write(chunk)
+      if (closeWithoutNewline) input.end()
+      return { ok: await pending, prompt: written.join('') }
+    }
+    expect(await ask(['y\n'])).toEqual({ ok: true, prompt: 'Approve? [y/N]: ' })
+    expect(await ask(['ye', 's\r\n'])).toEqual({ ok: true, prompt: 'Approve? [y/N]: ' })
+    expect(await ask(['\n'])).toEqual({ ok: false, prompt: 'Approve? [y/N]: ' })
+    expect(await ask([], true)).toEqual({ ok: false, prompt: 'Approve? [y/N]: ' })
+
+    const scratch = join(import.meta.dir, `.tmp-resolve-task-${process.pid}`)
+    try {
+      for (const id of ['0037-public-integration', '0038-sign-in']) {
+        mkdirSync(join(scratch, '.fellow/tasks', id), { recursive: true })
+        writeFileSync(join(scratch, '.fellow/tasks', id, 'plan.json'), '{}')
+      }
+      expect(resolveTask(scratch, '0037-public-integration')).toBe('0037-public-integration')
+      expect(resolveTask(scratch, '0037')).toBe('0037-public-integration')
+      expect(resolveTask(scratch, '37')).toBe('0037-public-integration')
+      expect(resolveTask(scratch, '0037-pub')).toBe('0037-public-integration')
+      expect(() => resolveTask(scratch, '003')).toThrow(UsageError)
+      expect(() => resolveTask(scratch, '9999')).toThrow(UsageError)
+
+      const unknown = await fellow('task:evidence', '9999')
+      expect(unknown.exitCode).toBe(2)
+      expect(unknown.result.diagnostics[0]!.id).toBe('FW-CLI-001')
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }

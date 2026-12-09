@@ -17,7 +17,7 @@ import {
   publishPackage,
   configuredRegistries,
 } from './registry'
-import { EXIT, UsageError, listenFailure, paint, parsePort, requireArg, type Command } from './runtime'
+import { EXIT, UsageError, confirmInteractive, listenFailure, paint, parsePort, requireArg, type Command } from './runtime'
 import { createPublicKey } from 'node:crypto'
 
 const registryOption = { name: 'registry', type: 'string' as const, description: 'Registry name from fellow.json, a URL or a directory. Default: the first configured.' }
@@ -94,9 +94,8 @@ export const registryCommands: Command[] = [
       try {
         const pem = readFileSync(path, 'utf8')
         if (keyFingerprint(createPublicKey(pem)) !== fingerprint) throw new FellowError('registry.key_mismatch', 'The key served by the registry does not match its fingerprint.')
-        console.log(`${paint.bold('Trust publisher key')} ${fingerprint} from ${registry.name}?\nPackages signed by this key will install without further questions. Type "trust" to confirm:`)
-        const answer = (await new Promise<string>((done) => process.stdin.once('data', (chunk) => done(String(chunk))))).trim()
-        if (answer !== 'trust') return { exitCode: EXIT.FAILED, text: 'Not trusted.' }
+        console.log(`${paint.bold('Trust publisher key')} ${fingerprint} from ${registry.name}?\nPackages signed by this key will install without further questions.\n`)
+        if (!(await confirmInteractive('Trust this key? [y/N]: '))) return { exitCode: EXIT.FAILED, text: 'Not trusted.' }
         mkdirSync(join(context.root, '.fellow', 'trust'), { recursive: true })
         writeFileSync(join(context.root, '.fellow', 'trust', `${fingerprint}.pem`), pem)
         return { data: { trusted: fingerprint }, text: `${paint.green('Trusted')} ${fingerprint} (.fellow/trust/${fingerprint}.pem). Commit it so the team and CI trust the same publishers.` }

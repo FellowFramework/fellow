@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
-import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
+import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, targetDigest, tenantDigest, readApprovals, recordApproval, requiredApprovals, type ApprovalAction } from './approvals'
 import { checkDocs } from './docs-check'
 import { planFixes } from './fix'
@@ -281,6 +281,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         if (context.json || !process.stdin.isTTY || !process.stdout.isTTY || process.env.FELLOW_INVOKER === 'mcp') {
           return { exitCode: EXIT.USAGE, diagnostics: [{ id: 'FW-APPROVAL-002', severity: 'error', rule: 'approvals-are-human', message: 'Approvals must be given interactively by a person, in a terminal.', suggestion: 'Ask a human to run this command.' }] }
         }
+        let resolvedTarget = target
         let digest: string | null
         let why: string
         if (action === 'migration.destructive' || action === 'backup.restore' || action === 'module.publish') {
@@ -295,6 +296,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           why = `cross-tenant access to the data of tenant ${target} (export)`
         } else {
           const id = resolveTask(context.root, target)
+          resolvedTarget = id
           const baseline = JSON.parse(readFileSync(join(context.root, '.fellow', 'tasks', id, 'baseline.json'), 'utf8'))
           const required = requiredApprovals(
             context.root,
@@ -305,12 +307,9 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           digest = required?.digest ?? (await import('./snapshot')).hashContent(`${action}:${id}`)
           why = required?.why ?? 'declared by the task plan'
         }
-        console.log(`${paint.bold(APPROVAL_ACTIONS[action])}\n  target: ${target}\n  ${why}\n`)
-        process.stdout.write(`Type "${target}" to approve: `)
-        const answer = await new Promise<string>((resolve) => process.stdin.once('data', (chunk) => resolve(String(chunk).trim())))
-        process.stdin.pause()
-        if (answer !== target) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
-        const approval = { action, target, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(context.flags.reason && { reason: String(context.flags.reason) }) }
+        console.log(`${paint.bold(APPROVAL_ACTIONS[action])}\n  target: ${resolvedTarget}\n  ${why}\n`)
+        if (!(await confirmInteractive('Approve? [y/N]: '))) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
+        const approval = { action, target: resolvedTarget, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(context.flags.reason && { reason: String(context.flags.reason) }) }
         recordApproval(context.root, approval)
         return { data: approval, text: paint.green(`Approved by ${approval.approvedBy}. Recorded in .fellow/approvals.json.`) }
       },

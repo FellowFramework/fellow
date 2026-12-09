@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { createPublicKey } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { recordApproval, fileDigest } from '../src/agent/approvals'
+import { keyFingerprint } from '../src/packages'
 import { readIndex, resolveVersion, serveRegistry } from '../src/registry'
 
 // Scratch apps inside the workspace so `@fellowframework/core` resolves.
@@ -154,6 +156,52 @@ describe('module registry', () => {
       delete process.env.TEST_REGISTRY_TOKEN
       server.stop(true)
     }
+  })
+
+  test('registry:trust requires an interactive terminal and confirms via [y/N]', async () => {
+    const fresh = join(base, 'trust-consumer')
+    app(fresh, {})
+    const fp = keyFingerprint(createPublicKey(readFileSync(join(publisher, '.fellow/keys/publisher.pub.pem'), 'utf8')))
+
+    const nonInteractive = await fellow(fresh, 'registry:trust', fp)
+    expect(nonInteractive.exitCode).toBe(2)
+    expect(nonInteractive.result.diagnostics[0]!.id).toBe('FW-APPROVAL-002')
+
+    const runPty = async (reply: string) => {
+      const chunks: string[] = []
+      let sent = false
+      const proc = Bun.spawn(['bun', bin, 'registry:trust', fp, '--cwd', fresh], {
+        env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' },
+        terminal: {
+          cols: 120,
+          rows: 30,
+          data(term, data) {
+            chunks.push(Buffer.from(data).toString('utf8'))
+            if (!sent && chunks.join('').includes('Trust this key? [y/N]:')) {
+              sent = true
+              term.write(reply)
+            }
+          },
+        },
+      })
+      const exitCode = await proc.exited
+      proc.terminal?.close()
+      return { exitCode, output: chunks.join('') }
+    }
+
+    const declined = await runPty('\n')
+    expect(declined.exitCode).toBe(1)
+    expect(declined.output).toContain('Trust this key? [y/N]:')
+    expect(declined.output).toContain('Not trusted.')
+    expect(existsSync(join(fresh, `.fellow/trust/${fp}.pem`))).toBe(false)
+
+    const trusted = await runPty('yes\n')
+    expect(trusted.exitCode).toBe(0)
+    expect(Bun.stripANSI(trusted.output)).toContain(`Trusted ${fp}`)
+    expect(existsSync(join(fresh, `.fellow/trust/${fp}.pem`))).toBe(true)
+
+    const installed = await fellow(fresh, 'module:install', 'billing')
+    expect(installed.exitCode).toBe(0)
   })
 })
 

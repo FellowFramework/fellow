@@ -57,6 +57,44 @@ export function requireArg(context: CommandContext, index: number, name: string)
   return value
 }
 
+/** True when a user explicitly confirms a `[y/N]` prompt (`y` or `yes`, case-insensitive). */
+export function isAffirmative(answer: string): boolean {
+  return /^(y|yes)$/i.test(answer.trim())
+}
+
+/**
+ * Asks a single-line `[y/N]` confirmation question on an interactive terminal.
+ * Empty input (Enter), `n`/`no`, anything other than `y`/`yes`, or EOF (Ctrl+D) returns `false`.
+ */
+export async function confirmInteractive(
+  prompt: string,
+  input: NodeJS.ReadableStream = process.stdin,
+  output: Pick<NodeJS.WritableStream, 'write'> = process.stdout,
+): Promise<boolean> {
+  output.write(prompt)
+  const answer = await new Promise<string>((resolve) => {
+    let buffer = ''
+    const finish = (value: string) => {
+      input.removeListener('data', onData)
+      input.removeListener('end', onEnd)
+      input.removeListener('close', onEnd)
+      input.pause()
+      resolve(value)
+    }
+    const onData = (chunk: Buffer | string) => {
+      buffer += String(chunk)
+      const newline = buffer.search(/\r?\n/)
+      if (newline !== -1) finish(buffer.slice(0, newline))
+    }
+    const onEnd = () => finish(buffer)
+    input.on('data', onData)
+    input.once('end', onEnd)
+    input.once('close', onEnd)
+    input.resume()
+  })
+  return isAffirmative(answer)
+}
+
 export function parsePort(value: unknown, fallback: number, label = '--port'): number {
   if (value === undefined || value === null || value === '') return fallback
   const raw = String(value).trim()

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, loadProject, validateProject, type Intelligence } from '@fellowframework/core/project'
+import { UsageError } from '../runtime'
 import { requiredApprovals, type RequiredApproval } from './approvals'
 import { buildItems, search, type SearchResult } from './search'
 import { compactContracts, contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
@@ -90,9 +91,18 @@ function slug(text: string): string {
 
 export function resolveTask(root: string, id: string): string {
   const tasks = listTasks(root)
-  const found = tasks.find((task) => task === id) ?? tasks.filter((task) => task.startsWith(`${id}-`) || task.startsWith(id))[0]
-  if (!found) throw new Error(`Unknown task "${id}". Known tasks: ${tasks.join(', ') || '(none)'}`)
-  return found
+  const exact = tasks.find((task) => task === id)
+  if (exact) return exact
+  const candidates = [id, ...(/^\d+$/.test(id) && id.length < 4 ? [id.padStart(4, '0')] : [])]
+  for (const prefix of candidates) {
+    const dashed = tasks.filter((task) => task.startsWith(`${prefix}-`))
+    if (dashed.length === 1) return dashed[0]!
+    if (dashed.length > 1) throw new UsageError(`Ambiguous task "${id}". Matches: ${dashed.join(', ')}.`)
+  }
+  const prefixed = tasks.filter((task) => task.startsWith(id))
+  if (prefixed.length === 1) return prefixed[0]!
+  if (prefixed.length > 1) throw new UsageError(`Ambiguous task "${id}". Matches: ${prefixed.join(', ')}.`)
+  throw new UsageError(`Unknown task "${id}". Known tasks: ${tasks.join(', ') || '(none)'}`)
 }
 
 export function readPlan(root: string, id: string): unknown {

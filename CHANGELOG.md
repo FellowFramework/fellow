@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.35 (2026-12-09)
+
+### Improvements
+
+- **Simpler `[y/N]` interactive confirmation (`fellow approve` & `fellow registry:trust`):** interactive approval and publisher-key trust prompts now show the resolved target and ask `Approve? [y/N]: ` / `Trust this key? [y/N]: ` (default No — Enter, `n`, anything else or Ctrl+D cancels; `y` or `yes` confirms) instead of requiring the full target string or `"trust"` to be retyped. Both remain TTY-only (`FW-APPROVAL-002` in non-interactive, `--json` or MCP runs).
+
+### Fixes
+
+- **Canonical task target recording and prefix resolution (`fellow approve` & `resolveTask`):** passing a short task prefix (such as `0037` or `37`) to `fellow approve auth.change <target>` now displays and writes the canonical full task id to `.fellow/approvals.json` so `fellow task:evidence` matches it reliably. `resolveTask` now detects ambiguous prefixes and reports unknown/ambiguous task ids as `UsageError` (exit 2, `FW-CLI-001`) instead of falling through to `FW-CLI-070`.
+
 ## 1.0.0-alpha.34 (2026-12-09)
 
 ### Features
