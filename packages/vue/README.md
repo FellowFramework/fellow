@@ -5,7 +5,7 @@ opt-in SSR with `createSSRApp` hydration (`@fellowframework/vue/ssr`), a client 
 `useForm` with the server's schemas, `useQuery`, `usePagination`, `useAuth` and `subscribeChannel`.
 
 ```bash
-bunx @fellowframework/cli new my-app        # web template: one module, one page
+bunx @fellowframework/cli new my-app --frontend vue    # vue is the default; add --template saas for multi-tenant auth
 cd my-app && bun install && cp .env.example .env
 bun fellow migrate && bun fellow dev
 ```

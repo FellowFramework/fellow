@@ -23,19 +23,21 @@ fellow migrate && fellow dev
 
 ## Templates
 
+`--template` picks the application shape, and `--frontend vue|react` picks the Inertia front end (default `vue`) for `web`, `saas` and `module` ([ADR 0035](adr/0035-separate-templates-from-frontend.md)). `--template vue` and `--template react` also work as shorthands for `--template web --frontend vue|react`.
+
 | Template | For | Contents |
 |---|---|---|
-| `web` | Vue 3 applications | `app.ts`, `index.html` shell, a `home` module with a page, lean AI instruction file(s), tests |
-| `saas` | Multi-tenant Vue 3 products | `web` plus the `accounts` module (users, memberships, sign-in/out, login page) and `moduleActivation: true` |
+| `web` | Web applications (Vue 3 or React 19) | `app.ts`, `index.html` shell, a `home` module with a page, lean AI instruction file(s), tests |
+| `saas` | Multi-tenant products (Vue 3 or React 19) | `web` plus the `accounts` module (users, memberships, sign-in/out, login page) and `moduleActivation: true` |
 | `astro` | Content & documentation sites | Astro integrated with `@fellowframework/astro` (`virtual:fellow`, docs collection, `/llms.txt`, optional `<fellow-ask>`) |
-| `react` | React 19.3 applications | React 19.3 over Inertia v3 (`@fellowframework/react`), `.tsx` pages (`definePage`), typed client/hooks, opt-in SSR hydration, `Bun.build` + Nitro 3 (no Vite) |
-| `api` | Headless typed APIs (mobile, services, separate front ends) | Nitro + Bun without Vue or `index.html`: typed routes, OpenAPI 3.1, browser-safe contracts, tests |
-| `module` | Module authors | `web` plus `modules/<id>` with a README, and `fellow.json` pointing at a local registry (`./registry`) |
+| `api` | Headless typed APIs (mobile, services, separate front ends) | Nitro + Bun without a front end or `index.html`: typed routes, OpenAPI 3.2.1, browser-safe contracts, tests |
+| `module` | Module authors (Vue 3 or React 19 host) | `web` plus `modules/<id>` with a README, and `fellow.json` pointing at a local registry (`./registry`) |
 
 ```bash
-fellow new municipal --template saas
+fellow new my-app --frontend vue
+fellow new studio --frontend react --assistants claude,codex
+fellow new municipal --template saas --frontend react
 fellow new portal --template astro
-fellow new studio --template react --assistants claude,codex
 fellow new ledger-api --template api --assistants qwen
 fellow new billing --template module --module billing
 ```

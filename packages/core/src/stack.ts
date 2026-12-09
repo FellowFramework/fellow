@@ -14,7 +14,7 @@ export const STACK_KNOWLEDGE_MODES = ['none', 'docs', 'docs+contracts'] as const
 export const STACK_TELEMETRY_MODES = ['none', 'otel'] as const
 export const STACK_DEPLOYS = ['bun-server', 'compiled-binary', 'static', 'cloudflare-static'] as const
 export const STACK_SCALES = ['single-instance', 'multi-instance'] as const
-export const STACK_TEMPLATES = ['web', 'saas', 'astro', 'react', 'api', 'module'] as const
+export const STACK_TEMPLATES = ['web', 'saas', 'astro', 'api', 'module'] as const
 export const STACK_ASSISTANTS = ['claude', 'codex', 'gemini', 'qwen'] as const
 
 export type StackKind = (typeof STACK_KINDS)[number]
@@ -368,7 +368,7 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
         { value: 'site', label: 'Website or documentation', summary: 'Institutional site, landing page or docs — fast, SEO-friendly, often hosted statically.' },
         { value: 'web-app', label: 'Web application', summary: 'Interactive app for one company, team or public audience.' },
         { value: 'saas', label: 'Multi-tenant SaaS', summary: 'Product served to multiple customer organizations whose data must stay strictly isolated.' },
-        { value: 'api', label: 'Backend API / service', summary: 'Typed HTTP API with OpenAPI 3.1 for a mobile app, React app or external integrations.' },
+        { value: 'api', label: 'Backend API / service', summary: 'Typed HTTP API with OpenAPI 3.2.1 for a mobile app, React app or external integrations.' },
         { value: 'module', label: 'Reusable Fellow module', summary: 'Business module packaged and signed to be installed in other Fellow apps.' },
       ],
     })
@@ -660,7 +660,6 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
 function chooseTemplate(answers: ResolvedStackAnswers): StackTemplate {
   if (answers.kind === 'module') return 'module'
   if (answers.frontend === 'astro') return 'astro'
-  if (answers.frontend === 'react') return 'react'
   if (answers.frontend === 'none' || answers.kind === 'api') return 'api'
   if (answers.kind === 'saas' || answers.tenancy === 'multi') return 'saas'
   return 'web'
@@ -669,8 +668,9 @@ function chooseTemplate(answers: ResolvedStackAnswers): StackTemplate {
 function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]): StackBlueprint {
   const template = chooseTemplate(answers)
   const isAstro = template === 'astro'
-  const isVue = template === 'web' || template === 'saas' || template === 'module'
-  const isReact = template === 'react'
+  const isApi = template === 'api'
+  const isVue = !isAstro && !isApi && answers.frontend === 'vue'
+  const isReact = !isAstro && !isApi && answers.frontend === 'react'
   const isStatic = answers.deploy === 'static' || answers.deploy === 'cloudflare-static'
   const hasWorker = answers.operations.some((op) => op === 'jobs' || op === 'workflows' || op === 'schedules')
 
@@ -965,7 +965,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
   if (selected.length === 0) return []
 
   const isAstro = template === 'astro'
-  const isReact = template === 'react'
+  const isReact = answers.frontend === 'react'
   const isApi = template === 'api'
   const stackParts = [
     'Bun only (no Node.js, no Vite)',
@@ -987,7 +987,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     : [
         '- `bun fellow intel --json` / `bun fellow context "<terms>" --pack --json` — inspect stack, contracts and code on demand',
         '- `bun fellow help --json` / `bun fellow docs <topic>` / `bun fellow skills` — live CLI reference and workflows',
-        ...(isApi || isReact ? ['- `bun fellow openapi` — OpenAPI 3.1 contract derived from routes'] : []),
+        ...(isApi || isReact ? ['- `bun fellow openapi` — OpenAPI 3.2.1 contract derived from routes'] : []),
         ...(answers.database === 'postgres' ? ['- `bun fellow migrate` — apply SQL migrations (`--dry-run` first)'] : []),
         '- `bun fellow doctor` and `bun fellow check --tests` — verify environment, architecture rules, types and tests',
         '- `bun fellow mcp` — stdio MCP server (declared in `.mcp.json`)',

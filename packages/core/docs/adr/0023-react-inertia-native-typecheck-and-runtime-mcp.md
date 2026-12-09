@@ -1,6 +1,6 @@
 # ADR 0023 — React 19 Inertia v3 adapter, native `bun check`, TypeScript 7.1 RC evaluation and live runtime MCP tools
 
-**Status:** accepted. **Date:** 2026-12-05.
+**Status:** accepted; amended by [ADR 0035](0035-separate-templates-from-frontend.md) (`--frontend react` applies to `web`, `saas` and `module`, with `--template react` kept as a shorthand). **Date:** 2026-12-05.
 
 ## Context
 

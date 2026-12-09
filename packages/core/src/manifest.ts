@@ -19,7 +19,7 @@ export interface ExitCodeInfo {
 
 /** One template accepted by `fellow new --template`. */
 export interface FrameworkTemplate {
-  name: 'web' | 'saas' | 'astro' | 'react' | 'api' | 'module'
+  name: 'web' | 'saas' | 'astro' | 'api' | 'module'
   description: string
 }
 
@@ -46,7 +46,7 @@ export interface FrameworkManifest {
   exitCodes: ExitCodeInfo[]
   templates: FrameworkTemplate[]
   quickstart: {
-    defaultTemplate: 'web' | 'saas' | 'astro' | 'react' | 'api' | 'module'
+    defaultTemplate: 'web' | 'saas' | 'astro' | 'api' | 'module'
     defaultName: string
     /** Command template with `{name}` and `{template}` placeholders. */
     create: string
@@ -77,17 +77,35 @@ export const FELLOW_MANIFEST: FrameworkManifest = {
   ...(raw as Omit<FrameworkManifest, 'version'>),
 }
 
+const PAGE_TEMPLATES = new Set(['web', 'saas', 'module'])
+const FRONTENDS = new Set(['vue', 'react'])
+
 /** Builds the exact shell commands to create and start a new Fellow application from a manifest. */
-export function quickstartCommands(manifest: Pick<FrameworkManifest, 'quickstart' | 'templates'>, template?: unknown, name?: unknown): { template: string; commands: string[] } {
+export function quickstartCommands(
+  manifest: Pick<FrameworkManifest, 'quickstart' | 'templates'>,
+  template?: unknown,
+  name?: unknown,
+  frontend?: unknown,
+): { template: string; frontend?: 'vue' | 'react'; commands: string[] } {
   const safeName = typeof name === 'string' && /^[a-z][a-z0-9-]*$/.test(name) ? name : manifest.quickstart.defaultName
   const names = manifest.templates.map((entry) => entry.name)
-  const chosen = typeof template === 'string' && names.includes(template as FrameworkTemplate['name']) ? template : manifest.quickstart.defaultTemplate
+  let rawTemplate = template
+  let resolvedFrontend: 'vue' | 'react' | undefined =
+    typeof frontend === 'string' && FRONTENDS.has(frontend) ? (frontend as 'vue' | 'react') : undefined
+  // Shorthand aliases kept for backwards compatibility: `react` / `vue` map to `web` + `--frontend`.
+  if (rawTemplate === 'react' || rawTemplate === 'vue') {
+    resolvedFrontend ??= rawTemplate
+    rawTemplate = 'web'
+  }
+  const chosen = typeof rawTemplate === 'string' && names.includes(rawTemplate as FrameworkTemplate['name']) ? rawTemplate : manifest.quickstart.defaultTemplate
+  const effectiveFrontend = PAGE_TEMPLATES.has(chosen) ? resolvedFrontend : undefined
+  const createCmd =
+    manifest.quickstart.create.replaceAll('{name}', safeName).replaceAll('{template}', chosen) +
+    (effectiveFrontend ? ` --frontend ${effectiveFrontend}` : '')
   return {
     template: chosen,
-    commands: [
-      manifest.quickstart.create.replaceAll('{name}', safeName).replaceAll('{template}', chosen),
-      ...manifest.quickstart.steps.map((step) => step.replaceAll('{name}', safeName)),
-    ],
+    ...(effectiveFrontend ? { frontend: effectiveFrontend } : {}),
+    commands: [createCmd, ...manifest.quickstart.steps.map((step) => step.replaceAll('{name}', safeName))],
   }
 }
 

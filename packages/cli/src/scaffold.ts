@@ -35,25 +35,37 @@ public/_fellow
 !.fellow/trust/
 `
 
-function defaultAnswersForTemplate(name: string, template: TemplateName, assistants?: StackAssistant[]): StackAnswers {
+function defaultAnswersForTemplate(
+  name: string,
+  template: TemplateName,
+  frontend: PageFrontend = 'vue',
+  assistants?: StackAssistant[],
+): StackAnswers {
   const projectName = name.replaceAll('_', '-')
   const base: StackAnswers = { projectName, ...(assistants !== undefined ? { assistants } : {}) }
   switch (template) {
     case 'saas':
-      return { ...base, kind: 'saas', frontend: 'vue', database: 'postgres', tenancy: 'multi', auth: 'sessions' }
+      return { ...base, kind: 'saas', frontend, database: 'postgres', tenancy: 'multi', auth: 'sessions' }
     case 'astro':
       return { ...base, kind: 'site', frontend: 'astro', database: 'none', deploy: 'cloudflare-static', ask: false }
-    case 'react':
-      return { ...base, kind: 'web-app', frontend: 'react', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
     case 'api':
       return { ...base, kind: 'api', frontend: 'none', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
     case 'module':
-      return { ...base, kind: 'module', frontend: 'vue', database: 'postgres' }
+      return { ...base, kind: 'module', frontend, database: 'postgres' }
     case 'web':
     default:
-      return { ...base, kind: 'web-app', frontend: 'vue', database: 'postgres' }
+      return frontend === 'react'
+        ? { ...base, kind: 'web-app', frontend: 'react', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
+        : { ...base, kind: 'web-app', frontend: 'vue', database: 'postgres' }
   }
 }
+
+const POSTGRES_ENV_EXAMPLE = (name: string) => `# PostgreSQL 19 connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
+DATABASE_URL=postgres://${name}:${name}@localhost:5432/${name}
+
+# Secret used to sign access tokens. At least 32 characters. Generate with: openssl rand -hex 32
+FELLOW_SECRET=
+`
 
 function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
@@ -114,12 +126,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
     },
     {
       path: '.env.example',
-      content: `# PostgreSQL 19 connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
-DATABASE_URL=postgres://${name}:${name}@localhost:5432/${name}
-
-# Secret used to sign access tokens. At least 32 characters. Generate with: openssl rand -hex 32
-FELLOW_SECRET=
-`,
+      content: POSTGRES_ENV_EXAMPLE(name),
     },
     { path: '.gitignore', content: GITIGNORE },
     { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
@@ -415,7 +422,7 @@ Headless API built with [Fellow Framework](https://fellow.run) (Nitro + Bun, no 
 bun install
 bun fellow doctor           # verify the environment
 bun fellow check --tests    # architecture rules, types and tests
-bun fellow openapi          # inspect the OpenAPI 3.1 contract
+bun fellow openapi          # inspect the OpenAPI 3.2.1 contract
 bun fellow dev              # start the API server
 bun fellow build            # build .output/server/index.mjs
 \`\`\`
@@ -843,7 +850,7 @@ function renderEnvExample(blueprint: StackBlueprint): string {
 
 function renderAppTs(blueprint: StackBlueprint): string {
   const { answers } = blueprint
-  const hasPages = blueprint.template === 'web' || blueprint.template === 'saas' || blueprint.template === 'module' || blueprint.template === 'react'
+  const hasPages = blueprint.template === 'web' || blueprint.template === 'saas' || blueprint.template === 'module'
   const imports = ['defineApp']
   const bootLines: string[] = []
 
@@ -866,10 +873,10 @@ function renderAppTs(blueprint: StackBlueprint): string {
   }
 
   const body: string[] = []
-  if (hasPages && (blueprint.template === 'saas' || answers.auth === 'sessions')) {
-    body.push('  // Unauthenticated page visits are redirected here (see modules/accounts).', "  loginPath: '/login',")
-  } else if (hasPages && answers.auth === 'oidc') {
+  if (hasPages && answers.auth === 'oidc') {
     body.push('  // Unauthenticated page visits are redirected here (see modules/oidc).', "  loginPath: '/api/oidc/login',")
+  } else if (hasPages && answers.auth === 'sessions') {
+    body.push('  // Unauthenticated page visits are redirected here (see modules/accounts).', "  loginPath: '/login',")
   }
   if (answers.tenancy === 'multi') {
     body.push(
@@ -961,16 +968,24 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "${blueprint
   return files
 }
 
+export const PAGE_FRONTENDS = ['vue', 'react'] as const
+export type PageFrontend = (typeof PAGE_FRONTENDS)[number]
+
 /** Application templates. Each is the base app plus the output of the generators it names. */
 export const TEMPLATES = {
-  web: 'Vue application with a home module (the default).',
-  saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation.',
+  web: 'Web application with a home module and page (Vue 3 by default, or React 19 via --frontend react).',
+  saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation (Vue 3 or React 19 via --frontend).',
   astro: 'Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>.',
-  react: 'React 19.3 application over Inertia v3 (`@fellowframework/react`) with a home module, Bun.build and Nitro 3 (no Vite).',
-  api: 'Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services).',
-  module: 'Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry.',
+  api: 'Headless typed API without a front end: OpenAPI 3.2.1, browser-safe contracts and Nitro on Bun (for mobile, services or separate SPAs).',
+  module: 'Module authoring: web host app (Vue 3 or React 19 via --frontend) plus a module skeleton ready to be tested, packed, signed and published to a registry.',
 } as const
 export type TemplateName = keyof typeof TEMPLATES
+
+/** Shorthand template aliases kept for ergonomics and backwards compatibility. */
+export const TEMPLATE_ALIASES: Record<string, { template: TemplateName; frontend: PageFrontend }> = {
+  vue: { template: 'web', frontend: 'vue' },
+  react: { template: 'web', frontend: 'react' },
+}
 
 const MODULE_README = (id: string) => `# Module \`${id}\`
 
@@ -1004,20 +1019,21 @@ function headlessAuthFiles(root: string, notes: Diagnostic[]): PlannedFile[] {
 export function templateFiles(
   name: string,
   template: TemplateName,
-  options: { workspace: boolean; module?: string; root: string; blueprint?: StackBlueprint; assistants?: StackAssistant[]; locale?: UiLocale },
+  options: { workspace: boolean; module?: string; root: string; blueprint?: StackBlueprint; assistants?: StackAssistant[]; locale?: UiLocale; frontend?: PageFrontend },
 ): { files: PlannedFile[]; notes: Diagnostic[] } {
   const notes: Diagnostic[] = []
   const bp = options.blueprint
   const locale: UiLocale = options.locale ?? 'en'
+  const frontend: PageFrontend = options.frontend ?? (bp?.answers.frontend === 'react' ? 'react' : 'vue')
   const version = options.workspace ? 'workspace:*' : FELLOW_RANGE
 
   const base =
     template === 'astro'
       ? astroFiles(name, options.workspace, Boolean(bp?.answers.ask))
-      : template === 'react'
-        ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask), locale)
-        : template === 'api'
-          ? apiFiles(name, options.workspace)
+      : template === 'api'
+        ? apiFiles(name, options.workspace)
+        : frontend === 'react'
+          ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask), locale)
           : appFiles(name, options.workspace, locale)
 
   const files = new Map(base.map((file) => [file.path, file]))
@@ -1035,13 +1051,15 @@ export function templateFiles(
     files.set('index.html', { path: 'index.html', content: html.content.replace('<html lang="en">', `<html lang="${locale}">`) })
   }
 
-  if (template === 'saas') {
-    add(authFiles({ root: options.root, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+  if (template === 'saas' && (!bp || bp.answers.auth === 'sessions')) {
+    add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+    if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
     const app = files.get('app.ts')!
     files.set('app.ts', { path: 'app.ts', content: app.content.replace(/\n\}\)\n$/, "\n  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.\n  moduleActivation: true,\n})\n") })
   }
   if (template === 'module') {
     const id = options.module ?? name.replaceAll('-', '_')
+    if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
     add(moduleFiles(id, `${id} module.`))
     add([
       { path: `modules/${id}/README.md`, content: MODULE_README(id) },
@@ -1054,7 +1072,7 @@ export function templateFiles(
   const effectiveBlueprint =
     bp ??
     planStack({
-      answers: defaultAnswersForTemplate(name, template, options.assistants),
+      answers: defaultAnswersForTemplate(name, template, frontend, options.assistants),
       useDefaults: true,
     }).blueprint!
   add(renderInstructionFiles(effectiveBlueprint))
@@ -1075,7 +1093,7 @@ export function templateFiles(
       // Include accounts module when session auth was requested on web, react or api templates.
       if (bp.answers.auth === 'sessions' && !files.has('modules/accounts/module.ts')) {
         if (template === 'api') add(headlessAuthFiles(options.root, notes))
-        else add(authFiles({ root: options.root, frontend: template === 'react' ? 'react' : 'vue', locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+        else add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
       }
       // Include OIDC PKCE module when external SSO (auth: 'oidc') was selected.
       if (bp.answers.auth === 'oidc' && !files.has('modules/oidc/module.ts')) {
@@ -1101,9 +1119,10 @@ export const scaffoldCommands: Command[] = [
   {
     name: 'new',
     summary: 'Create a new Fellow application.',
-    usage: 'fellow new <name> [--template web|saas|astro|react|api|module] [--stack <file-or-json>] [--locale en|pt-BR|es] [--assistants claude,codex,qwen,gemini] [--module <id>] [--dir <path>]',
+    usage: 'fellow new <name> [--template web|saas|astro|api|module] [--frontend vue|react] [--stack <file-or-json>] [--locale en|pt-BR|es] [--assistants claude,codex,qwen,gemini] [--module <id>] [--dir <path>]',
     options: [
-      { name: 'template', type: 'string', description: `Application template: ${Object.keys(TEMPLATES).join(', ')}. Default: web (or inferred from --stack).` },
+      { name: 'template', type: 'string', description: `Application template: ${Object.keys(TEMPLATES).join(', ')} (shorthands: vue, react). Default: web (or inferred from --stack).` },
+      { name: 'frontend', type: 'string', description: 'Front-end adapter for web, saas and module templates: vue (default) or react.' },
       { name: 'stack', type: 'string', description: 'Path to a blueprint JSON file (from `fellow stack --write`) or inline StackAnswers JSON.' },
       { name: 'locale', type: 'string', description: 'UI language for generated pages: en (default), pt-BR, or es.' },
       { name: 'assistants', type: 'string', description: 'AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.' },
@@ -1145,10 +1164,26 @@ export const scaffoldCommands: Command[] = [
         blueprint = planned.blueprint
       }
 
-      const template = String(context.flags.template ?? blueprint?.template ?? 'web') as TemplateName
+      const rawTemplate = context.flags.template !== undefined ? String(context.flags.template) : undefined
+      const rawFrontend = context.flags.frontend !== undefined ? String(context.flags.frontend) : undefined
+      if (rawFrontend !== undefined && !(PAGE_FRONTENDS as readonly string[]).includes(rawFrontend)) {
+        throw new UsageError(`Unknown frontend "${rawFrontend}". Front ends: ${PAGE_FRONTENDS.join(', ')}.`)
+      }
+      const alias = rawTemplate ? TEMPLATE_ALIASES[rawTemplate] : undefined
+      if (alias && rawFrontend && rawFrontend !== alias.frontend) {
+        throw new UsageError(`Conflicting options: --template ${rawTemplate} implies --frontend ${alias.frontend}, cannot combine with --frontend ${rawFrontend}.`)
+      }
+      const template = (alias ? alias.template : (rawTemplate ?? blueprint?.template ?? 'web')) as TemplateName
       if (!(template in TEMPLATES)) {
         throw new UsageError(`Unknown template "${template}". Templates: ${Object.entries(TEMPLATES).map(([key, value]) => `${key} (${value})`).join('; ')}`)
       }
+      const hasPages = template === 'web' || template === 'saas' || template === 'module'
+      if (rawFrontend && !hasPages) {
+        throw new UsageError(template === 'api' ? 'Template "api" has no front end (omit --frontend).' : 'Template "astro" uses Astro (omit --frontend).')
+      }
+      const frontend: PageFrontend | undefined = hasPages
+        ? ((rawFrontend as PageFrontend | undefined) ?? alias?.frontend ?? (blueprint?.answers.frontend === 'react' ? 'react' : 'vue'))
+        : undefined
       const moduleId = context.flags.module ? assertIdentifier(String(context.flags.module), 'Module') : undefined
       if (template === 'module' && !moduleId) assertIdentifier(name.replaceAll('-', '_'), 'Module')
 
@@ -1159,6 +1194,7 @@ export const scaffoldCommands: Command[] = [
         blueprint,
         assistants: activeAssistants,
         locale,
+        frontend,
       })
       const result = executePlan({ ...context, root }, files, notes)
 
@@ -1179,13 +1215,13 @@ export const scaffoldCommands: Command[] = [
           ? [`cd ${root}`, 'bun install', 'bun run dev', 'bun run build']
           : template === 'api'
             ? [`cd ${root}`, 'bun install', 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
-            : template === 'react'
+            : template === 'web' && frontend === 'react'
               ? [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
               : [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'cp .env.example .env', 'bun fellow doctor']
 
       return {
         ...result,
-        data: { ...(result.data as object), root, template, ...(blueprint ? { stack: blueprint } : {}) },
+        data: { ...(result.data as object), root, template, ...(frontend ? { frontend } : {}), ...(blueprint ? { stack: blueprint } : {}) },
         text: `${result.text}\n\nNext:\n${nextSteps.map((line) => `  ${line}`).join('\n')}`,
       }
     },

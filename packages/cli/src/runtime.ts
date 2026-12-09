@@ -57,6 +57,68 @@ export function requireArg(context: CommandContext, index: number, name: string)
   return value
 }
 
+export function parsePort(value: unknown, fallback: number, label = '--port'): number {
+  if (value === undefined || value === null || value === '') return fallback
+  const raw = String(value).trim()
+  if (!/^\d+$/.test(raw)) throw new UsageError(`${label} must be an integer between 0 and 65535 (got "${raw}").`)
+  const port = Number(raw)
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new UsageError(`${label} must be an integer between 0 and 65535 (got "${raw}").`)
+  }
+  return port
+}
+
+/**
+ * Classifies OS socket bind/listen errors (EADDRINUSE, EACCES on listen, EADDRNOTAVAIL) as an environment
+ * failure (exit 3, FW-ENV-007) instead of falling through to FW-CLI-070 ("bug in Fellow").
+ */
+export function listenFailure(
+  cause: unknown,
+  context: { command?: string; hostname?: string; port?: number } = {},
+): CommandResult | null {
+  const candidates = [cause, (cause as { cause?: unknown } | null)?.cause]
+  const err = candidates.find(
+    (entry): entry is { code?: string; syscall?: string; message?: string } =>
+      Boolean(entry && typeof entry === 'object' && typeof (entry as { code?: unknown }).code === 'string'),
+  )
+  if (!err) return null
+  const code = err.code!
+  if (code !== 'EADDRINUSE' && code !== 'EADDRNOTAVAIL' && !(code === 'EACCES' && err.syscall === 'listen')) return null
+
+  const command = context.command ?? 'fellow'
+  const where =
+    context.hostname !== undefined && context.port !== undefined
+      ? `${context.hostname}:${context.port}`
+      : context.port !== undefined
+        ? `port ${context.port}`
+        : null
+  const data = { code, ...(context.hostname !== undefined && { hostname: context.hostname }), ...(context.port !== undefined && { port: context.port }) }
+
+  if (code === 'EADDRINUSE') {
+    const nextPort = context.port !== undefined && context.port > 0 && context.port < 65535 ? context.port + 1 : 3001
+    const message = where ? `Cannot start ${command}: ${where} is already in use.` : `Network port is already in use: ${err.message ?? code}`
+    const suggestion =
+      context.port !== undefined && context.port > 0
+        ? `Stop the process using port ${context.port} or run \`${command} --port ${nextPort}\`.`
+        : `Stop the process using that port or choose another with \`--port <port>\`.`
+    return { exitCode: EXIT.ENVIRONMENT, data, diagnostics: [{ id: 'FW-ENV-007', severity: 'error', rule: 'port-available', message, suggestion }] }
+  }
+  if (code === 'EACCES') {
+    const message = where ? `Cannot start ${command}: permission denied binding ${where}.` : `Permission denied binding network port: ${err.message ?? code}`
+    return {
+      exitCode: EXIT.ENVIRONMENT,
+      data,
+      diagnostics: [{ id: 'FW-ENV-007', severity: 'error', rule: 'port-available', message, suggestion: `Use an unprivileged port (>= 1024), for example \`${command} --port 3000\`.` }],
+    }
+  }
+  const message = where ? `Cannot start ${command}: address ${where} is not available on this machine.` : `Network address is not available: ${err.message ?? code}`
+  return {
+    exitCode: EXIT.ENVIRONMENT,
+    data,
+    diagnostics: [{ id: 'FW-ENV-007', severity: 'error', rule: 'port-available', message, suggestion: `Use a local interface such as \`${command} --host localhost\` or \`--host 127.0.0.1\`.` }],
+  }
+}
+
 const color = (code: number) => (text: string) => (process.stdout.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text)
 export const paint = { red: color(31), yellow: color(33), green: color(32), dim: color(2), bold: color(1), cyan: color(36) }
 

@@ -8,7 +8,7 @@ import { agentCommands } from './agent/commands'
 import { projectCommands, typecheck } from './commands'
 import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
-import { EXIT, UsageError, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
+import { EXIT, UsageError, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
 import { scaffoldCommands } from './scaffold'
 import { stackCommands } from './stack-commands'
 import { tenancyCommands } from './tenancy-commands'
@@ -181,6 +181,8 @@ async function main(raw: string[]): Promise<number> {
     if (typeof error?.code === 'string' && /^(ERR_POSTGRES|ECONNREFUSED|ENOTFOUND)/.test(error.code)) {
       return fail(EXIT.ENVIRONMENT, 'FW-ENV-002', `Database error: ${error.message}`, 'Run `fellow doctor`.')
     }
+    const listen = listenFailure(cause)
+    if (listen) return finish(listen)
     return fail(EXIT.INTERNAL, 'FW-CLI-070', `Internal error: ${error?.stack ?? String(cause)}`, 'This is a bug in Fellow. Please report it.')
   }
 }

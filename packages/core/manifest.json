@@ -80,27 +80,23 @@
   "templates": [
     {
       "name": "web",
-      "description": "Vue application with a home module (the default)."
+      "description": "Web application with a home module and page (Vue 3 by default, or React 19 via --frontend react)."
     },
     {
       "name": "saas",
-      "description": "Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation."
+      "description": "Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation (Vue 3 or React 19 via --frontend)."
     },
     {
       "name": "astro",
       "description": "Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>."
     },
     {
-      "name": "react",
-      "description": "React 19.3 application over Inertia v3 (`@fellowframework/react`) with a home module, Bun.build and Nitro 3 (no Vite)."
-    },
-    {
       "name": "api",
-      "description": "Headless typed API without Vue: OpenAPI 3.1, browser-safe contracts and Nitro on Bun (for React, mobile or services)."
+      "description": "Headless typed API without a front end: OpenAPI 3.2.1, browser-safe contracts and Nitro on Bun (for mobile, services or separate SPAs)."
     },
     {
       "name": "module",
-      "description": "Module authoring: web plus a module skeleton ready to be tested, packed, signed and published to a registry."
+      "description": "Module authoring: web host app (Vue 3 or React 19 via --frontend) plus a module skeleton ready to be tested, packed, signed and published to a registry."
     }
   ],
   "quickstart": {

@@ -5,7 +5,7 @@ over the [Inertia](https://inertiajs.com) v3 protocol and gives components a cli
 `@fellowframework/build` compiles single-file components with `Bun.build`: no Vite, no Node.js, no Nuxt.
 
 ```bash
-bunx @fellowframework/cli new my-app        # web template: one module, one page
+bunx @fellowframework/cli new my-app --frontend vue   # vue is the default; add --template saas for multi-tenant auth
 cd my-app && bun install && cp .env.example .env
 bun fellow migrate && bun fellow dev
 ```

@@ -103,9 +103,9 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, entry)}`] }))
   }
 
-  let nitro: Awaited<ReturnType<typeof createNitro>>
-  let server: ReturnType<typeof createDevServer>
-  let listener: ReturnType<ReturnType<typeof createDevServer>['listen']>
+  let nitro: Awaited<ReturnType<typeof createNitro>> | undefined
+  let server: ReturnType<typeof createDevServer> | undefined
+  let listener: ReturnType<ReturnType<typeof createDevServer>['listen']> | undefined
   let serverStartedAt = 0
   let serverBuiltAt = 0
   const startNitro = async () => {
@@ -122,6 +122,9 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     await startNitro()
   } catch (error) {
     recorder.record('error', `dev server boot failed: ${error instanceof Error ? error.message : String(error)}`)
+    await listener?.close(true).catch(() => {})
+    await server?.close().catch(() => {})
+    await nitro?.close().catch(() => {})
     recorder.cleanup()
     modules?.stop()
     throw error
@@ -184,9 +187,9 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
           // Drop open connections (the HMR event stream of every open tab): a plain close waits for them. Each tab
           // reconnects to the new server and reloads (see the client's `onopen`).
           // After a failed restart some of these are already closed.
-          await listener.close(true).catch(() => {})
-          await server.close().catch(() => {})
-          await nitro.close().catch(() => {})
+          await listener?.close(true).catch(() => {})
+          await server?.close().catch(() => {})
+          await nitro?.close().catch(() => {})
           await startNitro()
           restartFailed = false
           recorder.setReady({ serverReady: true })
@@ -227,9 +230,9 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
       // server and drop active connections, so Ctrl+C or SIGTERM ends `fellow dev` with a tab still open.
       modules?.stop()
       // After a failed restart some of these are already closed.
-      await listener.close(true).catch(() => {})
-      await server.close().catch(() => {})
-      await nitro.close().catch(() => {})
+      await listener?.close(true).catch(() => {})
+      await server?.close().catch(() => {})
+      await nitro?.close().catch(() => {})
       recorder.cleanup()
     },
   }

@@ -30,7 +30,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.32**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+Version **1.0.0-alpha.33**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -67,8 +67,8 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
 - **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
-- **Architecture Validator**: 53 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
-- **Project Intelligence** and **OpenAPI 3.1** generated from the code, with no second source of truth.
+- **Architecture Validator**: 54 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
+- **Project Intelligence** and **OpenAPI 3.2.1** generated from the code, with no second source of truth.
 - **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
 - **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).
 - **Vue 3 & React 19 front ends without Vite**: `Bun.build` for client bundles (Vue SFCs and React 19 `.tsx`), Nitro v3 for the server, state-preserving HMR, Inertia v3 pages, and opt-in SSR with client hydration (`ssr: true`, `createSSRApp` / `hydrateRoot`), all in one Bun process without Nuxt, Next.js or Node.js ([ADR 0017](packages/core/docs/adr/0017-bun-nitro-without-vite.md), [ADR 0023](packages/core/docs/adr/0023-react-inertia-native-typecheck-and-runtime-mcp.md), [ADR 0024](packages/core/docs/adr/0024-ssr-hydration-multilingual-context-and-ops-dashboard.md)).
@@ -76,7 +76,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Multi-tenant platform**: tenant registry, immutable and verifiable audit log, quotas, feature flags, retention and export (`fellow docs tenancy`).
 - **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose`, auth-protected Web Operations Dashboard (`/__fellow/ops`, `/__fellow/ops.json`) and backups (`fellow docs operations`).
 - **Agent-native loop**: 5-layer agent architecture for Antigravity and Claude Code (lean root + scoped `.agents/rules/` & `.claude/rules/`, 8 skills with negative triggers, deterministic `fellow hook` gates, isolated read-only subagents, `fellow agent:check`), native `bun check` type checking (plus automatic TypeScript 7.1 `contentMappers` support), `--tests --affected`, live dev telemetry (`fellow dev:status`), read-only PostgreSQL 19 catalog + RLS introspection (`fellow schema`), 20 compact-JSON MCP tools, and 11-language + 1-hop AST `fellow context` (`fellow docs agents`).
-- **Ecosystem**: `web`/`saas`/`astro`/`react`/`api`/`module` templates, Stack Advisor (`fellow stack`), assistant-aware instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`), a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
+- **Ecosystem**: `web`/`saas`/`astro`/`api`/`module` templates with `--frontend vue|react`, Stack Advisor (`fellow stack`), assistant-aware instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`), a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
 
 ## Try it
 
@@ -155,7 +155,7 @@ curl -X POST localhost:3000/api/records/documents \
 | Secure multi-tenancy | Done: tenant context in HTTP, database and background-work envelopes, tenant registry (status, domain), RLS verified against the catalog (`doctor`, `schema`), cross-tenant isolation suite (`make:isolation`), append-only hash-chained audit log, contextual authorization, atomic quotas, feature flags with rollout, retention applied daily by the worker, per-tenant export with approval, `safeFetch` against SSRF, secret rotation, structured logs with redaction |
 | Business modules | Done: full manifest (events, navigation, requirements, update policy, retention), dependencies and graph, Lifecycle Manager (installation recorded by `migrate`, upgrade, deactivation, uninstall with approval), per-tenant activation without rebuild, Entitlement Engine with expiry, events that respect activation, signed packages (Ed25519) with per-file integrity and contract versioning |
 | Operations & workflows | Done: PostgreSQL queue (SKIP LOCKED, retries, dead letter, idempotency) transactional with the data, durable events through an outbox, durable workflows (replayed steps, sleep, signals, timeouts, compensations, versions), per-tenant cron without duplicates, `fellow work`, Idempotency-Key on routes, SSE broadcasting (memory/Redis) sent after commit, health/readiness, OpenTelemetry (API + optional SDK), slow queries, error groups, `fellow diagnose`, auth-protected Web Operations Dashboard (`/__fellow/ops`, `/__fellow/ops.json`), backup/verify/restore with approval |
-| Ecosystem | Done: `web`, `saas`, `astro`, `react`, `api` and `module` templates; Stack Advisor (`fellow stack`, `fellow_plan_stack`) and lean assistant instruction files; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
+| Ecosystem | Done: `web`, `saas`, `astro`, `api` and `module` templates with `--frontend vue|react` (plus `--template vue`/`react` shorthands); Stack Advisor (`fellow stack`, `fellow_plan_stack`) and lean assistant instruction files; static registry (directory or HTTPS, `registry:serve` with a token) with approved, immutable publishing, `catalog`, `module:install` with compatibility resolution, dependencies, integrity, local key trust and `fellow.lock.json`, `module:yank`, `module:outdated`; signed provenance; `upgrade:check`/`upgrade` with codemods and release notes; compiled profile (`build --profile compiled`); publishing, versioning, upgrading, deployment and dependency guides. **Missing:** hosted public registry, key revocation |
 
 ## Known limitations
 

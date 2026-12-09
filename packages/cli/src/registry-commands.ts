@@ -17,7 +17,7 @@ import {
   publishPackage,
   configuredRegistries,
 } from './registry'
-import { EXIT, UsageError, paint, requireArg, type Command } from './runtime'
+import { EXIT, UsageError, listenFailure, paint, parsePort, requireArg, type Command } from './runtime'
 import { createPublicKey } from 'node:crypto'
 
 const registryOption = { name: 'registry', type: 'string' as const, description: 'Registry name from fellow.json, a URL or a directory. Default: the first configured.' }
@@ -56,7 +56,16 @@ export const registryCommands: Command[] = [
     async run(context) {
       const dir = resolve(context.root, requireArg(context, 0, 'dir'))
       if (!existsSync(join(dir, 'index.json'))) throw new UsageError(`No registry at ${dir}. Run \`fellow registry:init ${dir}\`.`)
-      const server = serveRegistry(dir, { port: Number(context.flags.port ?? 4873), hostname: String(context.flags.host ?? '127.0.0.1'), token: process.env.FELLOW_REGISTRY_TOKEN })
+      const port = parsePort(context.flags.port, 4873)
+      const hostname = String(context.flags.host ?? '127.0.0.1')
+      let server: ReturnType<typeof serveRegistry>
+      try {
+        server = serveRegistry(dir, { port, hostname, token: process.env.FELLOW_REGISTRY_TOKEN })
+      } catch (cause) {
+        const failed = listenFailure(cause, { command: 'fellow registry:serve', hostname, port })
+        if (failed) return failed
+        throw cause
+      }
       if (!context.json) console.log(`Serving ${dir} at ${server.url} ${process.env.FELLOW_REGISTRY_TOKEN ? '(token required)' : paint.yellow('(no token)')} · Ctrl+C to stop`)
       await new Promise<void>((done) => {
         process.once('SIGINT', done)

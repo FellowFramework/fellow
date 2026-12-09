@@ -6,7 +6,7 @@ import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, dat
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
-import { EXIT, UsageError, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
+import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
 
@@ -468,7 +468,7 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'openapi',
-    summary: 'Print the OpenAPI 3.1 document derived from the route contracts.',
+    summary: 'Print the OpenAPI 3.2.1 document derived from the route contracts.',
     usage: 'fellow openapi',
     async run(context) {
       const project = await loadProject(context.root)
@@ -554,19 +554,29 @@ export const projectCommands: Command[] = [
       { name: 'no-hmr', type: 'boolean', description: 'Reload the page on every change instead of hot updates.' },
     ],
     async run(context) {
+      const port = parsePort(context.flags.port ?? process.env.PORT, 3000, context.flags.port !== undefined ? '--port' : 'PORT')
+      const hostname = String(context.flags.host ?? 'localhost')
       writeClientTypes(context, await loadProject(context.root))
       const refreshClientTypes = async () => {
         const project = await loadProject(context.root)
         if (!hasErrors(project.diagnostics)) writeClientTypes(context, project)
       }
       const { startDev } = await import('@fellowframework/build')
-      const dev = await startDev(context.root, {
-        port: Number(context.flags.port ?? process.env.PORT ?? 3000),
-        hostname: String(context.flags.host ?? 'localhost'),
-        hmr: !context.flags['no-hmr'],
-        onRoutesChanged: refreshClientTypes,
-        onPagesChanged: refreshClientTypes,
-      })
+      let dev: Awaited<ReturnType<typeof startDev>>
+      try {
+        dev = await startDev(context.root, {
+          port,
+          hostname,
+          hmr: !context.flags['no-hmr'],
+          log: context.json ? (line) => console.error(`[fellow] ${line}`) : undefined,
+          onRoutesChanged: refreshClientTypes,
+          onPagesChanged: refreshClientTypes,
+        })
+      } catch (cause) {
+        const failed = listenFailure(cause, { command: 'fellow dev', hostname, port })
+        if (failed) return failed
+        throw cause
+      }
       await new Promise<void>((done) => {
         for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => done())
       })

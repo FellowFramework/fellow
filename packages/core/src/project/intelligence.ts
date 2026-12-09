@@ -332,16 +332,19 @@ export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = 
 
 export type Intelligence = ReturnType<typeof buildIntelligence>
 
-/** OpenAPI 3.1 document derived from the route contracts. */
+/** OpenAPI 3.2.1 document derived from the route contracts (https://spec.openapis.org/oas/v3.2.1.html). */
 export function buildOpenApi(project: Project, info: { title: string; version: string }) {
   const paths: Record<string, Record<string, unknown>> = {}
+  const tags: { name: string; summary?: string; description?: string; kind: 'nav' }[] = []
   const errorResponse = {
     description: 'Error',
     content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
   }
   for (const module of project.modules) {
+    let hasApiRoutes = false
     for (const { contract: c } of module.routes) {
       if (isPage(c)) continue
+      hasApiRoutes = true
       const contract = c as RouteContract
       const path = contract.path.replace(/:([^/]+)/g, '{$1}')
       const parameters: unknown[] = []
@@ -356,19 +359,24 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
         }
       }
       const secured = contract.access !== 'public'
+      const status = contract.status ?? 200
+      const successResponse =
+        status === 204
+          ? { description: 'No Content' }
+          : {
+              description: 'Success',
+              content: { 'application/json': { schema: toJsonSchema(contract.output, 'output') } },
+            }
       ;(paths[path] ??= {})[contract.method.toLowerCase()] = {
         operationId: contract.id,
-        summary: contract.summary,
+        ...(contract.summary && { summary: contract.summary }),
         tags: [module.id],
-        parameters,
+        ...(parameters.length > 0 && { parameters }),
         ...(contract.input?.body && {
           requestBody: { required: true, content: { 'application/json': { schema: toJsonSchema(contract.input.body, 'input') } } },
         }),
         responses: {
-          [String(contract.status ?? 200)]: {
-            description: 'Success',
-            content: { 'application/json': { schema: toJsonSchema(contract.output, 'output') } },
-          },
+          [String(status)]: successResponse,
           ...(secured && { '401': errorResponse, '403': errorResponse }),
           ...((contract.input?.body || contract.input?.params || contract.input?.query) && { '422': errorResponse }),
         },
@@ -377,10 +385,19 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
         'x-fellow-errors': contract.errors ?? [],
       }
     }
+    if (hasApiRoutes) {
+      tags.push({
+        name: module.id,
+        ...(module.manifest?.name && { summary: module.manifest.name }),
+        ...(module.manifest?.description && { description: module.manifest.description }),
+        kind: 'nav',
+      })
+    }
   }
   return {
-    openapi: '3.1.0',
+    openapi: '3.2.1',
     info,
+    ...(tags.length > 0 && { tags }),
     paths,
     components: {
       securitySchemes: {

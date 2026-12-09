@@ -6,7 +6,7 @@ typed directly from the server contracts. `@fellowframework/build` compiles `.ts
 and Nitro 3: no Vite, no Node.js, no Next.js.
 
 ```bash
-bunx @fellowframework/cli new studio --template react
+bunx @fellowframework/cli new studio --frontend react # add --template saas for multi-tenant auth (--template react also works)
 cd studio && bun install
 bun fellow types && bun fellow doctor
 bun fellow check --tests && bun fellow dev
@@ -120,7 +120,7 @@ async function publishDocument(id: string) {
 
 You can still connect an external React app (Next.js, React Router, Vite) to a headless Fellow API
 (`fellow new my-api --template api`). Import schemas from `@fellowframework/core/contracts` (browser-safe), generate
-OpenAPI 3.1 with `fellow openapi`, and host on the same origin (or behind a reverse proxy) when using session cookies.
+OpenAPI 3.2.1 with `fellow openapi`, and host on the same origin (or behind a reverse proxy) when using session cookies.
 
 `<fellow-ask>` from `@fellowframework/ask` is a custom element and works directly inside React 19.3: import
 `@fellowframework/ask/element` and render `<fellow-ask>` (`fellow docs knowledge`).

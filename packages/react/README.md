@@ -5,7 +5,7 @@ a client typed from the server contracts, `useForm` with the server's schemas, `
 and `useChannel`.
 
 ```bash
-bunx @fellowframework/cli new my-app --template react
+bunx @fellowframework/cli new my-app --frontend react  # add --template saas for multi-tenant auth
 cd my-app && bun install
 bun fellow types && bun fellow doctor
 bun fellow check --tests && bun fellow dev

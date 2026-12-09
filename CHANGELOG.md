@@ -3,6 +3,19 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.33 (2026-12-09)
+
+### Features
+
+- **Separate `--template` from `--frontend` in `fellow new` and Stack Advisor (ADR 0035):** `--template` now selects one of five canonical application shapes (`web`, `saas`, `astro`, `api`, `module`), while `--frontend vue|react` chooses the Inertia v3 front end (default `vue`) for `web`, `saas` and `module`. This enables `fellow new app --template saas --frontend react` and `fellow new mod --template module --frontend react` with full React 19 scaffolding (`Login.tsx`, `moduleActivation: true`, PostgreSQL `.env.example`). `--template react` and `--template vue` remain accepted as shorthands for `--template web --frontend react|vue`, and conflicting or invalid combinations fail with exit 2. `quickstartCommands` also accepts an optional `frontend` parameter.
+- **OpenAPI 3.2.1 (`fellow openapi`):** upgraded `buildOpenApi` to emit OpenAPI `3.2.1` ([spec](https://spec.openapis.org/oas/v3.2.1.html)) with native OpenAPI 3.2 top-level module `tags` (`name`, `summary`, `description`, `kind: "nav"`), omitting empty `parameters` and undefined `summary`, and emitting a bodyless `204` response (`No Content`).
+
+### Fixes
+
+- **`fellow dev` and `fellow registry:serve` exit 3 (`FW-ENV-007`) on bind/listen failures:** starting a server on an occupied port (`EADDRINUSE`), a privileged port (`EACCES` on `listen`) or an unavailable interface (`EADDRNOTAVAIL`) now reports an environment diagnostic (`FW-ENV-007`, exit 3) with a `--port`/`--host` suggestion instead of falling through to `FW-CLI-070` ("bug in Fellow"). Invalid `--port` values fail with exit 2 (`FW-CLI-001`), `fellow dev --json` writes `[fellow]` startup logs to stderr so stdout stays valid JSON, and `startDev` closes Nitro/server handles cleanly on boot failure.
+- **`saas` + `auth: 'oidc'` scaffolding:** `renderAppTs` and `templateFiles` now honour `answers.auth === 'oidc'` on `saas` blueprints (emitting `loginPath: '/api/oidc/login'` and `modules/oidc` without `modules/accounts`), and `stack.ts` reads `answers.frontend` directly instead of inferring Vue vs React from `template`.
+- Standardized front-end guides (`vue.md`, `react.md`, `astro.md`), package READMEs, `fellow-architect` skill and diagnostics reference (`FW-ENV-006`, `FW-ENV-007`, `FW-CLI-070`).
+
 ## 1.0.0-alpha.32 (2026-12-09)
 
 ### Features

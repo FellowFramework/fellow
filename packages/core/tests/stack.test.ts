@@ -101,10 +101,26 @@ test('validates all FW-STACK-001 through FW-STACK-007 diagnostics', () => {
 
   const d6 = planStack({ answers: { kind: 'web-app', frontend: 'react', database: 'none', auth: 'none' }, useDefaults: true })
   expect(d6.status).toBe('ready')
-  expect(d6.blueprint?.template).toBe('react')
+  expect(d6.blueprint?.template).toBe('web')
+  expect(d6.blueprint?.answers.frontend).toBe('react')
   expect(d6.diagnostics.map((d) => d.id)).toContain('FW-STACK-006')
   expect(d6.blueprint?.packages.map((p) => p.name)).toContain('@fellowframework/react')
+  expect(d6.blueprint?.packages.map((p) => p.name)).not.toContain('@fellowframework/vue')
   expect(d6.blueprint?.limits.some((l) => l.includes('@fellowframework/react'))).toBe(true)
+
+  const reactSaas = planStack({ answers: { kind: 'saas', frontend: 'react' }, useDefaults: true })
+  expect(reactSaas.status).toBe('ready')
+  expect(reactSaas.blueprint?.template).toBe('saas')
+  expect(reactSaas.blueprint?.answers.frontend).toBe('react')
+  expect(reactSaas.blueprint?.packages.map((p) => p.name)).toContain('@fellowframework/react')
+  expect(reactSaas.blueprint?.packages.map((p) => p.name)).not.toContain('@fellowframework/vue')
+
+  const reactMod = planStack({ answers: { kind: 'module', frontend: 'react' }, useDefaults: true })
+  expect(reactMod.status).toBe('ready')
+  expect(reactMod.blueprint?.template).toBe('module')
+  expect(reactMod.blueprint?.answers.frontend).toBe('react')
+  expect(reactMod.blueprint?.packages.map((p) => p.name)).toContain('@fellowframework/react')
+  expect(reactMod.blueprint?.packages.map((p) => p.name)).not.toContain('@fellowframework/vue')
 
   const d7 = planStack({ answers: { kind: 'web-app', frontend: 'astro', database: 'postgres', deploy: 'bun-server' }, useDefaults: true })
   expect(d7.status).toBe('ready')

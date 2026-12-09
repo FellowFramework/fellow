@@ -370,3 +370,83 @@ test('make:auth --oidc adds the OIDC variables to .env.example once, keeping wha
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('listenFailure and parsePort classify bind errors as FW-ENV-007 (exit 3) without hiding real bugs', async () => {
+  const { listenFailure, parsePort, UsageError } = await import('../src/runtime')
+  expect(parsePort(undefined, 3000)).toBe(3000)
+  expect(parsePort('3001', 3000)).toBe(3001)
+  expect(parsePort('0', 3000)).toBe(0)
+  expect(() => parsePort('abc', 3000)).toThrow(UsageError)
+  expect(() => parsePort('-1', 3000)).toThrow(UsageError)
+  expect(() => parsePort('70000', 3000)).toThrow(UsageError)
+
+  const inUse = listenFailure(Object.assign(new Error('Failed to start server.'), { code: 'EADDRINUSE', syscall: 'listen' }), {
+    command: 'fellow dev',
+    hostname: 'localhost',
+    port: 3000,
+  })
+  expect(inUse).toMatchObject({
+    exitCode: 3,
+    data: { code: 'EADDRINUSE', hostname: 'localhost', port: 3000 },
+    diagnostics: [{ id: 'FW-ENV-007', severity: 'error', suggestion: expect.stringContaining('fellow dev --port 3001') }],
+  })
+
+  const wrapped = listenFailure(new Error('outer', { cause: Object.assign(new Error('busy'), { code: 'EADDRINUSE', syscall: 'listen' }) }))
+  expect(wrapped?.exitCode).toBe(3)
+  expect(wrapped?.diagnostics?.[0]?.id).toBe('FW-ENV-007')
+
+  const eaccesListen = listenFailure(Object.assign(new Error('denied'), { code: 'EACCES', syscall: 'listen' }), { command: 'fellow dev', hostname: 'localhost', port: 80 })
+  expect(eaccesListen?.exitCode).toBe(3)
+  expect(eaccesListen?.diagnostics?.[0]?.id).toBe('FW-ENV-007')
+  // Non-listen EACCES (e.g. filesystem) must not be misclassified as a port bind error.
+  expect(listenFailure(Object.assign(new Error('denied'), { code: 'EACCES', syscall: 'open' }))).toBeNull()
+
+  const notAvail = listenFailure(Object.assign(new Error('not available'), { code: 'EADDRNOTAVAIL', syscall: 'listen' }), { command: 'fellow dev', hostname: '203.0.113.1', port: 3000 })
+  expect(notAvail?.exitCode).toBe(3)
+  expect(notAvail?.diagnostics?.[0]?.id).toBe('FW-ENV-007')
+
+  expect(listenFailure(new Error('unrelated internal bug'))).toBeNull()
+})
+
+test('fellow dev and registry:serve exit 3 (FW-ENV-007) with clean --json when the port is occupied', async () => {
+  const examplesRecords = join(import.meta.dir, '../../../examples/records')
+  const blocker = Bun.serve({ port: 0, hostname: 'localhost', fetch: () => new Response('busy') })
+  const port = blocker.port!
+  const regDir = join(import.meta.dir, `.tmp-reg-busy-${process.pid}`)
+  try {
+    // 1. Invalid --port exits 2 (usage error).
+    const badPort = Bun.spawn(['bun', bin, 'dev', '--cwd', examplesRecords, '--port', 'not-a-port', '--json'], { stdout: 'pipe', stderr: 'pipe' })
+    const badPayload = JSON.parse(await new Response(badPort.stdout).text()) as { exitCode: number; diagnostics: { id: string }[] }
+    expect(await badPort.exited).toBe(2)
+    expect(badPayload.diagnostics[0]!.id).toBe('FW-CLI-001')
+
+    // 2. Occupied port in `fellow dev` exits 3 (FW-ENV-007), never 70 (FW-CLI-070), and keeps --json stdout pure.
+    const devProc = Bun.spawn(['bun', bin, 'dev', '--cwd', examplesRecords, '--port', String(port), '--json'], { stdout: 'pipe', stderr: 'pipe' })
+    const devStdout = await new Response(devProc.stdout).text()
+    expect(await devProc.exited).toBe(3)
+    const devPayload = JSON.parse(devStdout) as { ok: boolean; exitCode: number; data: { code: string; port: number }; diagnostics: { id: string; message: string; suggestion: string }[] }
+    expect(devPayload.ok).toBe(false)
+    expect(devPayload.exitCode).toBe(3)
+    expect(devPayload.data).toMatchObject({ code: 'EADDRINUSE', port })
+    expect(devPayload.diagnostics[0]!.id).toBe('FW-ENV-007')
+    expect(devPayload.diagnostics[0]!.message).toContain(`localhost:${port}`)
+    expect(devPayload.diagnostics[0]!.suggestion).toContain(`--port ${port + 1}`)
+
+    // 3. Occupied port in `fellow registry:serve` also exits 3 (FW-ENV-007).
+    const init = Bun.spawn(['bun', bin, 'registry:init', regDir, '--json'], { stdout: 'pipe', stderr: 'pipe' })
+    expect(await init.exited).toBe(0)
+    const regBlocker = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('busy') })
+    try {
+      const regProc = Bun.spawn(['bun', bin, 'registry:serve', regDir, '--port', String(regBlocker.port), '--host', '127.0.0.1', '--json'], { stdout: 'pipe', stderr: 'pipe' })
+      const regPayload = JSON.parse(await new Response(regProc.stdout).text()) as { ok: boolean; exitCode: number; diagnostics: { id: string }[] }
+      expect(await regProc.exited).toBe(3)
+      expect(regPayload.ok).toBe(false)
+      expect(regPayload.diagnostics[0]!.id).toBe('FW-ENV-007')
+    } finally {
+      regBlocker.stop(true)
+    }
+  } finally {
+    blocker.stop(true)
+    rmSync(regDir, { recursive: true, force: true })
+  }
+}, 30_000)

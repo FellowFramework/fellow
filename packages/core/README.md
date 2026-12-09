@@ -27,7 +27,7 @@ export default defineRoute({
 ```
 
 The pipeline checks authentication, the permission and the tenant, validates input and output, and runs the
-handler inside the tenant's context. The same contract becomes OpenAPI 3.1, the typed client and agent context.
+handler inside the tenant's context. The same contract becomes OpenAPI 3.2.1, the typed client and agent context.
 
 ## FAQ
 

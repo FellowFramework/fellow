@@ -28,6 +28,28 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.33
+
+- **`fellow new` separates `--template` from `--frontend` ([ADR 0035](adr/0035-separate-templates-from-frontend.md)).**
+  `--template` now has five canonical application shapes (`web`, `saas`, `astro`, `api`, `module`) and
+  `--frontend vue|react` selects the Inertia adapter for `web`, `saas` and `module` (default `vue`), enabling
+  `fellow new app --template saas --frontend react` and `fellow new mod --template module --frontend react`.
+  Existing commands using `--template react` (and `--template vue`) keep working as shorthands for
+  `--template web --frontend react|vue`. In Stack Advisor JSON (`fellow stack --json`, `fellow_plan_stack`), React
+  web apps now report `blueprint.template: "web"` with `blueprint.answers.frontend: "react"` (and React SaaS reports
+  `"saas"` + `"react"`).
+
+- **`fellow openapi` now emits OpenAPI 3.2.1 ([spec](https://spec.openapis.org/oas/v3.2.1.html)).** `buildOpenApi`
+  sets `openapi: "3.2.1"`, emits native OpenAPI 3.2 top-level module `tags` (`name`, `summary`, `description`,
+  `kind: "nav"`), omits empty `parameters`, and emits a bodyless `204` response (`No Content`). OpenAPI 3.2 is
+  backwards-compatible with 3.1 JSON Schema Draft 2020-12 tooling.
+
+- **`fellow dev` and `fellow registry:serve` exit 3 (`FW-ENV-007`) when a port cannot be bound.** Starting a server
+  on an occupied port (`EADDRINUSE`), a privileged port (`EACCES` on `listen`), or an unavailable interface
+  (`EADDRNOTAVAIL`) now reports an environment error (`FW-ENV-007`, exit 3) with a `--port` / `--host` suggestion
+  instead of falling through to `FW-CLI-070` ("bug in Fellow"), invalid `--port` values fail with exit 2 (`FW-CLI-001`),
+  and `fellow dev --json` writes `[fellow]` startup logs to stderr so stdout stays valid JSON.
+
 ## 1.0.0-alpha.32
 
 - **External Bearer authenticators (`bearer` in `app.ts`, [ADR 0034](adr/0034-external-bearer-authenticators.md)).**

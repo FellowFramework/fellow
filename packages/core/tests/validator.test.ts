@@ -54,6 +54,8 @@ test('intelligence and OpenAPI are derived from the contracts and are determinis
   expect(JSON.stringify(buildIntelligence(await loadProject(root)))).toBe(JSON.stringify(intel))
 
   const openapi = buildOpenApi(project, { title: 'fixture', version: '1.0.0' })
+  expect(openapi.openapi).toBe('3.2.1')
+  expect(openapi.tags).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'billing', kind: 'nav' })]))
   const operation = openapi.paths['/api/billing/invoices/{id}/pay']!.post as Record<string, unknown>
   expect(operation.operationId).toBe('payments.pay')
   expect(operation['x-fellow-permission']).toBe('billing.invoice.pay')

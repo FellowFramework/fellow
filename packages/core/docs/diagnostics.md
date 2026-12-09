@@ -68,6 +68,8 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |
 | FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript) |
 | FW-ENV-005 | error | A service became unavailable while tests ran (infrastructure failure) |
+| FW-ENV-006 | error | The type checker exited with an error without reporting diagnostics, so types were not verified |
+| FW-ENV-007 | error | Cannot bind a local server port (`EADDRINUSE`, `EACCES` on listen, or `EADDRNOTAVAIL` in `fellow dev` or `fellow registry:serve`; exit 3) |
 | FW-TASK-001 | error | Task plan is malformed or has empty fields |
 | FW-TASK-002 | error | Task plan has an unresolved ambiguity |
 | FW-TASK-003 | error | Requirement without acceptance criterion |
@@ -101,6 +103,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-UPG-003 | warning | A `@fellowframework/*` range in `package.json` is newer than the CLI (or not comparable), so `fellow upgrade` leaves it unchanged; update `@fellowframework/cli` |
 | FW-BUILD-001 | error | `fellow build` failed; for the client bundle the message lists each error as `file:line:column: reason` with the source line |
 | FW-CLI-001 | error | Invalid command usage |
+| FW-CLI-070 | error | Uncaught internal CLI error (exit 70 — a bug in Fellow itself) |
 | FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |
 | FW-STACK-001 | error | Multi-tenant isolation requires PostgreSQL 19 (forced row-level security) |
 | FW-STACK-002 | error | Selected database-backed features (sessions, database notifications, jobs, workflows, schedules) require PostgreSQL 19 |

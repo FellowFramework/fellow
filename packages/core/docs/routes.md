@@ -135,7 +135,7 @@ export default defineRoute({
 - On the server, Zod schemas are compiled on their first use (`z.compile`): same results, several times faster.
   `FELLOW_ZOD_COMPILE=0` turns it off.
 - Validation issues keep Fellow's shape (`path`, `code`, `message`); `code` is the library's own.
-- OpenAPI and agent context need JSON Schema: Zod and ArkType provide it; wrap Valibot schemas with
+- OpenAPI 3.2.1 (`fellow openapi`) and agent context need JSON Schema: Zod and ArkType provide it; wrap Valibot schemas with
   `toStandardJsonSchema` from `@valibot/to-json-schema`. Otherwise the schema is documented as `{}` (any value).
 - Make an ArkType `output` drop undeclared keys (`'+': 'delete'`) and a Valibot one use `v.object` (which strips)
   rather than `v.looseObject`, so fields outside the contract never leave the server.

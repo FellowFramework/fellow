@@ -33,7 +33,7 @@ When `status === "needs-input"`:
 
 Before running any mutating command, summarize the resulting `blueprint`:
 
-- **Template & front end:** `web` (Vue 3 Inertia v3), `saas` (Vue 3 + multi-tenant accounts), `react` (React 19.3 Inertia v3 via `@fellowframework/react`), `astro`, `api` (headless API) or `module`. Both Vue 3 and React 19 support opt-in SSR with client hydration (`ssr: true` in `app.ts`).
+- **Template & front end:** `web` (Inertia v3 web app), `saas` (multi-tenant app + `accounts`), `astro`, `api` (headless typed API with OpenAPI 3.2.1) or `module`. For `web`, `saas` and `module`, choose `--frontend vue` (Vue 3, default) or `--frontend react` (React 19.3 via `@fellowframework/react`). Both Vue 3 and React 19 support opt-in SSR with client hydration (`ssr: true` in `app.ts`).
 - **Services & packages:** only what the project actually needs (PostgreSQL 19 or none, memory or Redis cache, local or S3/R2/MinIO storage, SMTP/database/webhook notifications, jobs/workflows/schedules/SSE, `@fellowframework/ask`, optional `docker-compose.yml`).
 - **AI instruction files:** confirm which assistant(s) are in use (`claude` → `CLAUDE.md`, `qwen` → `QWEN.md`, `codex` → `AGENTS.md`, `gemini` → `GEMINI.md`).
 - **Honest limits:** always mention every item in `blueprint.limits` and info/warning diagnostics (`FW-STACK-004`, `FW-STACK-005`, `FW-STACK-006`, `FW-STACK-007`), such as opt-in SSR (`ssr: true`), multi-instance Redis/S3 requirements, or Astro server endpoints needing a Bun runtime.
@@ -61,7 +61,7 @@ cd <name> && bun install
 
 Then follow the blueprint's `commands.setup` and `commands.verify`:
 
-- For Vue and React templates: `bun fellow types`.
+- For Vue and React apps: `bun fellow types`.
 - If `.env.example` lists variables: `cp .env.example .env` (and start `docker compose up -d` if `docker-compose.yml` was generated).
 - For non-Astro apps: `bun fellow agent:check`, `bun fellow doctor`, `bun fellow migrate` (when using PostgreSQL 19), and `bun fellow check --tests`.
 - For Astro sites: `bun fellow agent:check`, `bun run build` and `bun run check`.

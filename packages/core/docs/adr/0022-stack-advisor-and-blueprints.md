@@ -1,6 +1,6 @@
 # ADR 0022 — Stack Advisor and blueprints
 
-**Status:** accepted.
+**Status:** accepted; amended by [ADR 0035](0035-separate-templates-from-frontend.md) (templates separated from `--frontend vue|react`).
 
 ## Context
 

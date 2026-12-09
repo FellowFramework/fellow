@@ -26,7 +26,7 @@ since stdout carries the MCP protocol.
 |---|---|
 | `fellow help [command]` | List commands, arguments and options (machine-readable with `--json`) |
 | `fellow stack [--answers <json>] [--kind ...] [--assistants ...] [--defaults] [--write <file>]` | Interactive or `--json` Stack Advisor: plan a new stack or evolve an existing project (see ADR 0022) |
-| `fellow new <name> [--template web\|saas\|astro\|react\|api\|module] [--stack <file-or-json>] [--assistants ...] [--locale en\|pt-BR\|es] [--module]` | Create an application from a template or a Stack Advisor blueprint (see `fellow docs getting-started`) |
+| `fellow new <name> [--template web\|saas\|astro\|api\|module] [--frontend vue\|react] [--stack <file-or-json>] [--assistants ...] [--locale en\|pt-BR\|es] [--module]` | Create an application from a template or a Stack Advisor blueprint (`--template vue`/`react` also work as shorthands; see `fellow docs getting-started`) |
 | `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static] [--sourcemap none\|external\|linked]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (source maps off by default; see `fellow docs deployment`) |
 | `fellow types` | Generate `src/fellow.gen.ts`: typed route table, `api` client and lazy `pages` map (Vue or React) |
 | `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` (or `tsc --noEmit --runExternalCode` when `tsconfig.json` uses TS 7.1 `contentMappers`, with `tsc` fallback) and optionally tests |
@@ -36,7 +36,7 @@ since stdout carries the MCP protocol.
 | `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
 | `fellow migrate:status` | State of every migration |
 | `fellow intel [--module <id>] [--write]` | Project Intelligence map (active stack, modules, routes, schemas, permissions, tables, tests); `--module` limits it to one module |
-| `fellow openapi` | OpenAPI 3.1 document from the route contracts |
+| `fellow openapi` | OpenAPI 3.2.1 document from the route contracts |
 | `fellow knowledge [--source docs\|contracts]` | What the application says about itself (`docs/` and the contracts) as Markdown sections; see `fellow docs knowledge` |
 | `fellow context <terms> [--pack] [--budget n]` | Multilingual (11 languages) ranked context; `--pack` returns excerpts with 1-hop AST import expansion and origin within a token budget |
 | `fellow docs:check [paths...] [--framework]` | Detect outdated documentation (Markdown, text or HTML files) |

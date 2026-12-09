@@ -56,6 +56,10 @@ afterAll(() => rmSync(base, { recursive: true, force: true }))
 
 test('every template scaffolds an application that passes check (rules and types)', async () => {
   expect((await fellow(null, 'new', 'x', '--template', 'nope', '--dir', join(base, 'nope'))).exitCode).toBe(2)
+  expect((await fellow(null, 'new', 'x', '--frontend', 'svelte', '--dir', join(base, 'bad-fe'))).exitCode).toBe(2)
+  expect((await fellow(null, 'new', 'x', '--template', 'react', '--frontend', 'vue', '--dir', join(base, 'conflict-fe'))).exitCode).toBe(2)
+  expect((await fellow(null, 'new', 'x', '--template', 'api', '--frontend', 'react', '--dir', join(base, 'api-fe'))).exitCode).toBe(2)
+  expect((await fellow(null, 'new', 'x', '--template', 'astro', '--frontend', 'vue', '--dir', join(base, 'astro-fe'))).exitCode).toBe(2)
   for (const template of ['web', 'saas', 'module']) {
     const dir = join(base, template)
     const created = await fellow(null, 'new', `demo_${template}`, '--template', template, '--workspace', '--dir', dir)
@@ -113,11 +117,12 @@ test('every template scaffolds an application that passes check (rules and types
   expect(readFileSync(join(astroDir, 'src/pages/index.astro'), 'utf8')).toContain('<fellow-ask')
   expect(readFileSync(join(astroDir, 'package.json'), 'utf8')).toContain('@fellowframework/ask')
 
-  // React 19.3 + Inertia v3 template (`@fellowframework/react`): zero Vue, typed api + lazy .tsx pages, passes validator, native `bun check`, tests and generators
+  // React 19.3 + Inertia v3 (`--template react` shorthand maps to `template: 'web', frontend: 'react'`): zero Vue, typed api + lazy .tsx pages, passes validator, native `bun check`, tests and generators
   const reactDir = join(base, 'react')
   const createdReact = await fellow(null, 'new', 'demo_react', '--template', 'react', '--assistants', 'qwen', '--workspace', '--dir', reactDir)
   expect(createdReact.exitCode).toBe(0)
-  expect(createdReact.result.data.template).toBe('react')
+  expect(createdReact.result.data.template).toBe('web')
+  expect(createdReact.result.data.frontend).toBe('react')
   expect(existsSync(join(reactDir, 'src/main.tsx'))).toBe(true)
   expect(existsSync(join(reactDir, 'modules/home/pages/Welcome.tsx'))).toBe(true)
   expect(existsSync(join(reactDir, 'modules/home/routes/welcome.page.ts'))).toBe(true)
@@ -152,6 +157,36 @@ test('every template scaffolds an application that passes check (rules and types
   const devStatus = await fellow(reactDir, 'dev:status')
   expect(devStatus.exitCode).toBe(0)
   expect(devStatus.result.data.running).toBe(false)
+
+  // Symmetric `--template vue` shorthand, plus `--template saas --frontend react` and `--template module --frontend react`.
+  const vueAliasDir = join(base, 'vue-alias')
+  const createdVueAlias = await fellow(null, 'new', 'demo_vue', '--template', 'vue', '--workspace', '--dir', vueAliasDir)
+  expect(createdVueAlias.exitCode).toBe(0)
+  expect(createdVueAlias.result.data).toMatchObject({ template: 'web', frontend: 'vue' })
+  expect(readFileSync(join(vueAliasDir, 'package.json'), 'utf8')).toContain('@fellowframework/vue')
+
+  const reactSaasDir = join(base, 'react-saas')
+  const createdReactSaas = await fellow(null, 'new', 'demo_react_saas', '--template', 'saas', '--frontend', 'react', '--workspace', '--dir', reactSaasDir)
+  expect(createdReactSaas.exitCode).toBe(0)
+  expect(createdReactSaas.result.data).toMatchObject({ template: 'saas', frontend: 'react' })
+  expect(existsSync(join(reactSaasDir, 'modules/accounts/pages/Login.tsx'))).toBe(true)
+  expect(existsSync(join(reactSaasDir, 'modules/accounts/pages/Login.vue'))).toBe(false)
+  expect(readFileSync(join(reactSaasDir, 'app.ts'), 'utf8')).toContain('moduleActivation: true')
+  expect(readFileSync(join(reactSaasDir, '.env.example'), 'utf8')).toContain('DATABASE_URL=')
+  expect(readFileSync(join(reactSaasDir, '.env.example'), 'utf8')).toContain('FELLOW_SECRET=')
+  linkReactModules(reactSaasDir)
+  const reactSaasCheck = await fellow(reactSaasDir, 'check')
+  expect({ exitCode: reactSaasCheck.exitCode, diagnostics: reactSaasCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+
+  const reactModDir = join(base, 'react-module')
+  const createdReactMod = await fellow(null, 'new', 'demo_react_mod', '--template', 'module', '--frontend', 'react', '--module', 'billing', '--workspace', '--dir', reactModDir)
+  expect(createdReactMod.exitCode).toBe(0)
+  expect(createdReactMod.result.data).toMatchObject({ template: 'module', frontend: 'react' })
+  expect(existsSync(join(reactModDir, 'modules/billing/module.ts'))).toBe(true)
+  expect(existsSync(join(reactModDir, 'src/main.tsx'))).toBe(true)
+  linkReactModules(reactModDir)
+  const reactModCheck = await fellow(reactModDir, 'check')
+  expect({ exitCode: reactModCheck.exitCode, diagnostics: reactModCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
 
   // Auto-detection of active coding assistant from environment (e.g. QWEN_CODE=1 → QWEN.md, CLAUDECODE=1 → CLAUDE.md)
   const autoQwenDir = join(base, 'auto-qwen')

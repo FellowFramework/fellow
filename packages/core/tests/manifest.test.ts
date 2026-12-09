@@ -35,6 +35,25 @@ test('quickstartCommands and explainExitCode derive from the manifest', () => {
     template: 'web',
     commands: expect.arrayContaining(['bunx @fellowframework/cli new shop --template web', 'cd shop']),
   })
+  expect(quickstartCommands(FELLOW_MANIFEST, 'saas', 'studio', 'react')).toMatchObject({
+    template: 'saas',
+    frontend: 'react',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new studio --template saas --frontend react', 'cd studio']),
+  })
+  expect(quickstartCommands(FELLOW_MANIFEST, 'react', 'studio')).toMatchObject({
+    template: 'web',
+    frontend: 'react',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new studio --template web --frontend react']),
+  })
+  expect(quickstartCommands(FELLOW_MANIFEST, 'vue', 'shop')).toMatchObject({
+    template: 'web',
+    frontend: 'vue',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new shop --template web --frontend vue']),
+  })
+  expect(quickstartCommands(FELLOW_MANIFEST, 'api', 'ledger', 'react')).toMatchObject({
+    template: 'api',
+    commands: expect.arrayContaining(['bunx @fellowframework/cli new ledger --template api']),
+  })
   expect(quickstartCommands(FELLOW_MANIFEST, 'unknown', 'Bad Name')).toMatchObject({
     template: 'saas',
     commands: expect.arrayContaining(['bunx @fellowframework/cli new my-app --template saas']),
