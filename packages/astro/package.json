@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/astro",
-  "version": "1.0.0-alpha.36",
+  "version": "1.0.0-alpha.37",
   "description": "Fellow Framework Astro integration: framework documentation collection, generated agent routes, virtual:fellow manifest and Fellow routes as Astro endpoints. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/astro",

@@ -9,8 +9,8 @@ authors:
 repository-code: "https://github.com/FellowFramework/fellow"
 url: "https://fellow.run"
 license: MIT
-version: "1.0.0-alpha.36"
-date-released: "2026-12-09"
+version: "1.0.0-alpha.37"
+date-released: "2026-12-10"
 keywords:
   - framework
   - typescript

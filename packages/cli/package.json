@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/cli",
-  "version": "1.0.0-alpha.36",
+  "version": "1.0.0-alpha.37",
   "description": "Fellow Framework CLI and compact-JSON MCP server: Stack Advisor, generators, native bun check, 11-language context packs, live dev/schema introspection and diagnostics. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/cli",

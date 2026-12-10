@@ -77,6 +77,13 @@ test('the MCP endpoint serves the same tools to the official client, with struct
 
     const found = (await client.callTool({ name: 'shop_search', arguments: { query: 'shipping warehouse', limit: 1 } })) as { content: { text: string }[] }
     expect(found.content[0]!.text).toStartWith('## Shipping')
+    const linkedTool = searchTool(
+      createIndex('# Docs\n\n## Agents\n\nSource: https://fellow.run/docs/agents\nOverview.\n\n## Agents — Human approval\n\nNeeds a human.\n'),
+      { name: 'docs_search' },
+    )
+    const linkedOut = String(await linkedTool.run({ query: 'human approval', limit: 1 }))
+    expect(linkedOut).toContain('## Agents — Human approval')
+    expect(linkedOut).toContain('Source: https://fellow.run/docs/agents#human-approval')
     const state = await client.callTool({ name: 'shop_status', arguments: {} })
     expect(state.structuredContent).toEqual({ open: true, version: '1.2.3' })
     const stateText = (state.content as { text: string }[])[0]!.text

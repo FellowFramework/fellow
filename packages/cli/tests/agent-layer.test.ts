@@ -107,9 +107,15 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
     const existingMig = join(dir, 'modules/orders/migrations/0001_init.sql')
     writeFileSync(existingMig, 'create table orders_item (id uuid primary key);\n')
 
-    // Deny fellow approve (Antigravity camelCase & Claude Code snake_case)
+    // Deny fellow approve (Antigravity camelCase & Claude Code snake_case), while allowing read-only `approve list` and `approvals`.
     expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve migration.destructive x.sql' } } }, dir).decision).toBe('deny')
     expect(evaluatePreToolHook({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'fellow approve deploy.production prod' } }, dir).decision).toBe('deny')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve' } } }, dir).decision).toBe('deny')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve 53' } } }, dir).decision).toBe('deny')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve list && bun fellow approve 53' } } }, dir).decision).toBe('deny')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve list' } } }, dir).decision).toBe('allow')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approve list --pending --json' } } }, dir).decision).toBe('allow')
+    expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'bun fellow approvals --pending --json' } } }, dir).decision).toBe('allow')
 
     // Deny npm/npx/yarn/pnpm/node, allow bun and npm view/publish checks
     expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'run_command', args: { CommandLine: 'npm install zod' } } }, dir).decision).toBe('deny')

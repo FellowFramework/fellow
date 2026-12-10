@@ -29,6 +29,26 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.37
+
+- **Pending approvals discovery and faster `fellow approve` workflows.**
+  - `fellow approve` (with no arguments, in a terminal) now finds every pending approval across active tasks and walks
+    through them one by one with `[y/N]` confirmation.
+  - `fellow approve <task>` (for example `fellow approve 53` or `fellow approve 0053`) resolves a unique task prefix,
+    infers the task's pending approval(s) such as `auth.change` or `migration.destructive`, and prompts `[y/N]` without
+    retyping the action name.
+  - `fellow approvals --pending`, `fellow approvals --all` and the read-only alias `fellow approve list [--pending]`
+    list pending and/or recorded approvals (including `--json`, and allowed by the `PreToolUse` agent hook while
+    mutating `fellow approve` remains human-only).
+- **Complete CLI reference in `fellow docs cli` (`/docs/cli`).** Every one of the 105 CLI commands (plus `help` and
+  `version`) is now documented with its exact usage signature and every option, kept in sync by `bun run docs:cli` and
+  verified in the test suite.
+- **Clickable documentation links in `<fellow-ask>` (`@fellowframework/ask`).** `parseSections` now extracts leading
+  `Source: <url>` lines into `Section.url` (inheriting GitHub/Astro-compatible `#heading-slug` anchors for
+  `## Title — Heading` subsections, including ADRs) and rejects unsafe URL schemes. `<fellow-ask>` renders clickable
+  `::part(source-link)` anchors in both fallback passages and model-answer citations and dispatches a cancelable
+  `fellow-ask-navigate` event; `searchTool` also emits `Source: <url>` for MCP/WebMCP agents.
+
 ## 1.0.0-alpha.36
 
 - **Agent-first contract completions ([ADR 0037](adr/0037-agent-first-contract-completions-and-product-boundary.md)).**

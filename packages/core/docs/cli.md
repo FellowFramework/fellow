@@ -10,6 +10,20 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
+This page lists all 105 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+
+## Global options
+
+| Option | Type | Description |
+|---|---|---|
+| `--json` | boolean | Print a single compact JSON object: { ok, command, exitCode, data, diagnostics }. |
+| `--pretty` | boolean | Pretty-print --json output with indentation (for human inspection). |
+| `--cwd <dir>` | string | Project directory. Default: nearest directory containing modules/. |
+| `--help`, `-h` | boolean | Print usage and options for the given command. |
+| `--version` | boolean | Print the installed Fellow Framework version. |
+
+Global options are accepted anywhere before `--`. Everything after `--` is treated as a positional argument so free text (search queries, task requests) is never parsed as an option.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -20,97 +34,1191 @@ since stdout carries the MCP protocol.
 | 3 | Environment not ready: variables, database, missing tools |
 | 70 | Internal error (a bug in Fellow) |
 
-## Commands
+## Project and development
 
-| Command | Purpose |
-|---|---|
-| `fellow help [command]` | List commands, arguments and options (machine-readable with `--json`) |
-| `fellow stack [--answers <json>] [--kind ...] [--assistants ...] [--defaults] [--write <file>]` | Interactive or `--json` Stack Advisor: plan a new stack or evolve an existing project (see ADR 0022) |
-| `fellow new <name> [--template web\|saas\|astro\|api\|module] [--frontend vue\|react] [--stack <file-or-json>] [--assistants ...] [--locale en\|pt-BR\|es] [--module]` | Create an application from a template or a Stack Advisor blueprint (`--template vue`/`react` also work as shorthands; see `fellow docs getting-started`) |
-| `fellow dev` / `fellow dev:status [--errors] [--limit]` / `fellow build [--profile production\|compiled] [--target] [--preset bun\|static] [--sourcemap none\|external\|linked]` | Development server, live dev server telemetry/errors, and production builds into `.output/` (source maps off by default; see `fellow docs deployment`) |
-| `fellow types` | Generate `src/fellow.gen.ts`: typed route table, `api` client and lazy `pages` map (Vue or React) |
-| `fellow check [--tests [--affected]] [--strict] [--no-types]` | Architecture Validator, native `bun check` (or `tsc --noEmit --runExternalCode` when `tsconfig.json` uses TS 7.1 `contentMappers`, with `tsc` fallback) and optionally tests |
-| `fellow schema [--table <name>]` | Read-only PostgreSQL catalog introspection: tables, columns, indexes, foreign keys and row-level security policies |
-| `fellow test [files] [--affected] [--failed] [--task <id>] [--module <id>]` | Run tests with a structured report (code, environment, infrastructure) |
-| `fellow doctor` | Diagnose runtime, stack, configuration (framework variables and each module's `config.ts`), database (when used), services, tenant isolation and migrations |
-| `fellow migrate [--dry-run] [--allow-destructive]` | Apply migrations |
-| `fellow migrate:status` | State of every migration |
-| `fellow intel [--module <id>] [--write]` | Project Intelligence map (active stack, modules, routes, schemas, permissions, tables, tests); `--module` limits it to one module |
-| `fellow openapi` | OpenAPI 3.2.1 document from the route contracts |
-| `fellow knowledge [--source docs\|contracts]` | What the application says about itself (`docs/` and the contracts) as Markdown sections; see `fellow docs knowledge` |
-| `fellow context <terms> [--pack] [--budget n]` | Multilingual (11 languages) ranked context; `--pack` returns excerpts with 1-hop AST import expansion and origin within a token budget |
-| `fellow docs:check [paths...] [--framework]` | Detect outdated documentation (Markdown, text or HTML files) |
-| `fellow fix [--dry-run] [--id]` | Mechanical fixes for diagnostics |
-| `fellow task:new` / `task:check` / `task:evidence` / `task:list` | Task Planner and Evidence Report (see `fellow docs agents`); `task:new "<request>" --module <id> [--file <path>] --test "<test>"` writes a complete plan for a small change |
-| `fellow approve <action> <target>` / `fellow approvals` | Human approvals (interactive only) |
-| `fellow skills [name]` / `fellow skills:install` | Official agent skills |
-| `fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]` | Generate the layered `.agents/` (and native `.claude/`) architecture: scoped rules, skills, custom subagents and hooks |
-| `fellow agent:check [--strict]` | Validate `.agents/` and `.claude/` rules, skills, subagent tool allowlists, hooks schemas and docs drift (`FW-AGENT-001`..`FW-AGENT-006`) |
-| `fellow hook <pre-tool\|stop\|session-start> [--format auto\|antigravity\|claude]` | Execute deterministic AI-agent lifecycle hooks for Antigravity and Claude Code (stdin JSON -> stdout decision JSON; never exposed over MCP) |
-| `fellow mcp` | MCP server (stdio) |
-| `fellow docs [topic]` | Documentation and decisions (`adr/...`) of the installed version |
-| `fellow module:validate <id>` / `fellow module:graph` | Validate one module / dependency graph |
-| `fellow module:schema` | JSON Schema of the module manifest |
-| `fellow module:list [--tenant]` | Lifecycle of every module (installed version, status, tenants) |
-| `fellow module:upgrade <id> [--dry-run]` | Upgrade a module with `updatePolicy: 'manual'` |
-| `fellow module:enable <id>` / `module:disable <id>` | Enable or disable a module for every tenant |
-| `fellow module:activate <id> --tenant` / `module:deactivate <id> --tenant` | Per-tenant activation (no rebuild) |
-| `fellow module:suspend <id> --tenant [--resume]` | Suspend a module for a tenant |
-| `fellow module:uninstall <id>` | Mark uninstalled (needs `fellow approve module.uninstall <id>`) |
-| `fellow entitlement:grant <key> --tenant [--expires] [--source]` / `entitlement:revoke` / `entitlement:list` | Entitlements |
-| `fellow module:keygen` / `module:pack <id> [--sign] [--previous]` / `module:verify <tgz>` / `module:add <tgz> [--upgrade]` | Signed packages with integrity and contract versioning |
-| `fellow token --tenant <uuid> [--permission a.b.c] [--role r]` | Development access token (disabled in production); `--permission` and `--role` take a comma-separated list and may be repeated |
-| `fellow tenant:create <slug> --name` / `tenant:list` / `tenant:suspend` / `tenant:activate` | Tenant registry (see `fellow docs tenancy`) |
-| `fellow tenant:limits <tenant> [--set q=n] [--unset q]` | Per-tenant quota limits |
-| `fellow tenant:export <tenant> [--out]` | NDJSON export with manifest; needs `fellow approve tenant.cross <tenant-id>` |
-| `fellow flag:set <flag> (--on\|--off\|--clear) [--tenant] [--rollout]` / `flag:list` | Feature flags |
-| `fellow audit <tenant> [--action] [--actor] [--limit] [--verify]` | Audit log; `--verify` checks the hash chain |
-| `fellow retention:run [--dry-run] [--tenant <id\|slug>]` | Apply module retention policies per tenant (or selected `--tenant` ids/slugs) now, and prune finished jobs, workflows, events and expired sessions (`fellow work` already does it daily) |
-| `fellow work [--queue] [--concurrency] [--once] [--no-scheduler]` | Worker: jobs, durable event deliveries, workflows, cron schedules and the daily retention (see `fellow docs operations`) |
-| `fellow queue:status` / `queue:list [--status] [--name]` | Queue depth, live workers, jobs |
-| `fellow queue:retry <id>` / `queue:retry --dead [--name]` / `queue:cancel <id>` | Retry dead jobs, cancel pending ones |
-| `fellow workflow:list [--status] [--name] [--tenant]` / `workflow:show <id>` | Durable workflows and their step history |
-| `fellow workflow:signal <id> <signal> [--data]` / `workflow:cancel <id>` | Signal or cancel (with compensation) a workflow |
-| `fellow schedule:list` | Cron schedules and their next run |
-| `fellow errors [--hours] [--limit]` | Unexpected errors grouped by fingerprint |
-| `fellow diagnose <id>` | Explain a request id, error fingerprint, job or workflow: findings, code, causes, next steps |
-| `fellow backup [--out] [--schema-only]` / `backup:verify <file>` | pg_dump backup with SHA-256 manifest / integrity check |
-| `fellow restore <file>` | Restore a backup (needs `fellow approve backup.restore <file>`) |
-| `fellow registry:init <dir> [--name]` / `registry:serve <dir> [--port] [--host]` | Create a static module registry / serve it read-only over HTTP (see `fellow docs publishing`) |
-| `fellow registry:trust <fingerprint> [--registry]` | Trust a publisher key (interactive only) |
-| `fellow module:publish <tgz> [--registry] [--key]` | Publish a signed package (needs `fellow approve module.publish <tgz>`) |
-| `fellow module:install <id>[@range] [--registry] [--upgrade]` | Install from a registry: compatibility, dependencies, integrity, trusted signature, lockfile |
-| `fellow module:yank <id>@<version> --reason` / `module:outdated` | Withdraw a published version / installed modules with newer or yanked versions |
-| `fellow catalog [term] [--all] [--registry]` | Modules available in the configured registries |
-| `fellow upgrade:check` / `upgrade [--dry-run]` | Compatibility with the installed Fellow version / apply the automatic changes (see `fellow docs upgrading`) |
+Built-in helpers (`fellow help [command]`, `fellow version`) plus commands for creating, developing, validating, migrating, inspecting and upgrading a Fellow project.
+
+### `fellow help`
+
+List all CLI commands, or print the full usage, arguments and options of one command (machine-readable with `--json`).
+
+```bash
+fellow help [command]
+```
+
+### `fellow version`
+
+Print the installed Fellow Framework version (also available via `--version`).
+
+```bash
+fellow version
+```
+
+### `fellow new`
+
+Create a new Fellow application.
+
+```bash
+fellow new <name> [--template web|saas|astro|api|module] [--frontend vue|react] [--stack <file-or-json>] [--locale en|pt-BR|es] [--assistants claude,codex,qwen,gemini] [--module <id>] [--dir <path>]
+```
+
+- `--template <value>` — Application template: web, saas, astro, api, module (shorthands: vue, react). Default: web (or inferred from --stack).
+- `--frontend <value>` — Front-end adapter for web, saas and module templates: vue (default) or react.
+- `--stack <value>` — Path to a blueprint JSON file (from `fellow stack --write`) or inline StackAnswers JSON.
+- `--locale <value>` — UI language for generated pages: en (default), pt-BR, or es.
+- `--assistants <value>` — AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.
+- `--module <value>` — Module id for --template module. Default: the application name.
+- `--dir <value>` — Target directory. Default: ./<name>.
+- `--workspace` — Depend on Fellow through workspace:* (developing Fellow itself).
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite existing files.
+
+### `fellow stack`
+
+Plan a new Fellow stack or evolve the current project interactively or via --json.
+
+```bash
+fellow stack [--answers <json-or-file>] [--kind ...] [--frontend ...] [--database ...] [--defaults] [--write <file>]
+```
+
+- `--answers <value>` — JSON object or path to a JSON file with partial answers or an existing blueprint.
+- `--name <value>` — Project name (lowercase letters, digits, hyphens).
+- `--kind <value>` — Project kind: site, web-app, saas, api, module.
+- `--frontend <value>` — Front end: vue, astro, react, none.
+- `--database <value>` — Database: postgres, none.
+- `--pgvector <value>` — Include pgvector in local PostgreSQL image and init script: true (default) or false.
+- `--tenancy <value>` — Tenancy: none, multi.
+- `--auth <value>` — Authentication: none, sessions, bearer, oidc.
+- `--cache <value>` — Cache backend: none, memory, redis.
+- `--storage <value>` — File storage: none, local, s3.
+- `--notifications <value>` — Comma-separated channels: database,smtp,webhook (or none).
+- `--operations <value>` — Comma-separated background ops: jobs,workflows,schedules,realtime (or none).
+- `--knowledge <value>` — Built-in knowledge endpoint: none, docs, docs+contracts.
+- `--ask <value>` — Include @fellowframework/ask (<fellow-ask>, WebMCP/MCP): true or false.
+- `--telemetry <value>` — Telemetry: none, otel.
+- `--deploy <value>` — Deploy target: bun-server, compiled-binary, static, cloudflare-static.
+- `--scale <value>` — Scale profile: single-instance, multi-instance.
+- `--docker <value>` — Generate local docker-compose.yml when services need it: true or false.
+- `--assistants <value>` — AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.
+- `--defaults` — Fill unanswered questions with sensible defaults and return a ready blueprint.
+- `--write <value>` — Write the resulting blueprint JSON to this file (e.g. stack.json or .fellow/stack.json).
+- `--fresh` — Plan a new project even when run inside an existing Fellow directory.
+
+### `fellow dev`
+
+Start the development server: Nitro and the Fellow module server on Bun, with state-preserving HMR.
+
+```bash
+fellow dev [--port 3000] [--host localhost] [--no-hmr]
+```
+
+- `--port <value>` — Port. Default: PORT or 3000.
+- `--host <value>` — Hostname. Default: localhost.
+- `--no-hmr` — Reload the page on every change instead of hot updates.
+
+### `fellow dev:status`
+
+Inspect the running `fellow dev` server: health, rebuilds, HMR updates and recent bundling/browser errors.
+
+```bash
+fellow dev:status [--errors] [--limit 50]
+```
+
+- `--errors` — Only return recent errors.
+- `--limit <value>` — Maximum events/errors to return. Default: 50.
+
+### `fellow build`
+
+Build for production into .output/ (profile production), a single executable (profile compiled, experimental), or static files (--preset static).
+
+```bash
+fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]
+```
+
+- `--profile <value>` — production (default) or compiled (single executable, experimental).
+- `--target <value>` — Executable target for --profile compiled, e.g. bun-linux-x64.
+- `--preset <value>` — Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.
+- `--sourcemap <value>` — Client source maps in production: none (default), external, or linked.
+
+### `fellow types`
+
+Generate src/fellow.gen.ts: route table and types for the browser client (Vue or React), from the contracts.
+
+```bash
+fellow types
+```
+
+### `fellow check`
+
+Run the Architecture Validator and the type checker (and tests with --tests).
+
+```bash
+fellow check [--tests [--affected]] [--strict] [--no-types]
+```
+
+- `--tests` — Also run the test suite.
+- `--affected` — With --tests, run only tests affected by git changes.
+- `--strict` — Treat warnings as failures.
+- `--no-types` — Skip the type checker.
+
+### `fellow doctor`
+
+Diagnose the environment: runtime, configuration, database, migrations and modules.
+
+```bash
+fellow doctor
+```
+
+### `fellow migrate`
+
+Apply pending migrations in dependency order.
+
+```bash
+fellow migrate [--dry-run] [--allow-destructive]
+```
+
+- `--dry-run` — Show what would run.
+- `--allow-destructive` — Run destructive migrations that a person approved with `fellow approve migration.destructive <file>`.
+
+### `fellow migrate:status`
+
+Show the state of every migration.
+
+```bash
+fellow migrate:status
+```
+
+### `fellow schema`
+
+Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and row-level security policies.
+
+```bash
+fellow schema [--table <name>]
+```
+
+- `--table <value>` — Inspect a single table.
+
+### `fellow intel`
+
+Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.
+
+```bash
+fellow intel [--module <id>] [--write]
+```
+
+- `--module <value>` — Only this module (the map of a large application can be long).
+- `--write` — Also write the whole map to .fellow/intelligence.json.
+
+### `fellow openapi`
+
+Print the OpenAPI 3.2.1 document derived from the route contracts.
+
+```bash
+fellow openapi
+```
+
+### `fellow knowledge`
+
+Print what the application knows about itself (docs/ and the contracts) as Markdown sections.
+
+```bash
+fellow knowledge [--source docs|contracts]
+```
+
+- `--source <value>` — Only one source: docs or contracts. Default: both.
+
+### `fellow token`
+
+Issue a short-lived access token for local development and manual testing.
+
+```bash
+fellow token --tenant <uuid> [--subject dev] [--permission a.b.c,d.e.f] [--role mod.admin] [--expires 1h]
+```
+
+- `--tenant <value>` — Tenant id (uuid) to bind the token to.
+- `--subject <value>` — Subject. Default: dev.
+- `--permission <value>` _(repeatable)_ — Permissions, comma-separated or repeated.
+- `--role <value>` _(repeatable)_ — Roles, comma-separated or repeated (expanded into permissions by the server).
+- `--expires <value>` — Lifetime, e.g. 15m, 1h. Default: 1h.
+
+### `fellow upgrade:check`
+
+Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read.
+
+```bash
+fellow upgrade:check
+```
+
+### `fellow upgrade`
+
+Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes.
+
+```bash
+fellow upgrade [--dry-run]
+```
+
+- `--dry-run` — Show the plan without writing files.
+
+## Agents, tasks and approvals
+
+Context retrieval, task plans, Evidence Reports, human approvals, official skills, layered `.agents/` / `.claude/` setup, deterministic hooks and the stdio MCP server. See `fellow docs agents`.
+
+### `fellow context`
+
+Find the contracts, code, migrations, tests, docs and decisions relevant to a task; --pack returns excerpts with origin.
+
+```bash
+fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>]
+```
+
+- `--limit <value>` — Maximum number of results. Default: 10.
+- `--pack` — Return a context pack: excerpts with file, line range and hash, within a token budget.
+- `--budget <value>` — Token budget of the pack. Default: 6000.
+- `--task <value>` — Use the request of a task as the query.
+
+### `fellow docs`
+
+Read the framework documentation and architecture decisions shipped with the installed version.
+
+```bash
+fellow docs [topic]
+```
+
+### `fellow docs:check`
+
+Detect outdated documentation: unknown commands, options, diagnostic ids, imports and paths.
+
+```bash
+fellow docs:check [paths...] [--framework]
+```
+
+- `--framework` — Check the framework documentation and skills instead of the project docs.
+
+### `fellow test`
+
+Run tests with a structured report, separating code, environment and infrastructure failures.
+
+```bash
+fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases]
+```
+
+- `--affected` — Only tests of changed modules and of modules that depend on them (git changes, or the task baseline with --task).
+- `--since <value>` — Git reference for --affected. Default: HEAD.
+- `--task <value>` — Use the changes since the baseline of a task.
+- `--failed` — Rerun the test files that failed in the last run.
+- `--module <value>` — Only tests of this module.
+- `--cases` — Include every test case in the report.
+
+### `fellow fix`
+
+Apply mechanical, safe fixes for diagnostics (plan first with --dry-run).
+
+```bash
+fellow fix [--dry-run] [--id FW-...]
+```
+
+- `--dry-run` — Show the fixes without writing files.
+- `--id <value>` — Only fix diagnostics with this id.
+
+### `fellow task:new`
+
+Start a task: record a baseline and write a plan skeleton with the context relevant to the request; with --test and --module/--file, a complete plan for a small change.
+
+```bash
+fellow task:new "<request>" [--module <id> --file <path> --test "<test name>" ...]
+```
+
+- `--test <value>` _(repeatable)_ — Small change: a test that will prove it ("suite > name", part of it, a *.test.ts file, or a test directory). Repeat for more. Needs --module or --file.
+- `--module <value>` _(repeatable)_ — Small change: a module the change stays in. Repeat for more. Needs --test.
+- `--file <value>` _(repeatable)_ — Small change: a file or directory prefix outside modules included in scope (e.g. package.json, bun.lock, .agents/skills/). Repeat for more. Needs --test.
+
+### `fellow task:check`
+
+Validate a task plan: completeness, traceability, consistency with the project and predicted approvals.
+
+```bash
+fellow task:check <id>
+```
+
+### `fellow task:evidence`
+
+Build the Evidence Report of a task from verifiable facts: diff, contracts, migrations, checks, tests, acceptance, approvals.
+
+```bash
+fellow task:evidence <id> [--no-tests] [--no-types]
+```
+
+- `--no-tests` — Do not run the tests (the report will say so).
+- `--no-types` — Do not run the type checker (the report will say so).
+
+### `fellow task:list`
+
+List tasks and the status of their last Evidence Report.
+
+```bash
+fellow task:list
+```
+
+### `fellow approve`
+
+Record a human approval interactively (for a specific action/target, a task, or all pending items), or list approvals with `fellow approve list`.
+
+```bash
+fellow approve [list | <task> | <migration.destructive|auth.change|entitlement.change|module.publish|module.uninstall|deploy.production|tenant.cross|secrets|backup.restore> <target>] [--reason "..."] [--pending]
+```
+
+- `--reason <value>` — Why the action is approved (recorded).
+- `--pending` — With `fellow approve list`: list only pending approvals.
+
+### `fellow approvals`
+
+List recorded or pending human approvals.
+
+```bash
+fellow approvals [--pending] [--all]
+```
+
+- `--pending` — List only pending approvals detected from active tasks.
+- `--all` — List both pending and recorded approvals.
+
+### `fellow skills`
+
+List the official agent skills (versioned workflows), or print one.
+
+```bash
+fellow skills [name]
+```
+
+### `fellow skills:install`
+
+Copy the official skills into the project for agents that discover skills from a directory.
+
+```bash
+fellow skills:install [--target .agents/skills]
+```
+
+- `--target <value>` — Directory to install into. Default: .agents/skills (use .claude/skills for Claude Code).
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite modified skills.
+
+### `fellow agent:setup`
+
+Generate the layered .agents/ (and optional .claude/) architecture: scoped rules, skills, custom subagents, and lifecycle hooks.
+
+```bash
+fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite existing files with different content.
+- `--no-hooks` — Skip generating lifecycle hook configs.
+- `--no-skills` — Skip copying official skills.
+- `--claude` — Also generate native Claude Code .claude/{rules,skills,agents,settings.json}.
+
+### `fellow agent:check`
+
+Validate the layered .agents/ and .claude/ configuration (rules frontmatter, skills, custom subagent tools, hooks schema, and context budgets).
+
+```bash
+fellow agent:check [--strict]
+```
+
+- `--strict` — Treat warnings (such as context budget alerts) as failures.
+
+### `fellow hook`
+
+Execute a deterministic AI-agent lifecycle hook (reads JSON on stdin, prints Antigravity or Claude Code decision JSON on stdout).
+
+```bash
+fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude]
+```
+
+- `--format <value>` — Output format: auto (default), antigravity, or claude.
+
+### `fellow mcp`
+
+Start the Model Context Protocol server (stdio) exposing scoped, logged Fellow tools and the skills as prompts.
+
+```bash
+fellow mcp
+```
+
+## Tenancy, flags, audit and retention
+
+Tenant lifecycle, quotas, cross-tenant exports, feature flags, hash-chained audit logs and data retention. See `fellow docs tenancy`.
+
+### `fellow tenant:create`
+
+Register a tenant (organization) in the tenant registry.
+
+```bash
+fellow tenant:create <slug> --name "City of X" [--domain a.example,b.example] [--id <uuid>]
+```
+
+- `--name <value>` — Display name.
+- `--domain <value>` — Comma-separated domains that belong to the tenant.
+- `--id <value>` — Use an existing tenant id (e.g. data created before the registry).
+
+### `fellow tenant:list`
+
+List registered tenants.
+
+```bash
+fellow tenant:list
+```
+
+### `fellow tenant:suspend`
+
+Suspend a tenant: its users get 403 tenant.suspended (with tenancy.verifyStatus).
+
+```bash
+fellow tenant:suspend <tenant>
+```
+
+### `fellow tenant:activate`
+
+Reactivate a suspended tenant.
+
+```bash
+fellow tenant:activate <tenant>
+```
+
+### `fellow tenant:limits`
+
+Show or set per-tenant quota limits (overrides the quota defaults).
+
+```bash
+fellow tenant:limits <tenant> [--set records.documents=1000,...] [--unset records.documents]
+```
+
+- `--set <value>` — Comma-separated quota=limit pairs.
+- `--unset <value>` — Comma-separated quotas to reset to the default.
+
+### `fellow tenant:export`
+
+Export all of a tenant's data as NDJSON with a manifest (counts, SHA-256). Needs a human approval: fellow approve tenant.cross <tenant-id>.
+
+```bash
+fellow tenant:export <tenant> [--out storage/exports/<slug>-<date>]
+```
+
+- `--out <value>` — Output directory.
+
+### `fellow flag:set`
+
+Turn a feature flag on or off, globally or for one tenant, with an optional percentage rollout.
+
+```bash
+fellow flag:set <flag> (--on|--off|--clear) [--tenant <tenant>] [--rollout 25]
+```
+
+- `--on` — Enable.
+- `--off` — Disable.
+- `--clear` — Remove the setting (fall back to the global setting or the default).
+- `--tenant <value>` — Tenant slug or id. Omit for the global setting.
+- `--rollout <value>` — Percentage of tenants (0-100), global settings only.
+
+### `fellow flag:list`
+
+List feature flag settings.
+
+```bash
+fellow flag:list
+```
+
+### `fellow audit`
+
+List a tenant's audit log, or verify its hash chain with --verify.
+
+```bash
+fellow audit <tenant> [--action x] [--actor y] [--limit 50] [--verify]
+```
+
+- `--action <value>` — Filter by action.
+- `--actor <value>` — Filter by actor (subject).
+- `--limit <value>` — Maximum entries. Default: 50.
+- `--verify` — Recompute the hash chain and report tampering.
+
+### `fellow retention:run`
+
+Apply module retention policies for every tenant (or selected --tenant ids/slugs) now, FELLOW_AUDIT_RETENTION_DAYS to the audit log and FELLOW_OPERATIONS_RETENTION_DAYS (default 30) to finished jobs, workflows and events. `fellow work` already does it once a day.
+
+```bash
+fellow retention:run [--dry-run] [--tenant <id|slug>]
+```
+
+- `--dry-run` — Count rows that would be deleted.
+- `--tenant <value>` _(repeatable)_ — Limit retention to specific tenant id(s) or slug(s) (repeatable).
+
+## Modules and entitlements
+
+Module validation, dependency graphs, per-tenant activation, entitlements and signed `.tgz` module packages. See `fellow docs modules`.
+
+### `fellow module:validate`
+
+Validate a single module against the architecture rules.
+
+```bash
+fellow module:validate <id>
+```
+
+### `fellow module:graph`
+
+Show the module dependency graph and load order.
+
+```bash
+fellow module:graph
+```
+
+### `fellow module:schema`
+
+JSON Schema of the module manifest (for editors, agents and registries).
+
+```bash
+fellow module:schema
+```
+
+### `fellow module:list`
+
+Modules of this release and their lifecycle: installed version, status, tenants using them; --tenant shows activation for one tenant.
+
+```bash
+fellow module:list [--tenant <tenant>]
+```
+
+- `--tenant <value>` — Tenant slug or id.
+
+### `fellow module:upgrade`
+
+Upgrade a module with updatePolicy "manual" to the version of this release (runs its migrations).
+
+```bash
+fellow module:upgrade <id> [--dry-run]
+```
+
+- `--dry-run` — Show what would change.
+
+### `fellow module:enable`
+
+Re-enable a disabled module.
+
+```bash
+fellow module:enable <id>
+```
+
+### `fellow module:disable`
+
+Disable a module for every tenant (data is kept; its routes answer 404).
+
+```bash
+fellow module:disable <id>
+```
+
+### `fellow module:activate`
+
+Activate a module for a tenant (no rebuild). Dependencies must be active and entitlements granted.
+
+```bash
+fellow module:activate <id> --tenant <tenant>
+```
+
+- `--tenant <value>` — Tenant slug or id.
+
+### `fellow module:deactivate`
+
+Deactivate a module for a tenant. Data is kept; refused while active modules depend on it.
+
+```bash
+fellow module:deactivate <id> --tenant <tenant>
+```
+
+- `--tenant <value>` — Tenant slug or id.
+
+### `fellow module:suspend`
+
+Suspend (or --resume) a module for a tenant: users get 403 module.suspended.
+
+```bash
+fellow module:suspend <id> --tenant <tenant> [--resume]
+```
+
+- `--tenant <value>` — Tenant slug or id.
+- `--resume` — Resume a suspended module.
+
+### `fellow module:uninstall`
+
+Mark a module uninstalled. Refused while any tenant uses it; needs `fellow approve module.uninstall <id>`. Tables are never dropped.
+
+```bash
+fellow module:uninstall <id>
+```
+
+### `fellow module:keygen`
+
+Create an Ed25519 key pair to sign module packages.
+
+```bash
+fellow module:keygen [--name publisher] [--out .fellow/keys]
+```
+
+- `--name <value>` — Key name. Default: publisher.
+- `--out <value>` — Directory. Default: .fellow/keys (not committed).
+
+### `fellow module:pack`
+
+Package a module (tgz with SHA-256 of every file and an optional Ed25519 signature). Validates it first.
+
+```bash
+fellow module:pack <id> [--sign .fellow/keys/publisher.key.pem] [--out dist/modules] [--previous <package.tgz>]
+```
+
+- `--sign <value>` — Private key (PEM) to sign the package.
+- `--out <value>` — Output directory. Default: dist/modules.
+- `--previous <value>` — Previous package to check the version bump against (default: the latest older one in --out).
+
+### `fellow module:verify`
+
+Verify a module package: safe paths, file hashes and signature against trusted keys.
+
+```bash
+fellow module:verify <package.tgz> [--key publisher.pub.pem] [--allow-unsigned]
+```
+
+- `--key <value>` — Additional trusted public key (PEM).
+- `--allow-unsigned` — Accept packages without a signature.
+
+### `fellow module:add`
+
+Install a verified module package into modules/<id> (then `fellow migrate`). --upgrade replaces an older version.
+
+```bash
+fellow module:add <package.tgz> [--upgrade] [--key publisher.pub.pem] [--allow-unsigned]
+```
+
+- `--upgrade` — Replace an existing older version.
+- `--key <value>` — Additional trusted public key (PEM).
+- `--allow-unsigned` — Accept packages without a signature.
+
+### `fellow entitlement:grant`
+
+Grant an entitlement (contracted capability) to a tenant, optionally until a date.
+
+```bash
+fellow entitlement:grant <key> --tenant <tenant> [--expires 2027-12-31] [--source contract-123]
+```
+
+- `--tenant <value>` — Tenant slug or id.
+- `--expires <value>` — Expiry date (ISO 8601).
+- `--source <value>` — Where it comes from (contract, plan).
+
+### `fellow entitlement:revoke`
+
+Revoke an entitlement. Modules that require it stop serving the tenant (403 module.not_entitled).
+
+```bash
+fellow entitlement:revoke <key> --tenant <tenant>
+```
+
+- `--tenant <value>` — Tenant slug or id.
+
+### `fellow entitlement:list`
+
+List a tenant's entitlements.
+
+```bash
+fellow entitlement:list --tenant <tenant>
+```
+
+- `--tenant <value>` — Tenant slug or id.
+
+## Operations, queues, workflows and backups
+
+Background workers, PostgreSQL queues, durable workflows, cron schedules, error diagnostics and verified `pg_dump` backups. See `fellow docs operations`.
+
+### `fellow work`
+
+Run a worker: jobs, durable event deliveries, workflows, the cron scheduler, the daily data retention and overdue workflow recovery.
+
+```bash
+fellow work [--queue default,mail] [--concurrency 4] [--once] [--no-scheduler]
+```
+
+- `--queue <value>` — Comma-separated queues. Default: default.
+- `--concurrency <value>` — Jobs run at the same time. Default: 4.
+- `--once` — Process what is ready, then exit (cron jobs, tests, CI).
+- `--no-scheduler` — Do not run cron schedules or the daily retention in this worker.
+
+### `fellow queue:status`
+
+Queue depth per queue (pending, ready, running, dead, oldest wait) and live workers.
+
+```bash
+fellow queue:status
+```
+
+### `fellow queue:list`
+
+List jobs, newest first.
+
+```bash
+fellow queue:list [--status dead] [--name records.document.index] [--limit 50]
+```
+
+- `--status <value>` — One of pending, running, completed, dead, cancelled.
+- `--name <value>` — Job name.
+- `--limit <value>` — Maximum rows. Default: 50.
+
+### `fellow queue:retry`
+
+Put a dead or cancelled job back in the queue, or every dead job with --dead.
+
+```bash
+fellow queue:retry <id> | --dead [--name <job>]
+```
+
+- `--dead` — Retry every dead job (optionally filtered by --name).
+- `--name <value>` — Only jobs with this name (with --dead).
+
+### `fellow queue:cancel`
+
+Cancel a pending job.
+
+```bash
+fellow queue:cancel <id>
+```
+
+### `fellow workflow:list`
+
+List durable workflows, newest first.
+
+```bash
+fellow workflow:list [--status waiting] [--name records.document.routing] [--tenant <uuid>] [--limit 50]
+```
+
+- `--status <value>` — One of running, sleeping, waiting, completed, failed, cancelled.
+- `--name <value>` — Workflow name.
+- `--tenant <value>` — Tenant id.
+- `--limit <value>` — Maximum rows. Default: 50.
+
+### `fellow workflow:show`
+
+Show a workflow with its step history.
+
+```bash
+fellow workflow:show <id>
+```
+
+### `fellow workflow:signal`
+
+Send a signal (e.g. an approval) to a workflow.
+
+```bash
+fellow workflow:signal <id> <signal> [--data '{"approved":true}']
+```
+
+- `--data <value>` — JSON payload.
+
+### `fellow workflow:cancel`
+
+Cancel a workflow; completed steps are compensated in reverse order.
+
+```bash
+fellow workflow:cancel <id>
+```
+
+### `fellow schedule:list`
+
+List cron schedules declared by the modules with their next run (UTC).
+
+```bash
+fellow schedule:list
+```
+
+### `fellow errors`
+
+Unexpected errors grouped by fingerprint, with counts and the last request id.
+
+```bash
+fellow errors [--hours 168] [--limit 50]
+```
+
+- `--hours <value>` — Only groups seen in the last N hours. Default: 168.
+- `--limit <value>` — Maximum groups. Default: 50.
+
+### `fellow diagnose`
+
+Explain a failure from a request id, error fingerprint, job id or workflow id: what happened, where, related code, likely causes, next steps.
+
+```bash
+fellow diagnose <request-id|fingerprint|job-id|workflow-id>
+```
+
+### `fellow backup`
+
+Back up the database with pg_dump (custom format) and write a manifest with its SHA-256.
+
+```bash
+fellow backup [--out backups] [--schema-only]
+```
+
+- `--out <value>` — Output directory. Default: backups.
+- `--schema-only` — Schema without data (works with the application role).
+
+### `fellow backup:verify`
+
+Verify a backup: checksum against its manifest and a readable archive (pg_restore --list).
+
+```bash
+fellow backup:verify <file.dump>
+```
+
+### `fellow restore`
+
+Restore a verified backup over the database (pg_restore --clean). Needs `fellow approve backup.restore <file>`.
+
+```bash
+fellow restore <file.dump>
+```
+
+## Module registries
+
+Create, serve, trust, publish to and install from static or HTTPS module registries. See `fellow docs publishing`.
+
+### `fellow registry:init`
+
+Create an empty module registry in a directory (serve it with registry:serve or any static host).
+
+```bash
+fellow registry:init <dir> [--name company]
+```
+
+- `--name <value>` — Registry name shown in catalogs. Default: the directory name.
+
+### `fellow registry:serve`
+
+Serve a directory registry over HTTP, read-only, optionally behind a bearer token (FELLOW_REGISTRY_TOKEN).
+
+```bash
+fellow registry:serve <dir> [--port 4873] [--host 127.0.0.1]
+```
+
+- `--port <value>` — Port. Default: 4873.
+- `--host <value>` — Interface. Default: 127.0.0.1 (put a TLS proxy in front for remote access).
+
+### `fellow registry:trust`
+
+Trust a publisher key from a registry (copies it to .fellow/trust). Interactive only: trust is a human decision.
+
+```bash
+fellow registry:trust <fingerprint> [--registry]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
+
+### `fellow module:publish`
+
+Publish a signed module package to a directory registry. Needs `fellow approve module.publish <package.tgz>`.
+
+```bash
+fellow module:publish <package.tgz> [--registry] [--key publisher.pub.pem]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
+- `--key <value>` — Public key that signed the package, if not in .fellow/trust.
+
+### `fellow module:install`
+
+Install a module from a registry: picks the highest compatible version, checks integrity and signature, records fellow.lock.json.
+
+```bash
+fellow module:install <id>[@range] [--registry] [--upgrade]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
+- `--upgrade` — Replace an installed older version.
+
+### `fellow module:yank`
+
+Withdraw a published version from new installs (existing lockfiles still resolve it).
+
+```bash
+fellow module:yank <id>@<version> --reason "..." [--registry]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
+- `--reason <value>` — Why (shown to consumers).
+
+### `fellow catalog`
+
+Module catalog of a registry: description, latest compatible version, installed version, publisher.
+
+```bash
+fellow catalog [term] [--registry] [--all]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
+- `--all` — Include modules without a version compatible with this Fellow.
+
+### `fellow module:outdated`
+
+Installed registry modules with newer compatible versions available.
+
+```bash
+fellow module:outdated [--registry]
+```
+
+- `--registry <value>` — Registry name from fellow.json, a URL or a directory. Default: the first configured.
 
 ## Generators
 
-Generators print a plan and write nothing with `--dry-run`. Re-running one is safe: identical files are
-`unchanged`; files that differ are a `conflict` (exit 1) unless `--force` is given.
+Generators print a plan and write nothing with `--dry-run`. Re-running one is safe: identical files are `unchanged`; files that differ are a `conflict` (exit 1) unless `--force` is given.
 
-| Command | Creates |
-|---|---|
-| `fellow make:module <id> [--description]` | Manifest and `public.ts` |
-| `fellow make:entity <module>.<entity> --fields ... [--table <name>]` | Entity schema and tenant-isolated migration; `--table` names the table (module prefix added) |
-| `fellow make:resource <module>.<entity> --fields ... [--table <name>] [--page] [--locale en\|pt-BR\|es]` | Entity, migration, service, create/list/get routes, permissions, tests |
-| `fellow make:route <module>.<resource>.<action> [--method] [--path] [--permission <id>] [--public [--limit 30]]` | Route, permission and test; `--permission`: guarded by a permission the module already declares, `module.ts` unchanged; `--public`: no login, no tenant, rate limited per IP, no permission |
-| `fellow make:migration <module> <name> [--global]` | Numbered SQL migration (`modules/<module>/migrations/NNNN_<name>.sql`); also accepts `<module>.<name>` |
-| `fellow make:event <module>.<entity>.<fact>` | Versioned event |
-| `fellow make:page <module>/<Path> [--path /custom/:param] [--component <module>/<Component>]` | Page contract, Vue (`.vue`) or React (`.tsx`) component and test; `--path` sets a custom URL (inferring param schemas) and `--component` reuses an existing component without overwriting it |
-| `fellow make:policy <module>.<entity>` | Per-record policy and test |
-| `fellow make:middleware <module>.<name>` | Typed middleware |
-| `fellow make:notification <module>.<entity>.<event>` | Notification with mail and in-app channels |
-| `fellow make:isolation <module> [--factory]` | Cross-tenant isolation test seeded by a factory of the module |
-| `fellow make:service <module>.<name>` | Application service and test |
-| `fellow make:test <module>.<name>` | Test wired to the test app |
-| `fellow make:config <module>` | Validated module configuration |
-| `fellow make:factory <module>.<entity> [--fields ...]` | Deterministic test-data factory (infers fields from `entities/<entity>.ts` when `--fields` is omitted) |
-| `fellow make:auth [--oidc] [--locale en\|pt-BR\|es]` | `accounts` module (users, memberships, sign-in/out, login page, tests) or `--oidc` (`oidc` module with PKCE login, callback and userinfo) |
-| `fellow make:job <module>.<name> [--queue]` | Background job |
-| `fellow make:workflow <module>.<name>` | Durable workflow with a step, a compensation and a signal |
-| `fellow make:schedule <module>.<name> --job <module>.<job> [--cron] [--tenants each\|none]` | Cron schedule that queues a job per active tenant, or once without a tenant (`none`); refuses a missing job or one whose payload rejects `{}` |
-| `fellow make:channel <module>.<resource> [--permission]` | Real-time channel (Server-Sent Events) |
+### `fellow make:module`
+
+Create a business module (manifest and public API).
+
+```bash
+fellow make:module <id> [--description "..."]
+```
+
+- `--description <value>` — What the module does (recorded in the manifest).
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:entity`
+
+Create an entity: schema plus a tenant-isolated migration.
+
+```bash
+fellow make:entity <module>.<entity> --fields title:string,notes:text? [--table <name>]
+```
+
+- `--fields <value>` — Comma-separated fields: name:type[?] (? makes it nullable). Types: string, text, int, number, bool, uuid, timestamp; strings and uuids (lists: text[] and uuid[]); json (a JSON object or array: jsonb).
+- `--table <value>` — Table name instead of <module>_<English plural>, e.g. votacoes (the module prefix is added). Route paths and labels keep the English plural.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:resource`
+
+Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.
+
+```bash
+fellow make:resource <module>.<entity> --fields title:string,notes:text? [--table <name>] [--page] [--locale en|pt-BR|es]
+```
+
+- `--fields <value>` — Comma-separated fields: name:type[?] (? makes it nullable). Types: string, text, int, number, bool, uuid, timestamp; strings and uuids (lists: text[] and uuid[]); json (a JSON object or array: jsonb).
+- `--table <value>` — Table name instead of <module>_<English plural>, e.g. votacoes (the module prefix is added). Route paths and labels keep the English plural.
+- `--page` — Also create an index page (list + create form).
+- `--locale <value>` — UI language for generated pages: en (default), pt-BR, or es.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:route`
+
+Create a route contract and its test: guarded by a permission (a new one named after the route, or an existing one with --permission), or public and rate limited by IP (--public).
+
+```bash
+fellow make:route <module>.<resource>.<action> [--method POST] [--path /api/...] [--permission <module>.<...>] [--public [--limit 30]]
+```
+
+- `--method <value>` — HTTP method. Default: GET.
+- `--path <value>` — Route path. Default: /api/<module>/<resource>/<action>.
+- `--permission <value>` — A permission the module already declares in module.ts, instead of adding one named after the route (e.g. --permission records.document.manage). module.ts is left unchanged.
+- `--public` — No login: access 'public', tenant 'none', rate limited by client IP. No permission is added.
+- `--limit <value>` — With --public: requests per minute allowed from one IP. Default: 30.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:migration`
+
+Create a numbered SQL migration in a module (modules/<module>/migrations/NNNN_<name>.sql).
+
+```bash
+fellow make:migration <module> <name> [--global]
+```
+
+- `--global` — Add a reminder comment for shared/global tables (-- fellow:global) instead of tenant RLS.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:event`
+
+Create a typed, versioned event.
+
+```bash
+fellow make:event <module>.<entity>.<fact>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:page`
+
+Create a page: contract (Inertia protocol), page component (.vue or .tsx) and test.
+
+```bash
+fellow make:page <module>/<Path> [--path /custom/:param] [--component <module>/<Component>]
+```
+
+- `--path <value>` — Custom URL path (e.g. /p/:code). Default: inferred from <module>/<Path>.
+- `--component <value>` — Reuse an existing page component (<module>/<Name>) without overwriting or duplicating it.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:policy`
+
+Create a resource policy (per-record authorization) and its test.
+
+```bash
+fellow make:policy <module>.<entity> [--abilities view,update,delete]
+```
+
+- `--abilities <value>` — Comma-separated abilities. Default: view,update,delete.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:middleware`
+
+Create a typed middleware.
+
+```bash
+fellow make:middleware <module>.<name>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:notification`
+
+Create a notification with mail and in-app (database) channels.
+
+```bash
+fellow make:notification <module>.<entity>.<event>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:isolation`
+
+Create a cross-tenant isolation test for a module: seeds data as tenant A (using a factory when present, or a custom seed for route-only modules) and calls every tenant-scoped route as tenant B.
+
+```bash
+fellow make:isolation <module> [--factory <name>]
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+- `--factory <value>` — Factory file in modules/<module>/factories (default: the first one, when present).
+
+### `fellow make:service`
+
+Create an application service and its test.
+
+```bash
+fellow make:service <module>.<name>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:test`
+
+Create a test file wired to the test app.
+
+```bash
+fellow make:test <module>.<name>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:config`
+
+Create a module's validated configuration (environment variables).
+
+```bash
+fellow make:config <module>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:factory`
+
+Create a deterministic test-data factory for an entity (infers fields from the entity when --fields is omitted).
+
+```bash
+fellow make:factory <module>.<entity> [--fields title:string,done:bool]
+```
+
+- `--fields <value>` — Comma-separated fields: name:type[?] (? makes it nullable). Types: string, text, int, number, bool, uuid, timestamp; strings and uuids (lists: text[] and uuid[]); json (a JSON object or array: jsonb).
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:auth`
+
+Create authentication: the accounts module (passwords + sessions) or the oidc module (--oidc).
+
+```bash
+fellow make:auth [--oidc] [--locale en|pt-BR|es]
+```
+
+- `--oidc` — Generate the OIDC PKCE module (modules/oidc) instead of password accounts.
+- `--locale <value>` — UI language for generated pages: en (default), pt-BR, or es.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:job`
+
+Create a background job (runs in a worker, in the tenant context of whoever dispatched it).
+
+```bash
+fellow make:job <module>.<name> [--queue default]
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+- `--queue <value>` — Queue name. Default: default.
+
+### `fellow make:workflow`
+
+Create a durable workflow: steps that survive restarts, sleeps, signals and compensations.
+
+```bash
+fellow make:workflow <module>.<name>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:schedule`
+
+Create a cron schedule that queues a job (once per active tenant by default, or once in all with --tenants none; deduplicated across instances).
+
+```bash
+fellow make:schedule <module>.<name> --job <module>.<job> [--cron '0 3 * * *'] [--tenants each|none]
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+- `--job <value>` — Job to queue: <module>.<job> (a file in modules/<module>/jobs).
+- `--cron <value>` — Cron expression in UTC. Default: '0 3 * * *'.
+- `--tenants <value>` — each: one job per active tenant, in its context (default). none: one job without tenant, for maintenance across the whole application.
+
+### `fellow make:channel`
+
+Create a real-time channel for Server-Sent Events (tenant-scoped, permission-checked).
+
+```bash
+fellow make:channel <module>.<resource> [--permission <module>.<resource>.read]
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+- `--permission <value>` — Permission needed to subscribe.
+
+## Generator field types
 
 `make:resource` also creates a factory; with `--page` it adds an index page (list, pagination, form) in Vue or React matching the project. Both `make:resource --page` and `make:auth` localize generated UI copy via `--locale en|pt-BR|es` (or detect it from `fellow.json` / `<html lang>`).
 

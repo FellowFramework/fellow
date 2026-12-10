@@ -139,7 +139,7 @@ test('routes: false disables injected routes and middleware; user routes in src/
   }
 })
 
-test('frameworkManifest, fillTemplate and agent route renderers derive everything from installed core', () => {
+test('frameworkManifest, fillTemplate and agent route renderers derive everything from installed core', async () => {
   const manifest = frameworkManifest(root)
   expect(manifest).toEqual(FELLOW_MANIFEST)
 
@@ -154,6 +154,12 @@ test('frameworkManifest, fillTemplate and agent route renderers derive everythin
   expect(full).toContain('## Astro')
   expect(full).toContain('Source: https://fellow.run/docs/astro')
   expect(full).toContain('## Astro — The integration')
+  const { parseSections } = await import('../../ask/src/search')
+  const parsedSections = parseSections(full)
+  expect(parsedSections.length).toBeGreaterThan(20)
+  expect(parsedSections.every((section) => section.url?.startsWith('https://fellow.run/docs/'))).toBe(true)
+  expect(parsedSections.find((section) => section.title === 'Agent-native engineering — Human approval')?.url).toBe('https://fellow.run/docs/agents#human-approval')
+  expect(parsedSections.find((section) => section.title === 'ADR 0029 — The client IP is read from the right of X-Forwarded-For — Decision')?.url).toBe('https://fellow.run/docs/adr/0029-client-ip-from-the-right#decision')
 
   const docsJson = JSON.parse(renderDocsJson({ root })) as { version: string; manifest: typeof manifest; pages: { id: string }[] }
   expect(docsJson.version).toBe(manifest.version)

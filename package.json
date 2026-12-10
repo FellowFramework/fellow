@@ -11,6 +11,7 @@
     "test": "bun test packages",
     "typecheck": "bun check -p tsconfig.json",
     "fellow": "bun packages/cli/src/bin.ts",
+    "docs:cli": "bun scripts/sync-cli-docs.ts",
     "publish:npm": "bun scripts/publish-npm.ts"
   },
   "devDependencies": {

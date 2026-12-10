@@ -4,6 +4,8 @@
 export interface Section {
   title: string
   body: string
+  /** Optional link to the page or anchor where this section lives (from a leading `Source: <url>` line or inherited by subsections). */
+  url?: string
 }
 
 export interface Hit extends Section {
@@ -160,15 +162,70 @@ export function tokenize(
   return out
 }
 
-/** Splits a Markdown text on its `## ` headings. Text before the first one is not a section. */
+/** Allows only http(s) URLs and root-relative paths (rejecting `javascript:`, `data:`, and protocol-relative `//`). */
+export function isSafeUrl(value: string | undefined): value is string {
+  if (!value) return false
+  return /^(?:https?:\/\/|\/(?!\/))\S+$/.test(value.trim())
+}
+
+/** GitHub-compatible heading anchor slug (matches Astro / `github-slugger`). */
+function headingSlug(heading: string): string {
+  return heading
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*`~]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, '')
+    .replace(/ /g, '-')
+}
+
+function findParentTitle(title: string, parentUrls: ReadonlyMap<string, string>): { docTitle: string; heading: string } | null {
+  let cursor = title.length
+  while (cursor > 0) {
+    const sep = title.lastIndexOf(' — ', cursor)
+    if (sep <= 0) return null
+    const candidate = title.slice(0, sep)
+    if (parentUrls.has(candidate)) return { docTitle: candidate, heading: title.slice(sep + 3) }
+    cursor = sep - 1
+  }
+  return null
+}
+
+/**
+ * Splits a Markdown text on its `## ` headings. Text before the first one is not a section.
+ * A leading `Source: <url>` line sets `section.url` (stripped from `body`) and is inherited with a `#heading-slug`
+ * anchor by following `## <Title> — <Heading>` subsections.
+ */
 export function parseSections(text: string): Section[] {
+  const parentUrls = new Map<string, string>()
+  const slugCounts = new Map<string, Map<string, number>>()
   return text
     .replace(/\r\n/g, '\n')
     .split(/\n(?=## )/)
     .filter((part) => part.startsWith('## '))
     .map((part) => {
       const end = part.indexOf('\n')
-      return { title: part.slice(3, end === -1 ? undefined : end).trim(), body: end === -1 ? '' : part.slice(end + 1).trim() }
+      const title = part.slice(3, end === -1 ? undefined : end).trim()
+      const rawBody = end === -1 ? '' : part.slice(end + 1).trim()
+      const sourceMatch = /^Source:\s*(\S+)\s*(?:\n+|$)/i.exec(rawBody)
+      if (sourceMatch && isSafeUrl(sourceMatch[1])) {
+        const url = sourceMatch[1].trim()
+        const body = rawBody.slice(sourceMatch[0].length).trim()
+        parentUrls.set(title, url.split('#')[0]!)
+        if (!slugCounts.has(title)) slugCounts.set(title, new Map())
+        return { title, body, url }
+      }
+      const parent = findParentTitle(title, parentUrls)
+      if (parent) {
+        const baseUrl = parentUrls.get(parent.docTitle)!
+        const counts = slugCounts.get(parent.docTitle)!
+        const baseSlug = headingSlug(parent.heading)
+        const n = baseSlug ? (counts.get(baseSlug) ?? 0) : 0
+        if (baseSlug) counts.set(baseSlug, n + 1)
+        const anchor = baseSlug ? (n === 0 ? baseSlug : `${baseSlug}-${n}`) : ''
+        return { title, body: rawBody, url: anchor ? `${baseUrl}#${anchor}` : baseUrl }
+      }
+      return { title, body: rawBody }
     })
 }
 

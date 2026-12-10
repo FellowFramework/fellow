@@ -108,7 +108,9 @@ export function searchTool(index: Searchable, options: SearchToolOptions = {}): 
     async run({ query, limit }) {
       const text = String(query ?? '').trim()
       const hits = await index.search(text, Math.min(max, Math.max(1, Number(limit) || 3)))
-      return hits.length ? hits.map((hit) => `## ${hit.title}\n\n${hit.body}`).join('\n\n---\n\n') : `No section matches "${text}". Try other words.${where}`
+      return hits.length
+        ? hits.map((hit) => `## ${hit.title}\n\n${hit.url ? `Source: ${hit.url}\n\n` : ''}${hit.body}`).join('\n\n---\n\n')
+        : `No section matches "${text}". Try other words.${where}`
     },
   }
 }

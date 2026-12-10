@@ -1,6 +1,6 @@
 import { createAsk, DEFAULT_SOURCE, type Ask, type AskOptions, type AskResult } from './ask'
 import { labelsFor, type AskLabels } from './labels'
-import type { Hit } from './search'
+import { isSafeUrl, type Hit } from './search'
 import { registerSearchTool } from './tools'
 
 // <fellow-ask>: a question box answered from a Markdown text, on the user's device. A custom element, so it is the
@@ -20,10 +20,20 @@ button[type=submit] { padding: .7em 1.2em; font-weight: 600; border: 0; color: v
 .answer p { margin: 0 0 .6em; white-space: pre-wrap; }
 .meta, .status { font-size: .8em; opacity: .7; }
 .source { font-size: .8em; font-weight: 600; margin-bottom: .2em !important; }
+.source a { color: inherit; text-decoration: none; border-bottom: 1px solid color-mix(in srgb, currentColor 35%, transparent); }
+.source a:hover { color: var(--fellow-ask-accent, currentColor); border-bottom-color: currentColor; }
+.source a::after { content: ' \\2192'; opacity: .7; }
+.meta a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.meta a:hover { color: var(--fellow-ask-accent, currentColor); }
 `
 
 export interface AskAnswerDetail extends AskResult {
   question: string
+}
+
+export interface AskNavigateDetail {
+  url: string
+  title: string
 }
 
 export class FellowAskElement extends HTMLElement {
@@ -161,10 +171,47 @@ export class FellowAskElement extends HTMLElement {
       return p
     }
     const status = (text: string) => answer.replaceChildren(line(text, 'status', 'status'))
+    const sourceLink = (hit: Hit): HTMLElement | Text => {
+      if (!isSafeUrl(hit.url)) return document.createTextNode(hit.title)
+      const a = document.createElement('a')
+      a.href = hit.url
+      a.textContent = hit.title
+      a.part.add('source-link')
+      a.addEventListener('click', (event) => {
+        const nav = new CustomEvent<AskNavigateDetail>('fellow-ask-navigate', {
+          detail: { url: hit.url!, title: hit.title },
+          bubbles: true,
+          composed: true,
+          cancelable: true,
+        })
+        if (!this.dispatchEvent(nav)) event.preventDefault()
+      })
+      return a
+    }
+    const sourceHeading = (hit: Hit) => {
+      const p = document.createElement('p')
+      p.className = 'source'
+      p.part.add('source')
+      p.append(sourceLink(hit))
+      return p
+    }
+    const modelSources = (hits: Hit[]) => {
+      const p = document.createElement('p')
+      p.className = 'meta'
+      p.part.add('meta')
+      const [before = '', after = ''] = labels.answered.split('{sections}')
+      if (before) p.append(document.createTextNode(before))
+      hits.forEach((hit, index) => {
+        if (index > 0) p.append(document.createTextNode(', '))
+        p.append(sourceLink(hit))
+      })
+      if (after) p.append(document.createTextNode(after))
+      return p
+    }
     const passages = (hits: Hit[], why: string) =>
       answer.replaceChildren(
         line(why, 'meta', 'meta'),
-        ...hits.flatMap((hit) => [line(hit.title, 'source', 'source'), line(hit.body.length > 520 ? `${hit.body.slice(0, 520).replace(/\s+\S*$/, '')} …` : hit.body, 'passage', 'passage')]),
+        ...hits.flatMap((hit) => [sourceHeading(hit), line(hit.body.length > 520 ? `${hit.body.slice(0, 520).replace(/\s+\S*$/, '')} …` : hit.body, 'passage', 'passage')]),
       )
     this.dispatchEvent(new CustomEvent('fellow-ask-question', { detail: { question }, bubbles: true, composed: true }))
     status(labels.searching)
@@ -177,7 +224,7 @@ export class FellowAskElement extends HTMLElement {
         output.textContent = state.text
       }
     })
-    if (result.mode === 'model') answer.replaceChildren(line(result.text, 'text', 'text'), line(labels.answered.replace('{sections}', result.hits.map((hit) => hit.title).join(', ')), 'meta', 'meta'))
+    if (result.mode === 'model') answer.replaceChildren(line(result.text, 'text', 'text'), modelSources(result.hits))
     else if (result.mode === 'passages') passages(result.hits, result.reason === 'model-failed' ? labels.modelFailed : labels.noModel)
     else status(result.mode === 'none' ? labels.nothing : labels.unavailable)
     this.dispatchEvent(new CustomEvent<AskAnswerDetail>('fellow-ask-answer', { detail: { ...result, question }, bubbles: true, composed: true }))

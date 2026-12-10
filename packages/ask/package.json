@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/ask",
-  "version": "1.0.0-alpha.36",
+  "version": "1.0.0-alpha.37",
   "description": "Ask an application about itself in 11 languages: section search, browser AI, page translation, WebMCP and HTTP MCP endpoint via <fellow-ask>. Countdown to Fellow 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",

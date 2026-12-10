@@ -133,11 +133,19 @@ Actions: `migration.destructive`, `auth.change`, `entitlement.change`, `module.p
 (commit it) with the approver, the time, the reason and a digest of what was approved: editing an approved migration
 invalidates the approval.
 
-`fellow approve` only works interactively, in a terminal, and never through MCP or `--json`. It prints the resolved
-target and reason, then asks `Approve? [y/N]: ` (default No — Enter cancels, `y`/`yes` approves). For task-level
-actions such as `auth.change`, you can pass a unique task prefix (for example `0037` or `37`) and the approval is
-recorded under the full task id. This is a process control and an audit trail, not a security boundary against someone
-with shell access.
+`fellow approve` records approvals interactively in a terminal and never through MCP or `--json`. It prints the
+resolved target and reason, then asks `Approve? [y/N]: ` (default No — Enter cancels, `y`/`yes` approves). You can
+invoke it in four ways:
+
+- `fellow approve` (no arguments): finds every pending approval across active tasks and prompts `[y/N]` for each one.
+- `fellow approve <task>` (e.g. `fellow approve 53` or `fellow approve 0053`): resolves the unique task prefix, infers
+  its pending approval(s) (such as `auth.change` or `migration.destructive`), and prompts `[y/N]`.
+- `fellow approve <action> <target> [--reason "..."]`: explicitly approves a specific action and target (accepts short
+  task prefixes for task-level actions and records the canonical full task id).
+- `fellow approve list [--pending]` or `fellow approvals [--pending] [--all]`: read-only listing of pending and/or
+  recorded approvals (works non-interactively and with `--json`, so agents can inspect what is waiting for a person).
+
+This is a process control and an audit trail, not a security boundary against someone with shell access.
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
 `auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing

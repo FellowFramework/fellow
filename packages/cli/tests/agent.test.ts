@@ -492,6 +492,101 @@ test('integracao.token.create mints token', () => {
       expect(completed.exitCode).toBe(0)
       expect(completed.result.data.status).toBe('complete')
       expect(completed.result.data.approvals).toContainEqual(expect.objectContaining({ action: 'auth.change', target: id, approved: true }))
+
+      // Pending approvals listing (`approvals --pending`, `approvals --all`, `approve list`), task shorthand
+      // (`approve <prefix>`), and zero-arg interactive batch approval (`approve`).
+      expect((await runHere('approvals', '--pending')).result.data.pending).toEqual([])
+      expect((await runHere('approve', 'list', '--pending')).result.data.pending).toEqual([])
+      expect((await runHere('approve', 'list')).result.data.approvals).toHaveLength(1)
+
+      // Start a second task that triggers BOTH `auth.change` and `migration.destructive`.
+      // Task 0001 is already complete, so it must not reopen in pending approvals even when a later task edits auth code.
+      const second = await runHere('task:new', 'Drop legacy token column', '--module', 'integracao', '--test', 'integracao.token.create mints token')
+      expect(second.exitCode).toBe(0)
+      const id2 = second.result.data.id as string
+      mkdirSync(join(scratch, 'modules/integracao/migrations'), { recursive: true })
+      const dropMig = 'modules/integracao/migrations/0001_drop_legacy.sql'
+      writeFileSync(join(scratch, dropMig), 'drop table integracao_legacy;\n')
+      writeFileSync(
+        join(scratch, 'modules/integracao/routes/token.create.ts'),
+        `import { defineRoute, signToken, z } from '@fellowframework/core'
+export default defineRoute({
+  id: 'integracao.token.create',
+  method: 'POST',
+  path: '/api/integracao/token',
+  signature: 'external',
+  access: 'public',
+  tenant: 'none',
+  output: z.object({ token: z.string() }),
+  handler: async () => ({ token: await signToken({ subject: 'u2', tenantId: null }) }),
+})
+`,
+      )
+
+      const pendingList = await runHere('approvals', '--pending')
+      expect(pendingList.exitCode).toBe(0)
+      expect(pendingList.result.data.pending.map((p: { action: string; target: string }) => [p.action, p.target])).toEqual([
+        ['migration.destructive', dropMig],
+        ['auth.change', id2],
+      ])
+      const allList = await runHere('approve', 'list')
+      expect(allList.exitCode).toBe(0)
+      expect(allList.result.data.pending).toHaveLength(2)
+      expect(allList.result.data.approvals).toHaveLength(1)
+      expect((await runHere('approvals', '--all')).result.data).toEqual(allList.result.data)
+
+      // Non-interactive zero-arg and task-shorthand `approve` are still rejected with FW-APPROVAL-002.
+      expect((await runHere('approve')).exitCode).toBe(2)
+      expect((await runHere('approve', '2')).exitCode).toBe(2)
+      // Invalid combinations fail with UsageError (exit 2).
+      expect((await runHere('approve', 'list', 'extra')).exitCode).toBe(2)
+      expect((await runHere('approve', '--pending')).exitCode).toBe(2)
+      expect((await runHere('approvals', '--pending', '--all')).exitCode).toBe(2)
+
+      // Multi-prompt PTY helper: sends each reply as prompts appear.
+      const runPtySequence = async (args: string[], replies: string[]) => {
+        const chunks: string[] = []
+        let sentCount = 0
+        const proc = Bun.spawn(['bun', bin, ...args, '--cwd', scratch], {
+          env: { ...process.env, DATABASE_URL: '', FELLOW_NO_LOG: '1' },
+          terminal: {
+            cols: 120,
+            rows: 30,
+            data(term, data) {
+              chunks.push(Buffer.from(data).toString('utf8'))
+              const matches = chunks.join('').match(/Approve\? \[y\/N\]:/g)?.length ?? 0
+              while (sentCount < matches && sentCount < replies.length) {
+                term.write(replies[sentCount++]!)
+              }
+            },
+          },
+        })
+        const exitCode = await proc.exited
+        proc.terminal?.close()
+        return { exitCode, output: chunks.join('') }
+      }
+
+      // Zero-arg `fellow approve`: approve item 1 (migration.destructive), skip item 2 (auth.change).
+      const partial = await runPtySequence(['approve', '--reason', 'Reviewed batch'], ['y\n', 'n\n'])
+      expect(partial.exitCode).toBe(0)
+      expect(partial.output).toContain('Pending approvals (2):')
+      expect(partial.output).toContain('Approved 1 of 2 pending approval(s). 1 still pending.')
+      expect((await runHere('approvals', '--pending')).result.data.pending.map((p: { action: string; target: string }) => [p.action, p.target])).toEqual([
+        ['auth.change', id2],
+      ])
+
+      // Task-shorthand `fellow approve 2`: infers remaining `auth.change` for task 0002 without typing the action.
+      const shorthand = await runPtySequence(['approve', '2'], ['y\n'])
+      expect(shorthand.exitCode).toBe(0)
+      expect(shorthand.output).toContain('action: auth.change')
+      expect(shorthand.output).toContain(`target: ${id2}`)
+      expect(shorthand.output).toContain('Recorded in .fellow/approvals.json.')
+      expect((await runHere('approvals', '--pending')).result.data.pending).toEqual([])
+
+      // Re-running zero-arg `fellow approve` with nothing pending exits 0 cleanly.
+      const nonePending = await runPtySequence(['approve'], [])
+      expect(nonePending.exitCode).toBe(0)
+      expect(nonePending.output).toContain('No pending approvals.')
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
@@ -624,6 +719,29 @@ test('framework documentation and official skills only reference commands, optio
   expect(result.result.diagnostics).toEqual([])
   const skills = await fellow('skills')
   expect(skills.result.data.skills.map((skill: { name: string }) => skill.name)).toEqual(['fellow-architect', 'fellow-docs', 'fellow-feature', 'fellow-fix', 'fellow-migration', 'fellow-page', 'fellow-review', 'fellow-security'])
+
+  // Every CLI command and every declared option in `fellow help --json` must be documented in packages/core/docs/cli.md.
+  const help = await fellow('help')
+  const cliDoc = readFileSync(join(import.meta.dir, '../../core/docs/cli.md'), 'utf8')
+  const sections = new Map<string, string>()
+  for (const part of cliDoc.split(/\n(?=### `fellow )/)) {
+    const match = /^### `fellow ([^`]+)`/.exec(part)
+    if (match) sections.set(match[1]!, part)
+  }
+  const missingCommands: string[] = []
+  const missingOptions: string[] = []
+  for (const command of help.result.data.commands as { name: string; options: { name: string }[] }[]) {
+    const body = sections.get(command.name)
+    if (!body) {
+      missingCommands.push(command.name)
+      continue
+    }
+    for (const option of command.options) {
+      if (!body.includes(`\`--${option.name}`)) missingOptions.push(`${command.name} --${option.name}`)
+    }
+  }
+  expect(missingCommands).toEqual([])
+  expect(missingOptions).toEqual([])
 })
 
 test('docs:check inspects explicit Markdown, text and HTML files for drifted commands, options, diagnostics and imports', async () => {

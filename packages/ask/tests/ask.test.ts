@@ -218,3 +218,165 @@ test('cross-lingual queries retrieve English version, PostgreSQL 19, and pgvecto
   const vecHits = index.search('busca vetorial com pgvector e embeddings')
   expect(vecHits[0]?.title).toBe('Database — pgvector and AI-native vector search')
 })
+
+test('parseSections extracts Source URLs, inherits subsection anchors (including ADRs), and rejects unsafe schemes', () => {
+  const md = [
+    '# Docs',
+    '## Agent-native engineering\n\nSource: https://fellow.run/docs/agents\nOverview of agents.',
+    '## Agent-native engineering — Human approval\n\nActions that need a human.',
+    '## Agent-native engineering — Human approval\n\nDuplicate heading gets -1.',
+    '## Upgrading Fellow\n\nSource: https://fellow.run/docs/upgrading\nRelease notes.',
+    '## Upgrading Fellow — 1.0.0-alpha.35\n\nSimpler [y/N] confirmation.',
+    '## ADR 0029 — Client IP from the right\n\nSource: https://fellow.run/docs/adr/0029-client-ip-from-the-right\nContext text.',
+    '## ADR 0029 — Client IP from the right — Decision\n\nParse from the right.',
+    '## Routes\n\nSource: /docs/routes\nRoutes guide.',
+    '## Routes — Serving OpenAPI 3.2.1 in production (`/__fellow/openapi.json`)\n\nOpenAPI endpoint.',
+    '## Unsafe\n\nSource: javascript:alert(1)\nBody stays plain.',
+    '## ProtocolRelative\n\nSource: //evil.example/phish\nBody stays plain.',
+  ].join('\n\n')
+
+  const sections = parseSections(md)
+  const byTitle = (t: string) => sections.find((s) => s.title === t)
+
+  expect(byTitle('Agent-native engineering')).toEqual({
+    title: 'Agent-native engineering',
+    body: 'Overview of agents.',
+    url: 'https://fellow.run/docs/agents',
+  })
+  expect(sections.filter((s) => s.title === 'Agent-native engineering — Human approval').map((s) => s.url)).toEqual([
+    'https://fellow.run/docs/agents#human-approval',
+    'https://fellow.run/docs/agents#human-approval-1',
+  ])
+  expect(byTitle('Upgrading Fellow — 1.0.0-alpha.35')?.url).toBe('https://fellow.run/docs/upgrading#100-alpha35')
+  expect(byTitle('ADR 0029 — Client IP from the right — Decision')?.url).toBe('https://fellow.run/docs/adr/0029-client-ip-from-the-right#decision')
+  expect(byTitle('Routes — Serving OpenAPI 3.2.1 in production (`/__fellow/openapi.json`)')?.url).toBe(
+    '/docs/routes#serving-openapi-321-in-production-__fellowopenapijson',
+  )
+  expect(byTitle('Unsafe')?.url).toBeUndefined()
+  expect(byTitle('ProtocolRelative')?.url).toBeUndefined()
+
+  // Search hits preserve `url` and do not include raw `Source:` lines in `body`.
+  const hit = createIndex(md).search('human approval')[0]!
+  expect(hit.url).toBe('https://fellow.run/docs/agents#human-approval')
+  expect(hit.body).not.toContain('Source:')
+})
+
+test('<fellow-ask> renders clickable source links in passages and model modes and dispatches fellow-ask-navigate', async () => {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, '../src/element.ts')], target: 'browser' })
+  expect(built.success).toBe(true)
+
+  // Minimal DOM harness so we can test FellowAskElement rendering with zero external dependencies.
+  class FakeNode {
+    children: FakeNode[] = []
+    className = ''
+    textContent = ''
+    href = ''
+    value = ''
+    type = ''
+    name = ''
+    required = false
+    autocomplete = ''
+    placeholder = ''
+    id = ''
+    htmlFor = ''
+    part = new Set<string>()
+    attrs = new Map<string, string>()
+    listeners = new Map<string, ((event: any) => void)[]>()
+    constructor(public tag: string) {}
+    setAttribute(k: string, v: string) { this.attrs.set(k, v) }
+    getAttribute(k: string) { return this.attrs.get(k) ?? null }
+    hasAttribute(k: string) { return this.attrs.has(k) }
+    append(...nodes: (FakeNode | string)[]) {
+      for (const n of nodes) this.children.push(typeof n === 'string' ? new FakeNode('#text') : n)
+    }
+    replaceChildren(...nodes: FakeNode[]) { this.children = [...nodes] }
+    addEventListener(type: string, fn: (event: any) => void) {
+      this.listeners.set(type, [...(this.listeners.get(type) ?? []), fn])
+    }
+    dispatchEvent(event: any): boolean {
+      let prevented = false
+      const wrapped = { ...event, preventDefault() { prevented = true } }
+      for (const fn of this.listeners.get(event.type) ?? []) fn(wrapped)
+      return !prevented
+    }
+    querySelector(sel: string): FakeNode | null {
+      const match = (node: FakeNode): boolean =>
+        sel.startsWith('.') ? node.className.split(' ').includes(sel.slice(1)) : node.tag === sel
+      for (const child of this.children) {
+        if (match(child)) return child
+        const deep = child.querySelector(sel)
+        if (deep) return deep
+      }
+      return null
+    }
+    findAll(tag: string): FakeNode[] {
+      const out: FakeNode[] = []
+      const walk = (node: FakeNode) => {
+        if (node.tag === tag) out.push(node)
+        for (const c of node.children) walk(c)
+      }
+      walk(this)
+      return out
+    }
+  }
+  class FakeHTMLElement extends FakeNode {
+    shadow!: FakeNode
+    constructor() { super('fellow-ask') }
+    attachShadow() { return (this.shadow = new FakeNode('#shadow')) }
+  }
+  const origHtml = (globalThis as any).HTMLElement
+  const origDoc = (globalThis as any).document
+  const origCustom = (globalThis as any).customElements
+  const origCustomEvent = (globalThis as any).CustomEvent
+  try {
+    ;(globalThis as any).HTMLElement = FakeHTMLElement
+    ;(globalThis as any).CustomEvent = class { constructor(public type: string, public init: any = {}) { Object.assign(this, init) } }
+    ;(globalThis as any).customElements = { get: () => true, define() {} }
+    ;(globalThis as any).document = {
+      documentElement: { lang: 'en' },
+      createElement: (tag: string) => new FakeNode(tag),
+      createTextNode: (t: string) => Object.assign(new FakeNode('#text'), { textContent: t }),
+    }
+    const { FellowAskElement } = await import('../src/element')
+    const el = new FellowAskElement() as any
+    el.setAttribute('tools', 'off')
+    el.options = {
+      source: () =>
+        '# Docs\n\n## Agents\n\nSource: https://fellow.run/docs/agents\nOverview.\n\n## Agents — Human approval\n\nNeeds a person.\n',
+    }
+    el.connectedCallback()
+
+    const navEvents: any[] = []
+    el.addEventListener('fellow-ask-navigate', (e: any) => navEvents.push(e.detail))
+
+    // Passages mode (no on-device model): source headings become clickable <a> links with part="source-link".
+    await el.ask('human approval')
+    const links = el.shadow.findAll('a')
+    expect(links.length).toBeGreaterThan(0)
+    expect(links[0]!.href).toBe('https://fellow.run/docs/agents#human-approval')
+    expect(links[0]!.textContent).toBe('Agents — Human approval')
+    expect(links[0]!.part.has('source-link')).toBe(true)
+    links[0]!.dispatchEvent({ type: 'click' })
+    expect(navEvents).toEqual([{ url: 'https://fellow.run/docs/agents#human-approval', title: 'Agents — Human approval' }])
+
+    // Model mode: cited sections in the footer are also clickable <a> links.
+    ;(globalThis as any).LanguageModel = {
+      availability: async () => 'available',
+      create: async () => ({
+        async *promptStreaming() { yield 'A person approves it.' },
+      }),
+    }
+    await el.ask('human approval')
+    const modelLinks = el.shadow.findAll('a')
+    expect(modelLinks.some((a: FakeNode) => a.href === 'https://fellow.run/docs/agents#human-approval')).toBe(true)
+  } finally {
+    if (origHtml === undefined) delete (globalThis as any).HTMLElement
+    else (globalThis as any).HTMLElement = origHtml
+    if (origDoc === undefined) delete (globalThis as any).document
+    else (globalThis as any).document = origDoc
+    if (origCustom === undefined) delete (globalThis as any).customElements
+    else (globalThis as any).customElements = origCustom
+    if (origCustomEvent === undefined) delete (globalThis as any).CustomEvent
+    else (globalThis as any).CustomEvent = origCustomEvent
+  }
+})

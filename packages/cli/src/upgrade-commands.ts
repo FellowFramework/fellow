@@ -198,7 +198,7 @@ export const upgradeCommands: Command[] = [
   },
   {
     name: 'upgrade',
-    summary: 'Apply the automatic upgrade changes (module fellow ranges, @fellowframework/* dependencies, installed skills), then print the release notes.',
+    summary: 'Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes.',
     usage: 'fellow upgrade [--dry-run]',
     options: [{ name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' }],
     mutates: true,

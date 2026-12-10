@@ -3,6 +3,25 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.37 (2026-12-10)
+
+### Features
+
+- **Pending approvals listing and faster `fellow approve` workflows:**
+  - `fellow approve` (zero arguments, interactive TTY) scans active tasks (skipping already-complete tasks) and walks through each pending approval with `[y/N]` confirmation.
+  - `fellow approve <task>` (e.g. `fellow approve 53`) resolves a unique task prefix, infers its pending approvals (`auth.change`, `migration.destructive`), and prompts `[y/N]` without repeating the action name.
+  - `fellow approvals --pending`, `fellow approvals --all`, and read-only `fellow approve list [--pending]` list pending and/or recorded approvals (with `--json` support, allowed by the `PreToolUse` hook while mutating `fellow approve` stays denied for agents).
+- **Clickable documentation links in `@fellowframework/ask` (`<fellow-ask>` & `searchTool`):**
+  - `parseSections` extracts leading `Source: <url>` lines into `Section.url`, inherits GitHub/Astro-compatible `#heading-slug` anchors for `## <Title> — <Heading>` subsections (including ADRs whose titles contain ` — `), and rejects unsafe schemes (`javascript:`, `//`).
+  - `<fellow-ask>` renders clickable `::part(source-link)` links in both fallback passages and on-device model citations, and dispatches a cancelable `fellow-ask-navigate` event with `{ url, title }`.
+  - `searchTool` includes `Source: <url>` in returned Markdown sections when available.
+- **Complete CLI command & option reference (`fellow docs cli` / `/docs/cli`):**
+  - Expanded `packages/core/docs/cli.md` with every CLI command (all 105 commands plus `help` and `version`), full usage signatures, and every option description, synced via `scripts/sync-cli-docs.ts` (`bun run docs:cli`) and guarded by an automated completeness test.
+
+### Fixes
+
+- **Monotonic module cache invalidation:** keep module cache invalidation strictly monotonic when multiple invalidations happen within the same millisecond (`@fellowframework/core`).
+
 ## 1.0.0-alpha.36 (2026-12-09)
 
 ### Features

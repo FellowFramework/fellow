@@ -3,8 +3,8 @@ import { join } from 'node:path'
 import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
-import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext } from '../runtime'
-import { APPROVAL_ACTIONS, approverName, fileDigest, targetDigest, tenantDigest, readApprovals, recordApproval, requiredApprovals, type ApprovalAction } from './approvals'
+import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
+import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { checkDocs } from './docs-check'
 import { planFixes } from './fix'
 import {
@@ -47,6 +47,34 @@ function taskBaselineChanges(root: string, id: string): string[] {
   const baseline = JSON.parse(readFileSync(join(root, '.fellow', 'tasks', id, 'baseline.json'), 'utf8')) as { files: Record<string, string> }
   const changes = diffFiles(baseline.files, hashFiles(root))
   return [...changes.created, ...changes.modified, ...changes.deleted]
+}
+
+function formatPendingApproval(item: PendingApproval): string {
+  return `${paint.yellow('pending')}  ${item.action.padEnd(22)} ${item.target}\n         ${paint.dim(item.why)}\n         ${paint.dim(`run: ${item.command}`)}`
+}
+
+function formatRecordedApproval(approval: Approval): string {
+  return `${approval.approvedAt}  ${approval.action.padEnd(22)} ${approval.target}  ${paint.dim(`by ${approval.approvedBy}`)}${approval.reason ? `  ${paint.dim(`— ${approval.reason}`)}` : ''}`
+}
+
+function formatApprovalsOutput(pending: PendingApproval[], approvals: Approval[], mode: 'recorded' | 'pending' | 'all'): string {
+  if (mode === 'recorded') {
+    return approvals.map(formatRecordedApproval).join('\n') || 'No approvals recorded.'
+  }
+  if (mode === 'pending') {
+    if (pending.length === 0) return 'No pending approvals.'
+    return `${pending.map(formatPendingApproval).join('\n\n')}\n\n${paint.dim('Run `fellow approve` in a terminal to review and approve interactively.')}`
+  }
+  const pendingBlock = pending.length > 0 ? pending.map(formatPendingApproval).join('\n\n') : '  (none)'
+  const recordedBlock = approvals.length > 0 ? approvals.map(formatRecordedApproval).join('\n') : '  (none)'
+  return [
+    paint.bold(`Pending approvals (${pending.length}):`),
+    pendingBlock,
+    ...(pending.length > 0 ? ['', paint.dim('Run `fellow approve` in a terminal to review and approve interactively.')] : []),
+    '',
+    paint.bold(`Recorded approvals (${approvals.length}):`),
+    recordedBlock,
+  ].join('\n')
 }
 
 export function agentCommands(deps: AgentCommandDeps): Command[] {
@@ -275,17 +303,97 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     },
     {
       name: 'approve',
-      summary: 'Record a human approval for a high-risk action. Interactive only: agents cannot approve.',
-      usage: `fellow approve <${Object.keys(APPROVAL_ACTIONS).join('|')}> <target> [--reason "..."]`,
-      options: [{ name: 'reason', type: 'string', description: 'Why the action is approved (recorded).' }],
+      summary: 'Record a human approval interactively (for a specific action/target, a task, or all pending items), or list approvals with `fellow approve list`.',
+      usage: `fellow approve [list | <task> | <${Object.keys(APPROVAL_ACTIONS).join('|')}> <target>] [--reason "..."] [--pending]`,
+      options: [
+        { name: 'reason', type: 'string', description: 'Why the action is approved (recorded).' },
+        { name: 'pending', type: 'boolean', description: 'With `fellow approve list`: list only pending approvals.' },
+      ],
       mutates: true,
       async run(context) {
-        const action = requireArg(context, 0, 'action') as ApprovalAction
-        const target = requireArg(context, 1, 'target')
-        if (!(action in APPROVAL_ACTIONS)) throw new UsageError(`Unknown action "${action}". Actions: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
+        const first = context.args[0]
+        if (first === 'list') {
+          if (context.args.length > 1) throw new UsageError('`fellow approve list` does not take extra arguments. Use `--pending` to show only pending approvals.')
+          if (context.flags.reason) throw new UsageError('`--reason` cannot be used with `fellow approve list`.')
+          const pending = await findPendingApprovals(context.root)
+          if (context.flags.pending) {
+            return { data: { pending }, text: formatApprovalsOutput(pending, [], 'pending') }
+          }
+          const approvals = readApprovals(context.root)
+          return { data: { pending, approvals }, text: formatApprovalsOutput(pending, approvals, 'all') }
+        }
+        if (context.flags.pending) {
+          throw new UsageError('`--pending` can only be used with `fellow approve list` or `fellow approvals --pending`.')
+        }
+        if (context.args.length > 2) {
+          throw new UsageError('Too many arguments. Run `fellow help approve`.')
+        }
         if (context.json || !process.stdin.isTTY || !process.stdout.isTTY || process.env.FELLOW_INVOKER === 'mcp') {
           return { exitCode: EXIT.USAGE, diagnostics: [{ id: 'FW-APPROVAL-002', severity: 'error', rule: 'approvals-are-human', message: 'Approvals must be given interactively by a person, in a terminal.', suggestion: 'Ask a human to run this command.' }] }
         }
+        const reason = context.flags.reason ? String(context.flags.reason) : undefined
+        const approvePending = async (items: PendingApproval[]): Promise<CommandResult> => {
+          const who = await approverName(context.root)
+          const recorded: Approval[] = []
+          if (items.length > 1) console.log(`${paint.bold(`Pending approvals (${items.length}):`)}\n`)
+          for (let index = 0; index < items.length; index++) {
+            const item = items[index]!
+            const prefix = items.length > 1 ? `[${index + 1}/${items.length}] ` : ''
+            console.log(`${paint.bold(`${prefix}${APPROVAL_ACTIONS[item.action]}`)}\n  action: ${item.action}\n  target: ${item.target}\n  ${item.why}\n`)
+            if (await confirmInteractive('Approve? [y/N]: ')) {
+              const approval: Approval = {
+                action: item.action,
+                target: item.target,
+                digest: item.digest,
+                approvedBy: who,
+                approvedAt: new Date().toISOString(),
+                ...(reason && { reason }),
+              }
+              recordApproval(context.root, approval)
+              recorded.push(approval)
+              if (items.length > 1) console.log(`${paint.green('Approved.')}\n`)
+            } else if (items.length > 1) {
+              console.log(`${paint.dim('Skipped.')}\n`)
+            }
+          }
+          if (recorded.length === 0) {
+            return { exitCode: EXIT.FAILED, data: { approved: [], pending: items }, text: items.length > 1 ? 'No approvals recorded.' : 'Not approved.' }
+          }
+          const remaining = items.length - recorded.length
+          return {
+            data: items.length === 1 ? recorded[0] : { approved: recorded, remaining },
+            text:
+              items.length === 1
+                ? paint.green(`Approved by ${who}. Recorded in .fellow/approvals.json.`)
+                : paint.green(`Approved ${recorded.length} of ${items.length} pending approval(s).${remaining > 0 ? ` ${remaining} still pending.` : ''}`),
+          }
+        }
+
+        if (!first) {
+          const pending = await findPendingApprovals(context.root)
+          if (pending.length === 0) return { data: { approved: [], pending: [] }, text: 'No pending approvals.' }
+          return approvePending(pending)
+        }
+
+        if (context.args.length === 1) {
+          if (first in APPROVAL_ACTIONS) {
+            throw new UsageError(`Missing argument <target> for "${first}". Run \`fellow approve\` to review pending approvals or \`fellow approve <task>\` to approve a task.`)
+          }
+          let id: string
+          try {
+            id = resolveTask(context.root, first)
+          } catch (cause) {
+            if (cause instanceof UsageError && cause.message.startsWith('Ambiguous task')) throw cause
+            throw new UsageError(`Unknown action or task "${first}". Use \`fellow approve list\`, a task id/prefix, or one of: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
+          }
+          const pending = await taskPendingApprovals(context.root, id)
+          if (pending.length === 0) return { data: { task: id, approved: [], pending: [] }, text: `No pending approvals for task ${id}.` }
+          return approvePending(pending)
+        }
+
+        const action = first as ApprovalAction
+        const target = requireArg(context, 1, 'target')
+        if (!(action in APPROVAL_ACTIONS)) throw new UsageError(`Unknown action "${action}". Actions: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
         let resolvedTarget = target
         let digest: string | null
         let why: string
@@ -314,18 +422,33 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         }
         console.log(`${paint.bold(APPROVAL_ACTIONS[action])}\n  target: ${resolvedTarget}\n  ${why}\n`)
         if (!(await confirmInteractive('Approve? [y/N]: '))) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
-        const approval = { action, target: resolvedTarget, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(context.flags.reason && { reason: String(context.flags.reason) }) }
+        const approval = { action, target: resolvedTarget, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(reason && { reason }) }
         recordApproval(context.root, approval)
         return { data: approval, text: paint.green(`Approved by ${approval.approvedBy}. Recorded in .fellow/approvals.json.`) }
       },
     },
     {
       name: 'approvals',
-      summary: 'List recorded human approvals.',
-      usage: 'fellow approvals',
+      summary: 'List recorded or pending human approvals.',
+      usage: 'fellow approvals [--pending] [--all]',
+      options: [
+        { name: 'pending', type: 'boolean', description: 'List only pending approvals detected from active tasks.' },
+        { name: 'all', type: 'boolean', description: 'List both pending and recorded approvals.' },
+      ],
       async run(context) {
+        if (context.flags.pending && context.flags.all) {
+          throw new UsageError('Use either --pending or --all, not both.')
+        }
+        if (context.flags.pending) {
+          const pending = await findPendingApprovals(context.root)
+          return { data: { pending }, text: formatApprovalsOutput(pending, [], 'pending') }
+        }
+        if (context.flags.all) {
+          const [pending, approvals] = [await findPendingApprovals(context.root), readApprovals(context.root)]
+          return { data: { pending, approvals }, text: formatApprovalsOutput(pending, approvals, 'all') }
+        }
         const approvals = readApprovals(context.root)
-        return { data: { approvals }, text: approvals.map((approval) => `${approval.approvedAt}  ${approval.action.padEnd(22)} ${approval.target}  ${paint.dim(`by ${approval.approvedBy}`)}`).join('\n') || 'No approvals recorded.' }
+        return { data: { approvals }, text: formatApprovalsOutput([], approvals, 'recorded') }
       },
     },
     {

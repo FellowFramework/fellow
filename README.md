@@ -33,7 +33,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Changes: [CHANGELOG](CHANGELOG.md)
 
 > **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
-> The countdown is officially on. Currently on **1.0.0-alpha.36** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
+> The countdown is officially on. Currently on **1.0.0-alpha.37** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
 
 ## What is Fellow Framework?
 

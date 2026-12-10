@@ -47,7 +47,7 @@ export interface SessionStartHookOutput {
 const NODE_OR_NPM_CMD =
   /(?:^|[;&|]\s*)(?:npx|yarn|pnpm)\b|(?:^|[;&|]\s*)npm\s+(?:install|i|ci|run|test|exec|init|create|start|uninstall|update)\b|(?:^|[;&|]\s*)node\s+/
 const FELLOW_APPROVE_CMD =
-  /(?:^|[;&|]\s*)(?:bunx?\s+(?:--bun\s+)?)?(?:@fellowframework\/cli\s+)?(?:bun\s+[\w./-]*bin\.ts\s+|fellow\s+)(?:--(?:cwd(?:=\S+|\s+\S+)|json|pretty)\s+)*approve\b/
+  /(?:^|[;&|]\s*)(?:bunx?\s+(?:--bun\s+)?)?(?:@fellowframework\/cli\s+)?(?:bun\s+[\w./-]*bin\.ts\s+|fellow\s+)(?:--(?:cwd(?:=\S+|\s+\S+)|json|pretty)\s+)*approve\b(?!\s+list(?:\s+--(?:json|pretty|pending|cwd(?:=\S+|\s+\S+)))*\s*(?:[;&|]|$))/
 const DESTRUCTIVE_MIGRATE_CMD = /\bmigrate\b[^\n;&|]*--allow-destructive\b/
 const FORCE_GIT_CMD = /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?\b|\s-f\b)|reset\s+--hard\b)/
 const DESTRUCTIVE_RM_CMD = /\brm\s+-[^\n\s]*r[^\n\s]*f[^\n\s]*\s+(?:\/(?:\s|$)|~|\.git\b)/

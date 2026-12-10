@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { analyzeMigration } from '@fellowframework/core/project'
-import type { ContractChange, FileChanges } from './snapshot'
-import { hashContent } from './snapshot'
+import type { ContractChange, Contracts, FileChanges, FileHashes } from './snapshot'
+import { contractsOf, diffContracts, diffFiles, hashContent, hashFiles, withoutIgnored } from './snapshot'
 
 /** Actions that need a human decision. */
 export const APPROVAL_ACTIONS = {
@@ -37,6 +37,17 @@ export interface RequiredApproval {
   why: string
   approved: boolean
   approvedBy?: string
+}
+
+export interface PendingApproval {
+  action: ApprovalAction
+  target: string
+  digest: string
+  why: string
+  /** Task id whose changes require this approval. */
+  task: string
+  /** Explicit command a human can run for this approval. */
+  command: string
 }
 
 const FILE = (root: string) => join(root, '.fellow', 'approvals.json')
@@ -297,4 +308,79 @@ export async function approverName(root: string): Promise<string> {
   const child = Bun.spawn(['git', 'config', 'user.name'], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
   const name = (await new Response(child.stdout).text()).trim()
   return name || process.env.USER || 'unknown'
+}
+
+interface LiveProjectSnapshot {
+  files: FileHashes
+  contracts: Contracts | null
+}
+
+function readTaskBaseline(root: string, taskId: string): { files: FileHashes; contracts: Contracts | null } | null {
+  const file = join(root, '.fellow', 'tasks', taskId, 'baseline.json')
+  if (!existsSync(file)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { files?: FileHashes; contracts?: Contracts | null }
+    return { files: parsed.files ?? {}, contracts: parsed.contracts ?? null }
+  } catch {
+    return null
+  }
+}
+
+function readTaskEvidenceStatus(root: string, taskId: string): string | null {
+  const file = join(root, '.fellow', 'tasks', taskId, 'evidence.json')
+  if (!existsSync(file)) return null
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as { status?: string }).status ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Pending approvals required by a single task against its recorded baseline. */
+export async function taskPendingApprovals(root: string, taskId: string, snapshot?: LiveProjectSnapshot): Promise<PendingApproval[]> {
+  const baseline = readTaskBaseline(root, taskId)
+  if (!baseline) return []
+  const currentFiles = snapshot?.files ?? hashFiles(root)
+  const currentContracts = snapshot ? snapshot.contracts : await contractsOf(root)
+  return requiredApprovals(
+    root,
+    taskId,
+    diffFiles(withoutIgnored(root, baseline.files), currentFiles),
+    diffContracts(baseline.contracts, currentContracts),
+  )
+    .filter((entry) => !entry.approved)
+    .map(({ action, target, digest, why }) => ({
+      action,
+      target,
+      digest,
+      why,
+      task: taskId,
+      command: `fellow approve ${action} ${target}`,
+    }))
+}
+
+/**
+ * Pending approvals across active tasks (tasks whose latest Evidence Report is not `complete`).
+ * Completed historical tasks are skipped so later edits to auth or migration files do not reopen them.
+ */
+export async function findPendingApprovals(root: string): Promise<PendingApproval[]> {
+  const dir = join(root, '.fellow', 'tasks')
+  if (!existsSync(dir)) return []
+  const active = readdirSync(dir)
+    .filter((name) => existsSync(join(dir, name, 'plan.json')) && existsSync(join(dir, name, 'baseline.json')))
+    .sort()
+    .filter((id) => readTaskEvidenceStatus(root, id) !== 'complete')
+  if (active.length === 0) return []
+  const snapshot: LiveProjectSnapshot = { files: hashFiles(root), contracts: await contractsOf(root) }
+  const seen = new Set<string>()
+  const pending: PendingApproval[] = []
+  for (const id of active) {
+    for (const item of await taskPendingApprovals(root, id, snapshot)) {
+      const key = `${item.action}:${item.target}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      pending.push(item)
+    }
+  }
+  return pending
 }
