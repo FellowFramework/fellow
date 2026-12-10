@@ -1,5 +1,6 @@
 {
   "name": "fellow-monorepo",
+  "description": "Fellow Framework monorepo — the AI-first TypeScript framework on Bun, Nitro 3 and PostgreSQL. Countdown to 1.0.0 Stable: March 13, 2027!",
   "private": true,
   "type": "module",
   "workspaces": [

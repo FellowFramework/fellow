@@ -1,5 +1,8 @@
 # @fellowframework/astro
 
+> **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
+> The countdown is officially on. Jump into the pre-release today, build alongside your AI agents, and help shape the final 1.0.0 contracts — see the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md).
+
 Astro integration of [Fellow Framework](https://fellow.run): the framework documentation as a content
 collection (`fellowDocs`), generated agent routes (`/llms.txt`, `/llms-full.txt`, `.md` copies, `/docs.json`,
 `/sitemap.xml` and Markdown `Link` headers), the release manifest in `virtual:fellow`, and Fellow routes as Astro
@@ -47,7 +50,9 @@ Guide: https://fellow.run/docs/astro
 
 ## Version and source
 
-Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
-listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in pre-release (`1.0.0-alpha.N`) on the road
+through beta and release candidates — APIs may still evolve before 1.0.0. All `@fellowframework/*` packages share one
+version, tracked in the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md) and
+[CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
 [packages/astro](https://github.com/FellowFramework/fellow/tree/main/packages/astro). Issues:
 https://github.com/FellowFramework/fellow/issues. MIT.

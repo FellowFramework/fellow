@@ -1,5 +1,8 @@
 # @fellowframework/core
 
+> **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
+> The countdown is officially on. Jump into the pre-release today, build alongside your AI agents, and help shape the final 1.0.0 contracts — see the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md).
+
 Core of [Fellow Framework](https://fellow.run): contract routes and pages (with opt-in SSR hydration), the request
 pipeline, tenant context, PostgreSQL 19 through Bun.SQL with forced row-level security, migrations, queues, workflows,
 the auth-protected Web Operations Dashboard (`/__fellow/ops`), Stack Advisor (`@fellowframework/core/stack`),
@@ -55,7 +58,9 @@ Yes. Set `ssr: true` in `app.ts` to render Vue 3 or React 19 pages on the server
 
 ## Version and source
 
-Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
-listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in pre-release (`1.0.0-alpha.N`) on the road
+through beta and release candidates — APIs may still evolve before 1.0.0. All `@fellowframework/*` packages share one
+version, tracked in the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md) and
+[CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
 [packages/core](https://github.com/FellowFramework/fellow/tree/main/packages/core). Issues:
 https://github.com/FellowFramework/fellow/issues. MIT.

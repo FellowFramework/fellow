@@ -8,7 +8,8 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@fellowframework/core"><img src="https://img.shields.io/npm/v/@fellowframework/core/alpha?style=flat-square&color=01B9E0&label=%40fellowframework%2Fcore" alt="npm version"></a>
-  <a href="https://github.com/FellowFramework/fellow/releases"><img src="https://img.shields.io/github/v/release/FellowFramework/fellow?include_prereleases&style=flat-square&color=FEA800" alt="Latest release"></a>
+  <a href="ROADMAP.md"><img src="https://img.shields.io/badge/1.0.0%20stable-March%2013%2C%202027-FEA800?style=flat-square" alt="1.0.0 stable — March 13, 2027"></a>
+  <a href="https://github.com/FellowFramework/fellow/releases"><img src="https://img.shields.io/github/v/release/FellowFramework/fellow?include_prereleases&style=flat-square&color=00A3D7" alt="Latest release"></a>
   <a href="https://github.com/FellowFramework/fellow/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/FellowFramework/fellow/release.yml?style=flat-square&label=checks&color=00A3D7" alt="Checks"></a>
   <a href="https://fellow.run/docs"><img src="https://img.shields.io/badge/docs-fellow.run-FE682D?style=flat-square" alt="Documentation"></a>
   <a href="https://fellow.run/llms.txt"><img src="https://img.shields.io/badge/for%20agents-llms.txt-101827?style=flat-square" alt="llms.txt"></a>
@@ -28,9 +29,11 @@ bunx @fellowframework/cli new my-app --template saas
 - Documentation: https://fellow.run/docs (the same pages ship inside the package: `fellow docs`)
 - For agents: https://fellow.run/llms.txt and https://fellow.run/llms-full.txt, or `fellow mcp` in a project
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
+- Roadmap: [ROADMAP.md](ROADMAP.md) — **1.0.0 Stable launches March 13, 2027!**
 - Changes: [CHANGELOG](CHANGELOG.md)
 
-Version **1.0.0-alpha.36**, a pre-release. The public launch will be 1.0.0, after validation and once stable Nitro 3 and Bun releases are out ([versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). What does not exist yet is listed under [Status](#status).
+> **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
+> The countdown is officially on. Currently on **1.0.0-alpha.36** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -45,7 +48,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 | Which front ends? | Vue 3 pages over Inertia v3 + SSR with hydration ([guide](https://fellow.run/docs/vue)), React 19 pages over Inertia v3 + SSR with hydration ([guide](https://fellow.run/docs/react)), Astro sites ([guide](https://fellow.run/docs/astro)), or headless API |
 | How do agents use it? | A CLI with `--json` on every command, an MCP server in each project (`.mcp.json`), a public docs MCP server at https://fellow.run/mcp, versioned docs and skills ([guide](https://fellow.run/docs/agents)) |
 | How are tenants kept apart? | Explicit scoping in queries plus row-level security forced in PostgreSQL ([guide](https://fellow.run/docs/tenancy)) |
-| Is it production ready? | Not yet: it is an alpha. APIs may change before 1.0.0 |
+| Is it production ready? | Almost there! Pre-release (`alpha`) today — **1.0.0 Stable launches March 13, 2027** ([Roadmap](ROADMAP.md)). APIs may still evolve before 1.0.0 |
 | License | MIT |
 
 ## Packages
@@ -144,6 +147,10 @@ curl -X POST localhost:3000/api/records/documents \
 | `benchmarks/profiles` | Production vs compiled profile comparison |
 | `benchmarks/schemas` | Zod, compiled Zod, ArkType and Valibot, alone and through Fellow's pipeline |
 
+## Roadmap to 1.0.0 Stable — March 13, 2027
+
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027.** We are building in the open through `alpha` → `beta` → `rc` toward that milestone, locking in every contract, diagnostic ID, CLI JSON shape, and MCP tool under strict semantic versioning. See the full [ROADMAP.md](ROADMAP.md) for the launch milestones and what is shipping between now and **March 13, 2027**.
+
 ## Status
 
 | Area | Status |
@@ -188,7 +195,7 @@ Through `bun fellow mcp` (20 compact-JSON tools for the project map, Stack Advis
 Twice: queries are scoped by the tenant of the verified identity, and PostgreSQL row-level security is forced on every tenant table, so a forgotten filter still returns nothing from another tenant. `fellow doctor` verifies the policies against the database catalog. See the [tenancy guide](https://fellow.run/docs/tenancy).
 
 ### Is Fellow production ready?
-Not yet. It is an alpha (`1.0.0-alpha.N`) and APIs may change before 1.0.0. The [Status](#status) table says what exists and what does not.
+We are in the home stretch! Fellow is currently in `alpha` (`1.0.0-alpha.N`) while we harden contracts against real workloads ahead of **Fellow Framework 1.0.0 Stable on March 13, 2027** ([Roadmap](ROADMAP.md)). APIs may still change before 1.0.0; the [Status](#status) table shows everything ready to try today and what ships next.
 
 ## Transparency on AI-assisted development
 

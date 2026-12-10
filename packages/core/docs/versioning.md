@@ -8,17 +8,18 @@ and follow semantic versioning. From 1.0.0 on only major releases break and a pa
 its automatic codemod when one is possible. Deprecated APIs keep working for at least one minor release and are
 reported by `fellow check` before they are removed.
 
-## Road to 1.0
+## Road to 1.0 — Launching March 13, 2027
 
-Fellow is published only as pre-releases of 1.0.0 until its foundations ship stable versions
-(see `fellow docs adr/0013-versioning-strategy`):
+**Mark your calendar: Fellow Framework 1.0.0 Stable launches on March 13, 2027 (`2027-03-13`)!**
+Until launch day, Fellow ships as pre-releases of 1.0.0 as we move through `alpha` → `beta` → `rc` and pin stable
+Nitro 3 and Bun releases (see `fellow docs adr/0013-versioning-strategy`):
 
-| Channel | Version | Entry criteria | What may change |
+| Channel | Version | Target / Entry criteria | What may change |
 |---|---|---|---|
-| alpha | `1.0.0-alpha.N` | — | Anything, including breaking changes |
+| alpha | `1.0.0-alpha.N` | Active now — battle-testing against real multi-tenant apps | Anything, including breaking changes (with `fellow upgrade` codemods) |
 | beta | `1.0.0-beta.N` | Validation done: real-agent benchmark, an external developer builds and publishes a module from scratch, security review, a pilot deployment | Fixes and what validation demands; the public contract below is frozen |
 | rc | `1.0.0-rc.N` | Nitro 3.0.0 and the next Bun release are stable and pinned | Fixes only |
-| stable | `1.0.0` | No blocking issue during the rc period | Semantic versioning, strictly |
+| **stable** | **`1.0.0`** | **March 13, 2027** — zero blocking issues during the rc period | **Semantic versioning, strictly** |
 
 Applications and modules declare `fellow: ^1.0.0-alpha.0`: a caret range without a pre-release tag (`^1.0.0`) does
 not accept pre-releases.

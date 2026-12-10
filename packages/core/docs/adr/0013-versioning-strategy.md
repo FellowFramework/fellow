@@ -15,8 +15,8 @@ stable contracts for agents (diagnostic ids, JSON output, MCP tools).
   promise applies from launch onward.
 
 ## Decision
-- The public launch is **1.0.0**. Until then there are only `1.0.0-alpha.N`, `1.0.0-beta.N` and
-  `1.0.0-rc.N` pre-releases, with entry criteria defined in `fellow docs versioning`. The first is `1.0.0-alpha.1`.
+- The public launch is **1.0.0**, scheduled for **March 13, 2027 (`2027-03-13`)**. Until launch day there are only
+  `1.0.0-alpha.N`, `1.0.0-beta.N` and `1.0.0-rc.N` pre-releases, with entry criteria defined in `fellow docs versioning`. The first is `1.0.0-alpha.1`.
 - Compatibility ranges use the pre-release tag (`^1.0.0-alpha.0`), which accepts all subsequent pre-releases
   and the final 1.x. `FELLOW_RANGE` and the upgrade codemod follow this rule.
 - Commits follow Conventional Commits, always in English. All `@fellowframework/*` packages always ship with the same

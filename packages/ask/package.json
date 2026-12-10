@@ -1,7 +1,7 @@
 {
   "name": "@fellowframework/ask",
   "version": "1.0.0-alpha.36",
-  "description": "Ask an application about itself in 11 languages: section search, the browser's built-in model, page translation, and agent tools offered through WebMCP and an MCP endpoint. One custom element, <fellow-ask>, for any front end.",
+  "description": "Ask an application about itself in 11 languages: section search, browser AI, page translation, WebMCP and HTTP MCP endpoint via <fellow-ask>. Countdown to Fellow 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/knowledge",
   "repository": {

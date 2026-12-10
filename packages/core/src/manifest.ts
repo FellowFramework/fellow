@@ -32,6 +32,8 @@ export interface FrameworkManifest {
   version: string
   stage: 'alpha' | 'beta' | 'rc' | 'stable'
   stageSummary: string
+  /** Target date for the Fellow Framework 1.0.0 Stable release (`YYYY-MM-DD`). */
+  stableReleaseDate?: string
   onNpm: boolean
   license: string
   repository: string

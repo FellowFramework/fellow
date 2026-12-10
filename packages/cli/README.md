@@ -1,5 +1,8 @@
 # @fellowframework/cli
 
+> **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
+> The countdown is officially on. Jump into the pre-release today, build alongside your AI agents, and help shape the final 1.0.0 contracts — see the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md).
+
 The `fellow` command of [Fellow Framework](https://fellow.run): Stack Advisor (`fellow stack`), five application
 templates (`--template`) with `--frontend vue|react`, vertical-slice generators, `fellow check` (native `bun check` +
 TypeScript 7.1 `contentMappers` + `--tests --affected`), migrations, live dev telemetry (`fellow dev:status`),
@@ -47,7 +50,9 @@ https://fellow.run/docs/cli
 
 ## Version and source
 
-Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
-listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in pre-release (`1.0.0-alpha.N`) on the road
+through beta and release candidates — APIs may still evolve before 1.0.0. All `@fellowframework/*` packages share one
+version, tracked in the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md) and
+[CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
 [packages/cli](https://github.com/FellowFramework/fellow/tree/main/packages/cli). Issues:
 https://github.com/FellowFramework/fellow/issues. MIT.

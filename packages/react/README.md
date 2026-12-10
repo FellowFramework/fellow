@@ -1,5 +1,8 @@
 # @fellowframework/react
 
+> **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
+> The countdown is officially on. Jump into the pre-release today, build alongside your AI agents, and help shape the final 1.0.0 contracts — see the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md).
+
 React 19 integration of [Fellow Framework](https://fellow.run): pages over the Inertia v3 protocol (`@inertiajs/react`),
 a client typed from the server contracts, `useForm` with the server's schemas, `useQuery`, `usePagination`, `useAuth`
 and `useChannel`.
@@ -43,7 +46,9 @@ https://fellow.run/docs/react, https://fellow.run/docs/vue and https://fellow.ru
 
 ## Version and source
 
-Pre-release (`1.0.0-alpha.N`): APIs may change before 1.0.0. All `@fellowframework/*` packages share one version,
-listed in the [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in pre-release (`1.0.0-alpha.N`) on the road
+through beta and release candidates — APIs may still evolve before 1.0.0. All `@fellowframework/*` packages share one
+version, tracked in the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md) and
+[CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:
 [packages/react](https://github.com/FellowFramework/fellow/tree/main/packages/react). Issues:
 https://github.com/FellowFramework/fellow/issues. MIT.
