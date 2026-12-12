@@ -22,13 +22,13 @@
         "@fellowframework/build": "workspace:*",
         "@fellowframework/cli": "workspace:*",
         "@types/bun": "latest",
-        "nitro": "3.0.261103-rc",
+        "nitro": "3.0.261211-rc",
         "typescript": "^5.9.0",
       },
     },
     "packages/ask": {
       "name": "@fellowframework/ask",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@modelcontextprotocol/server": "^2.4.0",
       },
@@ -39,7 +39,7 @@
     },
     "packages/astro": {
       "name": "@fellowframework/astro",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -55,16 +55,16 @@
     },
     "packages/build": {
       "name": "@fellowframework/build",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
       "devDependencies": {
-        "nitro": "3.0.261103-rc",
+        "nitro": "3.0.261211-rc",
         "vue": "^3.5.0",
       },
       "peerDependencies": {
-        "nitro": "3.0.261103-rc",
+        "nitro": "3.0.261211-rc",
         "sass": "^1.80.0",
         "vue": "^3.5.0",
       },
@@ -74,7 +74,7 @@
     },
     "packages/cli": {
       "name": "@fellowframework/cli",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "bin": {
         "fellow": "./src/bin.ts",
       },
@@ -89,7 +89,7 @@
     },
     "packages/core": {
       "name": "@fellowframework/core",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@opentelemetry/api": "^1.9.0",
         "jose": "^6.0.0",
@@ -112,7 +112,7 @@
     },
     "packages/react": {
       "name": "@fellowframework/react",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -131,7 +131,7 @@
     },
     "packages/vue": {
       "name": "@fellowframework/vue",
-      "version": "1.0.0-alpha.14",
+      "version": "1.0.0-alpha.37",
       "dependencies": {
         "@fellowframework/core": "workspace:*",
       },
@@ -530,7 +530,7 @@
 
     "github-slugger": ["github-slugger@2.0.0", "", {}, "sha512-IaOQ9puYtjrkq7Y0Ygl9KDZnrf/aiUJYUpVf89y8kyaxbRG7Y1SrX/jaumrv81vc61+kiMempujsM3Yw7w5qcw=="],
 
-    "h3": ["h3@2.0.8", "", { "dependencies": { "rou3": "^1.0.0", "srvx": "^1.0.6" }, "peerDependencies": { "crossws": "^0.4.12", "ocache": ">=0.3.0" }, "optionalPeers": ["crossws", "ocache"], "bin": { "h3": "./bin/h3.mjs" } }, "sha512-ENuKlF9kC6E6PrvY1PUyE0qkrnnPTIt2/v48uyEEfTVfgoiqBCE0uwwf++2XrWwT1gxjQBDLQ8PAsmZVniKvTw=="],
+    "h3": ["h3@2.1.1", "", { "dependencies": { "rou3": "^1.0.0", "srvx": "^1.0.10" }, "peerDependencies": { "crossws": "^0.4.12", "ocache": ">=0.3.0" }, "optionalPeers": ["crossws", "ocache"], "bin": { "h3": "./bin/h3.mjs" } }, "sha512-yRUnPlR5YTaEjF7QMv1EupeJK8AiWot2VVyIJzMM/7dgdEvWGYCD1bDlTfm0o0tglpagRBlQKmnDliLS+0nFmA=="],
 
     "hast-util-to-html": ["hast-util-to-html@9.0.7", "", { "dependencies": { "@types/hast": "^3.0.0", "@types/unist": "^3.0.0", "ccount": "^2.0.0", "comma-separated-tokens": "^2.0.0", "hast-util-whitespace": "^3.0.0", "html-void-elements": "^3.0.0", "mdast-util-to-hast": "^13.0.0", "property-information": "^7.0.0", "space-separated-tokens": "^2.0.0", "stringify-entities": "^4.0.0", "zwitch": "^2.0.4" } }, "sha512-HYNDA3qdnzUPitY/LcQm1nWs8z0cWFNH1Nz09jdI/tXifAqF7h3+jrLl4S/b9Mi4VSjn0Dsn54ctuTV6zhBthA=="],
 
@@ -610,7 +610,7 @@
 
     "neotraverse": ["neotraverse@1.0.2", "", {}, "sha512-DLMUFnyCrRAncRJhDC2yNbSTcpEukp+nczID/na3XdIHQFokPveK69xel642cQHgUGszctsOSeCePqPpY25W6Q=="],
 
-    "nitro": ["nitro@3.0.261103-rc", "", { "dependencies": { "crossws": "^0.4.17", "env-runner": "^0.3.11", "h3": "^2.0.8", "ocache": "^0.3.1", "rou3": "^1.0.0", "srvx": "^1.0.8" }, "bin": { "nitro": "dist/cli/index.mjs" } }, "sha512-tLD7r5fWCtwnQEE4ZkckLUnx1wkWDaLY48dD+BCJtcQ+srSWAUpxJEK3YfTsgN3v+e4UgBYRzuR7zV7Sqns/zA=="],
+    "nitro": ["nitro@3.0.261211-rc", "", { "dependencies": { "crossws": "^0.4.17", "env-runner": "^0.3.11", "h3": "^2.1.1", "ocache": "^0.3.2", "rou3": "^1.0.0", "srvx": "^1.0.10" }, "bin": { "nitro": "dist/cli/index.mjs" } }, "sha512-10t9Y/hRS+Cs6mb6fz8JSfF2K6fcRnQHec7vJFKv5wcVgpJghO/TA1gZkrSH4QjKsGr3ZNmuE9iUvaejPggdjg=="],
 
     "nlcst-to-string": ["nlcst-to-string@4.0.0", "", { "dependencies": { "@types/nlcst": "^2.0.0" } }, "sha512-YKLBCcUYKAg0FNlOBT6aI91qFmSiFKiluk655WzPF+DDMA02qIyy8uiRqI8QXtcFpEvll12LpL5MXqEmAZ+dcA=="],
 
@@ -710,7 +710,7 @@
 
     "space-separated-tokens": ["space-separated-tokens@2.0.2", "", {}, "sha512-PEGlAwrG8yXGXRjW32fGbg66JAlOAwbObuqVoJpv/mRgoWDQfgH1wDPvtzWyUSNAXBGSk8h755YDbbcEy3SH2Q=="],
 
-    "srvx": ["srvx@1.0.8", "", { "bin": { "srvx": "./bin/srvx.mjs" } }, "sha512-ngFS/J6St4PJfHRHGjr78xkPPtbyXtdMOLNE4x/XZunEK3OhV7aGUWMHf9WTUEy6wm1U0W4okkd82ZFFWRVQTw=="],
+    "srvx": ["srvx@1.0.10", "", { "bin": { "srvx": "./bin/srvx.mjs" } }, "sha512-3kIzb8RHaNTTuQEy/9hgh/UQudSzqYP6kZzyzBBULm1D4kGbgBU867Q/2kCfWS0X3GZuVEgmOKcY0nAXXBePXg=="],
 
     "std-env": ["std-env@4.3.0", "", {}, "sha512-OtU/EgQ1kIm5KwqQpBC6ZEMXrZRui11w8zgfTWp8cdO9B8OaPsbA8bTHO2P+HNo1VlUTGMVBwPhydu6poeXiag=="],
 
@@ -799,6 +799,8 @@
     "csso/css-tree": ["css-tree@2.2.1", "", { "dependencies": { "mdn-data": "2.0.28", "source-map-js": "^1.0.1" } }, "sha512-OA0mILzGc1kCOCSJerOeqDxDQ4HOh+G8NbOJFOTgOCzpw7fCBubk0fEyxp8AgOL/jvLgYA/uV0cMbe43ElF1JA=="],
 
     "dom-serializer/entities": ["entities@4.5.0", "", {}, "sha512-V0hjH4dGPh9Ao5p0MoRY6BVqtwCjhz6vI5LT8AJ55H+4g9/4vbHx1I54fS0XuclLhDHArPQCiMjDxjaL8fPxhw=="],
+
+    "env-runner/srvx": ["srvx@1.0.8", "", { "bin": { "srvx": "./bin/srvx.mjs" } }, "sha512-ngFS/J6St4PJfHRHGjr78xkPPtbyXtdMOLNE4x/XZunEK3OhV7aGUWMHf9WTUEy6wm1U0W4okkd82ZFFWRVQTw=="],
 
     "unstorage/h3": ["h3@1.15.11", "", { "dependencies": { "cookie-es": "^1.2.3", "crossws": "^0.3.5", "defu": "^6.1.6", "destr": "^2.0.5", "iron-webcrypto": "^1.2.1", "node-mock-http": "^1.0.4", "radix3": "^1.1.2", "ufo": "^1.6.3", "uncrypto": "^0.1.3" } }, "sha512-L3THSe2MPeBwgIZVSH5zLdBBU90TOxarvhK9d04IDY2AmVS8j2Jz2LIWtwsGOU3lu2I5jCN7FNvVfY2+XyF+mg=="],
 

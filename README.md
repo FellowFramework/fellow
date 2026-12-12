@@ -167,7 +167,7 @@ curl -X POST localhost:3000/api/records/documents \
 ## Known limitations
 
 - Packages ship as TypeScript and run on Bun only.
-- `nitro` is pinned to `3.0.261103-rc`: the `3.0.0` published on npm is old and incompatible ([ADR 0001](packages/core/docs/adr/0001-nitro-bun-vite.md)).
+- `nitro` is pinned to `3.0.261211-rc`: the `3.0.0` published on npm is old and incompatible ([ADR 0001](packages/core/docs/adr/0001-nitro-bun-vite.md)).
 - Adding or removing a route file makes `fellow dev` regenerate the types and restart Nitro automatically.
 - The static SQL rules read text; dynamically built SQL can slip through. RLS is the final guarantee.
 
