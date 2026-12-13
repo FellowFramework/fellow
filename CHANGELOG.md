@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.41 (2026-12-13)
+
+### Fixes
+
+- **`PreToolUse` hook reads commands with a shell reader instead of line-wide regular expressions:** the wider patterns of 1.0.0-alpha.40 let `grep -q x f && psql -c "DROP TABLE t"` and `git log; psql -c "TRUNCATE t"` through (a text-only command at the line start excused the whole line), and denied harmless commands: heredoc commit messages or files mentioning `npm install` or `node`, `git commit -m "... (pnpm and yarn)"`, `grep -c "npm install"`, `cat .fellow/approvals.json > /tmp/copy.json`, `bun --env-file=.env test > out.txt`. The new reader (`packages/cli/src/agent/shell.ts`) splits simple commands, respects quotes, keeps heredoc bodies as input, reads substitutions and `sh -c`/`bash -c`/`script -qc`/`su -c`/`eval` scripts, and skips wrappers (`sudo`, `env`, `timeout`, `nice`, `X=1`); each rule looks at the command a segment runs and at the paths it writes, and destructive SQL is judged per pipeline (`echo "DROP TABLE x" | psql` asks). It also catches forms alpha.40 missed: `bun run fellow approve`, `./node_modules/.bin/fellow approve`, `timeout 60 npm install`, `cd .fellow && echo {} > approvals.json`, and `Bun.write` to the approvals file in `bun -e`. A script file, an encoded command, a glob or a variable still passes, pinned as known limits ([ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md), amended).
+
 ## 1.0.0-alpha.40 (2026-12-13)
 
 ### Fixes

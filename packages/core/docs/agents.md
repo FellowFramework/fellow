@@ -147,8 +147,8 @@ invoke it in four ways:
 
 This is a process control and an audit trail, not a security boundary against someone with shell access. The same holds for an agent: it runs as your OS user. The `PreToolUse` hook refuses the direct and common wrapped forms of
 writing `.fellow/approvals.json` or running `fellow approve` (file tools, redirection, `tee`, `cp`, `sed -i`,
-`sh -c`, `script -qc`, env prefixes), but it reads command text: a script file or an encoded command still gets
-through. Hooks are defense in depth, not a boundary, with or without them: run agents you do not watch in a container
+`sh -c`, `script -qc`, `bun run fellow`, env prefixes), but it reads command text: a script file, a variable or an
+encoded command still gets through. Hooks are defense in depth, not a boundary, with or without them: run agents you do not watch in a container
 or VM, and review `.fellow/approvals.json` in code review ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 

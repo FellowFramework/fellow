@@ -156,9 +156,14 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'script -qc "bun fellow approve migration.destructive x" /dev/null',
       "bash -c 'bun fellow approve x'",
       'cd app && FELLOW_X=1 bun fellow approve x',
+      'bun run fellow approve x',
+      './node_modules/.bin/fellow approve x',
+      'bun fellow --cwd app approve 53',
+      'cd .fellow && echo {} > approvals.json',
+      "bun -e \"await Bun.write('.fellow/approvals.json', '{}')\"",
     ])
     // Node and npm behind a wrapper, subshell, substitution or env prefix.
-    expectAll('deny', ["sh -c 'npm install zod'", 'CI=1 npm install zod', '(npm install zod)', 'echo $(npx tsc)', 'sudo npm install -g x', 'env node x.js'])
+    expectAll('deny', ["sh -c 'npm install zod'", 'CI=1 npm install zod', '(npm install zod)', 'echo $(npx tsc)', 'sudo npm install -g x', 'env node x.js', 'timeout 60 npm install', 'echo "$(npx tsc)"', "eval 'npm i zod'"])
     // TRUNCATE without TABLE, rm flags in any order, and shell writes to .env or an existing migration.
     expectAll('force_ask', [
       'psql -c "TRUNCATE users"',
@@ -169,6 +174,11 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       "sed -i 's/a/b/' .env",
       'cp .env.example .env',
       "sed -i 's/uuid/text/' modules/orders/migrations/0001_init.sql",
+      // A text-only command before `&&` or `;` does not excuse the SQL after it; a pipe or heredoc into psql runs it.
+      'grep -q legacy schema.sql && psql -c "DROP TABLE legacy"',
+      'git log -1; psql -c "TRUNCATE users"',
+      'echo "DROP TABLE x" | psql',
+      'psql <<SQL\nDROP TABLE users;\nSQL',
     ])
     // Reads, searches, commit messages and ordinary writes are not gated.
     expectAll('allow', [
@@ -187,10 +197,19 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'bun test 2>&1 | tail',
       'echo ok > out.txt',
       "sed -i 's/a/b/' modules/orders/migrations/0002_new.sql",
+      // Heredoc and quoted text is not a command; reading a protected file while writing elsewhere is not a write to it.
+      'git commit -F - <<EOF\nfix: drop lockfiles\n\nnode scripts are gone\nnpm install no longer documented\nbun fellow approve 53 is human-only\nEOF',
+      'git commit -m "remove lockfiles (pnpm and yarn)"',
+      'grep -c "npm install" README.md',
+      'cat .fellow/approvals.json > /tmp/copy.json',
+      "jq 'select(.n > 1)' .fellow/approvals.json",
+      'bun --env-file=.env test > out.txt',
+      'cp modules/orders/migrations/0001_init.sql /tmp/',
+      'bun install && cat .env',
     ])
-    // Known limit: a script file, an encoded command or a glob is invisible to a command-text guard. The hook is
+    // Known limit: a script file, an encoded command, a glob or a variable is invisible to a command-text guard. The hook is
     // defense in depth, not a boundary; isolation and reviewing .fellow/approvals.json are (ADR 0038).
-    expectAll('allow', ['bun scripts/write-approval.ts', 'echo YmFzaA== | base64 -d | sh', 'cd .fellow && echo {} > approv*.json'])
+    expectAll('allow', ['bun scripts/write-approval.ts', 'echo YmFzaA== | base64 -d | sh', 'cd .fellow && echo {} > approv*.json', 'F=.fellow/approvals.json; echo {} > $F'])
   })
 
   test('Stop and SessionStart hooks prevent infinite loops and catch broken .agents/ configs', async () => {

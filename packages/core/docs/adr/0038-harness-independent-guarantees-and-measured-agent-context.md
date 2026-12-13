@@ -48,22 +48,29 @@ An audit (`packages/cli/tests/harness-independence.test.ts`) answered the first:
   (`benchmarks/agent`), run across harnesses and model tiers.
 - Any later rule, skill or hook must earn its place in that benchmark; `fellow agent:budget` gives its cost.
 
-## Amendment: hooks are defense in depth (1.0.0-alpha.40)
+## Amendment: hooks are defense in depth (1.0.0-alpha.40, 1.0.0-alpha.41)
 
 Probing the `PreToolUse` hook itself with the commands an agent would actually type showed that it also leaned on
 the shell's goodwill: it matched commands only at the start of a line or after `;`, `&` or `|`, and checked
 protected paths only for file tools. `echo '{}' > .fellow/approvals.json`, `sh -c 'npm install'`, `CI=1 npm install`,
-`script -qc "fellow approve ..."`, `TRUNCATE users` (no `TABLE`), `rm -fr .git`, and `sed -i` on `.env` or an
-applied migration all passed. The hook now recognises commands after wrappers (`sudo`, `env`, `exec`, ...), env
-assignments, subshells, substitutions and inside `sh -c`/`bash -c`/`script -qc` scripts, treats shell writes
-(redirection, `tee`, `cp`, `mv`, `sed -i`, `rm`, inline `bun -e`) to `.fellow/approvals.json`, `.env` and existing
-migrations like the file tools, and reads `rm` flags in any order. Reads, searches and commit messages stay ungated,
-so the stricter rules do not add prompts.
+`script -qc "fellow approve ..."`, `bun run fellow approve`, `TRUNCATE users` (no `TABLE`), `rm -fr .git`, and
+`sed -i` on `.env` or an applied migration all passed.
 
-A guard that reads command text cannot see a script file, an encoded command or a glob, and chasing those would turn
-the hook into a prompt machine. Those cases are pinned as known limits in `packages/cli/tests/agent-layer.test.ts`,
-and the documentation says the hook is defense in depth, not a boundary, whether or not it runs: the controls remain
-isolation for unattended agents and reviewing `.fellow/approvals.json`.
+Widening the regular expressions (1.0.0-alpha.40) closed those and opened others: a text-only command at the start
+of a line excused the SQL after `&&`, and heredoc or quoted text (a commit message mentioning `npm install`) was
+read as a command. Since 1.0.0-alpha.41 the hook reads the line with a small shell reader
+(`packages/cli/src/agent/shell.ts`): it splits simple commands on `;`, `&&`, `||`, `|`, `&`, newlines and subshells,
+respects quotes, keeps heredoc bodies and here-strings as input, reads substitutions and the scripts given to
+`sh -c`, `bash -c`, `script -qc`, `su -c` and `eval`, and skips wrappers (`sudo`, `env`, `timeout`, `nice`, `X=1`).
+Each rule then looks at the command a segment runs and at what it writes (redirection targets, `tee`, the
+destination of `cp`/`mv`, files edited with `sed -i` or removed), not at what the line mentions; destructive SQL is
+judged per pipeline, so `echo "DROP TABLE x" | psql` asks and a commit message does not. Reads, searches and commit
+messages stay ungated, so the stricter rules add no prompts.
+
+A guard that reads command text cannot see a script file, an encoded command, a glob or a variable, and chasing
+those would turn the hook into a prompt machine. Those cases are pinned as known limits in
+`packages/cli/tests/agent-layer.test.ts`, and the documentation says the hook is defense in depth, not a boundary,
+whether or not it runs: the controls remain isolation for unattended agents and reviewing `.fellow/approvals.json`.
 
 ## Evidence
 

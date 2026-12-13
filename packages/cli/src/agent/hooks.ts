@@ -8,6 +8,7 @@ import { loadProject, validateProject } from '@fellowframework/core/project'
 import type { Command } from '../runtime'
 import { checkDocs } from './docs-check'
 import { validateAgentLayer } from './layer'
+import { commandOf, parseShell, type ShellCommand } from './shell'
 
 export type HookFormat = 'auto' | 'antigravity' | 'claude'
 
@@ -44,38 +45,141 @@ export interface SessionStartHookOutput {
   injectSteps?: { systemMessage: { systemMessage: string; metadata?: Record<string, unknown> } }[]
 }
 
-// Where a command can start: the line start, after a separator or subshell, after a wrapper (`sudo`, `env`, ...),
-// after environment assignments, or inside the quoted script of `sh -c` / `bash -c` / `script -qc`.
-// The shell guards stop the direct and common wrapped forms; they are not a boundary (ADR 0038): a script file or an
-// encoded command still gets through, so isolation and reviewing `.fellow/approvals.json` stay the real controls.
-const CMD_START = String.raw`(?:^|[;&|(\x60\n]\s*|\$\(\s*|\s-[a-z]*c\s+['"]\s*|\b(?:sudo|env|exec|command|nohup|time|nice|xargs)\s+(?:-\S+\s+)*|\b[A-Za-z_]\w*=\S*\s+)`
-const NODE_OR_NPM_CMD = new RegExp(
-  `${CMD_START}(?:npx|yarn|pnpm)\\b|${CMD_START}npm\\s+(?:install|i|ci|run|test|exec|init|create|start|uninstall|update)\\b|${CMD_START}node\\s+`,
-)
-const FELLOW_APPROVE_CMD = new RegExp(
-  `${CMD_START}(?:bunx?\\s+(?:--bun\\s+)?)?(?:@fellowframework\\/cli\\s+)?(?:bun\\s+[\\w./-]*bin\\.ts\\s+|fellow\\s+)(?:--(?:cwd(?:=\\S+|\\s+\\S+)|json|pretty)\\s+)*approve\\b(?!\\s+list(?:\\s+--(?:json|pretty|pending|cwd(?:=\\S+|\\s+\\S+)))*\\s*(?:[;&|'"]|$))`,
-)
-const DESTRUCTIVE_MIGRATE_CMD = /\bmigrate\b[^\n;&|]*--allow-destructive\b/
-const FORCE_GIT_CMD = /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?\b|\s-f\b)|reset\s+--hard\b)/
-const DESTRUCTIVE_SQL_CMD = /\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?["\w])/i
-// Commands whose arguments are text, not SQL that runs: a commit message or a search pattern may say "drop table".
-const TEXT_ONLY_CMD = /^\s*(?:git\s+(?:commit|log|grep|show)|grep|rg)\b(?![^|]*\|)/
-// A shell command that writes files: redirection, tee, in-place editors, copies, moves, deletes, or inline scripts.
-const SHELL_WRITE = /(?<![0-9&])>|\btee\b|\bsed\b[^;&|]*\s-[a-z]*i|\bperl\b[^;&|]*\s-[a-z]*i|\b(?:cp|mv|install|ln|rsync|dd|truncate|rm|shred)\s|Bun\.write|writeFile|\bbun\s+-e\b/
-const APPROVALS_PATH = /approvals\.json\b/
-const SECRET_ENV_PATH = /(?:^|[\s/'"=<>])\.env(?:\.(?:local|prod|production|staging))?(?![\w.])/
-const MIGRATION_PATH = /[\w./-]*migrations\/\d{4}_[\w.-]+\.sql\b/g
+// The shell guards read command text with a small shell reader (`./shell`): they stop the direct and common wrapped
+// forms (`sudo`, `env`, `timeout`, `X=1`, subshells, substitutions, `sh -c`/`bash -c`/`script -qc`/`eval` scripts)
+// and look at what a command writes, not at what it mentions. They are not a boundary (ADR 0038): a script file, a
+// variable or an encoded command still gets through, so isolation and reviewing `.fellow/approvals.json` stay the
+// real controls.
+const NPM_MUTATING = new Set(['install', 'i', 'add', 'ci', 'run', 'run-script', 'test', 'exec', 'x', 'init', 'create', 'start', 'uninstall', 'remove', 'rm', 'update', 'up', 'rebuild'])
+const DESTRUCTIVE_SQL = /\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?["\w])/i
+// Commands whose arguments are text, not SQL that runs: a commit message, a search pattern or a printed note.
+const TEXT_ONLY = new Set(['grep', 'rg', 'echo', 'printf', 'cat', 'head', 'tail', 'less', 'wc'])
+const TEXT_ONLY_GIT = new Set(['commit', 'log', 'show', 'grep', 'diff', 'tag'])
+const INLINE_WRITE = /\b(?:Bun\.write|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|open\s*\()/
 const PRIVATE_KEY_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/
 
-/** `rm` with both recursive and force (in any order or flag group) on `/`, `~` or `.git`. */
-function isDestructiveRm(cmd: string): boolean {
-  for (const match of cmd.matchAll(/\brm\s+((?:-{1,2}[\w-]+\s+)+)(\S+)/g)) {
-    const flags = match[1]!
-    const recursive = /(?:^|\s)-[a-zA-Z]*[rR]|--recursive\b/.test(flags)
-    const force = /(?:^|\s)-[a-zA-Z]*f|--force\b/.test(flags)
-    if (recursive && force && /^(?:\/\*?$|~|(?:\.\/)?\.git(?:\/|$))/.test(match[2]!)) return true
+const isApprovalsPath = (path: string) => /(?:^|\/)approvals\.json$/.test(path)
+const isSecretEnvPath = (path: string) => /^\.env(?:\.(?:local|prod|production|staging))?$/.test(path.split('/').pop() ?? '')
+const isMigrationPath = (path: string) => /(?:^|\/)migrations\/\d{4}_[^/]+\.sql$/.test(path)
+
+/** The arguments given to the Fellow CLI, when a command runs it (`fellow`, `bun fellow`, `bun run fellow`, `bunx @fellowframework/cli`, `bun .../bin.ts`). */
+function fellowArgs(name: string, args: string[]): string[] | null {
+  let rest = args
+  if (name === 'bun' || name === 'bunx') {
+    let j = 0
+    while (j < rest.length && (rest[j] === '--bun' || rest[j] === 'run' || rest[j] === 'x' || /^--(?:silent|cwd=)/.test(rest[j]!))) j++
+    const target = rest[j]
+    if (!target || !(target === 'fellow' || target === '@fellowframework/cli' || /(?:^|\/)(?:bin\.ts|fellow)$/.test(target))) return null
+    rest = rest.slice(j + 1)
+  } else if (name !== 'fellow') return null
+  const out: string[] = []
+  for (let j = 0; j < rest.length; j++) {
+    if (rest[j] === '--cwd') j++
+    else if (!/^--(?:cwd=|json$|pretty$)/.test(rest[j]!)) out.push(rest[j]!)
   }
-  return false
+  return out
+}
+
+/** The script a command hands to another shell (`sh -c '...'`, `script -qc "..."`, `su -c`, `eval ...`), if any. */
+function nestedScript(name: string, args: string[]): string | null {
+  if (name === 'eval') return args.join(' ')
+  if (['sh', 'bash', 'zsh', 'dash', 'ksh', 'su', 'script'].includes(name)) {
+    for (let j = 0; j < args.length; j++) {
+      if (/^-[a-zA-Z]*c[a-zA-Z]*$/.test(args[j]!) || args[j] === '--command') return args[j + 1] ?? null
+      if (args[j]!.startsWith('--command=')) return args[j]!.slice('--command='.length)
+    }
+  }
+  return null
+}
+
+/** Paths a command writes: redirection targets, `tee`, the destination of `cp`/`mv`, files edited in place or removed. */
+function writtenPaths(command: ShellCommand, name: string, args: string[]): string[] {
+  const paths = [...command.writes]
+  const operands = args.filter((arg) => !arg.startsWith('-'))
+  if (name === 'tee' || name === 'rm' || name === 'shred' || name === 'unlink' || name === 'truncate') paths.push(...operands)
+  else if (['cp', 'mv', 'install', 'ln', 'rsync'].includes(name) && operands.length > 1) paths.push(operands.at(-1)!)
+  else if ((name === 'sed' || name === 'perl') && args.some((arg) => /^-[a-zA-Z]*i/.test(arg) || arg.startsWith('--in-place'))) paths.push(...operands)
+  else if (name === 'dd') paths.push(...args.filter((arg) => arg.startsWith('of=')).map((arg) => arg.slice(3)))
+  return paths
+}
+
+/** `rm` with both recursive and force (in any order or flag group) on `/`, `~` or `.git`. */
+function isDestructiveRm(name: string, args: string[]): boolean {
+  if (name !== 'rm') return false
+  const flags = args.filter((arg) => arg.startsWith('-')).join(' ')
+  const recursive = /(?:^|\s)-[a-zA-Z]*[rR]|--recursive\b/.test(flags)
+  const force = /(?:^|\s)-[a-zA-Z]*f|--force\b/.test(flags)
+  return recursive && force && args.some((arg) => /^(?:\/\*?$|~|(?:\.\/)?\.git(?:\/|$))/.test(arg))
+}
+
+function gitSubcommand(args: string[]): { sub: string; rest: string[] } {
+  let j = 0
+  while (j < args.length && args[j]!.startsWith('-')) j += args[j] === '-C' || args[j] === '-c' ? 2 : 1
+  return { sub: args[j] ?? '', rest: args.slice(j + 1) }
+}
+
+/** Every simple command in a shell line, scripts handed to `sh -c` / `eval` included. */
+function shellCommands(source: string, depth = 0): ShellCommand[] {
+  const out: ShellCommand[] = []
+  for (const command of parseShell(source)) {
+    out.push(command)
+    const { name, args } = commandOf(command.words)
+    const nested = depth < 3 ? nestedScript(name, args) : null
+    if (nested) out.push(...shellCommands(nested, depth + 1).map((inner) => ({ ...inner, pipeline: inner.pipeline + 100_000 * (depth + 1) + out.length })))
+  }
+  return out
+}
+
+function evaluateShellCommand(source: string, root: string): PreToolHookOutput {
+  const commands = shellCommands(source)
+  const asks: PreToolHookOutput[] = []
+  for (const command of commands) {
+    const { name, args } = commandOf(command.words)
+    const fellow = fellowArgs(name, args)
+    if (fellow?.[0] === 'approve' && !(fellow[1] === 'list' && fellow.slice(2).every((arg) => /^--(?:pending|all)$/.test(arg)))) {
+      return { decision: 'deny', reason: 'Human approvals (`fellow approve`) cannot be executed by an agent. Stop and ask a human to review and approve.' }
+    }
+    if (name === 'npx' || name === 'yarn' || name === 'pnpm' || name === 'node' || (name === 'npm' && NPM_MUTATING.has(args[0] ?? ''))) {
+      return { decision: 'deny', reason: 'Fellow is Bun-only (no Node.js, npm, npx, yarn, or pnpm). Use `bun`, `bunx`, or `bun fellow` instead.' }
+    }
+    const inline = (name === 'bun' || name === 'deno') && args.some((arg) => arg === '-e' || arg === '--eval') ? args.join(' ') : ''
+    const written = writtenPaths(command, name, args)
+    if (written.some(isApprovalsPath) || (inline && INLINE_WRITE.test(inline) && /approvals\.json/.test(inline))) {
+      return { decision: 'deny', reason: 'Agents cannot write `.fellow/approvals.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.' }
+    }
+    if (command.words.includes('migrate') && command.words.includes('--allow-destructive')) {
+      asks.push({ decision: 'force_ask', reason: 'Destructive database migration (`--allow-destructive`) requires explicit human confirmation.' })
+    }
+    if (name === 'git') {
+      const { sub, rest } = gitSubcommand(args)
+      if ((sub === 'push' && rest.some((arg) => /^(?:--force(?:-with-lease)?(?:=.*)?|-[a-zA-Z]*f[a-zA-Z]*)$/.test(arg))) || (sub === 'reset' && rest.includes('--hard'))) {
+        asks.push({ decision: 'force_ask', reason: 'Force-pushing or hard-resetting git history requires explicit human confirmation.' })
+      }
+    }
+    if (isDestructiveRm(name, args)) {
+      asks.push({ decision: 'force_ask', reason: 'Destructive recursive deletion on sensitive paths requires explicit human confirmation.' })
+    }
+    if (written.some(isSecretEnvPath)) {
+      asks.push({ decision: 'force_ask', reason: 'Changing a secret environment file from the shell requires explicit human confirmation.' })
+    }
+    const migration = written.find((path) => isMigrationPath(path) && existsSync(resolve(root, path)))
+    if (migration) {
+      asks.push({ decision: 'force_ask', reason: `Existing SQL migration "${migration}" may already be applied (Fellow migrations are immutable). Confirm or create a new numbered migration instead.` })
+    }
+  }
+  // Destructive SQL is judged per pipeline: `echo "DROP TABLE x" | psql` runs it, a commit message or a grep does not.
+  const pipelines = new Map<number, ShellCommand[]>()
+  for (const command of commands) pipelines.set(command.pipeline, [...(pipelines.get(command.pipeline) ?? []), command])
+  for (const members of pipelines.values()) {
+    const text = members.map((command) => [...command.words, ...command.input].join(' ')).join(' | ')
+    if (!DESTRUCTIVE_SQL.test(text)) continue
+    const textOnly = members.every((command) => {
+      const { name, args } = commandOf(command.words)
+      return TEXT_ONLY.has(name) || (name === 'git' && TEXT_ONLY_GIT.has(gitSubcommand(args).sub))
+    })
+    if (!textOnly) asks.push({ decision: 'force_ask', reason: 'Destructive SQL statement (DROP/TRUNCATE) in a shell command requires explicit human confirmation.' })
+  }
+  return asks[0] ?? { decision: 'allow' }
 }
 
 export function isClaudePayload(payload: HookPayload, format: HookFormat = 'auto'): boolean {
@@ -132,63 +236,7 @@ export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string):
 
   if (name === 'run_command' || name === 'Bash') {
     const cmd = String(args.CommandLine ?? args.command ?? '').trim()
-    if (!cmd) return { decision: 'allow' }
-
-    if (FELLOW_APPROVE_CMD.test(cmd)) {
-      return {
-        decision: 'deny',
-        reason: 'Human approvals (`fellow approve`) cannot be executed by an agent. Stop and ask a human to review and approve.',
-      }
-    }
-    if (NODE_OR_NPM_CMD.test(cmd)) {
-      return {
-        decision: 'deny',
-        reason: 'Fellow is Bun-only (no Node.js, npm, npx, yarn, or pnpm). Use `bun`, `bunx`, or `bun fellow` instead.',
-      }
-    }
-    if (DESTRUCTIVE_MIGRATE_CMD.test(cmd)) {
-      return {
-        decision: 'force_ask',
-        reason: 'Destructive database migration (`--allow-destructive`) requires explicit human confirmation.',
-      }
-    }
-    if (FORCE_GIT_CMD.test(cmd)) {
-      return {
-        decision: 'force_ask',
-        reason: 'Force-pushing or hard-resetting git history requires explicit human confirmation.',
-      }
-    }
-    if (isDestructiveRm(cmd)) {
-      return {
-        decision: 'force_ask',
-        reason: 'Destructive recursive deletion on sensitive paths requires explicit human confirmation.',
-      }
-    }
-    if (DESTRUCTIVE_SQL_CMD.test(cmd) && !TEXT_ONLY_CMD.test(cmd)) {
-      return {
-        decision: 'force_ask',
-        reason: 'Destructive SQL statement (DROP/TRUNCATE) in a shell command requires explicit human confirmation.',
-      }
-    }
-    if (SHELL_WRITE.test(cmd)) {
-      if (APPROVALS_PATH.test(cmd)) {
-        return {
-          decision: 'deny',
-          reason: 'Agents cannot write `.fellow/approvals.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.',
-        }
-      }
-      if (SECRET_ENV_PATH.test(cmd)) {
-        return { decision: 'force_ask', reason: 'Changing a secret environment file from the shell requires explicit human confirmation.' }
-      }
-      const migration = [...cmd.matchAll(MIGRATION_PATH)].map((m) => m[0]).find((path) => existsSync(resolve(root, path)))
-      if (migration) {
-        return {
-          decision: 'force_ask',
-          reason: `Existing SQL migration "${migration}" may already be applied (Fellow migrations are immutable). Confirm or create a new numbered migration instead.`,
-        }
-      }
-    }
-    return { decision: 'allow' }
+    return cmd ? evaluateShellCommand(cmd, root) : { decision: 'allow' }
   }
 
   if (name === 'write_file' || name === 'edit_file' || name === 'Write' || name === 'Edit' || name === 'MultiEdit') {
