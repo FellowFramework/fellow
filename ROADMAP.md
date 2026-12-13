@@ -39,7 +39,7 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 
 ## Remaining before 1.0.0 Stable (March 13, 2027)
 
-- **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)).
+- **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)). A first small run (Claude Code headless, Sonnet and Haiku, the `fellow mcp` server on and off, one run per cell) is in `benchmarks/agent/results/*-mini-*.json` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md): Claude Code defers MCP tool definitions and agents used the CLI almost exclusively. Still to come: repeated runs, other harnesses and model tiers, and Fellow's rules on and off.
 - **Semantic search with embeddings:** optional zero-install / local embeddings behind the existing `fellow context` interface ([ADR 0025](packages/core/docs/adr/0025-zero-install-semantic-search-strategy.md)).
 - **Hosted public module registry & key revocation:** moving beyond self-hosted static/HTTP registries to an official public registry with publisher key revocation ([ADR 0011](packages/core/docs/adr/0011-registry-distribution.md)).
 - **Stable upstream foundation pinning:** pinning final stable Nitro 3 and Bun releases ahead of the `1.0.0-rc` window ([ADR 0013](packages/core/docs/adr/0013-versioning-strategy.md)).
