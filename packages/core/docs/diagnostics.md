@@ -39,6 +39,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ROUTE-011 | warning | Route runs SQL directly instead of calling a service |
 | FW-ROUTE-012 | error | External signature route (`signature: 'external'`) must declare `access: 'public'` and `tenant: 'none'` |
 | FW-DEPR-001 | warning | Use of a deprecated API |
+| FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
 | FW-PAGE-002 | error | Page without props schema |
 | FW-ROLE-001 | error | Role not prefixed with the module id |

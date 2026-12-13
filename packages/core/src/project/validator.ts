@@ -4,6 +4,9 @@ import { FELLOW_VERSION } from '../version'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RouteContract } from '../route'
 import { validateCodeShape } from './code-shape'
+
+/** Lockfiles written by Node package managers (FW-RUNTIME-001). */
+const NODE_LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
 import { isPage, lineOf, sortModules, type DiscoveredModule, type Project } from './discovery'
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH'])
@@ -641,6 +644,21 @@ export function validateProject(project: Project): Diagnostic[] {
         suggestion: `Move data access and business rules to modules/${module.id}/services and call the service from the handler.`,
       })
     }
+  }
+
+  // ── Bun-only runtime ─────────────────────────────────────────────────────
+  // Harness hooks deny `npm`/`node` commands, but a shell-only agent has none: report what such a command leaves.
+  for (const lockfile of NODE_LOCKFILES) {
+    if (!existsSync(join(project.root, lockfile))) continue
+    add({
+      id: 'FW-RUNTIME-001',
+      severity: 'warning',
+      rule: 'bun-only',
+      file: lockfile,
+      line: 1,
+      message: `${lockfile} comes from a Node package manager; Fellow applications run on Bun only.`,
+      suggestion: 'Delete it and install with `bun install` (bun.lock is the lockfile).',
+    })
   }
 
   return out.sort(

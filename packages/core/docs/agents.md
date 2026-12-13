@@ -145,7 +145,9 @@ invoke it in four ways:
 - `fellow approve list [--pending]` or `fellow approvals [--pending] [--all]`: read-only listing of pending and/or
   recorded approvals (works non-interactively and with `--json`, so agents can inspect what is waiting for a person).
 
-This is a process control and an audit trail, not a security boundary against someone with shell access.
+This is a process control and an audit trail, not a security boundary against someone with shell access. The same holds for an agent: it runs as your OS user, so only the `PreToolUse` hook stops it from writing
+`.fellow/approvals.json` or answering `fellow approve` through a pseudo-terminal it opens itself. In a harness without
+hooks (a shell-only agent), run the agent in a container or VM, and review `.fellow/approvals.json` in code review.
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
 `auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing
