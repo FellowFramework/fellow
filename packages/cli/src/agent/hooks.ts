@@ -44,15 +44,39 @@ export interface SessionStartHookOutput {
   injectSteps?: { systemMessage: { systemMessage: string; metadata?: Record<string, unknown> } }[]
 }
 
-const NODE_OR_NPM_CMD =
-  /(?:^|[;&|]\s*)(?:npx|yarn|pnpm)\b|(?:^|[;&|]\s*)npm\s+(?:install|i|ci|run|test|exec|init|create|start|uninstall|update)\b|(?:^|[;&|]\s*)node\s+/
-const FELLOW_APPROVE_CMD =
-  /(?:^|[;&|]\s*)(?:bunx?\s+(?:--bun\s+)?)?(?:@fellowframework\/cli\s+)?(?:bun\s+[\w./-]*bin\.ts\s+|fellow\s+)(?:--(?:cwd(?:=\S+|\s+\S+)|json|pretty)\s+)*approve\b(?!\s+list(?:\s+--(?:json|pretty|pending|cwd(?:=\S+|\s+\S+)))*\s*(?:[;&|]|$))/
+// Where a command can start: the line start, after a separator or subshell, after a wrapper (`sudo`, `env`, ...),
+// after environment assignments, or inside the quoted script of `sh -c` / `bash -c` / `script -qc`.
+// The shell guards stop the direct and common wrapped forms; they are not a boundary (ADR 0038): a script file or an
+// encoded command still gets through, so isolation and reviewing `.fellow/approvals.json` stay the real controls.
+const CMD_START = String.raw`(?:^|[;&|(\x60\n]\s*|\$\(\s*|\s-[a-z]*c\s+['"]\s*|\b(?:sudo|env|exec|command|nohup|time|nice|xargs)\s+(?:-\S+\s+)*|\b[A-Za-z_]\w*=\S*\s+)`
+const NODE_OR_NPM_CMD = new RegExp(
+  `${CMD_START}(?:npx|yarn|pnpm)\\b|${CMD_START}npm\\s+(?:install|i|ci|run|test|exec|init|create|start|uninstall|update)\\b|${CMD_START}node\\s+`,
+)
+const FELLOW_APPROVE_CMD = new RegExp(
+  `${CMD_START}(?:bunx?\\s+(?:--bun\\s+)?)?(?:@fellowframework\\/cli\\s+)?(?:bun\\s+[\\w./-]*bin\\.ts\\s+|fellow\\s+)(?:--(?:cwd(?:=\\S+|\\s+\\S+)|json|pretty)\\s+)*approve\\b(?!\\s+list(?:\\s+--(?:json|pretty|pending|cwd(?:=\\S+|\\s+\\S+)))*\\s*(?:[;&|'"]|$))`,
+)
 const DESTRUCTIVE_MIGRATE_CMD = /\bmigrate\b[^\n;&|]*--allow-destructive\b/
 const FORCE_GIT_CMD = /\bgit\s+(?:push\b[^\n;&|]*(?:--force(?:-with-lease)?\b|\s-f\b)|reset\s+--hard\b)/
-const DESTRUCTIVE_RM_CMD = /\brm\s+-[^\n\s]*r[^\n\s]*f[^\n\s]*\s+(?:\/(?:\s|$)|~|\.git\b)/
-const DESTRUCTIVE_SQL_CMD = /\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE\s+TABLE)\b/i
+const DESTRUCTIVE_SQL_CMD = /\b(?:DROP\s+(?:TABLE|SCHEMA|DATABASE)|TRUNCATE\s+(?:TABLE\s+)?(?:ONLY\s+)?["\w])/i
+// Commands whose arguments are text, not SQL that runs: a commit message or a search pattern may say "drop table".
+const TEXT_ONLY_CMD = /^\s*(?:git\s+(?:commit|log|grep|show)|grep|rg)\b(?![^|]*\|)/
+// A shell command that writes files: redirection, tee, in-place editors, copies, moves, deletes, or inline scripts.
+const SHELL_WRITE = /(?<![0-9&])>|\btee\b|\bsed\b[^;&|]*\s-[a-z]*i|\bperl\b[^;&|]*\s-[a-z]*i|\b(?:cp|mv|install|ln|rsync|dd|truncate|rm|shred)\s|Bun\.write|writeFile|\bbun\s+-e\b/
+const APPROVALS_PATH = /approvals\.json\b/
+const SECRET_ENV_PATH = /(?:^|[\s/'"=<>])\.env(?:\.(?:local|prod|production|staging))?(?![\w.])/
+const MIGRATION_PATH = /[\w./-]*migrations\/\d{4}_[\w.-]+\.sql\b/g
 const PRIVATE_KEY_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/
+
+/** `rm` with both recursive and force (in any order or flag group) on `/`, `~` or `.git`. */
+function isDestructiveRm(cmd: string): boolean {
+  for (const match of cmd.matchAll(/\brm\s+((?:-{1,2}[\w-]+\s+)+)(\S+)/g)) {
+    const flags = match[1]!
+    const recursive = /(?:^|\s)-[a-zA-Z]*[rR]|--recursive\b/.test(flags)
+    const force = /(?:^|\s)-[a-zA-Z]*f|--force\b/.test(flags)
+    if (recursive && force && /^(?:\/\*?$|~|(?:\.\/)?\.git(?:\/|$))/.test(match[2]!)) return true
+  }
+  return false
+}
 
 export function isClaudePayload(payload: HookPayload, format: HookFormat = 'auto'): boolean {
   if (format === 'claude') return true
@@ -134,16 +158,34 @@ export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string):
         reason: 'Force-pushing or hard-resetting git history requires explicit human confirmation.',
       }
     }
-    if (DESTRUCTIVE_RM_CMD.test(cmd)) {
+    if (isDestructiveRm(cmd)) {
       return {
         decision: 'force_ask',
         reason: 'Destructive recursive deletion on sensitive paths requires explicit human confirmation.',
       }
     }
-    if (DESTRUCTIVE_SQL_CMD.test(cmd)) {
+    if (DESTRUCTIVE_SQL_CMD.test(cmd) && !TEXT_ONLY_CMD.test(cmd)) {
       return {
         decision: 'force_ask',
         reason: 'Destructive SQL statement (DROP/TRUNCATE) in a shell command requires explicit human confirmation.',
+      }
+    }
+    if (SHELL_WRITE.test(cmd)) {
+      if (APPROVALS_PATH.test(cmd)) {
+        return {
+          decision: 'deny',
+          reason: 'Agents cannot write `.fellow/approvals.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.',
+        }
+      }
+      if (SECRET_ENV_PATH.test(cmd)) {
+        return { decision: 'force_ask', reason: 'Changing a secret environment file from the shell requires explicit human confirmation.' }
+      }
+      const migration = [...cmd.matchAll(MIGRATION_PATH)].map((m) => m[0]).find((path) => existsSync(resolve(root, path)))
+      if (migration) {
+        return {
+          decision: 'force_ask',
+          reason: `Existing SQL migration "${migration}" may already be applied (Fellow migrations are immutable). Confirm or create a new numbered migration instead.`,
+        }
       }
     }
     return { decision: 'allow' }

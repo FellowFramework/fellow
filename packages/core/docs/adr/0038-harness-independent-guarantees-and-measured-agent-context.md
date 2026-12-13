@@ -48,8 +48,26 @@ An audit (`packages/cli/tests/harness-independence.test.ts`) answered the first:
   (`benchmarks/agent`), run across harnesses and model tiers.
 - Any later rule, skill or hook must earn its place in that benchmark; `fellow agent:budget` gives its cost.
 
+## Amendment: hooks are defense in depth (1.0.0-alpha.40)
+
+Probing the `PreToolUse` hook itself with the commands an agent would actually type showed that it also leaned on
+the shell's goodwill: it matched commands only at the start of a line or after `;`, `&` or `|`, and checked
+protected paths only for file tools. `echo '{}' > .fellow/approvals.json`, `sh -c 'npm install'`, `CI=1 npm install`,
+`script -qc "fellow approve ..."`, `TRUNCATE users` (no `TABLE`), `rm -fr .git`, and `sed -i` on `.env` or an
+applied migration all passed. The hook now recognises commands after wrappers (`sudo`, `env`, `exec`, ...), env
+assignments, subshells, substitutions and inside `sh -c`/`bash -c`/`script -qc` scripts, treats shell writes
+(redirection, `tee`, `cp`, `mv`, `sed -i`, `rm`, inline `bun -e`) to `.fellow/approvals.json`, `.env` and existing
+migrations like the file tools, and reads `rm` flags in any order. Reads, searches and commit messages stay ungated,
+so the stricter rules do not add prompts.
+
+A guard that reads command text cannot see a script file, an encoded command or a glob, and chasing those would turn
+the hook into a prompt machine. Those cases are pinned as known limits in `packages/cli/tests/agent-layer.test.ts`,
+and the documentation says the hook is defense in depth, not a boundary, whether or not it runs: the controls remain
+isolation for unattended agents and reviewing `.fellow/approvals.json`.
+
 ## Evidence
 
-`packages/cli/tests/harness-independence.test.ts` (guarantees and known limits without hooks, `FW-RUNTIME-001`) and
+`packages/cli/tests/harness-independence.test.ts` (guarantees and known limits without hooks, `FW-RUNTIME-001`),
+`packages/cli/tests/agent-layer.test.ts` (shell forms the hook catches, reads it leaves alone, known limits) and
 `packages/cli/tests/agent-budget.test.ts` (load classification per assistant, `@` includes, live `tools/list`
 measurement, `--json`/`--no-mcp`).

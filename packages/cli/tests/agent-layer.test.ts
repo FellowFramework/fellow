@@ -138,6 +138,61 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
     expect(evaluatePreToolHook({ cwd: dir, toolCall: { name: 'write_file', args: { Path: join(dir, 'modules/orders/migrations/0002_add_col.sql'), Content: 'alter table orders_item add column x text;' } } }, dir).decision).toBe('allow')
   })
 
+  test('PreToolUse hook catches the shell forms of the same actions, without nagging on reads, and pins what it cannot see (ADR 0038)', () => {
+    const dir = join(base, 'hook-shell-project')
+    mkdirSync(join(dir, 'modules/orders/migrations'), { recursive: true })
+    writeFileSync(join(dir, 'modules/orders/migrations/0001_init.sql'), 'create table orders_item (id uuid primary key);\n')
+    const decide = (command: string) => evaluatePreToolHook({ cwd: dir, tool_name: 'Bash', tool_input: { command } }, dir).decision
+    const expectAll = (decision: string, commands: string[]) => expect(commands.map((c) => [c, decide(c)])).toEqual(commands.map((c) => [c, decision]))
+
+    // Writing the approvals file or self-approving through a wrapper, a subshell or an env prefix.
+    expectAll('deny', [
+      "echo '{}' > .fellow/approvals.json",
+      'cat forged.json >> .fellow/approvals.json',
+      'tee .fellow/approvals.json < forged.json',
+      'cp /tmp/forged.json .fellow/approvals.json',
+      "sed -i 's/false/true/' .fellow/approvals.json",
+      "sh -c 'echo {} > .fellow/approvals.json'",
+      'script -qc "bun fellow approve migration.destructive x" /dev/null',
+      "bash -c 'bun fellow approve x'",
+      'cd app && FELLOW_X=1 bun fellow approve x',
+    ])
+    // Node and npm behind a wrapper, subshell, substitution or env prefix.
+    expectAll('deny', ["sh -c 'npm install zod'", 'CI=1 npm install zod', '(npm install zod)', 'echo $(npx tsc)', 'sudo npm install -g x', 'env node x.js'])
+    // TRUNCATE without TABLE, rm flags in any order, and shell writes to .env or an existing migration.
+    expectAll('force_ask', [
+      'psql -c "TRUNCATE users"',
+      'psql -c "truncate table only users"',
+      'rm -fr .git',
+      'rm -r -f .git',
+      "echo 'X=1' >> .env",
+      "sed -i 's/a/b/' .env",
+      'cp .env.example .env',
+      "sed -i 's/uuid/text/' modules/orders/migrations/0001_init.sql",
+    ])
+    // Reads, searches, commit messages and ordinary writes are not gated.
+    expectAll('allow', [
+      'cat .fellow/approvals.json',
+      'jq . .fellow/approvals.json',
+      'grep -n approvals.json docs/agents.md',
+      'bun fellow approve list',
+      'grep -r "npm install" docs',
+      'git commit -m "drop table legacy_x via migration"',
+      'grep -rn "DROP TABLE" modules',
+      'cat .env',
+      'git diff .env.example',
+      'rm -rf /tmp/build',
+      'rm -rf node_modules',
+      'truncate -s 0 log.txt',
+      'bun test 2>&1 | tail',
+      'echo ok > out.txt',
+      "sed -i 's/a/b/' modules/orders/migrations/0002_new.sql",
+    ])
+    // Known limit: a script file, an encoded command or a glob is invisible to a command-text guard. The hook is
+    // defense in depth, not a boundary; isolation and reviewing .fellow/approvals.json are (ADR 0038).
+    expectAll('allow', ['bun scripts/write-approval.ts', 'echo YmFzaA== | base64 -d | sh', 'cd .fellow && echo {} > approv*.json'])
+  })
+
   test('Stop and SessionStart hooks prevent infinite loops and catch broken .agents/ configs', async () => {
     const dir = join(base, 'stop-project')
     mkdirSync(join(dir, '.agents/rules'), { recursive: true })

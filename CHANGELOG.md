@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.40 (2026-12-13)
+
+### Fixes
+
+- **`PreToolUse` hook catches the shell forms of what it already refused:** it matched commands only at a line start or after `;`/`&`/`|` and checked protected paths only for file tools, so `echo '{}' > .fellow/approvals.json`, `sh -c 'npm install'`, `CI=1 npm install`, `(npm install)`, `script -qc "fellow approve ..."`, `TRUNCATE users`, `rm -fr .git` and `sed -i` on `.env` or an applied migration got through. It now recognises commands after wrappers (`sudo`, `env`, `exec`, ...), env assignments, subshells, substitutions and inside `sh -c`/`bash -c`/`script -qc`; treats shell writes (redirection, `tee`, `cp`, `mv`, `sed -i`, `rm`, `bun -e`) to `.fellow/approvals.json` (deny), `.env` and existing migrations (ask) like the file tools; and reads `rm` flags in any order. Reads, searches and commit messages stay ungated. A script file or an encoded command still passes, pinned as known limits: the hook is defense in depth, not a boundary ([ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md), amended).
+
+### Tests
+
+- The `fellow dev` and built-server tests in `@fellowframework/build` take a port the OS reports free instead of one derived from the process id, which could collide with another listener (`EADDRINUSE`).
+
 ## 1.0.0-alpha.39 (2026-12-13)
 
 ### Features

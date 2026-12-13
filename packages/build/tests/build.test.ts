@@ -6,6 +6,14 @@ import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, isServableDe
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
 
+// A port the OS reports free right now; a fixed or pid-derived port collides with whatever else is listening.
+const freePort = () => {
+  const probe = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response() })
+  const port = probe.port!
+  probe.stop(true)
+  return port
+}
+
 const SFC = `<script setup lang="ts">
 import { ref } from 'vue'
 const count = ref<number>(1)
@@ -308,7 +316,7 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
     expect(config.renderer).toBe(false)
 
     await buildApp(root, { logLevel: 0 })
-    const port = 44100 + (process.pid % 1000)
+    const port = freePort()
     proc = Bun.spawn(['bun', '.output/server/index.mjs'], {
       cwd: root,
       env: { ...process.env, PORT: String(port), HOST: '127.0.0.1' },
@@ -388,7 +396,7 @@ test('fellow dev regenerates the page index when a page component is added or re
     writeFileSync(join(root, 'modules/home/pages/Welcome.vue'), '<template><main>hi</main></template>\n')
     let pages = 0
     let routes = 0
-    const port = 45100 + (process.pid % 1000)
+    const port = freePort()
     dev = await startDev(root, { port, hostname: '127.0.0.1', log: () => {}, onPagesChanged: () => { pages++ }, onRoutesChanged: () => { routes++ } })
     const waitFor = async (check: () => boolean) => {
       for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(50)

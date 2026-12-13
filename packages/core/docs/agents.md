@@ -26,7 +26,7 @@ A single `AGENTS.md` file loads unconditionally on every turn (`always_on`), dil
 |---|---|---|---|
 | 1. Lean root + scoped rules | `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `QWEN.md` + `.agents/rules/*.md` + `.claude/rules/*.md` | Project-wide facts in root (< 35 lines); domain invariants loaded conditionally via Antigravity `trigger: glob`/`model_decision` and Claude Code `paths:` | `fellow agent:check` (`FW-AGENT-001..003`) |
 | 2. Progressive skills | `.agents/skills/*/SKILL.md` + `.claude/skills/*/SKILL.md` | Multi-step workflows (`fellow-architect`, `fellow-feature`, `fellow-fix`, `fellow-migration`, `fellow-page`, `fellow-review`, `fellow-docs`, `fellow-security`) with negative triggers | `fellow agent:check` (`FW-AGENT-004`) |
-| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | Hard `PreToolUse` gates (blocks `fellow approve`, `.fellow/approvals.json` edits, Node/`npm`, private keys; escalates destructive DDL/git/env) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006` |
+| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | `PreToolUse` gates, defense in depth (blocks `fellow approve`, `.fellow/approvals.json` writes, Node/`npm`, private keys, also behind `sh -c`, env prefixes and redirection; escalates destructive DDL/git, `.env` and existing-migration writes) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006` |
 | 4. Custom subagents | `.agents/agents/*.md` + `.claude/agents/*.md` | Clean-context verification without confirmation bias (`fellow-verifier`, `fellow-security-auditor`, `fellow-docs-steward`) with least-privilege tool allowlists (`disallowedTools` in Claude Code) | `fellow agent:check` (`FW-AGENT-005`) |
 | 5. Continuous learning | `/learn` + `fellow agent:check` | Turn session corrections into scoped rules or skills instead of bloating root instruction files | `fellow check` + `fellow docs:check` |
 
@@ -145,9 +145,11 @@ invoke it in four ways:
 - `fellow approve list [--pending]` or `fellow approvals [--pending] [--all]`: read-only listing of pending and/or
   recorded approvals (works non-interactively and with `--json`, so agents can inspect what is waiting for a person).
 
-This is a process control and an audit trail, not a security boundary against someone with shell access. The same holds for an agent: it runs as your OS user, so only the `PreToolUse` hook stops it from writing
-`.fellow/approvals.json` or answering `fellow approve` through a pseudo-terminal it opens itself. In a harness without
-hooks (a shell-only agent), run the agent in a container or VM, and review `.fellow/approvals.json` in code review ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
+This is a process control and an audit trail, not a security boundary against someone with shell access. The same holds for an agent: it runs as your OS user. The `PreToolUse` hook refuses the direct and common wrapped forms of
+writing `.fellow/approvals.json` or running `fellow approve` (file tools, redirection, `tee`, `cp`, `sed -i`,
+`sh -c`, `script -qc`, env prefixes), but it reads command text: a script file or an encoded command still gets
+through. Hooks are defense in depth, not a boundary, with or without them: run agents you do not watch in a container
+or VM, and review `.fellow/approvals.json` in code review ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
 `auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing

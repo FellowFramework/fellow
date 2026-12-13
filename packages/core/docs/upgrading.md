@@ -29,6 +29,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.40
+
+- **Stricter `PreToolUse` hook.** The hook now also refuses or escalates the shell forms of the actions it already
+  gated (writes to `.fellow/approvals.json`, `.env` and applied migrations through redirection or `sed -i`; `npm` and
+  `fellow approve` behind `sh -c` or env prefixes; `TRUNCATE` without `TABLE`; `rm -fr`). Nothing to change: the
+  hook ships with `@fellowframework/cli`, so `bun install` updates it.
+
 ## 1.0.0-alpha.39
 
 - **`FW-RUNTIME-001` (warning).** `fellow check` reports lockfiles of Node package managers (`package-lock.json`,
