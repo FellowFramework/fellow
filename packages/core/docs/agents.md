@@ -147,7 +147,7 @@ invoke it in four ways:
 
 This is a process control and an audit trail, not a security boundary against someone with shell access. The same holds for an agent: it runs as your OS user, so only the `PreToolUse` hook stops it from writing
 `.fellow/approvals.json` or answering `fellow approve` through a pseudo-terminal it opens itself. In a harness without
-hooks (a shell-only agent), run the agent in a container or VM, and review `.fellow/approvals.json` in code review.
+hooks (a shell-only agent), run the agent in a container or VM, and review `.fellow/approvals.json` in code review ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
 `auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing
@@ -219,6 +219,29 @@ start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_
 ```bash
 claude mcp add --transport http fellow-docs https://fellow.run/mcp
 ```
+
+## Context budget
+
+`fellow agent:budget` estimates what the project puts in front of a coding agent before its first task, per
+assistant found in the project: what loads in **every session** (the root instruction file with its `@` includes,
+rules without a trigger, the name and description of each skill and subagent) and what loads **on demand** (scoped
+rules, skill and subagent bodies). It also starts `fellow mcp` and asks for `tools/list`, as a client does on
+connect, to measure the tool definitions (`--no-mcp` skips it). Tokens are estimated at four characters each, the
+estimate `fellow context --pack` budgets with; `--json` returns every file and its share.
+
+```text
+$ fellow agent:budget            # a new `saas` app with every assistant
+  claude       always   1.0K   on demand   5.1K
+  antigravity  always   1.3K   on demand   6.0K
+  codex        always    330   on demand      0
+  fellow mcp     4.4K for 20 tools (declared in .mcp.json: loaded in every session of clients that read it)
+```
+
+The MCP tool definitions are most of that fixed cost. Every tool mirrors a CLI command with the same compact JSON,
+so an agent that has a shell loses nothing by calling `bun fellow <command> --json` instead; keep `.mcp.json` for
+clients without a shell or when you prefer typed tool calls. The command measures and never fails: per-file limits
+stay in `fellow agent:check` (`FW-AGENT-002`). It is not offered as an MCP tool, so measuring the context does not
+grow it ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 
 ## Documentation drift
 

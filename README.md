@@ -33,7 +33,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Changes: [CHANGELOG](CHANGELOG.md)
 
 > **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
-> The countdown is officially on. Currently on **1.0.0-alpha.38** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
+> The countdown is officially on. Currently on **1.0.0-alpha.39** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -78,7 +78,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Module platform**: lifecycle, per-tenant activation, entitlements and signed packages (`fellow docs modules`).
 - **Multi-tenant platform**: tenant registry, immutable and verifiable audit log, quotas, feature flags, retention and export (`fellow docs tenancy`).
 - **Operations**: queues, durable events, workflows, cron, SSE, health, OpenTelemetry, `fellow diagnose`, auth-protected Web Operations Dashboard (`/__fellow/ops`, `/__fellow/ops.json`) and backups (`fellow docs operations`).
-- **Agent-native loop**: 5-layer agent architecture for Antigravity and Claude Code (lean root + scoped `.agents/rules/` & `.claude/rules/`, 8 skills with negative triggers, deterministic `fellow hook` gates, isolated read-only subagents, `fellow agent:check`), native `bun check` type checking (plus automatic TypeScript 7.1 `contentMappers` support), `--tests --affected`, live dev telemetry (`fellow dev:status`), read-only PostgreSQL 19 catalog + RLS introspection (`fellow schema`), 20 compact-JSON MCP tools, and 11-language + 1-hop AST `fellow context` (`fellow docs agents`).
+- **Agent-native loop**: 5-layer agent architecture for Antigravity and Claude Code (lean root + scoped `.agents/rules/` & `.claude/rules/`, 8 skills with negative triggers, deterministic `fellow hook` gates, isolated read-only subagents, `fellow agent:check`, context cost measured by `fellow agent:budget`), native `bun check` type checking (plus automatic TypeScript 7.1 `contentMappers` support), `--tests --affected`, live dev telemetry (`fellow dev:status`), read-only PostgreSQL 19 catalog + RLS introspection (`fellow schema`), 20 compact-JSON MCP tools, and 11-language + 1-hop AST `fellow context` (`fellow docs agents`).
 - **Ecosystem**: `web`/`saas`/`astro`/`api`/`module` templates with `--frontend vue|react`, Stack Advisor (`fellow stack`), assistant-aware instruction files (`CLAUDE.md`, `QWEN.md`, `AGENTS.md`, `GEMINI.md`), a module registry with signatures, local trust, lockfile and provenance, `fellow upgrade`, compiled profile (`fellow docs publishing`, `fellow docs deployment`).
 
 ## Try it

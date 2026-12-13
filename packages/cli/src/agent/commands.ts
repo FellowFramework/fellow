@@ -5,6 +5,7 @@ import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } 
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
+import { measureAgentFiles, measureMcpTools } from './budget'
 import { checkDocs } from './docs-check'
 import { planFixes } from './fix'
 import {
@@ -522,6 +523,39 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           data: { checkedFiles: layer.checkedFiles, docFiles: docs.files },
           diagnostics,
           text: renderDiagnostics(diagnostics) || paint.green(`${layer.checkedFiles} agent customization file(s) checked, no problems.`),
+        }
+      },
+    },
+    {
+      name: 'agent:budget',
+      summary: 'Estimate the tokens the project puts in front of a coding agent before its first task: instruction files, always-on rules, skill and subagent descriptions, and the fellow MCP tools.',
+      usage: 'fellow agent:budget [--no-mcp]',
+      options: [{ name: 'no-mcp', type: 'boolean', description: 'Do not start `fellow mcp` to measure its tools.' }],
+      async run(context) {
+        const assistants = measureAgentFiles(context.root)
+        const mcp = context.flags['no-mcp'] ? undefined : await measureMcpTools(context.root, join(import.meta.dir, '..', 'bin.ts'))
+        const k = (tokens: number) => (tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}K` : String(tokens))
+        const lines = assistants.map((entry) => {
+          const heaviest = entry.parts
+            .filter((part) => part.load === 'always')
+            .sort((a, b) => b.tokens - a.tokens)
+            .slice(0, 3)
+            .map((part) => `${part.file} ${k(part.tokens)}`)
+            .join(', ')
+          return `  ${entry.assistant.padEnd(12)} always ${k(entry.alwaysTokens).padStart(6)}   on demand ${k(entry.onDemandTokens).padStart(6)}${heaviest ? paint.dim(`   largest: ${heaviest}`) : ''}`
+        })
+        const mcpLine = !mcp
+          ? []
+          : mcp.error
+            ? [paint.yellow(`  fellow mcp   could not be measured: ${mcp.error}`)]
+            : [`  fellow mcp   ${k(mcp.tokens).padStart(6)} for ${mcp.tools} tools${mcp.declared ? ' (declared in .mcp.json: loaded in every session of clients that read it)' : paint.dim(' (not declared in .mcp.json)')}`]
+        return {
+          data: { estimate: 'chars/4', assistants, ...(mcp && { mcp }) },
+          text: [
+            'Tokens before the first task (estimate: 4 characters per token)',
+            ...(lines.length > 0 ? lines : [paint.dim('  No instruction files or .agents/.claude directories.')]),
+            ...mcpLine,
+          ].join('\n'),
         }
       },
     },

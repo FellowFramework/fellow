@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 105 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 106 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -424,6 +424,16 @@ fellow agent:check [--strict]
 ```
 
 - `--strict` — Treat warnings (such as context budget alerts) as failures.
+
+### `fellow agent:budget`
+
+Estimate the tokens the project puts in front of a coding agent before its first task: instruction files, always-on rules, skill and subagent descriptions, and the fellow MCP tools.
+
+```bash
+fellow agent:budget [--no-mcp]
+```
+
+- `--no-mcp` — Do not start `fellow mcp` to measure its tools.
 
 ### `fellow hook`
 

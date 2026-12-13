@@ -3,6 +3,17 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.39 (2026-12-13)
+
+### Features
+
+- **`fellow agent:budget`:** estimates the tokens a project puts in front of a coding agent before its first task, per assistant found (Claude Code, Antigravity, Codex, Qwen): what loads in every session (root instruction file with `@` includes, untriggered rules, skill and subagent descriptions) and what loads on demand, plus the `fellow mcp` tool definitions measured with a real `tools/list` (`--no-mcp` skips it). `--json` returns every file and its share. In a new `saas` app with every assistant, the 20 MCP tool definitions (~4.4K tokens) are most of the fixed context cost, against ~1K for the agent files; `fellow docs agents` now says that an agent with a shell loses nothing by calling the CLI with `--json`. Measurement only, never a failure, and not an MCP tool ([ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
+- **`FW-RUNTIME-001` (warning):** `fellow check` reports `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` and `pnpm-lock.yaml` in a Bun-only application. The `PreToolUse` hook denies `npm`/`node` commands; agents in shell-only harnesses have no hook, so the validator reports what such commands leave. The validator now has 56 rules.
+
+### Documentation
+
+- **Guarantees without harness hooks ([ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md)):** an audit test pins which guarantees hold for a shell-only agent (destructive migrations need an approval bound to their content, `fellow approve` refuses a process without a terminal) and two known limits: an approval written into `.fellow/approvals.json`, or given through a pseudo-terminal the agent opens itself, counts. `fellow docs agents` recommends a container or VM for agents without hooks and reviewing `.fellow/approvals.json` in code review.
+
 ## 1.0.0-alpha.38 (2026-12-12)
 
 ### Dependencies

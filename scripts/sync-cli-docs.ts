@@ -81,6 +81,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'skills:install',
       'agent:setup',
       'agent:check',
+      'agent:budget',
       'hook',
       'mcp',
     ],
