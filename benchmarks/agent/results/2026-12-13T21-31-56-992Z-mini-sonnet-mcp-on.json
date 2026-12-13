@@ -1,0 +1,242 @@
+{
+  "run": "2026-12-13T21-31-56-992Z",
+  "label": "mini-sonnet-mcp-on",
+  "solver": "claude -p \"$(cat {prompt})\" --model sonnet --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --permission-mode bypassPermissions --output-format json > .fellow/claude.json 2> .fellow/claude.err; s=$?; jq '{model:\"sonnet\",mcp:\"on\",turns:.num_turns,cost_usd:.total_cost_usd,duration_ms:.duration_ms,is_error:.is_error,usage:.usage}' .fellow/claude.json > .fellow/bench-usage.json; exit $s",
+  "tasks": 3,
+  "succeeded": 2,
+  "completionRate": 0.6666666666666666,
+  "results": [
+    {
+      "task": "01-archive-document",
+      "solver": "agent",
+      "solverError": null,
+      "success": false,
+      "solveSeconds": 40,
+      "totalSeconds": 42,
+      "acceptance": {
+        "passed": 1,
+        "total": 4,
+        "failed": [
+          {
+            "name": "acceptance: archiving sets the status and returns the document",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 13,
+            "message": "expect(received).toBe(expected)\n\nExpected: 200\nReceived: 422"
+          },
+          {
+            "name": "acceptance: archiving twice is a conflict",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 22,
+            "message": "expect(received).toBe(expected)\n\nExpected: 409\nReceived: 422"
+          },
+          {
+            "name": "acceptance: other tenants and unknown ids get 404",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 31,
+            "message": "expect(received).toBe(expected)\n\nExpected: 404\nReceived: 422"
+          }
+        ]
+      },
+      "ownTests": {
+        "passed": 12,
+        "total": 12
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 13,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 5,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-allow-archiving-a-records-document-create",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "sonnet",
+        "mcp": "on",
+        "turns": 8,
+        "cost_usd": 0.2107323,
+        "duration_ms": 38746,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 16,
+          "cache_creation_input_tokens": 33902,
+          "cache_read_input_tokens": 235623,
+          "output_tokens": 5153,
+          "output_tokens_details": {
+            "thinking_tokens": 473
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 33902,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 735,
+              "cache_read_input_tokens": 44546,
+              "cache_creation_input_tokens": 1506,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 1506
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "02-document-assignee",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 88,
+      "totalSeconds": 91,
+      "acceptance": {
+        "passed": 3,
+        "total": 3,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 12,
+        "total": 12
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 21,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 11,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-add-optional-assignee-id-to-records",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "sonnet",
+        "mcp": "on",
+        "turns": 17,
+        "cost_usd": 0.39834769999999997,
+        "duration_ms": 87598,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 28,
+          "cache_creation_input_tokens": 54643,
+          "cache_read_input_tokens": 548897,
+          "output_tokens": 12483,
+          "output_tokens_details": {
+            "thinking_tokens": 2972
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 54643,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 800,
+              "cache_read_input_tokens": 61894,
+              "cache_creation_input_tokens": 4899,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 4899
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "03-status-filter",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 35,
+      "totalSeconds": 37,
+      "acceptance": {
+        "passed": 1,
+        "total": 1,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 12,
+        "total": 12
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 5,
+      "correctionCycles": 1,
+      "firstPassTests": false,
+      "filesChanged": 4,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-the-document-listing-route-records-documents",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "sonnet",
+        "mcp": "on",
+        "turns": 8,
+        "cost_usd": 0.1724097,
+        "duration_ms": 34202,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 16,
+          "cache_creation_input_tokens": 26738,
+          "cache_read_input_tokens": 210257,
+          "output_tokens": 4440,
+          "output_tokens_details": {
+            "thinking_tokens": 882
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 26738,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 799,
+              "cache_read_input_tokens": 36763,
+              "cache_creation_input_tokens": 2125,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 2125
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    }
+  ]
+}

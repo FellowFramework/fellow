@@ -20,6 +20,20 @@ DATABASE_URL=postgres://... bun benchmarks/agent/run.ts --reference
 DATABASE_URL=postgres://... bun benchmarks/agent/run.ts --agent 'claude -p "$(cat {prompt})" --permission-mode acceptEdits'
 ```
 
+To compare agent configurations without the framework repository leaking into the agent's context, put the
+applications outside it with `--out` (Claude Code loads every `CLAUDE.md` above its working directory) and keep the
+agent's own MCP servers, plugins and user settings out of the run. With Claude Code, for example, comparing the
+`fellow mcp` server on and off, writing usage where the runner picks it up:
+
+```bash
+bun benchmarks/agent/run.ts --out /tmp/fellow-bench --label sonnet-mcp-on --agent 'claude -p "$(cat {prompt})" \
+  --model sonnet --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json \
+  --permission-mode bypassPermissions --output-format json > .fellow/claude.json; \
+  jq "{turns: .num_turns, cost_usd: .total_cost_usd, usage: .usage}" .fellow/claude.json > .fellow/bench-usage.json'
+```
+
+Drop `--mcp-config .mcp.json` (keeping `--strict-mcp-config`) for the run without MCP.
+
 `DATABASE_URL` must use a role without SUPERUSER/BYPASSRLS that can create schemas: each task runs in its own schema,
 dropped at the end (`--keep` keeps the schema and the application for inspection). Results go to `results/`.
 

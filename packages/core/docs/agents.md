@@ -236,12 +236,15 @@ $ fellow agent:budget            # a new `saas` app with every assistant
   claude       always   1.0K   on demand   5.1K
   antigravity  always   1.3K   on demand   6.0K
   codex        always    330   on demand      0
-  fellow mcp     4.4K for 20 tools (declared in .mcp.json: loaded in every session of clients that read it)
+  fellow mcp     4.4K for 20 tools (declared in .mcp.json: upfront in clients that load every tool, deferred by Claude Code)
 ```
 
-The MCP tool definitions are most of that fixed cost. Every tool mirrors a CLI command with the same compact JSON,
-so an agent that has a shell loses nothing by calling `bun fellow <command> --json` instead; keep `.mcp.json` for
-clients without a shell or when you prefer typed tool calls. The command measures and never fails: per-file limits
+The MCP figure is an upper bound: clients that load every tool definition when they connect pay it in every
+session, while Claude Code defers MCP tool definitions until they are needed (in a measured run, declaring
+`fellow mcp` raised its starting context by about 250 tokens, not 4.4K). Every tool mirrors a CLI command with the
+same compact JSON, so an agent that has a shell loses nothing by calling `bun fellow <command> --json` instead, and
+in the benchmark agents did exactly that: with the server available they called it once in six tasks. Keep
+`.mcp.json` for clients without a shell or when you prefer typed tool calls. The command measures and never fails: per-file limits
 stay in `fellow agent:check` (`FW-AGENT-002`). It is not offered as an MCP tool, so measuring the context does not
 grow it ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 

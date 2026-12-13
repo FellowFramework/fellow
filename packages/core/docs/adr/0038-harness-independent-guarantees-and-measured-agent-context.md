@@ -47,6 +47,14 @@ An audit (`packages/cli/tests/harness-independence.test.ts`) answered the first:
   `--json`. Whether new applications should keep declaring `.mcp.json` by default is left to the real-agent benchmark
   (`benchmarks/agent`), run across harnesses and model tiers.
 - Any later rule, skill or hook must earn its place in that benchmark; `fellow agent:budget` gives its cost.
+- A first, small run of that benchmark (1.0.0-alpha.41; Claude Code headless, Sonnet and Haiku, the three tasks,
+  `fellow mcp` on and off, one run per cell, results in `benchmarks/agent/results/*-mini-*.json`) qualifies the
+  figure above. Claude Code defers MCP tool definitions, so declaring the server raised the starting context by
+  about 250 tokens, not 4.4K; with the server available, agents called it once in six tasks and used the CLI for
+  everything else. Success did not track the server (Sonnet 2/3 with it, 3/3 without; Haiku 2/3 with it, 1/3
+  without), and with one run per cell those differences are noise. So `.mcp.json` stays in new applications for now:
+  in Claude Code it costs little, and the 4.4K is the cost in clients that load every tool upfront. The decision is
+  revisited with the full matrix (more runs, other harnesses and clients) before 1.0.
 
 ## Amendment: hooks are defense in depth (1.0.0-alpha.40, 1.0.0-alpha.41)
 

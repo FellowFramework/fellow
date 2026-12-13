@@ -1,0 +1,261 @@
+{
+  "run": "2026-12-13T21-40-32-664Z",
+  "label": "mini-haiku-mcp-off",
+  "solver": "claude -p \"$(cat {prompt})\" --model haiku --setting-sources project,local --strict-mcp-config  --permission-mode bypassPermissions --output-format json > .fellow/claude.json 2> .fellow/claude.err; s=$?; jq '{model:\"haiku\",mcp:\"off\",turns:.num_turns,cost_usd:.total_cost_usd,duration_ms:.duration_ms,is_error:.is_error,usage:.usage}' .fellow/claude.json > .fellow/bench-usage.json; exit $s",
+  "tasks": 3,
+  "succeeded": 1,
+  "completionRate": 0.3333333333333333,
+  "results": [
+    {
+      "task": "01-archive-document",
+      "solver": "agent",
+      "solverError": null,
+      "success": false,
+      "solveSeconds": 63,
+      "totalSeconds": 66,
+      "acceptance": {
+        "passed": 0,
+        "total": 4,
+        "failed": [
+          {
+            "name": "acceptance: archiving sets the status and returns the document",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 13,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: archiving twice is a conflict",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 22,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: other tenants and unknown ids get 404",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 31,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: the permission is required",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 41,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          }
+        ]
+      },
+      "ownTests": {
+        "passed": 13,
+        "total": 13
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 11,
+      "correctionCycles": 2,
+      "firstPassTests": false,
+      "filesChanged": 5,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-allow-archiving-a-records-document-post",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "off",
+        "turns": 30,
+        "cost_usd": 0.02222764,
+        "duration_ms": 62763,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 46,
+          "cache_creation_input_tokens": 38246,
+          "cache_read_input_tokens": 851434,
+          "output_tokens": 12119,
+          "output_tokens_details": {
+            "thinking_tokens": 3064
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 38246,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 1156,
+              "cache_read_input_tokens": 49548,
+              "cache_creation_input_tokens": 849,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 849
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "02-document-assignee",
+      "solver": "agent",
+      "solverError": null,
+      "success": false,
+      "solveSeconds": 65,
+      "totalSeconds": 67,
+      "acceptance": {
+        "passed": 1,
+        "total": 3,
+        "failed": [
+          {
+            "name": "acceptance: assigning stores the assignee and emits the event",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 23,
+            "message": "Unknown route \"records.document.assign\". Known routes: home.welcome.show, records.documents.assign, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: invalid assignee, other tenants and missing permission are refused",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 36,
+            "message": "Unknown route \"records.document.assign\". Known routes: home.welcome.show, records.documents.assign, records.documents.create, records.documents.get, records.documents.list"
+          }
+        ]
+      },
+      "ownTests": {
+        "passed": 14,
+        "total": 14
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 25,
+      "correctionCycles": 1,
+      "firstPassTests": false,
+      "filesChanged": 8,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-records-documents-can-have-an-assignee",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "off",
+        "turns": 23,
+        "cost_usd": 0.025219590000000004,
+        "duration_ms": 64213,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 36,
+          "cache_creation_input_tokens": 54394,
+          "cache_read_input_tokens": 807919,
+          "output_tokens": 12516,
+          "output_tokens_details": {
+            "thinking_tokens": 3851
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 54394,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 1105,
+              "cache_read_input_tokens": 64003,
+              "cache_creation_input_tokens": 2542,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 2542
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "03-status-filter",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 46,
+      "totalSeconds": 48,
+      "acceptance": {
+        "passed": 1,
+        "total": 1,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 8,
+        "total": 8
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 9,
+      "correctionCycles": 1,
+      "firstPassTests": false,
+      "filesChanged": 4,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-the-document-listing-route-records-documents",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "off",
+        "turns": 21,
+        "cost_usd": 0.01623129,
+        "duration_ms": 45717,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 40,
+          "cache_creation_input_tokens": 29987,
+          "cache_read_input_tokens": 621539,
+          "output_tokens": 8029,
+          "output_tokens_details": {
+            "thinking_tokens": 2116
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 29987,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 754,
+              "cache_read_input_tokens": 41159,
+              "cache_creation_input_tokens": 979,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 979
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    }
+  ]
+}

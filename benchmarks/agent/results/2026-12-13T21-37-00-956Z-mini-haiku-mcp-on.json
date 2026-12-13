@@ -1,0 +1,248 @@
+{
+  "run": "2026-12-13T21-37-00-956Z",
+  "label": "mini-haiku-mcp-on",
+  "solver": "claude -p \"$(cat {prompt})\" --model haiku --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --permission-mode bypassPermissions --output-format json > .fellow/claude.json 2> .fellow/claude.err; s=$?; jq '{model:\"haiku\",mcp:\"on\",turns:.num_turns,cost_usd:.total_cost_usd,duration_ms:.duration_ms,is_error:.is_error,usage:.usage}' .fellow/claude.json > .fellow/bench-usage.json; exit $s",
+  "tasks": 3,
+  "succeeded": 2,
+  "completionRate": 0.6666666666666666,
+  "results": [
+    {
+      "task": "01-archive-document",
+      "solver": "agent",
+      "solverError": null,
+      "success": false,
+      "solveSeconds": 67,
+      "totalSeconds": 70,
+      "acceptance": {
+        "passed": 0,
+        "total": 4,
+        "failed": [
+          {
+            "name": "acceptance: archiving sets the status and returns the document",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 13,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: archiving twice is a conflict",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 22,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: other tenants and unknown ids get 404",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 31,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          },
+          {
+            "name": "acceptance: the permission is required",
+            "file": "modules/records/tests/__acceptance__.test.ts",
+            "line": 41,
+            "message": "Unknown route \"records.document.archive\". Known routes: home.welcome.show, records.documents.archive, records.documents.create, records.documents.get, records.documents.list"
+          }
+        ]
+      },
+      "ownTests": {
+        "passed": 12,
+        "total": 12
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 12,
+      "correctionCycles": 2,
+      "firstPassTests": false,
+      "filesChanged": 5,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-allow-archiving-a-records-document-post",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "on",
+        "turns": 28,
+        "cost_usd": 0.023981230000000003,
+        "duration_ms": 66770,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 52,
+          "cache_creation_input_tokens": 39558,
+          "cache_read_input_tokens": 994843,
+          "output_tokens": 12232,
+          "output_tokens_details": {
+            "thinking_tokens": 2989
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 39558,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 1166,
+              "cache_read_input_tokens": 50779,
+              "cache_creation_input_tokens": 930,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 930
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "02-document-assignee",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 82,
+      "totalSeconds": 84,
+      "acceptance": {
+        "passed": 3,
+        "total": 3,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 13,
+        "total": 13
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 10,
+      "correctionCycles": 1,
+      "firstPassTests": false,
+      "filesChanged": 8,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-records-documents-can-have-an-assignee",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "on",
+        "turns": 28,
+        "cost_usd": 0.029656490000000004,
+        "duration_ms": 80837,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 54,
+          "cache_creation_input_tokens": 50626,
+          "cache_read_input_tokens": 1162089,
+          "output_tokens": 15810,
+          "output_tokens_details": {
+            "thinking_tokens": 4577
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 50626,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 1262,
+              "cache_read_input_tokens": 61418,
+              "cache_creation_input_tokens": 1359,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 1359
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    },
+    {
+      "task": "03-status-filter",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 56,
+      "totalSeconds": 58,
+      "acceptance": {
+        "passed": 1,
+        "total": 1,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 8,
+        "total": 8
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 9,
+      "correctionCycles": 2,
+      "firstPassTests": false,
+      "filesChanged": 4,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-add-optional-status-query-filter-to",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "model": "haiku",
+        "mcp": "on",
+        "turns": 22,
+        "cost_usd": 0.01790112,
+        "duration_ms": 55180,
+        "is_error": false,
+        "usage": {
+          "input_tokens": 42,
+          "cache_creation_input_tokens": 31352,
+          "cache_read_input_tokens": 695452,
+          "output_tokens": 9344,
+          "output_tokens_details": {
+            "thinking_tokens": 2923
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 31352,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "global",
+          "iterations": [
+            {
+              "input_tokens": 2,
+              "output_tokens": 727,
+              "cache_read_input_tokens": 42688,
+              "cache_creation_input_tokens": 815,
+              "cache_creation": {
+                "ephemeral_5m_input_tokens": 0,
+                "ephemeral_1h_input_tokens": 815
+              },
+              "type": "message"
+            }
+          ],
+          "speed": "standard",
+          "fallback_credit": null
+        }
+      }
+    }
+  ]
+}

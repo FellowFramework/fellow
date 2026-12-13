@@ -24,10 +24,10 @@ const BIN = join(REPO, 'packages/cli/src/bin.ts')
 
 const { values } = parseArgs({
   args: Bun.argv.slice(2),
-  options: { reference: { type: 'boolean' }, agent: { type: 'string' }, task: { type: 'string' }, keep: { type: 'boolean' }, label: { type: 'string' } },
+  options: { reference: { type: 'boolean' }, agent: { type: 'string' }, task: { type: 'string' }, keep: { type: 'boolean' }, label: { type: 'string' }, out: { type: 'string' } },
 })
 if (!values.reference && !values.agent) {
-  console.error('Usage: run.ts --reference | --agent "<command with {prompt} and {dir}>" [--task <prefix>] [--keep]')
+  console.error('Usage: run.ts --reference | --agent "<command with {prompt} and {dir}>" [--task <prefix>] [--keep] [--out <dir>] [--label <name>]')
   process.exit(2)
 }
 const databaseUrl = process.env.DATABASE_URL
@@ -60,7 +60,8 @@ async function exec(command: string[], cwd: string, env: Record<string, string> 
 }
 
 const runId = new Date().toISOString().replace(/[:.]/g, '-')
-const runsDir = join(HERE, '.runs', runId)
+// --out puts the applications outside this repository, so an agent does not load the framework's own CLAUDE.md/AGENTS.md.
+const runsDir = join(values.out ? resolve(values.out) : join(HERE, '.runs'), runId)
 const admin = new SQL(databaseUrl)
 const results: Record<string, unknown>[] = []
 
@@ -94,6 +95,10 @@ for (const task of tasks) {
     mkdirSync(join(dir, 'node_modules', '.bin'), { recursive: true })
     for (const name of ['core', 'cli', 'vue']) symlinkSync(join(REPO, 'packages', name), join(dir, 'node_modules', '@fellowframework', name))
     symlinkSync(BIN, join(dir, 'node_modules', '.bin', 'fellow'))
+    // Type definitions too (`@types/bun`): with --out the application is outside this repository, so the type checker
+    // cannot find them by walking up to its node_modules.
+    mkdirSync(join(dir, 'node_modules', '@types'), { recursive: true })
+    for (const name of readdirSync(join(REPO, 'node_modules', '@types'))) symlinkSync(join(REPO, 'node_modules', '@types', name), join(dir, 'node_modules', '@types', name))
     writeFileSync(join(dir, '.env'), Object.entries(appEnv).map(([key, value]) => `${key}=${value}`).join('\n'))
     for (const step of base.setup) {
       const result = await fellow(step, 'bench')

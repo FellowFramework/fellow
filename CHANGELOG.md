@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.42 (2026-12-13)
+
+### Documentation
+
+- **MCP context cost, measured with a real agent:** a first small run of the agent benchmark (Claude Code headless, Sonnet and Haiku, `fellow mcp` on and off) shows that Claude Code defers MCP tool definitions: declaring the server raised its starting context by about 250 tokens, not the 4.4K `fellow agent:budget` measures, and agents with the server available called it once in six tasks, using the CLI for the rest. `fellow docs agents` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md) now present the 4.4K as the cost in clients that load every tool upfront; `.mcp.json` stays in new applications until the full matrix runs. `fellow agent:budget` says the same in its MCP line.
+
+### Benchmark
+
+- `benchmarks/agent/run.ts --out <dir>` puts the task applications outside the repository, so an agent does not load the framework's own `CLAUDE.md`/`AGENTS.md`; the runner links `@types/*` into them so the type checker still finds `@types/bun`. The README shows an isolated Claude Code run with MCP on and off.
+
 ## 1.0.0-alpha.41 (2026-12-13)
 
 ### Fixes

@@ -29,6 +29,11 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.42
+
+- **Documentation only.** `fellow docs agents` explains that the MCP figure of `fellow agent:budget` is the cost in
+  clients that load every tool upfront (Claude Code defers them). Nothing to change.
+
 ## 1.0.0-alpha.41
 
 - **`PreToolUse` hook fix.** 1.0.0-alpha.40 could deny harmless commands (heredoc commit messages mentioning `npm`

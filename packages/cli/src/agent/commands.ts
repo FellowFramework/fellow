@@ -548,7 +548,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           ? []
           : mcp.error
             ? [paint.yellow(`  fellow mcp   could not be measured: ${mcp.error}`)]
-            : [`  fellow mcp   ${k(mcp.tokens).padStart(6)} for ${mcp.tools} tools${mcp.declared ? ' (declared in .mcp.json: loaded in every session of clients that read it)' : paint.dim(' (not declared in .mcp.json)')}`]
+            : [`  fellow mcp   ${k(mcp.tokens).padStart(6)} for ${mcp.tools} tools${mcp.declared ? ' (declared in .mcp.json: upfront in clients that load every tool, deferred by Claude Code)' : paint.dim(' (not declared in .mcp.json)')}`]
         return {
           data: { estimate: 'chars/4', assistants, ...(mcp && { mcp }) },
           text: [
