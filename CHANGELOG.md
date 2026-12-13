@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.38 (2026-12-12)
+
+### Dependencies
+
+- **Nitro bumped to `3.0.261211-rc`:** updated the pinned Nitro 3 release candidate from `3.0.261103-rc` to `3.0.261211-rc` across `@fellowframework/build`, CLI scaffolds (`web`, `saas`, `api`, `module`), `examples/records`, `packages/core/manifest.json`, documentation (`getting-started.md`, `dependencies.md`, `upgrading.md`), and `README.md`.
+
 ## 1.0.0-alpha.37 (2026-12-10)
 
 ### Features

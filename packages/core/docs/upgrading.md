@@ -29,6 +29,12 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.38
+
+- **Nitro bumped to `3.0.261211-rc`.** `@fellowframework/build`, the CLI project templates (`web`, `saas`, `api`,
+  `module`) and the framework manifest now pin `nitro@3.0.261211-rc` (replacing `3.0.261103-rc`). In existing
+  applications, update `nitro` in `package.json` to `3.0.261211-rc` and run `bun install`.
+
 ## 1.0.0-alpha.37
 
 - **Pending approvals discovery and faster `fellow approve` workflows.**
