@@ -29,6 +29,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Documentation: https://fellow.run/docs (the same pages ship inside the package: `fellow docs`)
 - For agents: https://fellow.run/llms.txt and https://fellow.run/llms-full.txt, or `fellow mcp` in a project
 - Packages: [`@fellowframework/*` on npm](https://www.npmjs.com/org/fellowframework)
+- Presentation: [The case for Fellow](https://fellow.run/presentations/fellow-framework-case-for-fellow.pdf) (PDF, 19 slides; also on [SlideShare](https://www.slideshare.net/slideshow/fellow-framework-safe-ai-written-code-on-bun-nitro-3-and-postgresql-rls/289606756))
 - Roadmap: [ROADMAP.md](ROADMAP.md) — **1.0.0 Stable launches March 13, 2027!**
 - Changes: [CHANGELOG](CHANGELOG.md)
 
