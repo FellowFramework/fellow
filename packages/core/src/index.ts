@@ -63,7 +63,7 @@ export {
 } from './session'
 export { createOidcClient, type OidcClaims, type OidcOptions, type OidcTokens } from './oidc'
 export { parseCookies, serializeCookie, type CookieOptions } from './cookies'
-export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ShareContext, type SsrOptions } from './registry'
+export { bootApp, buildIdentity, getApp, registerApp, resetApp, resolveRoles, type AppDefinition, type ServerOptions, type ShareContext, type SsrOptions } from './registry'
 export { defineApp, type AppSetup } from './app'
 export {
   defineMiddleware,

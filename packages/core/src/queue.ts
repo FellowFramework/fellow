@@ -53,7 +53,7 @@ export interface DispatchOptions {
   /** Delay in seconds. */
   delay?: number
   runAt?: Date
-  /** A second dispatch with the same key (for the same job) is ignored. */
+  /** A second dispatch with the same key (for the same job, in the same tenant) is ignored. */
   idempotencyKey?: string
   /** Override the envelope (tenant, subject, roles). Default: the current context. */
   envelope?: ContextEnvelope
@@ -65,11 +65,27 @@ export interface Dispatched {
   duplicate: boolean
 }
 
+/** A key as stored: prefixed with its tenant, so equal keys of two tenants never meet in the unique index. */
+export const tenantKey = (tenantId: string | null, key: string): string => (tenantId ? `${tenantId}:${key}` : key)
+
 /**
  * Queues a job. Inside `transaction()` the job is committed (or rolled back) with the transaction:
  * work is never queued for data that was not saved. The tenant, subject and trace travel with it.
  */
 export async function dispatch<S extends z.ZodType>(job: JobDefinition<S>, payload: z.input<S>, options: DispatchOptions = {}): Promise<Dispatched> {
+  const { idempotencyKey: key } = options
+  if (key == null) return enqueue(job, payload, options)
+  const envelope = options.envelope ?? captureContext()
+  if (envelope.tenantId) {
+    // Before 1.0.0-alpha.43 keys were stored as given: a job this tenant queued then is still a duplicate.
+    const [earlier] = await sql`select 1 from fellow_jobs where name = ${job.name} and idempotency_key = ${key} and tenant_id = ${envelope.tenantId}`
+    if (earlier) return { id: null, duplicate: true }
+  }
+  return enqueue(job, payload, { ...options, envelope, idempotencyKey: tenantKey(envelope.tenantId, key) })
+}
+
+/** `dispatch` with the idempotency key stored as given: for the framework's own keys, unique across tenants already. */
+export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payload: z.input<S>, options: DispatchOptions = {}): Promise<Dispatched> {
   const parsed = job.payload.safeParse(payload)
   if (!parsed.success) throw errors.validation(`job ${job.name}`, parsed.error.issues)
   const envelope = options.envelope ?? captureContext()
@@ -330,7 +346,7 @@ const deliverEvent = defineJob({
 setOutboxWriter(async (event, consumers) => {
   const envelope = captureContext()
   await sql`insert into fellow_events (id, tenant_id, name, version, payload, request_id) values (${event.id}, ${envelope.tenantId}, ${event.name}, ${event.version}, ${event.payload as object}, ${envelope.requestId})`
-  for (const consumer of consumers) await dispatch(deliverEvent, { eventId: event.id, consumer }, { idempotencyKey: `${event.id}:${consumer}`, envelope })
+  for (const consumer of consumers) await enqueue(deliverEvent, { eventId: event.id, consumer }, { idempotencyKey: `${event.id}:${consumer}`, envelope })
   instruments.events.add(1, { event: event.name })
 })
 

@@ -168,6 +168,23 @@ export async function broadcast(channel: string, event: string, data: unknown = 
   await afterCommit(() => getTransport().publish(topicOf(scope, channel), JSON.stringify(message)))
 }
 
+/** Closes the transport (the Redis connections). The next broadcast opens it again. */
+export async function closeBroadcast(): Promise<void> {
+  const current = transport
+  transport = undefined
+  await current?.close?.()
+}
+
+const openStreams = new Set<() => void>()
+
+/**
+ * Ends every open event stream, so a server that is shutting down does not wait for browsers that never hang up.
+ * `EventSource` reconnects on its own, to an instance that is still listening.
+ */
+export function closeEventStreams(): void {
+  for (const end of [...openStreams]) end()
+}
+
 /** Subscribes in-process (tests, server-side consumers). Returns the unsubscribe function. */
 export function subscribeBroadcast(scope: string, channel: string, listener: (message: BroadcastMessage) => void): Promise<() => Promise<void>> {
   return getTransport().subscribe(topicOf(scope, channel), (raw) => listener(JSON.parse(raw) as BroadcastMessage))
@@ -252,7 +269,9 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
 
     const encoder = new TextEncoder()
     let timer: ReturnType<typeof setInterval> | undefined
+    let end = () => {}
     const close = async () => {
+      openStreams.delete(end)
       clearInterval(timer)
       const pending = unsubscribers
       unsubscribers = []
@@ -260,6 +279,15 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
     }
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
+        end = () => {
+          void close()
+          try {
+            controller.close()
+          } catch {
+            // already closed
+          }
+        }
+        openStreams.add(end)
         const send = (text: string) => {
           try {
             controller.enqueue(encoder.encode(text))
@@ -274,14 +302,9 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
           )
         }
         timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? HEARTBEAT_MS)
-        request.signal.addEventListener('abort', () => {
-          void close()
-          try {
-            controller.close()
-          } catch {
-            // already closed
-          }
-        })
+        request.signal.addEventListener('abort', end)
+        // It ended while the subscriptions were still opening.
+        if (!openStreams.has(end)) await close()
       },
       cancel: close,
     })

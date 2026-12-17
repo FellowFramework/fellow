@@ -155,3 +155,29 @@ jobs:
           bun --no-env-file test packages
         env:
           FELLOW_NO_LOG: '1'
+
+  # What the next Bun changes, before it ships. Informative: a failure here never fails the run, and the release
+  # workflow does not depend on it.
+  canary:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    steps:
+      - name: Download the source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - run: bun --revision
+      - run: bun install --frozen-lockfile
+      - name: Typecheck
+        if: ${{ !cancelled() }}
+        run: bun run typecheck
+      - name: Package tests without database
+        if: ${{ !cancelled() }}
+        run: bun --no-env-file test packages
+        env:
+          FELLOW_NO_LOG: '1'

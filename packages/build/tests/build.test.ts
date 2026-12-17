@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
-import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, isServableDevFile, rewriteCssUrls, startDev } from '../src/dev'
+import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, devIdleTimeout, isServableDevFile, rewriteCssUrls, startDev } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
 
@@ -475,3 +475,59 @@ test('fellow dev regenerates the page index when a page component is added or re
     rmSync(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+test('the production server outlasts Bun\'s idle limit when asked, and on SIGTERM ends streams and finishes requests', async () => {
+  const root = join(import.meta.dir, `.tmp-shutdown-${process.pid}`)
+  mkdirSync(join(root, 'modules/slow/routes'), { recursive: true })
+  mkdirSync(join(root, 'modules/slow/channels'), { recursive: true })
+  let server: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'shutdown-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ server: { idleTimeout: 30 } })\n`)
+    writeFileSync(join(root, 'modules/slow/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'slow', name: 'Slow', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`)
+    writeFileSync(join(root, 'modules/slow/channels/live.ts'), `import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'slow.live', access: 'public', authorize: () => true })\n`)
+    writeFileSync(
+      join(root, 'modules/slow/routes/wait.get.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({\n  id: 'slow.wait',\n  method: 'GET',\n  path: '/api/wait',\n  access: 'public',\n  tenant: 'none',\n  output: z.object({ ok: z.boolean() }),\n  handler: async () => (await Bun.sleep(13_000), { ok: true }),\n})\n`,
+    )
+    await buildApp(root, { logLevel: 0 })
+    const port = freePort()
+    // srvx leaves graceful shutdown off when CI or TEST is set, which a deployed server does not have.
+    const { CI: _ci, TEST: _test, ...env } = process.env
+    server = Bun.spawn(['bun', '.output/server/index.mjs'], { cwd: root, stdout: 'ignore', stderr: 'ignore', env: { ...env, PORT: String(port), SERVER_SHUTDOWN_TIMEOUT: '20', FELLOW_NO_LOG: '1' } })
+    const base = `http://127.0.0.1:${port}`
+    for (let i = 0; i < 100; i++) {
+      if (await fetch(`${base}/__fellow/health`).then((r) => r.ok, () => false)) break
+      await Bun.sleep(50)
+    }
+    const slow = fetch(`${base}/api/wait`)
+    const stream = (await fetch(`${base}/__fellow/events?channel=slow.live`)).body!.getReader()
+    await stream.read()
+    server.kill('SIGTERM')
+    const signalled = performance.now()
+    while (!(await stream.read()).done);
+    expect(performance.now() - signalled).toBeLessThan(3_000)
+    const response = await slow
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true })
+    expect(await server.exited).toBe(0)
+  } finally {
+    server?.kill('SIGKILL')
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 60_000)
+
+test('fellow dev cuts idle requests where production does: the literal server.idleTimeout of app.ts, or Bun\'s default', () => {
+  const root = join(import.meta.dir, `.tmp-dev-idle-${process.pid}`)
+  mkdirSync(root, { recursive: true })
+  const limit = (options: string) => (writeFileSync(join(root, 'app.ts'), `export default defineApp(${options})\n`), devIdleTimeout(root))
+  try {
+    expect(devIdleTimeout(root)).toBeUndefined()
+    expect(limit('{}')).toBeUndefined()
+    expect(limit('{ server: { idleTimeout: 60 } }')).toBe(60)
+    expect(limit('{ server: { idleTimeout: 0 } }')).toBe(0)
+    expect(limit('{ server: { idleTimeout: LIMIT } }')).toBe(0)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

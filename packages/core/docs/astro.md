@@ -155,6 +155,8 @@ does exactly that.
   `@astrojs/ts-content-mapper` under `contentMappers`, `fellow check` automatically runs
   `tsc --noEmit --runExternalCode`.
 - **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.
+- **Server limits.** `server.idleTimeout` in `app.ts` and the clean shutdown (`fellow docs deployment`) belong to Fellow's
+  Nitro server too: in an Astro site, the server that runs Astro sets its own.
 - **Not-found page.** `errorPage` in `app.ts` applies to Fellow's Nitro server only. In an Astro site, write
   `src/pages/404.astro` as usual.
 - **Stored files.** `storage.temporaryUrl` returns a presigned bucket URL on S3, which works anywhere. On the local

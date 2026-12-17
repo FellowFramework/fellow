@@ -29,6 +29,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.43
+
+- **`idempotencyKey` of `dispatch` and `startWorkflow` is per tenant.** Two tenants using the same key used to collide:
+  the second job was dropped, and the second `startWorkflow` returned the first tenant's instance id. If you put the
+  tenant id in the key to avoid that, you can keep it. Keys already stored still match within their own tenant. The
+  stored value (`fellow_jobs.idempotency_key`, `fellow_workflows.idempotency_key`) now starts with the tenant id, which
+  matters only to SQL that reads it. While instances of both versions run, the old ones do not recognise keys stored by
+  the new ones: finish the rollout quickly if a repeated job would hurt.
+- **Clean shutdown:** remove your own calls to `closeDb()` on `SIGTERM` in the web process, if any: Fellow does it.
+
 ## 1.0.0-alpha.42
 
 - **Documentation only.** `fellow docs agents` explains that the MCP figure of `fellow agent:budget` is the cost in

@@ -86,6 +86,17 @@ export interface DevServer {
   close(): Promise<void>
 }
 
+/**
+ * `server.idleTimeout` of app.ts, for the dev server in front of the application's worker, so a request is cut in
+ * development when it would be cut in production. app.ts is not executed here: a value that is not a plain number
+ * means no limit in development. Undefined (not set): Bun's default.
+ */
+export function devIdleTimeout(root: string): number | undefined {
+  const file = join(root, 'app.ts')
+  const value = existsSync(file) ? /\bidleTimeout\s*:\s*([^,}\n]+)/.exec(readFileSync(file, 'utf8'))?.[1]?.trim() : undefined
+  return value === undefined ? undefined : /^\d+$/.test(value) ? Math.min(Number(value), 255) : 0
+}
+
 export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
   root = resolve(root)
   const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
@@ -113,7 +124,7 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
     nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
     server = createDevServer(nitro)
-    listener = server.listen({ port, hostname })
+    listener = server.listen({ port, hostname, bun: { idleTimeout: devIdleTimeout(root) } })
     await listener.ready()
     await prepare(nitro)
     await buildNitro(nitro)

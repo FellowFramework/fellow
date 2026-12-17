@@ -20,6 +20,14 @@ export interface SsrOptions {
   strict?: boolean
 }
 
+export interface ServerOptions {
+  /**
+   * Seconds a request may go without sending a byte before Bun closes its connection, with no response: 0 (never) or
+   * 10 to 255. Default: Bun's, 10. Raise it when a route takes longer than that to answer.
+   */
+  idleTimeout?: number
+}
+
 export interface AppDefinition {
   /** Installed module manifests (roles, permissions, versions). */
   modules?: (ModuleManifest | ModuleManifestInput)[]
@@ -96,6 +104,8 @@ export interface AppDefinition {
    * deployments that run `fellow retention:run` on their own schedule. See `fellow docs operations`.
    */
   retention?: false | { hour?: number }
+  /** HTTP server of the web process. See `fellow docs deployment`. */
+  server?: ServerOptions
   /** Called for every unexpected (5xx) error, after it was logged. */
   onError?: (error: unknown, details: { requestId: string; route?: string }) => void
 }
@@ -186,6 +196,10 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
   }
   if (definition.trailingSlash !== undefined && definition.trailingSlash !== 'ignore' && definition.trailingSlash !== 'strip' && definition.trailingSlash !== 'add') {
     throw new Error(`Fellow: trailingSlash in app.ts must be 'ignore', 'strip' or 'add', got ${String(definition.trailingSlash)}.`)
+  }
+  const idleTimeout = definition.server?.idleTimeout
+  if (idleTimeout !== undefined && idleTimeout !== 0 && (!Number.isInteger(idleTimeout) || idleTimeout < 10 || idleTimeout > 255)) {
+    throw new Error(`Fellow: server.idleTimeout in app.ts must be 0 (no limit) or a whole number of seconds from 10 to 255, got ${String(idleTimeout)}.`)
   }
   registerApp(definition)
   await boot?.()

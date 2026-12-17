@@ -54,8 +54,36 @@ Because the same release image runs both web (`bun .output/server/index.mjs`) an
 | web | `bun .output/server/index.mjs` (or the executable) | horizontally, behind a load balancer |
 | worker | `fellow work` | one or more; required when the app uses jobs, durable events, workflows or schedules |
 
-Deploy both from the same release. On `SIGTERM` the worker finishes running jobs; the web process should be taken out
-of rotation through `/__fellow/ready` first (see `fellow docs operations`).
+Deploy both from the same release. On `SIGTERM` the worker finishes running jobs; the web process
+finishes the requests it has (below).
+
+## Shutdown
+
+On `SIGTERM` or `SIGINT` the web process:
+
+1. stops accepting connections;
+2. ends open event streams (`/__fellow/events`), which browsers reopen on another instance by themselves;
+3. waits for the requests in progress, up to `SERVER_SHUTDOWN_TIMEOUT` seconds (default 5), then cuts the ones left;
+4. closes the database, cache and broadcast connections and exits.
+
+Give the orchestrator's grace period a few seconds more than `SERVER_SHUTDOWN_TIMEOUT` (Docker waits 10 s by default,
+Kubernetes 30 s). New connections are refused from step 1 on, so a load balancer that still lists the instance gets
+errors: remove it from the balancer first, or delay the signal (in Kubernetes, a `preStop` sleep of a few seconds).
+See [ADR 0039](adr/0039-tenant-scoped-idempotency-and-server-lifecycle.md).
+
+## Slow requests
+
+Bun closes a connection that sends no byte for 10 seconds, and the client gets no response at all (`curl` exits with
+52, a proxy answers 502). When a route takes longer than that to answer, raise the limit in `app.ts`:
+
+```ts
+export default defineApp({ server: { idleTimeout: 60 } })   // seconds: 10 to 255, or 0 for no limit
+```
+
+It applies to every request of the web process, and `fellow dev` cuts at the same point (restart it after changing the
+value; one that is not a plain number means no limit there). A proxy in front has its own limit (nginx's default
+is 60 s). Work that takes longer than a person waits belongs in a job. Bun's PostgreSQL pool has no limit on how long a
+query waits for a free connection: with every connection busy, requests queue until this timeout.
 
 ## Caching
 
@@ -72,6 +100,7 @@ Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cac
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes | Disables development tokens and verbose errors |
 | `REDIS_URL` | with Redis | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
+| `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |
 | `FELLOW_CACHE=redis` | several instances | Shared cache (memory is per process) |
 | `FELLOW_BROADCAST=redis` | several processes | Real-time channels across instances and workers |
 | `FELLOW_STORAGE=s3` | several instances | Object storage instead of `FELLOW_STORAGE_PATH` on local disk. With the local disk, `storage.temporaryUrl` links are served by the instance that has the file, so several web instances need S3 or one shared volume |

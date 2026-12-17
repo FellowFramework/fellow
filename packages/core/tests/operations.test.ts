@@ -145,6 +145,27 @@ describe.skipIf(!enabled)('jobs', () => {
     expect([first.duplicate, second.duplicate]).toEqual([false, true])
     await runJobs()
   })
+
+  test('idempotency keys belong to a tenant: the same key in another tenant is a new job', async () => {
+    const other = crypto.randomUUID()
+    const ran: (string | null)[] = []
+    const job = defineJob({ name: 'ops.thing.numbered', payload: z.object({}), handler: (_, context) => void ran.push(context.tenantId) })
+    const send = (id: string) => runAsTenant(id, () => dispatch(job, {}, { idempotencyKey: 'order:15' }))
+    expect([(await send(tenant)).duplicate, (await send(other)).duplicate]).toEqual([false, false])
+    expect([(await send(tenant)).duplicate, (await send(other)).duplicate]).toEqual([true, true])
+    // A key stored before 1.0.0-alpha.43 (without the tenant) is still a duplicate, for its own tenant only.
+    await getPool()`insert into fellow_jobs (tenant_id, name, status, idempotency_key) values (${tenant}, ${job.name}, 'completed', 'order:16')`
+    const old = (id: string) => runAsTenant(id, () => dispatch(job, {}, { idempotencyKey: 'order:16', delay: 3600 }))
+    expect([(await old(tenant)).duplicate, (await old(other)).duplicate]).toEqual([true, false])
+    // `null` (an optional column passed through) means no key, as before.
+    const none = () => runAsTenant(tenant, () => dispatch(job, {}, { idempotencyKey: null as never, delay: 3600 }))
+    expect([(await none()).duplicate, (await none()).duplicate]).toEqual([false, false])
+    const global = () => dispatch(job, {}, { idempotencyKey: 'order:15' })
+    expect([(await global()).duplicate, (await global()).duplicate]).toEqual([false, true])
+    await runJobs()
+    expect(new Set(ran)).toEqual(new Set([tenant, other, null]))
+    expect(ran.length).toBe(3)
+  })
 })
 
 describe.skipIf(!enabled)('durable events (transactional outbox)', () => {
@@ -211,6 +232,25 @@ describe.skipIf(!enabled)('durable workflows', () => {
     expect(calls).toEqual(['reserve:D1', 'archive'])
     expect(done.steps.map((s) => `${s.step}:${s.status}`)).toEqual(['reserve:completed', 'approval:completed', 'cooldown:completed', 'archive:completed'])
     await expect(runAsTenant(crypto.randomUUID(), () => getWorkflow(id))).rejects.toMatchObject({ code: 'workflow.not_found' })
+  })
+
+  test('idempotency keys belong to a tenant: another tenant never gets the first one\'s instance', async () => {
+    const other = crypto.randomUUID()
+    const start = (id: string) => runAsTenant(id, () => startWorkflow(routing, { doc: 'D9' }, { idempotencyKey: 'routing:15' }))
+    const mine = await start(tenant)
+    const theirs = await start(other)
+    try {
+      expect(theirs.duplicate).toBe(false)
+      expect(theirs.id).not.toBe(mine.id)
+      expect(await start(other)).toEqual({ id: theirs.id, duplicate: true })
+      expect(await start(tenant)).toEqual({ id: mine.id, duplicate: true })
+      // An instance started before 1.0.0-alpha.43 has the key as given: its tenant still gets it back.
+      await getPool()`update fellow_workflows set idempotency_key = 'routing:15' where id = ${mine.id}`
+      expect(await start(tenant)).toEqual({ id: mine.id, duplicate: true })
+    } finally {
+      await getPool()`delete from fellow_jobs where name = 'fellow.workflow.run' and payload->>'workflowId' in (${mine.id}, ${theirs.id})`
+      await getPool()`delete from fellow_workflows where id in (${mine.id}, ${theirs.id})`
+    }
   })
 
   test('failures and cancellations compensate completed steps', async () => {

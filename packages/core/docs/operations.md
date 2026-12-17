@@ -35,6 +35,8 @@ await dispatch(indexDocument, { id }, { delay: 60, idempotencyKey: `index:${id}`
 - **Transactional.** `dispatch` writes in the current transaction: a rollback discards the job (outbox pattern).
 - **At least once.** A crashed worker's lease expires and the job runs again. Make handlers idempotent; `once(key, fn)`
   runs a side effect at most once per key in the tenant.
+- **Idempotency keys.** A second `dispatch` with the same `idempotencyKey`, for the same job in the same tenant, is
+  ignored (`duplicate: true`). Another tenant using the same key gets its own job.
 - **Retries.** Errors retry with exponential backoff. A `FellowError` with a 4xx status (except 409 and 429) is
   permanent: retrying cannot help, so the job dies at once. Unexpected failures join the error groups.
 - **Inactive modules.** Jobs of a module that is inactive for the tenant are skipped.
@@ -93,6 +95,8 @@ Rules that keep replay correct:
   `version`; keep the old version deployed until its instances finish.
 - A signal sent before the workflow reaches `waitForSignal` is kept and consumed when it gets there.
 - A wait that times out returns `null`; a workflow past its `timeout` fails.
+- Starting again with the same `idempotencyKey`, for the same workflow in the same tenant, returns the first instance
+  (`duplicate: true`). Keys of other tenants never match.
 - Inside a tenant context, other tenants' workflows do not exist (`workflow.not_found`).
 
 The example application routes documents this way: `examples/records/modules/records/workflows/document-routing.ts`.
@@ -204,7 +208,9 @@ read timeout above that (nginx's default, 60 s, is enough) and response bufferin
 | `GET /__fellow/health` | Liveness: the process answers. Never touches dependencies. |
 | `GET /__fellow/ready` | Readiness: database (with a role subject to RLS) and cache answer. 503 while draining. |
 
-Call `setDraining()` on shutdown so load balancers stop sending traffic before the process exits.
+On `SIGTERM` the web process stops listening at once, so a new connection is refused instead of reaching a 503: take the
+instance out of rotation before the signal (see [Shutdown](deployment.md#shutdown)). To fail readiness earlier, from
+your own code, call `setDraining()`.
 
 ## Observability
 

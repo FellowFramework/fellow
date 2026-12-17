@@ -3,6 +3,23 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.43 (2026-12-17)
+
+### Fixes
+
+- **Idempotency keys of jobs and workflows belong to a tenant:** they were unique per job or workflow name across the whole database, so when two tenants used the same key (`order:15`), the second `dispatch` was dropped as a duplicate and the second `startWorkflow` returned the first tenant's instance id. Keys are now stored with their tenant. No migration: keys stored by earlier versions still match within their own tenant.
+- **An open event stream no longer holds the shutdown:** with one browser tab subscribed to a channel, `SIGTERM` took 5.5 s and cut the stream by force. The web process now ends the streams, and exits in about 10 ms when nothing else is running.
+- The log of a failed request whose cause has an empty stack (such as a `TimeoutError`) now says what failed instead of an empty `cause`.
+
+### Features
+
+- **`defineApp({ server: { idleTimeout } })`:** seconds a request may stay silent before Bun closes it (10 to 255, or 0 for no limit). With Bun's default of 10 s, a slower route ended with no response at all. `fellow dev` cuts at the same point.
+- **Clean shutdown of the web process**, on Nitro's `shutdown` and `close` hooks: streams end, open requests finish (up to `SERVER_SHUTDOWN_TIMEOUT` seconds, default 5), then the database, cache and broadcast connections close. `closeDb({ timeout })` is the new optional argument behind it. See `fellow docs deployment` and [ADR 0039](packages/core/docs/adr/0039-tenant-scoped-idempotency-and-server-lifecycle.md).
+
+### CI
+
+- A job runs the suite on Bun canary without blocking anything, to find what Bun 1.5 changes before it ships.
+
 ## 1.0.0-alpha.42 (2026-12-13)
 
 ### Documentation

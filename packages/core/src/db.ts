@@ -15,10 +15,11 @@ export function getPool(): SQL {
   return pool
 }
 
-export async function closeDb(): Promise<void> {
+/** Closes the pool. `timeout` is how many seconds running queries have to finish (default: Bun's, 0). */
+export async function closeDb(options?: { timeout?: number }): Promise<void> {
   const current = pool
   pool = undefined
-  await current?.close()
+  await current?.close(options)
 }
 
 async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> {

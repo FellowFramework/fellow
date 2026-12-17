@@ -3,7 +3,7 @@ import { currentRegisteringModule } from './event'
 import { FellowError } from './errors'
 import { activeModules } from './lifecycle'
 import { log } from './logger'
-import { dispatch, type JobDefinition } from './queue'
+import { enqueue, type JobDefinition } from './queue'
 import { getApp } from './registry'
 import { retentionSchedule } from './retention'
 import { listTenants } from './tenants'
@@ -137,13 +137,13 @@ export async function runDueSchedules(at = new Date(), options: { force?: boolea
   for (const schedule of due) {
     try {
       if ((schedule.tenants ?? 'each') === 'none') {
-        const result = await dispatch(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${stamp}`, envelope: { tenantId: null, subject: null, roles: [], requestId: crypto.randomUUID() } })
+        const result = await enqueue(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${stamp}`, envelope: { tenantId: null, subject: null, roles: [], requestId: crypto.randomUUID() } })
         if (!result.duplicate) queued++
         continue
       }
       for (const tenant of tenants) {
         if (getApp().moduleActivation && schedule.module && !(await activeModules(tenant.id)).includes(schedule.module)) continue
-        const result = await dispatch(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${tenant.id}:${stamp}`, envelope: { tenantId: tenant.id, subject: null, roles: [], requestId: crypto.randomUUID() } })
+        const result = await enqueue(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${tenant.id}:${stamp}`, envelope: { tenantId: tenant.id, subject: null, roles: [], requestId: crypto.randomUUID() } })
         if (!result.duplicate) queued++
       }
     } catch (cause) {

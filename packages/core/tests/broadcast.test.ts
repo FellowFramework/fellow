@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   afterCommit,
+  bootApp,
   broadcast,
   closeDb,
   configureBroadcast,
@@ -23,6 +24,8 @@ import {
   transaction,
   type BroadcastMessage,
 } from '../src'
+import { closeEventStreams } from '../src/broadcast'
+import { applyIdleTimeout } from '../src/server'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -185,6 +188,49 @@ describe('broadcasting', () => {
     expect(received).toEqual(['hello'])
     await off()
     await transport.close?.()
+  })
+})
+
+describe('server lifecycle', () => {
+  test('a server that shuts down ends the open event streams, and no subscription is left', async () => {
+    defineChannel({ name: 'live.lobby', access: 'public', authorize: () => true })
+    let active = 0
+    const memory = memoryTransport()
+    configureBroadcast({
+      publish: memory.publish,
+      async subscribe(topic, listener) {
+        const off = await memory.subscribe(topic, listener)
+        active++
+        return async () => {
+          active--
+          await off()
+        }
+      },
+    })
+    try {
+      const response = await eventStreamHandler(new Request('http://fellow.test/__fellow/events?channel=live.lobby'))
+      const reader = response.body!.getReader()
+      await reader.read()
+      expect(active).toBe(1)
+      closeEventStreams()
+      expect((await reader.read()).done).toBe(true)
+      await Bun.sleep(0)
+      expect(active).toBe(0)
+    } finally {
+      configureBroadcast(memoryTransport())
+    }
+  })
+
+  test('server.idleTimeout reaches the Bun server of each request, only when it is set', async () => {
+    const seen: number[] = []
+    const request = Object.assign(new Request('http://fellow.test/'), { runtime: { bun: { server: { timeout: (_: Request, seconds: number) => void seen.push(seconds) } } } })
+    applyIdleTimeout(request)
+    expect(seen).toEqual([])
+    registerApp({ server: { idleTimeout: 60 } })
+    applyIdleTimeout(request)
+    registerApp({ server: undefined })
+    expect(seen).toEqual([60])
+    for (const idleTimeout of [5, 256, 30.5, -1]) await expect(bootApp({ server: { idleTimeout } })).rejects.toThrow('server.idleTimeout')
   })
 })
 

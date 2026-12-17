@@ -4,7 +4,7 @@ import { captureContext, getContext, type ContextEnvelope } from './context'
 import { getPool } from './db'
 import { FellowError, errors } from './errors'
 import { log } from './logger'
-import { defineJob, dispatch, type JobContext } from './queue'
+import { defineJob, dispatch, tenantKey, type JobContext } from './queue'
 import { withSpan } from './telemetry'
 
 /** Durations: seconds, or `30s`, `15m`, `2h`, `3d`. */
@@ -111,20 +111,28 @@ async function schedule(workflow: { id: string; envelope: ContextEnvelope }, run
   await dispatch(runJob, { workflowId: workflow.id }, { runAt, envelope: workflow.envelope })
 }
 
-/** Starts a workflow in the tenant of the current context. With `idempotencyKey`, a repeated start returns the first instance. */
+/** Starts a workflow in the tenant of the current context. With `idempotencyKey`, a repeated start in the same tenant returns the first instance. */
 export async function startWorkflow<I extends z.ZodType>(definition: WorkflowDefinition<I>, input: z.input<I>, options: { idempotencyKey?: string; startAt?: Date } = {}): Promise<{ id: string; duplicate: boolean }> {
   const parsed = definition.input.safeParse(input)
   if (!parsed.success) throw errors.validation(`workflow ${definition.name}`, parsed.error.issues)
   const envelope = captureContext()
   const id = crypto.randomUUID()
   const deadline = definition.timeout ? new Date(Date.now() + durationSeconds(definition.timeout) * 1000) : null
+  const key = options.idempotencyKey == null ? null : tenantKey(envelope.tenantId, options.idempotencyKey)
+  if (key !== null && envelope.tenantId) {
+    // Before 1.0.0-alpha.43 keys were stored as given: an instance this tenant started then is still the first one.
+    const [earlier] = (await getPool()`
+      select id from fellow_workflows
+      where name = ${definition.name} and idempotency_key = ${options.idempotencyKey!} and tenant_id = ${envelope.tenantId}`) as { id: string }[]
+    if (earlier) return { id: earlier.id, duplicate: true }
+  }
   const rows = (await getPool()`
     insert into fellow_workflows (id, tenant_id, name, version, status, input, envelope, deadline, idempotency_key)
-    values (${id}, ${envelope.tenantId}, ${definition.name}, ${definition.version}, 'running', ${json(parsed.data)}, ${envelope as unknown as object}, ${deadline}, ${options.idempotencyKey ?? null})
+    values (${id}, ${envelope.tenantId}, ${definition.name}, ${definition.version}, 'running', ${json(parsed.data)}, ${envelope as unknown as object}, ${deadline}, ${key})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`) as { id: string }[]
   if (rows.length === 0) {
-    const [existing] = (await getPool()`select id from fellow_workflows where name = ${definition.name} and idempotency_key = ${options.idempotencyKey!}`) as { id: string }[]
+    const [existing] = (await getPool()`select id from fellow_workflows where name = ${definition.name} and idempotency_key = ${key!}`) as { id: string }[]
     return { id: existing!.id, duplicate: true }
   }
   await schedule({ id, envelope }, options.startAt)
