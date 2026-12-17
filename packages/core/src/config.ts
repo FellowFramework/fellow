@@ -4,6 +4,11 @@ import { FellowError } from './errors'
 /** Environment contract of a Fellow application. Validated once, on first use. */
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional().describe('PostgreSQL connection URL. Must not be a superuser role.'),
+  DATABASE_DIRECT_URL: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('PostgreSQL connection URL that does not go through a pooler in transaction mode, used only to LISTEN. Default: DATABASE_URL.'),
   FELLOW_SECRET: z
     .string()
     .min(32, 'FELLOW_SECRET must have at least 32 characters')

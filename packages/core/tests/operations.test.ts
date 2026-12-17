@@ -31,6 +31,7 @@ import {
   runJobs,
   signToken,
   signalWorkflow,
+  startWorker,
   startWorkflow,
   transaction,
   createTenant,
@@ -301,6 +302,76 @@ describe.skipIf(!enabled)('scheduler', () => {
     expect(days.length).toBeGreaterThanOrEqual(1)
     expect(new Set(days)).toEqual(new Set([7]))
   })
+})
+
+describe.skipIf(!enabled)('worker', () => {
+  // The poll interval is far above every deadline here: only a signal can make these pass.
+  const pollMs = 60_000
+  const within = async (done: () => boolean, ms: number) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end; ) await Bun.sleep(5)
+    return done()
+  }
+
+  test('starts a job when it is dispatched, and only after the transaction commits', async () => {
+    let ran = 0
+    const job = defineJob({ name: 'ops.wake.run', queue: 'ops-wake', payload: z.object({}), handler: () => void ran++ })
+    const worker = startWorker({ queues: ['ops-wake'], pollMs })
+    try {
+      await Bun.sleep(300) // idle, listening
+      await dispatch(job, {})
+      expect(await within(() => ran === 1, 3000)).toBe(true)
+      await Bun.sleep(100)
+      await transaction(async () => {
+        await dispatch(job, {})
+        await dispatch(job, {})
+        await Bun.sleep(150)
+        expect(ran).toBe(1)
+      })
+      expect(await within(() => ran === 3, 3000)).toBe(true)
+    } finally {
+      await worker.stop()
+    }
+  }, 15_000)
+
+  test('a freed slot takes the next job at once', async () => {
+    let ran = 0
+    let active = 0
+    let peak = 0
+    const job = defineJob({
+      name: 'ops.burst.run',
+      queue: 'ops-burst',
+      payload: z.object({}),
+      async handler() {
+        peak = Math.max(peak, ++active)
+        await Bun.sleep(5)
+        active--
+        ran++
+      },
+    })
+    for (let i = 0; i < 20; i++) await dispatch(job, {})
+    const worker = startWorker({ queues: ['ops-burst'], concurrency: 2, pollMs })
+    try {
+      expect(await within(() => ran === 20, 5000)).toBe(true)
+      expect(peak).toBe(2)
+    } finally {
+      await worker.stop()
+    }
+  }, 15_000)
+
+  test('polls without signals, and runs onTick once per interval', async () => {
+    let ran = 0
+    let ticks = 0
+    const job = defineJob({ name: 'ops.delayed.run', queue: 'ops-delayed', payload: z.object({}), handler: () => void ran++ })
+    await dispatch(job, {}, { delay: 0.4 })
+    const worker = startWorker({ queues: ['ops-delayed'], pollMs: 100, onTick: async () => void ticks++ })
+    try {
+      expect(await within(() => ran === 1, 4000)).toBe(true)
+      expect(ticks).toBeGreaterThanOrEqual(3)
+      expect(ticks).toBeLessThanOrEqual(8)
+    } finally {
+      await worker.stop()
+    }
+  }, 15_000)
 })
 
 describe.skipIf(!enabled)('idempotent routes', () => {

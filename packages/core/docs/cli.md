@@ -89,7 +89,7 @@ fellow stack [--answers <json-or-file>] [--kind ...] [--frontend ...] [--databas
 - `--pgvector <value>` — Include pgvector in local PostgreSQL image and init script: true (default) or false.
 - `--tenancy <value>` — Tenancy: none, multi.
 - `--auth <value>` — Authentication: none, sessions, bearer, oidc.
-- `--cache <value>` — Cache backend: none, memory, redis.
+- `--cache <value>` — Cache backend: none, memory, postgres, redis (any server with its protocol: Redis, Valkey, KiviDB).
 - `--storage <value>` — File storage: none, local, s3.
 - `--notifications <value>` — Comma-separated channels: database,smtp,webhook (or none).
 - `--operations <value>` — Comma-separated background ops: jobs,workflows,schedules,realtime (or none).

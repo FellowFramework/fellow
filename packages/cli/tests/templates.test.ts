@@ -242,7 +242,7 @@ test('every template scaffolds an application that passes check (rules and types
   expect(initSql).toContain('NOSUPERUSER')
   expect(initSql).toContain('CREATE EXTENSION IF NOT EXISTS vector;')
   expect(initSql).not.toContain('Identifier alias when connecting with underscores')
-  expect(compose).toContain('redis:7-alpine')
+  expect(compose).toContain('valkey/valkey:9-alpine')
   expect(compose).toContain('minio/minio')
   expect(readFileSync(join(saasStackDir, '.env.example'), 'utf8')).toContain('FELLOW_STORAGE=s3')
   expect(readFileSync(join(saasStackDir, 'app.ts'), 'utf8')).toContain('configureNotifications')

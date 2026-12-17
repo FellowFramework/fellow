@@ -924,8 +924,9 @@ function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
     volumes.push('  pgdata:')
   }
   if (needsRedis) {
-    services.push(`  redis:
-    image: redis:7-alpine
+    services.push(`  # Any server that speaks the Redis protocol works here: Valkey, Redis or KiviDB.
+  cache:
+    image: valkey/valkey:9-alpine
     ports:
       - "127.0.0.1:6379:6379"`)
   }

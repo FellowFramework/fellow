@@ -246,7 +246,7 @@ export const stackCommands: Command[] = [
       { name: 'pgvector', type: 'string', description: 'Include pgvector in local PostgreSQL image and init script: true (default) or false.' },
       { name: 'tenancy', type: 'string', description: 'Tenancy: none, multi.' },
       { name: 'auth', type: 'string', description: 'Authentication: none, sessions, bearer, oidc.' },
-      { name: 'cache', type: 'string', description: 'Cache backend: none, memory, redis.' },
+      { name: 'cache', type: 'string', description: 'Cache backend: none, memory, postgres, redis (any server with its protocol: Redis, Valkey, KiviDB).' },
       { name: 'storage', type: 'string', description: 'File storage: none, local, s3.' },
       { name: 'notifications', type: 'string', description: 'Comma-separated channels: database,smtp,webhook (or none).' },
       { name: 'operations', type: 'string', description: 'Comma-separated background ops: jobs,workflows,schedules,realtime (or none).' },

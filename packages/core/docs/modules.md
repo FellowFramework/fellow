@@ -63,7 +63,7 @@ of modules inactive for the tenant. Pages receive `navigation`: the entries of t
 that the user may see. Activation requires every dependency to be active; deactivation is refused while active
 modules depend on the module. Deactivating never deletes data. Every change is audited in the tenant.
 
-Changes made by the CLI reach running servers within 15 seconds (or at once with a shared Redis cache).
+Changes made by the CLI reach running servers within 15 seconds (or at once with a shared cache, `FELLOW_CACHE=postgres` or `redis`).
 
 ```ts
 import { hasEntitlement, isModuleActive } from '@fellowframework/core'

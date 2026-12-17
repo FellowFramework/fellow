@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { AppSetup } from './app'
 import type { Identity } from './context'
+import { configureBroadcast, memoryTransport } from './broadcast'
 import { closeCache, configureCache, memoryStore } from './cache'
 import { resetEnv } from './config'
 import { closeDb, getPool } from './db'
@@ -220,6 +221,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   resetEnv()
   for (const module of project.modules) module.config?.definition.reset()
   configureCache(memoryStore())
+  configureBroadcast(memoryTransport())
   configureStorage(memoryDisk())
   const channel = memoryChannel()
   configureNotifications({ mail: channel, database: channel, sms: channel, whatsapp: channel })

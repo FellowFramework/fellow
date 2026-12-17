@@ -203,7 +203,7 @@ Middleware supports three phases via `defineMiddleware(name, handle, { phase })`
 - `'after-auth'` (default): after `resolveAuth`, before access/tenant/input validation (`params` are raw path params).
 - `'after-input'`: after access, tenant, CSRF and input validation (`input` and `params` carry the validated values).
 
-`rateLimit({ limit, window, by?, name?, beforeAuth? })` is a fixed window on the cache store (Redis in production),
+`rateLimit({ limit, window, by?, name?, beforeAuth? })` is a fixed window on the cache store (with several web processes, share it: `FELLOW_CACHE=postgres`),
 keyed by identity when authenticated or by client IP otherwise; exceeding it gives 429 `rate_limit.exceeded` with
 `Retry-After`. When `by: 'ip'` is set, `rateLimit` automatically runs in the `before-auth` phase so invalid-token
 floods are cut off before `resolveAuth` calls PostgreSQL or an external IdP (pass `beforeAuth: false` to override, or

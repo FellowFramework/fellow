@@ -351,8 +351,15 @@ export const projectCommands: Command[] = [
         if (stack.blueprint.answers.cache === 'redis') {
           checks.push(
             process.env.FELLOW_CACHE === 'redis' && process.env.REDIS_URL
-              ? { name: 'cache', status: 'ok', message: 'Redis cache configured (FELLOW_CACHE=redis).' }
-              : { name: 'cache', status: 'warn', message: 'Stack expects Redis cache, but FELLOW_CACHE=redis / REDIS_URL is not set.', suggestion: 'Set FELLOW_CACHE=redis and REDIS_URL in .env.' },
+              ? { name: 'cache', status: 'ok', message: 'Cache server configured (FELLOW_CACHE=redis).' }
+              : { name: 'cache', status: 'warn', message: 'Stack expects a cache server (Redis, Valkey or KiviDB), but FELLOW_CACHE=redis / REDIS_URL is not set.', suggestion: 'Set FELLOW_CACHE=redis and REDIS_URL in .env.' },
+          )
+        }
+        if (stack.blueprint.answers.cache === 'postgres') {
+          checks.push(
+            process.env.FELLOW_CACHE === 'postgres'
+              ? { name: 'cache', status: 'ok', message: 'Shared cache in PostgreSQL configured (FELLOW_CACHE=postgres).' }
+              : { name: 'cache', status: 'warn', message: 'Stack expects the shared cache in PostgreSQL, but FELLOW_CACHE=postgres is not set.', suggestion: 'Set FELLOW_CACHE=postgres in .env.' },
           )
         }
         if (stack.blueprint.answers.storage === 's3') {

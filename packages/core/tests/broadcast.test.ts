@@ -11,6 +11,8 @@ import {
   healthHandler,
   memoryStore,
   memoryTransport,
+  getPool,
+  postgresTransport,
   readinessHandler,
   redisTransport,
   registerApp,
@@ -24,7 +26,7 @@ import {
   transaction,
   type BroadcastMessage,
 } from '../src'
-import { closeEventStreams } from '../src/broadcast'
+import { closeBroadcast, closeEventStreams } from '../src/broadcast'
 import { applyIdleTimeout } from '../src/server'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
@@ -171,6 +173,24 @@ describe('broadcasting', () => {
     expect((await statusFrames).map((f) => JSON.parse(f.split('data: ')[1]!).event)).toEqual(['online'])
   })
 
+  test('a channel definition that would not protect what it says is refused', () => {
+    const define = (definition: object) => () => defineChannel({ name: 'live.refused', ...definition } as never)
+    expect(define({ access: { permission: 'live.doc.read' } })).toThrow('access must be')
+    expect(define({ permissions: 'live.doc.read' })).toThrow('unknown option')
+    expect(define({ permission: ['live.doc.read'] })).toThrow('permission must be')
+  })
+
+  test('an unknown FELLOW_BROADCAST is an error, not a silent fallback', async () => {
+    await closeBroadcast()
+    process.env.FELLOW_BROADCAST = 'kafka'
+    try {
+      expect(() => subscribeBroadcast('public', 'live.x', () => {})).toThrow('FELLOW_BROADCAST must be')
+    } finally {
+      delete process.env.FELLOW_BROADCAST
+      configureBroadcast(memoryTransport())
+    }
+  })
+
   test('the Redis transport fans out across connections', async () => {
     const transport = redisTransport()
     try {
@@ -188,6 +208,81 @@ describe('broadcasting', () => {
     expect(received).toEqual(['hello'])
     await off()
     await transport.close?.()
+  })
+})
+
+describe.skipIf(!enabled)('PostgreSQL transport', () => {
+  const until = async (done: () => boolean, ms = 5000) => {
+    for (const end = Date.now() + ms; !done() && Date.now() < end; ) await Bun.sleep(10)
+  }
+
+  test('reaches other processes once, in order, with messages of any size', async () => {
+    const [web, worker] = [postgresTransport(), postgresTransport()]
+    const topic = `fellow:test:${crypto.randomUUID()}`
+    const [atWeb, atWorker, elsewhere]: [string[], string[], string[]] = [[], [], []]
+    await web.subscribe(topic, (m) => atWeb.push(m))
+    await worker.subscribe(topic, (m) => atWorker.push(m))
+    await web.subscribe(`${topic}:other`, (m) => elsewhere.push(m))
+    const big = 'ação "😀" \\ {,}\n'.repeat(8000)
+    const edges = [7_700, 7_800, 7_850, 7_900, 7_950, 7_999, 8_000].map((n) => 'x'.repeat(n))
+    const sent = ['one', big, ...edges, '', 'last']
+    for (const message of sent) await worker.publish(topic, message)
+    await until(() => atWeb.length >= sent.length)
+    await Bun.sleep(50)
+    expect(atWeb).toEqual(sent)
+    expect(atWorker).toEqual(sent) // its own messages, not repeated by the database
+    expect(elsewhere).toEqual([])
+    await web.close?.()
+    await worker.close?.()
+  })
+
+  test('listens again after the connection drops, and ends open streams so browsers reload', async () => {
+    const [web, worker] = [postgresTransport(), postgresTransport()]
+    configureBroadcast(web)
+    defineChannel({ name: 'live.drop', access: 'public', authorize: () => true })
+    try {
+      const response = await eventStreamHandler(new Request('http://fellow.test/__fellow/events?channel=live.drop'))
+      const reader = response.body!.getReader()
+      await reader.read()
+      let dropped = 0
+      for (const end = Date.now() + 5000; dropped === 0 && Date.now() < end; await Bun.sleep(10)) {
+        dropped = (await getPool()`select pg_terminate_backend(pid) from pg_stat_activity where usename = current_user and query ilike 'listen %fellow_broadcast%'`).length
+      }
+      expect(dropped).toBeGreaterThan(0)
+      const ended = (async () => {
+        while (!(await reader.read()).done);
+        return true
+      })()
+      expect(await Promise.race([ended, Bun.sleep(10_000).then(() => false)])).toBe(true)
+      const received: string[] = []
+      await web.subscribe('fellow:test:again', (m) => received.push(m))
+      await worker.publish('fellow:test:again', 'back')
+      await until(() => received.length > 0)
+      expect(received).toEqual(['back'])
+    } finally {
+      await closeBroadcast()
+      await worker.close?.()
+      configureBroadcast(memoryTransport())
+    }
+  }, 20_000)
+
+  test('a database that does not answer loses other processes, never the request', async () => {
+    const url = process.env.DATABASE_URL
+    await closeDb()
+    process.env.DATABASE_URL = 'postgres://nobody:nothing@127.0.0.1:1/none'
+    resetEnv()
+    const transport = postgresTransport()
+    try {
+      const received: string[] = []
+      await transport.subscribe('fellow:test:down', (m) => received.push(m))
+      await transport.publish('fellow:test:down', 'here')
+      expect(received).toEqual(['here'])
+    } finally {
+      await transport.close?.()
+      await closeDb()
+      process.env.DATABASE_URL = url
+      resetEnv()
+    }
   })
 })
 

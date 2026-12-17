@@ -110,7 +110,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-STACK-001 | error | Multi-tenant isolation requires PostgreSQL 19 (forced row-level security) |
 | FW-STACK-002 | error | Selected database-backed features (sessions, database notifications, jobs, workflows, schedules) require PostgreSQL 19 |
 | FW-STACK-003 | error | Static deploy target (`static` / `cloudflare-static`) cannot run PostgreSQL, server routes or background workers |
-| FW-STACK-004 | warning | Multi-instance deployment with in-memory cache/broadcast does not share state across processes (use Redis) |
+| FW-STACK-004 | warning | Multi-instance deployment with an in-memory cache does not share rate limits and cached state across processes (use `cache: "postgres"`, or, without a database, `redis`: Redis, Valkey or KiviDB) |
 | FW-STACK-005 | warning | Multi-instance deployment with local disk storage is not shared across instances (use S3/R2/MinIO) |
 | FW-STACK-006 | info | React 19.3 pages run over Inertia v3 (`@fellowframework/react`); set `ssr: true` in `app.ts` to enable server-side rendering with `hydrateRoot` hydration |
 | FW-STACK-007 | info | Astro server endpoints (`fellowEndpoint`) run `@fellowframework/core` and require a Bun server |

@@ -6,7 +6,7 @@ export const STACK_FRONTENDS = ['vue', 'astro', 'react', 'none'] as const
 export const STACK_DATABASES = ['postgres', 'none'] as const
 export const STACK_TENANCIES = ['none', 'multi'] as const
 export const STACK_AUTHS = ['none', 'sessions', 'bearer', 'oidc'] as const
-export const STACK_CACHES = ['none', 'memory', 'redis'] as const
+export const STACK_CACHES = ['none', 'memory', 'postgres', 'redis'] as const
 export const STACK_STORAGES = ['none', 'local', 's3'] as const
 export const STACK_NOTIFICATION_CHANNELS = ['database', 'smtp', 'webhook'] as const
 export const STACK_OPERATIONS = ['jobs', 'workflows', 'schedules', 'realtime'] as const
@@ -313,7 +313,7 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
 
   const cache: StackCache =
     input.cache ??
-    (isStatic ? 'none' : scale === 'multi-instance' ? 'redis' : 'memory')
+    (isStatic ? 'none' : scale !== 'multi-instance' ? 'memory' : database === 'postgres' ? 'postgres' : 'redis')
 
   const storage: StackStorage = input.storage ?? 'none'
   const notifications: StackNotificationChannel[] = [...new Set(input.notifications ?? [])]
@@ -351,7 +351,7 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
 
 /**
  * Returns the remaining plain-language questions needed to pick the right Fellow stack.
- * Irrelevant branches (for example Redis or PostgreSQL RLS for a static site) are pruned automatically.
+ * Irrelevant branches (for example a cache server or PostgreSQL RLS for a static site) are pruned automatically.
  */
 export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackBlueprint): StackQuestion[] {
   const answers: Partial<StackAnswers> = current ? { ...current.answers, ...raw } : raw
@@ -510,12 +510,12 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
       questions.push({
         id: 'scale',
         plainQuestion: 'How do you expect to run it in production?',
-        whyItMatters: 'One server uses zero-setup in-memory cache; multiple servers behind a load balancer need Redis for shared cache and live updates.',
+        whyItMatters: 'One server uses zero-setup in-memory cache; multiple servers behind a load balancer share the cache and live updates through PostgreSQL, with no extra service.',
         required: false,
         default: 'single-instance',
         options: [
-          { value: 'single-instance', label: 'Single server (simplest)', summary: 'One Bun process (plus optional worker); in-memory cache works with no Redis needed.' },
-          { value: 'multi-instance', label: 'Multiple servers (scaled horizontally)', summary: 'Configures Redis (`FELLOW_CACHE=redis`, `FELLOW_BROADCAST=redis`) for shared state.' },
+          { value: 'single-instance', label: 'Single server (simplest)', summary: 'One Bun process (plus optional worker) with an in-memory cache.' },
+          { value: 'multi-instance', label: 'Multiple servers (scaled horizontally)', summary: 'Shares the cache and rate limits through PostgreSQL (`FELLOW_CACHE=postgres`); Redis, Valkey or KiviDB only without a database or for very high volume.' },
         ],
       })
     }
@@ -591,6 +591,7 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
   const dbFeatures: string[] = []
   if (answers.auth === 'sessions') dbFeatures.push('session authentication')
   if (answers.notifications.includes('database')) dbFeatures.push('in-app database notifications')
+  if (answers.cache === 'postgres') dbFeatures.push('shared cache in PostgreSQL')
   for (const op of ['jobs', 'workflows', 'schedules'] as const) {
     if (answers.operations.includes(op)) dbFeatures.push(op)
   }
@@ -614,13 +615,13 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
     })
   }
 
-  if (answers.scale === 'multi-instance' && !isStatic && answers.cache !== 'redis') {
+  if (answers.scale === 'multi-instance' && !isStatic && answers.cache !== 'redis' && answers.cache !== 'postgres') {
     diagnostics.push({
       id: 'FW-STACK-004',
       severity: 'warning',
-      rule: 'stack-multi-instance-redis',
-      message: 'Running multiple server instances with in-memory cache or broadcast does not share state across processes.',
-      suggestion: 'Set `cache: "redis"` so `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` are configured.',
+      rule: 'stack-multi-instance-cache',
+      message: 'Running multiple server instances with an in-memory cache does not share rate limits and cached state across processes.',
+      suggestion: answers.database === 'postgres' ? 'Set `cache: "postgres"` (`FELLOW_CACHE=postgres`): it uses the database you already have.' : 'Set `cache: "redis"` (`FELLOW_CACHE=redis` and the `REDIS_URL` of a Redis, Valkey or KiviDB server), or add a PostgreSQL database and use `cache: "postgres"`.',
     })
   }
 
@@ -705,10 +706,13 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
     })
   }
   if (answers.auth === 'oidc') env.push(...OIDC_ENV)
+  if (answers.cache === 'postgres') {
+    env.push({ name: 'FELLOW_CACHE', required: true, example: 'postgres', description: 'Shares the cache and rate limits across processes through the application database.' })
+  }
   if (answers.cache === 'redis') {
     env.push(
-      { name: 'FELLOW_CACHE', required: true, example: 'redis', description: 'Enables Redis-backed cache across processes.' },
-      { name: 'REDIS_URL', required: true, example: 'redis://localhost:6379', description: 'Redis connection URL (used by cache and broadcast).' },
+      { name: 'FELLOW_CACHE', required: true, example: 'redis', description: 'Shares the cache across processes through a server that speaks the Redis protocol.' },
+      { name: 'REDIS_URL', required: true, example: 'redis://localhost:6379', description: 'URL of the Redis, Valkey or KiviDB server (used by cache and broadcast).' },
     )
     if (answers.operations.includes('realtime')) {
       env.push({ name: 'FELLOW_BROADCAST', required: true, example: 'redis', description: 'Shares real-time SSE events across server and worker processes.' })
@@ -792,7 +796,8 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
     answers.database === 'postgres'
       ? `PostgreSQL ${FELLOW_MANIFEST.requirements.postgresql} with a non-superuser role backs ${answers.tenancy === 'multi' ? 'forced row-level security for multi-tenant isolation, ' : ''}migrations and server state.`
       : 'No database configured: keeps deployment stateless and zero-maintenance.',
-    ...(answers.cache === 'redis' ? ['Redis cache configured for shared state across processes (`FELLOW_CACHE=redis`).'] : []),
+    ...(answers.cache === 'postgres' ? ['PostgreSQL also holds the shared cache (`FELLOW_CACHE=postgres`) and carries live updates between processes: no cache server to run.'] : []),
+    ...(answers.cache === 'redis' ? ['Cache server (Redis, Valkey or KiviDB) configured for shared state across processes (`FELLOW_CACHE=redis`).'] : []),
     ...(answers.storage === 's3' ? ['S3-compatible object storage selected for durable, byte-validated file uploads (`FELLOW_STORAGE=s3`).'] : []),
     ...(answers.storage === 'local' ? ['Local disk storage selected for tenant-scoped uploads on a single server.'] : []),
     ...(hasWorker ? [`Transactional PostgreSQL operations (${answers.operations.join(', ')}) run via \`fellow work\` with no separate message broker.`] : []),
@@ -973,7 +978,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     ...(answers.frontend === 'vue' ? ['Vue 3 (Inertia v3)'] : isReact ? ['React 19.3 (Inertia v3, `@fellowframework/react`)'] : isApi ? ['headless API'] : []),
     answers.database === 'postgres' ? `${PG} (non-superuser role, RLS)` : 'no database',
     ...(answers.tenancy === 'multi' ? ['multi-tenant'] : []),
-    ...(answers.cache === 'redis' ? ['Redis cache'] : []),
+    ...(answers.cache === 'redis' ? ['cache server (Redis protocol)'] : answers.cache === 'postgres' ? ['shared cache in PostgreSQL'] : []),
     ...(answers.storage === 's3' ? ['S3 storage'] : answers.storage === 'local' ? ['local storage'] : []),
     ...(answers.ask ? ['`@fellowframework/ask`'] : []),
   ]

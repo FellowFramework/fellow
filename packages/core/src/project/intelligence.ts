@@ -123,9 +123,11 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
   const cache: StackAnswers['cache'] =
     /\bFELLOW_CACHE\s*=\s*redis\b|\bREDIS_URL\b|\bredisStore\b/.test(`${appTs}\n${envExample}`)
       ? 'redis'
-      : frontend === 'astro' && database === 'none'
-        ? 'none'
-        : 'memory'
+      : /\bFELLOW_CACHE\s*=\s*postgres\b|\bpostgresStore\b/.test(`${appTs}\n${envExample}`)
+        ? 'postgres'
+        : frontend === 'astro' && database === 'none'
+          ? 'none'
+          : 'memory'
 
   const storage: StackAnswers['storage'] =
     /\bFELLOW_STORAGE\s*=\s*s3\b|\bS3_BUCKET\b|\bs3Disk\b/.test(`${allCode}\n${envExample}`)
@@ -164,7 +166,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
         : 'static'
       : 'bun-server'
 
-  const scale: StackAnswers['scale'] = cache === 'redis' ? 'multi-instance' : 'single-instance'
+  const scale: StackAnswers['scale'] = cache === 'redis' || cache === 'postgres' ? 'multi-instance' : 'single-instance'
 
   const observed = resolveStackAnswers({
     projectName: sanitizeProjectName(pkg.name, root),
@@ -211,6 +213,9 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
     }
     if (configured.answers.cache === 'redis' && !/\bREDIS_URL\b|\bFELLOW_CACHE\s*=\s*redis\b/.test(envExample) && envExample.length > 0) {
       drift.push('.fellow/stack.json declares cache="redis", but .env.example does not list REDIS_URL / FELLOW_CACHE=redis.')
+    }
+    if (configured.answers.cache === 'postgres' && !/\bFELLOW_CACHE\s*=\s*postgres\b/.test(envExample) && envExample.length > 0) {
+      drift.push('.fellow/stack.json declares cache="postgres", but .env.example does not list FELLOW_CACHE=postgres.')
     }
   }
 

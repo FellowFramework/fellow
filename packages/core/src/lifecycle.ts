@@ -98,8 +98,8 @@ async function snapshot(tenantId: string): Promise<TenantSnapshot> {
 }
 
 /** Whether a module may serve a tenant: installed and enabled, active for the tenant and every entitlement granted. */
-export async function moduleAccess(moduleId: string, tenantId: string): Promise<ModuleAccess> {
-  const manifest = manifestOf(moduleId)
+export async function moduleAccess(moduleId: string, tenantId: string, manifests: ModuleManifest[] = getApp().modules): Promise<ModuleAccess> {
+  const manifest = manifestOf(moduleId, manifests)
   if (!manifest) return 'not_installed'
   const state = await snapshot(tenantId)
   const status = state.installed[moduleId]
@@ -187,7 +187,7 @@ export async function activateModule(tenantId: string, id: string, manifests: Mo
   const blocked: string[] = []
   for (const dependency of Object.keys(manifest.dependencies)) {
     if (!manifestOf(dependency, manifests)) continue
-    if ((await moduleAccess(dependency, tenantId)) !== 'ok') blocked.push(dependency)
+    if ((await moduleAccess(dependency, tenantId, manifests)) !== 'ok') blocked.push(dependency)
   }
   if (blocked.length > 0) throw new FellowError('module.dependencies_inactive', `Activate the dependencies first: ${blocked.join(', ')}.`, { status: 409, details: { dependencies: blocked } })
   const state = await snapshot(tenantId)
@@ -206,7 +206,7 @@ export async function deactivateModule(tenantId: string, id: string, manifests: 
   if (manifest?.core) throw new FellowError('module.core', `Module "${id}" is core: it cannot be deactivated.`, { status: 409 })
   await invalidateModuleCache(tenantId)
   const dependents: string[] = []
-  for (const dependent of dependentsOf(id, manifests)) if ((await moduleAccess(dependent.id, tenantId)) === 'ok' && !dependent.core) dependents.push(dependent.id)
+  for (const dependent of dependentsOf(id, manifests)) if ((await moduleAccess(dependent.id, tenantId, manifests)) === 'ok' && !dependent.core) dependents.push(dependent.id)
   if (dependents.length > 0) throw new FellowError('module.has_dependents', `Deactivate first: ${dependents.join(', ')}.`, { status: 409, details: { dependents } })
   await getPool()`delete from fellow_tenant_modules where tenant_id = ${tenantId} and module = ${id}`
   await invalidateModuleCache(tenantId)

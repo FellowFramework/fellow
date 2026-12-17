@@ -1,4 +1,8 @@
+import { SQL } from 'bun'
+import { requireEnv } from './config'
 import { getContext } from './context'
+import { FellowError } from './errors'
+import { log } from './logger'
 
 /** Minimal store contract. Values are JSON-serialized by the facade. */
 export interface CacheStore {
@@ -47,7 +51,65 @@ export function memoryStore(): CacheStore {
   }
 }
 
-/** Redis store on Bun's native client. */
+const POSTGRES_PRUNE_MS = 60_000
+
+/** Keys are text in an index: long ones, and ones PostgreSQL cannot store, go in as their hash. */
+const postgresKey = (key: string): string =>
+  key.length > 500 || key.includes('\0') ? `sha256:${new Bun.CryptoHasher('sha256').update(key).digest('hex')}` : key
+
+/**
+ * Store on the application's own PostgreSQL (`fellow_cache`, an unlogged table: fast, and emptied by a database crash).
+ * It has a few connections of its own: a cache read inside a transaction must not wait for a pool that other
+ * transactions, waiting for the same thing, are holding.
+ */
+export function postgresStore(url = requireEnv('DATABASE_URL')): CacheStore {
+  const db = new SQL({ url, max: 4 })
+  let pruned = Date.now()
+  /** Deletes expired entries, at most once a minute per process and without waiting for it. */
+  const prune = () => {
+    if (Date.now() - pruned < POSTGRES_PRUNE_MS) return
+    pruned = Date.now()
+    db`delete from fellow_cache where key in (select key from fellow_cache where expires_at <= now() limit 10000 for update skip locked)`.catch((cause: unknown) =>
+      log.warn('cache.prune_failed', { error: cause }),
+    )
+  }
+  return {
+    async get(key) {
+      const [row] = (await db`select value from fellow_cache where key = ${postgresKey(key)} and (expires_at is null or expires_at > now())`) as { value: string }[]
+      return row?.value ?? null
+    },
+    async set(key, value, ttl) {
+      prune()
+      await db`
+        insert into fellow_cache (key, value, expires_at) values (${postgresKey(key)}, ${value}, now() + make_interval(secs => ${ttl || null}::float8))
+        on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at`
+    },
+    async delete(key) {
+      await db`delete from fellow_cache where key = ${postgresKey(key)}`
+    },
+    async increment(key, ttl) {
+      prune()
+      const [row] = (await db`
+        insert into fellow_cache as entry (key, value, expires_at) values (${postgresKey(key)}, '1', now() + make_interval(secs => ${ttl}::float8))
+        on conflict (key) do update set
+          value = case when entry.expires_at <= now() then '1' else (entry.value::bigint + 1)::text end,
+          expires_at = case when entry.expires_at <= now() then excluded.expires_at else entry.expires_at end
+        returning value`) as { value: string }[]
+      return Number(row!.value)
+    },
+    async add(key, value, ttl) {
+      prune()
+      const rows = await db`
+        insert into fellow_cache as entry (key, value, expires_at) values (${postgresKey(key)}, ${value}, now() + make_interval(secs => ${ttl}::float8))
+        on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at where entry.expires_at <= now()
+        returning 1`
+      return rows.length > 0
+    },
+    close: () => db.close({ timeout: 1 }),
+  }
+}
+
+/** Store on a server that speaks the Redis protocol (Redis, Valkey, KiviDB), through Bun's native client. */
 export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): CacheStore {
   const client = new Bun.RedisClient(url)
   return {
@@ -75,13 +137,19 @@ export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:637
 
 let store: CacheStore | undefined
 
-/** Selects the store. Default: `FELLOW_CACHE=redis` uses REDIS_URL, anything else uses memory (single process only). */
+/** Selects the store. Default: `FELLOW_CACHE` (`postgres`, `redis` or `memory`), or memory, which each process has for itself. */
 export function configureCache(next: CacheStore): void {
   store = next
 }
 
 export function getCacheStore(): CacheStore {
-  store ??= process.env.FELLOW_CACHE === 'redis' ? redisStore() : memoryStore()
+  if (!store) {
+    const choice = process.env.FELLOW_CACHE || 'memory'
+    if (choice === 'postgres') store = postgresStore()
+    else if (choice === 'redis') store = redisStore()
+    else if (choice === 'memory') store = memoryStore()
+    else throw new FellowError('config.invalid', `FELLOW_CACHE must be postgres, redis or memory, got "${choice}".`)
+  }
   return store
 }
 

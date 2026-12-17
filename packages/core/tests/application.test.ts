@@ -16,6 +16,10 @@ import {
   executeRoute,
   localDisk,
   memoryStore,
+  postgresStore,
+  closeDb,
+  getPool,
+  transaction,
   rateLimit,
   redisStore,
   registerApp,
@@ -83,6 +87,58 @@ describe('cache', () => {
     expect(await store.add(`${key}:l`, 'x', 5)).toBe(false)
     await store.set(`${key}:s`, 'v', 5)
     expect(await store.get(`${key}:s`)).toBe('v')
+    await store.close?.()
+  })
+})
+
+describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL cache store', () => {
+  const key = `fellow-test:${crypto.randomUUID()}`
+  afterAll(async () => {
+    await getPool()`delete from fellow_cache where key like ${`${key}%`}`
+    await closeDb()
+  })
+
+  test('implements the same contract, and entries expire', async () => {
+    const store = postgresStore()
+    expect(await store.get(`${key}:none`)).toBeNull()
+    await store.set(`${key}:s`, '{"a":"é"}')
+    expect(await store.get(`${key}:s`)).toBe('{"a":"é"}')
+    await store.set(`${key}:s`, 'v', 0.2)
+    expect(await store.increment(`${key}:n`, 0.2)).toBe(1)
+    expect(await store.increment(`${key}:n`, 60)).toBe(2) // the TTL is the one of the first increment
+    expect(await store.add(`${key}:l`, 'x', 0.2)).toBe(true)
+    expect(await store.add(`${key}:l`, 'y', 0.2)).toBe(false)
+    expect(await store.get(`${key}:l`)).toBe('x')
+    await Bun.sleep(300)
+    expect(await store.get(`${key}:s`)).toBeNull()
+    expect(await store.increment(`${key}:n`, 60)).toBe(1)
+    expect(await store.add(`${key}:l`, 'z', 60)).toBe(true)
+    await store.delete(`${key}:l`)
+    expect(await store.get(`${key}:l`)).toBeNull()
+    const long = `${key}:${'k'.repeat(5000)}`
+    await store.set(long, 'long', 5)
+    expect(await store.get(long)).toBe('long')
+    await store.delete(long)
+    await store.close?.()
+  })
+
+  test('counts exactly and gives a lock to one caller, across processes', async () => {
+    const [a, b] = [postgresStore(), postgresStore()]
+    const counts = await Promise.all(Array.from({ length: 100 }, (_, i) => (i % 2 ? a : b).increment(`${key}:c`, 60)))
+    expect(Math.max(...counts)).toBe(100)
+    expect(new Set(counts).size).toBe(100)
+    const locks = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).add(`${key}:lock`, '1', 60)))
+    expect(locks.filter(Boolean)).toHaveLength(1)
+    await a.close?.()
+    await b.close?.()
+  })
+
+  test('answers inside transactions that hold every connection of the pool', async () => {
+    const store = postgresStore()
+    const work = Promise.all(Array.from({ length: 30 }, () => transaction(async () => (await Bun.sleep(5), store.increment(`${key}:t`, 60)))))
+    const result = await Promise.race([work, Bun.sleep(4000).then(() => 'blocked' as const)])
+    expect(result).not.toBe('blocked')
+    expect(await store.get(`${key}:t`)).toBe('30')
     await store.close?.()
   })
 })

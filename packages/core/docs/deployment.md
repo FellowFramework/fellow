@@ -85,6 +85,12 @@ value; one that is not a plain number means no limit there). A proxy in front ha
 is 60 s). Work that takes longer than a person waits belongs in a job. Bun's PostgreSQL pool has no limit on how long a
 query waits for a free connection: with every connection busy, requests queue until this timeout.
 
+## Connections
+
+Each process opens its pool (`FELLOW_DB_POOL_MAX`, default 10), one connection to listen for notifications (a worker
+always; a web process once a browser subscribes to a channel) and, with `FELLOW_CACHE=postgres`, up to 4 for the cache.
+Keep the sum over all processes below PostgreSQL's `max_connections` (default 100).
+
 ## Caching
 
 The client build writes every script, stylesheet and font under `public/_fellow/` with a content hash in its name,
@@ -99,10 +105,11 @@ Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cac
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes | Disables development tokens and verbose errors |
-| `REDIS_URL` | with Redis | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
+| `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used only to listen for notifications (real-time channels between processes, immediate start of jobs) |
+| `REDIS_URL` | with Redis, Valkey or KiviDB | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |
-| `FELLOW_CACHE=redis` | several instances | Shared cache (memory is per process) |
-| `FELLOW_BROADCAST=redis` | several processes | Real-time channels across instances and workers |
+| `FELLOW_CACHE=postgres` | several web instances | Cache and rate limits shared through your database (the default, `memory`, is per process). `redis` uses a server that speaks that protocol (Redis, Valkey, KiviDB) instead |
+| `FELLOW_BROADCAST` | optional | Real-time channels across instances and workers: `postgres` (default with `DATABASE_URL`), `redis` (Redis, Valkey, KiviDB) or `memory` |
 | `FELLOW_STORAGE=s3` | several instances | Object storage instead of `FELLOW_STORAGE_PATH` on local disk. With the local disk, `storage.temporaryUrl` links are served by the instance that has the file, so several web instances need S3 or one shared volume |
 | `FELLOW_TRUST_PROXY` | behind a proxy | Number of reverse proxies in front of the server (`true` is one; `2` for a CDN in front of nginx). The client IP (rate limits, audit) is read from the right of `X-Forwarded-For`. Set it to the proxies **every** request passes through: a larger number lets clients that reach the server around a proxy choose their IP |
 | `FELLOW_LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, `error` |

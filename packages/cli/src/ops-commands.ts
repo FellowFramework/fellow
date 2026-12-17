@@ -463,7 +463,7 @@ export const opsCommands: Command[] = [
       mkdirSync(out, { recursive: true })
       const stamp = new Date().toISOString().replace(/[:.]/g, '-')
       const file = join(out, `fellow-${stamp}${schemaOnly ? '-schema' : ''}.dump`)
-      const result = await runTool(['pg_dump', '--format=custom', '--no-owner', ...(schemaOnly ? ['--schema-only'] : []), '--file', file, url]).catch((cause: Error) => ({ code: 127, stdout: '', stderr: cause.message }))
+      const result = await runTool(['pg_dump', '--format=custom', '--no-owner', '--exclude-table-data=*.fellow_cache', ...(schemaOnly ? ['--schema-only'] : []), '--file', file, url]).catch((cause: Error) => ({ code: 127, stdout: '', stderr: cause.message }))
       if (result.code !== 0) {
         return { exitCode: result.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED, diagnostics: [backupDiagnostic(`pg_dump failed: ${result.stderr.trim().split('\n')[0]}`, result.code === 127 ? 'Install the PostgreSQL client tools (pg_dump, pg_restore).' : 'Check the role and the connection string.')] }
       }

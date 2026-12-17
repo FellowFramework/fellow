@@ -29,6 +29,22 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.44
+
+- **Run `fellow migrate`:** the core migration `0010_cache` adds `fellow_cache`, used only with `FELLOW_CACHE=postgres`.
+- **Redis, Valkey or KiviDB are no longer needed for several processes.** Real-time channels cross processes through PostgreSQL by default,
+  and `FELLOW_CACHE=postgres` shares the cache and the rate limits. Applications that set `FELLOW_CACHE=redis` or
+  `FELLOW_BROADCAST=redis` keep working as they are; to drop that server, set `FELLOW_CACHE=postgres`, remove
+  `FELLOW_BROADCAST` and `REDIS_URL`, and restart every process together (during a mixed rollout, the two sides do not
+  hear each other).
+- **Behind PgBouncer in transaction mode,** set `DATABASE_DIRECT_URL`. Without it, channels work only inside each
+  process, as before, and jobs start at the next poll.
+- **`defineChannel` refuses what it used to ignore:** an `access` other than `'tenant'` or `'public'`, and unknown
+  options. If the application now fails to start with `broadcast.invalid_access`, the channel was open to every member of
+  the tenant: write `permission: 'module.entity.read'` beside `name`, not inside `access`.
+- **`FELLOW_CACHE` and `FELLOW_BROADCAST` refuse unknown values** instead of falling back to memory.
+- Remove polling that only existed because a job's broadcast did not reach the browser.
+
 ## 1.0.0-alpha.43
 
 - **`idempotencyKey` of `dispatch` and `startWorkflow` is per tenant.** Two tenants using the same key used to collide:

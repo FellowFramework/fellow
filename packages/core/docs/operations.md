@@ -141,6 +141,10 @@ fellow work --queue mail,default --concurrency 8
 fellow work --once               # drain what is ready and exit (cron-driven hosts, CI)
 ```
 
+A job starts as soon as it is dispatched: `dispatch` signals the workers after the commit, and a worker with every slot
+busy takes the next job when one frees. The worker also polls once a second, which is how it finds delayed jobs, retries
+and anything whose signal was lost, so a pooler that drops notifications only costs that second.
+
 The worker boots the application (manifests, `app.ts`, listeners, jobs, workflows, schedules, channels), records a
 heartbeat in `fellow_workers`, runs the scheduler once a minute, queues the daily retention job (see
 [Retention](#retention)) and reschedules workflows whose wake-up job was lost. `--no-scheduler` turns off both the
@@ -199,7 +203,24 @@ subscribeChannel(`meetings.waiting.${joinId}`, onMessage, { query: { token } })
 Inside a transaction a broadcast waits for the commit (`afterCommit`), so clients never see rolled-back data. Broadcasts are notifications without delivery guarantee: reload state on reconnect. An open stream gets a `: ping`
 comment every 5 seconds, below Bun's 10-second idle timeout, so a quiet channel is not dropped; a proxy in front needs a
 read timeout above that (nginx's default, 60 s, is enough) and response buffering off (the stream sends
-`X-Accel-Buffering: no`). With several instances, or workers in separate processes (broadcasts from jobs and workflows), set `FELLOW_BROADCAST=redis` (and `REDIS_URL`) in every process.
+`X-Accel-Buffering: no`).
+
+### Across processes
+
+With `DATABASE_URL` set, broadcasts cross processes through PostgreSQL (`LISTEN`/`NOTIFY`) with nothing to configure: a
+message sent by a job in `fellow work`, or by another web instance, reaches every subscribed browser. Subscribers in the
+process that publishes get it directly. Each process with subscribers keeps one connection of its own for listening.
+
+- **Size:** any. PostgreSQL limits a notification to 8000 bytes, so a longer message travels in parts; still, prefer
+  sending an id and letting the page reload the data.
+- **Row-level security does not cover notifications.** Fellow delivers each one only to its tenant's channel, but any
+  role that can connect to the database can `LISTEN`: one more reason to send ids instead of personal data.
+- **A dropped connection** is reopened by itself. What was sent meanwhile is lost, so the open streams end, browsers
+  reconnect and `onReconnect` runs.
+- **PgBouncer in transaction mode** (or any pooler that shares sessions) does not deliver notifications. Point
+  `DATABASE_DIRECT_URL` at PostgreSQL itself: only the listening connection uses it.
+- `FELLOW_BROADCAST=redis` (with `REDIS_URL`) uses the pub/sub of [Redis](https://redis.io), [Valkey](https://valkey.io) or [KiviDB](https://kividb.io) instead, and `memory` keeps broadcasts in the process.
+  Set the same value in every process.
 
 ## Health
 

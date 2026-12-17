@@ -5,6 +5,7 @@ import { afterCommit } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
 import { isModuleActive } from './lifecycle'
 import { log } from './logger'
+import { NOTIFY_MAX_BYTES, listen, notify } from './notify'
 import { getApp } from './registry'
 import { verifyTenant } from './tenants'
 
@@ -34,9 +35,24 @@ interface CompiledChannel extends ChannelDefinition {
 
 const channels = new Map<string, CompiledChannel>()
 
+const CHANNEL_KEYS = new Set(['name', 'access', 'permission', 'authorize'])
+
 export function defineChannel(definition: ChannelDefinition): ChannelDefinition {
   if (!/^[a-z][a-z0-9-]*(\.([a-z0-9-]+|\{[a-zA-Z]+\}))+$/.test(definition.name)) {
     throw new FellowError('broadcast.invalid_channel', `Channel name "${definition.name}" must be <module>.<resource>[.{param}].`)
+  }
+  // A permission written where it is not read (`access: { permission }`, the form of routes) would leave the channel open
+  // to every member of the tenant, so anything unknown is refused instead of ignored.
+  const access = definition.access as unknown
+  if (access !== undefined && access !== 'tenant' && access !== 'public') {
+    throw new FellowError('broadcast.invalid_access', `Channel "${definition.name}": access must be 'tenant' or 'public'. A permission goes beside it: defineChannel({ name, permission: 'module.entity.read' }).`)
+  }
+  const unknown = Object.keys(definition).filter((key) => !CHANNEL_KEYS.has(key))
+  if (unknown.length > 0) {
+    throw new FellowError('broadcast.unknown_option', `Channel "${definition.name}" has unknown option(s): ${unknown.join(', ')}. Use name, access, permission and authorize.`)
+  }
+  if (definition.permission !== undefined && (typeof definition.permission !== 'string' || definition.permission === '')) {
+    throw new FellowError('broadcast.invalid_permission', `Channel "${definition.name}": permission must be a permission name.`)
   }
   if (definition.access === 'public') {
     if (!definition.authorize) {
@@ -80,7 +96,7 @@ export interface BroadcastMessage {
   at: string
 }
 
-/** Fan-out transport. Memory works in one process; Redis pub/sub spans instances. */
+/** Fan-out transport. Memory works in one process; PostgreSQL and Redis span processes and instances. */
 export interface BroadcastTransport {
   publish(topic: string, message: string): Promise<void>
   subscribe(topic: string, listener: (message: string) => void): Promise<() => Promise<void>>
@@ -102,7 +118,91 @@ export function memoryTransport(): BroadcastTransport {
   }
 }
 
-/** Redis pub/sub on Bun's native client (one publisher and one subscriber connection per process). */
+const NOTIFY_CHANNEL = 'fellow_broadcast'
+
+/** The NOTIFY payloads of one broadcast: the text itself, or numbered base64 parts when it passes PostgreSQL's limit. */
+function encodeNotification(origin: string, topic: string, message: string): string[] {
+  const whole = JSON.stringify([origin, topic, message])
+  if (Buffer.byteLength(whole) <= NOTIFY_MAX_BYTES) return [whole]
+  const bytes = Buffer.from(whole)
+  const size = 5_700 // 7600 characters in base64: room for the header
+  const id = crypto.randomUUID()
+  const count = Math.ceil(bytes.length / size)
+  return Array.from({ length: count }, (_, index) => JSON.stringify([origin, id, index, count, bytes.toString('base64', index * size, (index + 1) * size)]))
+}
+
+/**
+ * `LISTEN`/`NOTIFY` on the application's own PostgreSQL: web instances and workers share channels with no other service.
+ * Subscribers of the publishing process get the message directly, without waiting for the database. The listening
+ * connection opens with the first subscription; a process that only publishes uses the pool.
+ */
+export function postgresTransport(): BroadcastTransport {
+  const origin = crypto.randomUUID()
+  const local = memoryTransport()
+  let listening: ReturnType<typeof listen> | undefined
+  // The parts of a message are sent by one statement, so they arrive in order and with nothing in between.
+  let parts: { id: string; received: Buffer[] } | undefined
+  const receive = (payload: string) => {
+    const [from, ...rest] = JSON.parse(payload) as [string, ...unknown[]]
+    if (from === origin) return
+    if (rest.length === 2) return void local.publish(rest[0] as string, rest[1] as string)
+    const [id, index, count, data] = rest as [string, number, number, string]
+    if (index === 0) parts = { id, received: [] }
+    if (parts?.id !== id || parts.received.length !== index) return void (parts = undefined)
+    parts.received.push(Buffer.from(data, 'base64'))
+    if (parts.received.length < count) return
+    const whole = Buffer.concat(parts.received).toString()
+    parts = undefined
+    receive(whole)
+  }
+  const onNotify = (payload: string) => {
+    try {
+      receive(payload)
+    } catch (cause) {
+      log.warn('broadcast.invalid_notification', { error: cause })
+    }
+  }
+  let ready = false
+  const onReady = () => {
+    parts = undefined
+    // Messages sent while the connection was down are lost: browsers that reconnect run `onReconnect` and reload.
+    if (ready) {
+      log.warn('broadcast.relistened')
+      closeEventStreams()
+    }
+    ready = true
+  }
+  return {
+    async publish(topic, message) {
+      await local.publish(topic, message)
+      try {
+        await notify(NOTIFY_CHANNEL, encodeNotification(origin, topic, message))
+      } catch (cause) {
+        // The data is already committed: a notification that fails must not fail the request.
+        log.warn('broadcast.publish_failed', { error: cause })
+      }
+    },
+    async subscribe(topic, listener) {
+      const off = await local.subscribe(topic, listener)
+      listening ??= listen(NOTIFY_CHANNEL, onNotify, onReady)
+      try {
+        await listening
+      } catch (cause) {
+        listening = undefined // the next subscription tries again
+        log.warn('broadcast.listen_failed', { error: cause })
+      }
+      return off
+    },
+    async close() {
+      const current = listening
+      listening = undefined
+      ready = false
+      await (await current?.catch(() => undefined))?.unlisten()
+    },
+  }
+}
+
+/** Pub/sub of a server that speaks the Redis protocol (Redis, Valkey, KiviDB), on Bun's native client (one publisher and one subscriber connection per process). */
 export function redisTransport(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): BroadcastTransport {
   const publisher = new Bun.RedisClient(url)
   let subscriber: Bun.RedisClient | undefined
@@ -140,13 +240,19 @@ export function redisTransport(url = process.env.REDIS_URL ?? 'redis://localhost
 
 let transport: BroadcastTransport | undefined
 
-/** Selects the transport. Default: `FELLOW_BROADCAST=redis` uses REDIS_URL, otherwise memory. */
+/** Selects the transport. Default: `FELLOW_BROADCAST` (`postgres`, `redis` or `memory`), or PostgreSQL when `DATABASE_URL` is set. */
 export function configureBroadcast(next: BroadcastTransport): void {
   transport = next
 }
 
 function getTransport(): BroadcastTransport {
-  transport ??= process.env.FELLOW_BROADCAST === 'redis' ? redisTransport() : memoryTransport()
+  if (!transport) {
+    const choice = process.env.FELLOW_BROADCAST || (process.env.DATABASE_URL ? 'postgres' : 'memory')
+    if (choice === 'postgres') transport = postgresTransport()
+    else if (choice === 'redis') transport = redisTransport()
+    else if (choice === 'memory') transport = memoryTransport()
+    else throw new FellowError('config.invalid', `FELLOW_BROADCAST must be postgres, redis or memory, got "${choice}".`)
+  }
   return transport
 }
 
@@ -168,7 +274,7 @@ export async function broadcast(channel: string, event: string, data: unknown = 
   await afterCommit(() => getTransport().publish(topicOf(scope, channel), JSON.stringify(message)))
 }
 
-/** Closes the transport (the Redis connections). The next broadcast opens it again. */
+/** Closes the transport (its PostgreSQL or Redis connections). The next broadcast opens it again. */
 export async function closeBroadcast(): Promise<void> {
   const current = transport
   transport = undefined

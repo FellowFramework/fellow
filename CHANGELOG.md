@@ -3,6 +3,26 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.44 (2026-12-17)
+
+Several processes no longer need a cache server: the PostgreSQL the application already has carries real-time channels, the shared
+cache and the rate limits. Run `fellow migrate` after upgrading.
+
+### Features
+
+- **Real-time channels cross processes through PostgreSQL by default** (`LISTEN`/`NOTIFY`): a `broadcast` sent by a job in `fellow work`, or by another web instance, now reaches every subscribed browser with nothing to configure. Before, without a Redis server, it was silently lost. Messages of any size; after a dropped connection the open streams end so pages reload. `DATABASE_DIRECT_URL` is for databases behind a pooler in transaction mode.
+- **`FELLOW_CACHE=postgres`:** cache and rate limits shared by several web processes, in an unlogged table of your own database (core migration `0010_cache`). The Stack Advisor proposes it for several instances, and a cache server only without a database. `postgresStore()` and `postgresTransport()` are exported. `FELLOW_CACHE=redis` keeps working.
+- **Jobs start when they are dispatched** instead of at the next one-second poll (median wait in a local test: 759 ms before, 16 ms now). See [ADR 0041](packages/core/docs/adr/0041-postgresql-before-a-cache-server.md).
+- **Redis, Valkey and KiviDB on equal terms:** `FELLOW_CACHE=redis` names the protocol. The documentation now names the three, whose tests pass, and the `docker-compose.yml` generated for a cache server uses Valkey.
+- `fellow backup` leaves the contents of the cache table out.
+
+### Fixes
+
+- **A busy worker no longer sleeps with jobs waiting:** with every slot taken it slept the whole poll interval even when the jobs had finished, so short jobs ran at about `--concurrency` per second. 40 instant jobs with 4 slots: 9.1 s before, 0.11 s now.
+- **`defineChannel` refuses a misplaced permission:** `access: { permission }` (the form of routes) and unknown options were ignored at run time, which left the channel open to every member of the tenant. They now fail when the channel is defined.
+- **`fellow module:activate` works for modules with dependencies:** it refused them with "Activate the dependencies first" even when they were active. `module:deactivate` had the opposite flaw and did not see active dependents.
+- `FELLOW_CACHE` and `FELLOW_BROADCAST` refuse unknown values instead of falling back to memory.
+
 ## 1.0.0-alpha.43 (2026-12-17)
 
 ### Fixes

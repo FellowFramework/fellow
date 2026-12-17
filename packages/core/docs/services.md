@@ -3,8 +3,23 @@
 ## Cache
 
 `cache.get/set/delete/remember/increment/add` is scoped to the current tenant (`fellow:t:<tenant>:`);
-`cache.global` is shared. The store is in memory by default and Redis with `FELLOW_CACHE=redis` and `REDIS_URL`
-(through `Bun.RedisClient`). Tests always use memory.
+`cache.global` is shared. The store is chosen by `FELLOW_CACHE`:
+
+| `FELLOW_CACHE` | Use it when | What it is |
+|---|---|---|
+| `memory` (default) | one web process | A map in the process: the fastest, shared with nobody |
+| `postgres` | several web processes | The `fellow_cache` table of your own database, shared by all of them: no extra service |
+| `redis` | no database, or a volume PostgreSQL should not carry | A server that speaks the Redis protocol, at `REDIS_URL`: [Redis](https://redis.io), [Valkey](https://valkey.io) or [KiviDB](https://kividb.io) |
+
+`redis` is the name of the protocol, not a preference: Fellow uses it through `Bun.RedisClient`, and the same tests pass
+against Redis 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
+version.
+
+Rate limits count in this store, so with several web processes in `memory` each one allows the whole limit.
+The PostgreSQL store opens up to 4 connections per process besides the pool, so a cache call inside a transaction never
+waits for a connection another transaction holds. The table is unlogged: a database crash empties it, like restarting a
+cache server, expired entries are deleted as the application writes, and `fellow backup` leaves its contents out. It needs the core migration `0010_cache`
+(`fellow migrate`). Any other value of `FELLOW_CACHE` is an error. Tests always use memory.
 
 ## Storage
 

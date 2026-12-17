@@ -296,4 +296,17 @@ create index fellow_api_keys_expires_idx on fellow_api_keys (expires_at) where e
 comment on table fellow_api_keys is 'Global by design: looked up by key_hash before the tenant context exists.';
 `,
   },
+  {
+    name: '0010_cache',
+    sql: `-- fellow:global fellow_cache
+-- The cache of FELLOW_CACHE=postgres. The key carries the tenant, as in the other cache stores. Unlogged: entries are
+-- disposable, writes skip the WAL, and a database crash empties the table.
+create unlogged table fellow_cache (
+  key text primary key,
+  value text not null,
+  expires_at timestamptz
+);
+create index fellow_cache_expires_idx on fellow_cache (expires_at) where expires_at is not null;
+`,
+  },
 ]

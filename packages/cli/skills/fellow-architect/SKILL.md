@@ -7,7 +7,7 @@ fellow: ^1.0.0-alpha.0
 
 # Architect a Fellow stack
 
-Use this skill whenever a person starts a new Fellow project — especially if they are not deeply technical — or wants to add major capabilities (PostgreSQL 19, multi-tenancy, Redis, S3/R2, email, background jobs, `<fellow-ask>`) to an existing Fellow app.
+Use this skill whenever a person starts a new Fellow project — especially if they are not deeply technical — or wants to add major capabilities (PostgreSQL 19, multi-tenancy, a shared cache, S3/R2, email, background jobs, `<fellow-ask>`) to an existing Fellow app.
 
 Never guess the stack on the first turn. Let Fellow's deterministic Stack Advisor drive the options, compatibility rules and package list, while you translate the conversation into plain language.
 
@@ -34,9 +34,9 @@ When `status === "needs-input"`:
 Before running any mutating command, summarize the resulting `blueprint`:
 
 - **Template & front end:** `web` (Inertia v3 web app), `saas` (multi-tenant app + `accounts`), `astro`, `api` (headless typed API with OpenAPI 3.2.1) or `module`. For `web`, `saas` and `module`, choose `--frontend vue` (Vue 3, default) or `--frontend react` (React 19.3 via `@fellowframework/react`). Both Vue 3 and React 19 support opt-in SSR with client hydration (`ssr: true` in `app.ts`).
-- **Services & packages:** only what the project actually needs (PostgreSQL 19 or none, memory or Redis cache, local or S3/R2/MinIO storage, SMTP/database/webhook notifications, jobs/workflows/schedules/SSE, `@fellowframework/ask`, optional `docker-compose.yml`).
+- **Services & packages:** only what the project actually needs (PostgreSQL 19 or none, memory cache for one server or a shared one in PostgreSQL for several, a cache server (Redis, Valkey or KiviDB) only without a database or for very high volume, local or S3/R2/MinIO storage, SMTP/database/webhook notifications, jobs/workflows/schedules/SSE, `@fellowframework/ask`, optional `docker-compose.yml`).
 - **AI instruction files:** confirm which assistant(s) are in use (`claude` → `CLAUDE.md`, `qwen` → `QWEN.md`, `codex` → `AGENTS.md`, `gemini` → `GEMINI.md`).
-- **Honest limits:** always mention every item in `blueprint.limits` and info/warning diagnostics (`FW-STACK-004`, `FW-STACK-005`, `FW-STACK-006`, `FW-STACK-007`), such as opt-in SSR (`ssr: true`), multi-instance Redis/S3 requirements, or Astro server endpoints needing a Bun runtime.
+- **Honest limits:** always mention every item in `blueprint.limits` and info/warning diagnostics (`FW-STACK-004`, `FW-STACK-005`, `FW-STACK-006`, `FW-STACK-007`), such as opt-in SSR (`ssr: true`), multi-instance shared cache and S3 requirements, or Astro server endpoints needing a Bun runtime.
 
 Ask the user to confirm (or adjust any decision) before creating or editing files.
 

@@ -114,7 +114,7 @@ export { defineModule, moduleManifestSchema, type ModuleManifest, type ModuleMan
 export { defineEntity, type EntityDefinition } from './entity'
 export { defineEvent, emitEvent, loadModuleListeners, onEvent, type EventDefinition } from './event'
 export { closeDb, dbHealth, getPool, query, sql, transaction, type DbHealth } from './db'
-export { cache, closeCache, configureCache, getCacheStore, memoryStore, redisStore, type Cache, type CacheStore } from './cache'
+export { cache, closeCache, configureCache, getCacheStore, memoryStore, postgresStore, redisStore, type Cache, type CacheStore } from './cache'
 export {
   configureStorage,
   FILES_PATH,
@@ -297,6 +297,7 @@ export {
   eventStreamHandler,
   listChannels,
   memoryTransport,
+  postgresTransport,
   redisTransport,
   resetChannels,
   subscribeBroadcast,

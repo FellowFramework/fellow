@@ -1,12 +1,13 @@
 import { recordError } from './error-groups'
 import { hostname } from 'node:os'
 import { z as zod, type z } from 'zod'
-import { captureContext, runWithEnvelope, type ContextEnvelope } from './context'
-import { getPool, sql, transaction } from './db'
+import { captureContext, getContext, runWithEnvelope, type ContextEnvelope } from './context'
+import { afterCommit, getPool, sql, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { currentRegisteringModule, durableConsumer, setOutboxWriter } from './event'
 import { isModuleActive } from './lifecycle'
 import { log } from './logger'
+import { listen, notify } from './notify'
 import { getApp } from './registry'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
 
@@ -84,6 +85,23 @@ export async function dispatch<S extends z.ZodType>(job: JobDefinition<S>, paylo
   return enqueue(job, payload, { ...options, envelope, idempotencyKey: tenantKey(envelope.tenantId, key) })
 }
 
+const WAKE_CHANNEL = 'fellow_jobs'
+const announced = new WeakMap<object, Set<string>>()
+
+/**
+ * Tells idle workers that a queue has work, once per transaction and after it commits: a NOTIFY inside the transaction
+ * would hold a cluster-wide lock until the commit ends. Workers poll anyway, so a lost signal only costs the poll interval.
+ */
+async function wakeWorkers(queue: string): Promise<void> {
+  const context = getContext()
+  if (context?.tx && context.afterCommit) {
+    const queues = announced.get(context.afterCommit) ?? new Set()
+    if (queues.has(queue)) return
+    announced.set(context.afterCommit, queues.add(queue))
+  }
+  await afterCommit(() => notify(WAKE_CHANNEL, [queue]).catch((cause) => log.warn('queue.wake_failed', { error: cause })))
+}
+
 /** `dispatch` with the idempotency key stored as given: for the framework's own keys, unique across tenants already. */
 export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payload: z.input<S>, options: DispatchOptions = {}): Promise<Dispatched> {
   const parsed = job.payload.safeParse(payload)
@@ -95,7 +113,9 @@ export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payloa
     values (${envelope.tenantId}, ${job.queue ?? 'default'}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.maxAttempts ?? 5}, ${runAt}, ${options.idempotencyKey ?? null})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`
-  return rows[0] ? { id: String(rows[0].id), duplicate: false } : { id: null, duplicate: true }
+  if (!rows[0]) return { id: null, duplicate: true }
+  if (runAt.getTime() <= Date.now()) await wakeWorkers(job.queue ?? 'default')
+  return { id: String(rows[0].id), duplicate: false }
 }
 
 export interface JobRow {
@@ -221,9 +241,10 @@ export interface Worker {
 }
 
 /**
- * Starts a long-running worker: polls the queues, runs up to `concurrency` jobs at a time and
- * records a heartbeat (`fellow doctor` warns when jobs wait and no worker is alive).
- * `onTick` runs once per poll (the scheduler and the workflow timer use it).
+ * Starts a long-running worker: runs up to `concurrency` jobs at a time and records a heartbeat (`fellow doctor` warns
+ * when jobs wait and no worker is alive). It claims work when a `dispatch` signals it and when a busy slot frees, and
+ * polls every `pollMs` for delayed jobs, retries and lost signals.
+ * `onTick` runs once per poll interval (the scheduler and the workflow timer use it).
  */
 export function startWorker(options: { queues?: string[]; concurrency?: number; pollMs?: number; onTick?: () => Promise<void> } = {}): Worker {
   const id = `${hostname()}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`
@@ -231,31 +252,69 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
   const concurrency = options.concurrency ?? 4
   let running = 0
   let stopped = false
+  const pollMs = options.pollMs ?? 1000
+  // `signaled` keeps a signal that arrives while the loop is claiming, so it is not slept through.
+  let signaled = false
   let wake: (() => void) | null = null
+  const wakeUp = () => {
+    signaled = true
+    wake?.()
+  }
+  const idle = async () => {
+    if (signaled || stopped) return
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, pollMs)
+      wake = () => {
+        clearTimeout(timer)
+        resolve()
+      }
+    })
+    wake = null
+  }
+  let signals: Awaited<ReturnType<typeof listen>> | undefined
+  let subscribing: Promise<void> | undefined
+  // Never awaited by the loop: without signals the worker still polls.
+  const subscribe = () =>
+    (subscribing ??= Promise.resolve()
+      .then(() => listen(WAKE_CHANNEL, (queue) => queues.includes(queue) && wakeUp(), wakeUp))
+      .then(async (subscription) => {
+        if (stopped) await subscription.unlisten()
+        else signals = subscription
+      })
+      .catch((cause) => log.warn('worker.listen_failed', { error: cause }))
+      .finally(() => (subscribing = undefined)))
   const inflight = new Set<Promise<unknown>>()
   const heartbeat = () =>
     getPool()`insert into fellow_workers (id, host, queues) values (${id}, ${hostname()}, ${queues}) on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
   const loop = async () => {
     await heartbeat()
+    void subscribe()
     let lastBeat = Date.now()
+    let lastTick = 0
     while (!stopped) {
       try {
         if (Date.now() - lastBeat > 15_000) {
           await heartbeat()
+          if (!signals) void subscribe()
           lastBeat = Date.now()
         }
-        await options.onTick?.()
+        if (options.onTick && Date.now() - lastTick >= pollMs) {
+          lastTick = Date.now()
+          await options.onTick()
+        }
+        signaled = false
         const free = concurrency - running
         const batch = free > 0 ? await claim(id, queues, free) : []
         for (const row of batch) {
           running++
           const task = execute(row).finally(() => {
-            running--
+            // At capacity the loop sleeps with jobs possibly waiting: a free slot must wake it.
+            if (running-- >= concurrency) wakeUp()
             inflight.delete(task)
           })
           inflight.add(task)
         }
-        if (batch.length === 0 || running >= concurrency) await new Promise<void>((resolve) => ((wake = resolve), setTimeout(resolve, options.pollMs ?? 1000)))
+        if (batch.length === 0 || running >= concurrency) await idle()
       } catch (cause) {
         log.error('worker.loop_failed', { error: cause })
         await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -270,6 +329,7 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
       stopped = true
       wake?.()
       await done
+      await signals?.unlisten().catch(() => undefined)
       await Promise.allSettled(inflight)
       await getPool()`delete from fellow_workers where id = ${id}`.catch(() => undefined)
       log.info('worker.stopped', { worker: id })

@@ -167,6 +167,18 @@ test('incremental evolution computes package, env, app and command diff from cur
   expect(evolved.diff!.appChanges.some((c) => c.includes('knowledge'))).toBe(true)
 })
 
+test('several instances share state through PostgreSQL, and Redis is proposed only without a database', () => {
+  const saas = planStack({ answers: { projectName: 'shop', kind: 'saas', scale: 'multi-instance', operations: ['jobs', 'realtime'] }, useDefaults: true })
+  expect(saas.blueprint!.answers.cache).toBe('postgres')
+  expect(saas.blueprint!.env.find((e) => e.name === 'FELLOW_CACHE')?.example).toBe('postgres')
+  expect(saas.blueprint!.env.map((e) => e.name)).not.toContain('REDIS_URL')
+  expect(saas.diagnostics.map((d) => d.id)).not.toContain('FW-STACK-004')
+  expect(planStack({ answers: { kind: 'api', database: 'none', scale: 'multi-instance' }, useDefaults: true }).blueprint!.answers.cache).toBe('redis')
+  const impossible = planStack({ answers: { kind: 'api', database: 'none', cache: 'postgres' }, useDefaults: true })
+  expect(impossible.status).toBe('invalid')
+  expect(impossible.diagnostics.map((d) => d.id)).toContain('FW-STACK-002')
+})
+
 test('parseStackAnswers accepts raw answers and persisted blueprints and rejects invalid enums', () => {
   const ok = parseStackAnswers({ projectName: 'my-api', kind: 'api', database: 'none', notifications: ['smtp', 'smtp'] })
   expect(ok).toEqual({

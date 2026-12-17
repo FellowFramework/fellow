@@ -9,6 +9,7 @@ import {
   deactivateModule,
   defineEvent,
   emitEvent,
+  getApp,
   getPool,
   grantEntitlement,
   listAudit,
@@ -69,6 +70,20 @@ describe.skipIf(!enabled)('module lifecycle', () => {
     expect(await moduleAccess('fwtest_paid', tenant)).toBe('ok')
 
     await expect(deactivateModule(tenant, 'fwtest_base')).rejects.toMatchObject({ code: 'module.has_dependents' })
+
+    // The CLI passes the manifests it read: no application is booted, so the registry is empty.
+    const { modules } = getApp()
+    resetApp()
+    try {
+      const other = crypto.randomUUID()
+      await expect(activateModule(other, 'fwtest_paid', modules)).rejects.toMatchObject({ code: 'module.dependencies_inactive' })
+      await activateModule(other, 'fwtest_base', modules)
+      await grantEntitlement(other, 'fwtest.paid')
+      await activateModule(other, 'fwtest_paid', modules)
+      await expect(deactivateModule(other, 'fwtest_base', modules)).rejects.toMatchObject({ code: 'module.has_dependents' })
+    } finally {
+      registerApp({ moduleActivation: true, modules })
+    }
     await revokeEntitlement(tenant, 'fwtest.paid')
     expect(await moduleAccess('fwtest_paid', tenant)).toBe('not_entitled')
     await grantEntitlement(tenant, 'fwtest.paid', { expiresAt: new Date(Date.now() - 1000) })
