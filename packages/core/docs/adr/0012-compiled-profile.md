@@ -40,3 +40,4 @@ Results in `benchmarks/profiles/results/`. The throughput differences are within
 A change in Nitro's output or in Bun's `--compile` (reassess on every upgrade of either); a need to embed
 the assets in the executable; if the compiled profile becomes consistently faster, consider making it the
 default for non-container targets.
+Bun 1.5's ahead-of-time compiler is measured in [ADR 0040](0040-ahead-of-time-profile-measured.md).
