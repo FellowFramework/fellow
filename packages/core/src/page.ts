@@ -210,17 +210,20 @@ async function renderHtml(
 
 const version = () => getApp().version ?? process.env.FELLOW_ASSET_VERSION ?? '1'
 
-export async function renderErrorPage(request: Request, url: string, status: number, code: string, message: string): Promise<Response> {
+async function errorPageObject(request: Request, url: string, status: number, code: string, message: string): Promise<PageObject> {
   // The error page renders as for an anonymous visitor: `navigation` and `share()` props (with identity null) are there
   // for an app layout, `auth` and `csrfToken` are not. A failing `share()` must not hide the error itself.
   const shared = await sharedProps(null, request).catch(() => ({}))
-  const page: PageObject = {
+  return {
     component: getApp().errorPage ?? 'fellow/Error',
     props: { ...shared, auth: null, csrfToken: null, errors: {}, status, code, message },
     url,
     version: version(),
   }
-  return renderHtml(request, page, status)
+}
+
+export async function renderErrorPage(request: Request, url: string, status: number, code: string, message: string): Promise<Response> {
+  return renderHtml(request, await errorPageObject(request, url, status, code, message), status)
 }
 
 /**
@@ -355,7 +358,15 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
           ? new Response(null, { status: 409, headers: { 'x-inertia-location': target } })
           : new Response(null, { status: 302, headers: { location: target } })
       }
-      if (inertia || error.status >= 500) return undefined
+      if (error.status >= 500) return undefined
+      // An Inertia visit gets the error page as an Inertia response with the error status: the client renders it like
+      // any page, instead of showing the JSON error in a modal. 409 belongs to the protocol (redirects, asset version).
+      if (inertia) {
+        if (error.status === 409) return undefined
+        return errorPageObject(request, pageUrl, error.status, error.code, error.message).then((errorPage) =>
+          Response.json(errorPage, { status: error.status, headers: { 'x-inertia': 'true', vary: 'X-Inertia' } }),
+        )
+      }
       // Non-Inertia visits get an HTML document; the client renders the error page (`errorPage` in app.ts).
       return renderErrorPage(request, pageUrl, error.status, error.code, error.status >= 500 ? 'An unexpected error occurred.' : error.message)
     },

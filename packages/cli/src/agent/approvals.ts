@@ -295,7 +295,8 @@ export function requiredApprovals(root: string, task: string, files: FileChanges
       action: 'auth.change',
       target: task,
       digest: hashContent(subject),
-      why: [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...fileReasons].slice(0, 6).join('; '),
+      // Every change is listed: whoever approves reads this, and a role left out is a role approved unseen.
+      why: [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...fileReasons].join('; '),
     })
   }
   return required.map((entry) => {

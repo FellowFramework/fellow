@@ -28,6 +28,9 @@ export default definePage({
   the same error component and status `404`; an in-app link (`<Link>`) to such a URL loads it in full and shows the
   same page. Paths under `/api/`, `/_fellow/` and `/__fellow/`, other methods and clients that do not ask for HTML
   still get the JSON error.
+- A page that answers 4xx during an Inertia visit (a link inside the application, such as a record deleted by someone
+  else) returns the error page as an Inertia response with that status: the user sees the error page, not a JSON
+  error in a modal. 5xx and 409 are unchanged.
 - Your own error page: set `errorPage: '<module>/<Page>'` in `app.ts`. That page receives `status`, `code` and
   `message` as props, for page errors and for unknown URLs, and renders inside the app layout as for an anonymous
   visitor: `navigation` and what `share()` returns for `identity: null` are there, `auth` and `csrfToken` are null

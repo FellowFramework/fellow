@@ -78,6 +78,14 @@ describe('logger', () => {
     expect(entries[0]).toMatchObject({ level: 'info', event: 'x.happened', requestId: 'r1', tenantId: 't1', token: '[redacted]', n: 1 })
     configureLogger()
   })
+
+  test('redactKeys in app.ts adds field names of the application, in any language', () => {
+    expect(redact({ senha: 'x', nome: 'Ana' })).toEqual({ senha: 'x', nome: 'Ana' })
+    registerApp({ redactKeys: ['senha', 'Chave'] })
+    expect(redact({ senha: 'x', nova_senha: 'y', chavePrivada: 'k', nome: 'Ana', dentro: { SENHA: 'z' } })).toEqual({ senha: '[redacted]', nova_senha: '[redacted]', chavePrivada: '[redacted]', nome: 'Ana', dentro: { SENHA: '[redacted]' } })
+    registerApp({ redactKeys: [] })
+    expect(redact({ senha: 'x' })).toEqual({ senha: 'x' })
+  })
 })
 
 describe('context envelopes', () => {

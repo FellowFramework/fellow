@@ -87,6 +87,7 @@ export interface Prepared {
   request: Request
 }
 
+const warnedOrphans = new Set<string>()
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const JSON_CONTENT_TYPE = /^application\/(?:[a-z0-9.+-]+\+)?json\b/i
 
@@ -244,6 +245,11 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
             }
           }
           const moduleId = contract.id.split('.')[0]!
+          if (getApp().moduleActivation && !warnedOrphans.has(contract.id) && !getApp().modules.some((module) => module.id === moduleId)) {
+            // Without this the route answers 404 like an inactive module, and nothing says why (`fellow check`: FW-ROUTE-001).
+            warnedOrphans.add(contract.id)
+            log.warn('route.module_unknown', { route: contract.id, module: moduleId, hint: 'A route id must start with the id of the module that owns it.' })
+          }
           if (contract.tenant === 'required') {
             if (!identity?.tenantId) throw errors.tenantRequired()
             await verifyTenant(identity.tenantId, request, getApp().tenancy ?? {})

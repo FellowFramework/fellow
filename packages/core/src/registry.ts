@@ -3,6 +3,7 @@ import type { KnowledgeOptions } from './knowledge'
 import type { OpenApiOptions } from './openapi'
 import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
+import { setRedactKeys } from './logger'
 import { resolveSecurityHeaders, type Middleware, type SecurityOptions } from './middleware'
 import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
 import type { SessionOptions } from './session'
@@ -50,6 +51,12 @@ export interface AppDefinition {
   errorPage?: string
   /** Asset version for page visits. A mismatch forces a full reload. */
   version?: string
+  /**
+   * Field names of the application whose values never reach logs, audit data or error details, besides the built-in
+   * ones (`password`, `secret`, `token`, ...): for names in another language, such as `['senha', 'segredo']`. A field
+   * is redacted when its name contains one of them, whatever the case.
+   */
+  redactKeys?: string[]
   /** Tenant policy applied to every route and page that requires a tenant. */
   tenancy?: TenancyOptions
   /**
@@ -124,6 +131,7 @@ export function registerApp(definition: AppDefinition): void {
     modules: [...app.modules.filter((m) => !definition.modules?.some((d) => d.id === m.id)), ...(definition.modules ?? []).map((m) => moduleManifestSchema.parse(m))],
     middleware: [...app.middleware, ...(definition.middleware ?? [])],
   }
+  setRedactKeys(app.redactKeys)
 }
 
 export function getApp(): Readonly<App> {
@@ -132,6 +140,7 @@ export function getApp(): Readonly<App> {
 
 /** Clears the registry (tests only). */
 export function resetApp(): void {
+  setRedactKeys()
   app = { modules: [], middleware: [] }
 }
 

@@ -200,3 +200,30 @@ test('createFellowSsr renders React 19 Inertia v3 pages with data-server-rendere
   expect(fallbackHtml).toContain('data-page="app"')
   expect(fallbackHtml).not.toContain('data-server-rendered="true"')
 })
+
+test('the client sends Idempotency-Key for idempotent routes: same key on a retry, a new one after success or a change', async () => {
+  const sent: (string | null)[] = []
+  let fail = true
+  const api = createClient<Record<string, { params: undefined; query: undefined; body: { n: number }; output: { ok: boolean } }>>(
+    { 'docs.create': { method: 'POST', path: '/api/docs', idempotent: true }, 'docs.plain': { method: 'POST', path: '/api/plain' } },
+    {
+      csrfToken: () => 't',
+      fetch: (async (_url: string, init: RequestInit) => {
+        sent.push(new Headers(init.headers).get('idempotency-key'))
+        if (fail) throw new TypeError('network')
+        return new Response('{"ok":true}', { status: 200 })
+      }) as never,
+    },
+  )
+  await expect(api.call('docs.create', { body: { n: 1 } })).rejects.toThrow('network')
+  fail = false
+  await api.call('docs.create', { body: { n: 1 } }) // the retry: same key
+  await api.call('docs.create', { body: { n: 1 } }) // after success: a new request, a new key
+  await api.call('docs.create', { body: { n: 2 } })
+  await api.call('docs.plain', { body: { n: 1 } })
+  await api.call('docs.plain', { body: { n: 1 }, idempotencyKey: 'mine-1' })
+  expect(sent[0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(sent[1]).toBe(sent[0])
+  expect(new Set([sent[0], sent[2], sent[3]]).size).toBe(3)
+  expect(sent.slice(4)).toEqual([null, 'mine-1'])
+})

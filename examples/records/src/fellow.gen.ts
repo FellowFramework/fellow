@@ -12,7 +12,7 @@ export const routes = {
   'records.documents.get': { method: 'GET', path: '/api/records/documents/:id' },
   'records.documents.list': { method: 'GET', path: '/api/records/documents' },
   'records.documents.movements': { method: 'GET', path: '/api/records/documents/:id/movements' },
-  'records.documents.route': { method: 'POST', path: '/api/records/documents/:id/routing' },
+  'records.documents.route': { method: 'POST', path: '/api/records/documents/:id/routing', idempotent: true },
 } as const
 
 export type Routes = {

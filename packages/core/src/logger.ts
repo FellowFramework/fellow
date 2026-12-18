@@ -4,6 +4,20 @@ type Level = 'debug' | 'info' | 'warn' | 'error'
 const ORDER: Record<Level, number> = { debug: 10, info: 20, warn: 30, error: 40 }
 
 const SENSITIVE_KEY = /pass(word)?|secret|token|authorization|cookie|api[-_]?key|credential|private[-_]?key|csrf|session[-_]?id/i
+let extraKeys: string[] = []
+
+/** Field names of the application that are redacted like the built-in ones (`redactKeys` in app.ts). */
+export function setRedactKeys(keys: readonly string[] = []): void {
+  extraKeys = keys.map((key) => key.trim().toLowerCase()).filter(Boolean)
+}
+
+const isSensitiveKey = (key: string): boolean => {
+  if (SENSITIVE_KEY.test(key)) return true
+  if (extraKeys.length === 0) return false
+  const lower = key.toLowerCase()
+  return extraKeys.some((extra) => lower.includes(extra))
+}
+
 const SENSITIVE_VALUE = [
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // JWT
@@ -21,7 +35,7 @@ export function redact(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.slice(0, 100).map((item) => redact(item, depth + 1))
   if (value instanceof Error) return { name: value.name, message: redact(value.message, depth + 1) }
   if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, SENSITIVE_KEY.test(key) ? '[redacted]' : redact(item, depth + 1)]))
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, isSensitiveKey(key) ? '[redacted]' : redact(item, depth + 1)]))
   }
   return value
 }

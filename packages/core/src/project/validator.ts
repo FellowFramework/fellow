@@ -32,6 +32,55 @@ function resolveModuleImport(fromFile: string, specifier: string): string | null
  * Architecture Validator: checks the project against Fellow's structural rules.
  * Every finding has a stable id, a location and a suggested fix.
  */
+const SERVER_ONLY = /^@fellowframework\/core(?:\/(?:nitro|project|testing))?$/
+const IMPORT = /(?:^|[\n;])\s*(?:import|export)\s+(type\s+)?([^'"]*?)\s*from\s*['"]([^'"]+)['"]|(?:^|[\n;])\s*import\s*['"]([^'"]+)['"]/g
+
+/** Imports that exist at run time: `import type` and braces with only `type` names are erased by the compiler. */
+function valueImports(code: string): { specifier: string; index: number }[] {
+  const found: { specifier: string; index: number }[] = []
+  for (const match of code.matchAll(IMPORT)) {
+    if (match[4]) found.push({ specifier: match[4], index: match.index })
+    else if (!match[1]) {
+      const names = /^\{([\s\S]*)\}$/.exec(match[2]!.trim())?.[1]
+      const typesOnly = names !== undefined && names.split(',').map((name) => name.trim()).filter(Boolean).every((name) => name.startsWith('type '))
+      if (!typesOnly) found.push({ specifier: match[3]!, index: match.index })
+    }
+  }
+  return found
+}
+
+function resolveAppFile(root: string, from: string, specifier: string): string | null {
+  const base = specifier.startsWith('~/') ? specifier.slice(2) : specifier.startsWith('.') ? normalize(join(dirname(from), specifier)) : null
+  if (base === null || base.startsWith('..')) return null
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+    if (/\.(ts|tsx|vue)$/.test(candidate) && existsSync(join(root, candidate))) return candidate
+  }
+  return null
+}
+
+/** The first server-only import a browser file reaches through value imports of other application files. */
+function serverImportReached(root: string, file: string, code: string): { specifier: string; server: string; via: string; line: number } | null {
+  for (const entry of valueImports(code)) {
+    const first = resolveAppFile(root, file, entry.specifier)
+    if (!first) continue
+    const seen = new Set([file, first])
+    const queue = [first]
+    while (queue.length > 0 && seen.size < 400) {
+      const current = queue.shift()!
+      const source = readFileSync(join(root, current), 'utf8')
+      for (const next of valueImports(source)) {
+        if (SERVER_ONLY.test(next.specifier)) return { specifier: entry.specifier, server: next.specifier, via: current, line: code.slice(0, entry.index).split('\n').length + (code[entry.index] === '\n' ? 1 : 0) }
+        const target = resolveAppFile(root, current, next.specifier)
+        if (target && !seen.has(target)) {
+          seen.add(target)
+          queue.push(target)
+        }
+      }
+    }
+  }
+  return null
+}
+
 export function validateProject(project: Project): Diagnostic[] {
   const out: Diagnostic[] = [...project.diagnostics]
   const add = (diagnostic: Diagnostic) => out.push(diagnostic)
@@ -404,7 +453,31 @@ export function validateProject(project: Project): Diagnostic[] {
         const adapter = file.endsWith('.tsx') ? '@fellowframework/react' : '@fellowframework/vue'
         add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: code.slice(0, match.index).split('\n').length, message: `Browser code imports "${match[1]}", which is server-only.`, suggestion: `Import schemas from '@fellowframework/core/contracts' and call the server through '${adapter}'.` })
       }
+      // The same through a file of the application: a page that imports a value from a file that imports the server
+      // runtime passes the type checker and fails only in `fellow build`.
+      const reached = match ? null : serverImportReached(project.root, file, code)
+      if (reached) {
+        add({ id: 'FW-ARCH-004', severity: 'error', rule: 'no-server-imports-in-browser', module: module.id, file, line: reached.line, message: `Browser code imports "${reached.specifier}", which reaches the server-only "${reached.server}" through ${reached.via}.`, suggestion: `Import only types from it (\`import type\`), or move the value to a file with no server imports.` })
+      }
     }
+  }
+
+  // A page with `ssr: true` registers the renderer, and without `ssr` in app.ts the global default is on: every
+  // page is then rendered on the server, not only the ones that asked.
+  const ssrPages = project.modules.flatMap((module) => module.routes.filter((route) => isPage(route.contract) && (route.contract as { ssr?: boolean }).ssr === true).map((route) => ({ module, route })))
+  const appFile = join(project.root, 'app.ts')
+  if (ssrPages.length > 0 && existsSync(appFile) && !/\bssr\s*:/.test(readFileSync(appFile, 'utf8')) && !existsSync(join(project.root, 'src/ssr.ts')) && !existsSync(join(project.root, 'src/ssr.tsx'))) {
+    const { module, route } = ssrPages[0]!
+    add({
+      id: 'FW-PAGE-003',
+      severity: 'warning',
+      rule: 'page-ssr-needs-explicit-global',
+      module: module.id,
+      file: route.file,
+      line: lineOf(source(module, route.file), 'ssr:'),
+      message: `Page "${route.contract.id}" sets ssr: true and app.ts does not set \`ssr\`: every page is rendered on the server, not only this one.`,
+      suggestion: 'Set `ssr: false` in app.ts to render on the server only the pages with `ssr: true`, or `ssr: true` to state that all of them are.',
+    })
   }
 
   // ── Events ───────────────────────────────────────────────────────────────
@@ -492,7 +565,7 @@ export function validateProject(project: Project): Diagnostic[] {
             file: migration.file,
             line,
             message: `Table "${table}" has tenant_id but row-level security is not enabled and forced.`,
-            suggestion: `Add "alter table ${table} enable row level security;", "alter table ${table} force row level security;" and a tenant isolation policy. If the table is intentionally read across tenants, mark it with "-- fellow:global ${table}".`,
+            suggestion: `Add "alter table ${table} enable row level security;", "alter table ${table} force row level security;" and a tenant isolation policy. If the table is intentionally read across tenants, mark it with "-- fellow:global ${table}". Only statements written out are read: RLS enabled through "execute format(...)" in a loop is not seen.`,
             data: { table },
           })
         } else if (!migration.analysis.tenantTables.includes(table) && !global) {

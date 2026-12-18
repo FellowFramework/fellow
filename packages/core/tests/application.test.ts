@@ -318,6 +318,10 @@ describe('pages (Inertia protocol)', () => {
     const forbidden = await executePage(page.contract, new Request('http://x/notes'), { identity: testIdentity() })
     expect(forbidden.status).toBe(403)
     expect(await forbidden.text()).toContain('"component":"fellow/Error"')
+    // The same refusal in an Inertia visit is an Inertia response with the error page, not a JSON error in a modal.
+    const inertia = await executePage(page.contract, new Request('http://x/notes', { headers: { 'x-inertia': 'true' } }), { identity: testIdentity() })
+    expect([inertia.status, inertia.headers.get('x-inertia')]).toEqual([403, 'true'])
+    expect(await inertia.json()).toMatchObject({ component: 'fellow/Error', url: '/notes', props: { status: 403, code: 'auth.forbidden', auth: null } })
   })
 
   test('errorPage in app.ts replaces fellow/Error for page errors and for unknown URLs', async () => {

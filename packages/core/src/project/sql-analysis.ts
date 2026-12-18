@@ -18,6 +18,39 @@ function stripComments(source: string): string {
   return source.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ''))
 }
 
+const blank = (text: string) => text.replace(/[^\n]/g, ' ')
+
+/**
+ * Blanks the body of `create function` and `create procedure`, keeping line numbers. That code does not run when the
+ * migration is applied, only when the function is called, with the tenant of the caller. A `do` block does run in the
+ * migration, so it stays.
+ */
+function maskRoutineBodies(sql: string): string {
+  const head = /\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\b/gi
+  let out = sql
+  for (let match = head.exec(sql); match; match = head.exec(sql)) {
+    const rest = sql.slice(match.index)
+    const quoted = /\bas\s+(\$[a-z_0-9]*\$)/i.exec(rest)
+    const atomic = /\bbegin\s+atomic\b/i.exec(rest)
+    const next = rest.slice(1).search(/\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure|table|trigger|index|policy)\b/i)
+    const limit = next < 0 ? rest.length : next + 1
+    if (quoted && quoted.index < limit && (!atomic || quoted.index < atomic.index)) {
+      const start = match.index + quoted.index + quoted[0].length
+      const end = sql.indexOf(quoted[1]!, start)
+      if (end > start) out = out.slice(0, start) + blank(sql.slice(start, end)) + out.slice(end)
+    } else if (atomic && atomic.index < limit) {
+      const start = match.index + atomic.index + atomic[0].length
+      const closing = /^[ \t]*end\s*;/im.exec(sql.slice(start)) ?? /\bend\s*;/i.exec(sql.slice(start))
+      // `end` is replaced too, so the statements of the body do not read as the migration's own.
+      if (closing) out = out.slice(0, start) + blank(sql.slice(start, start + closing.index)) + out.slice(start + closing.index)
+    }
+  }
+  return out
+}
+
+/** `truncate` as a trigger event or as a privilege is not a statement that truncates. */
+const NAMES_TRUNCATE_ONLY = /^\s*(?:create\s+(?:or\s+replace\s+)?(?:constraint\s+)?trigger|grant|revoke)\b/i
+
 const DESTRUCTIVE = [
   /\bdrop\s+table\b/i,
   /\bdrop\s+column\b/i,
@@ -32,7 +65,7 @@ const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
 /** Static analysis of a migration. Heuristic by design: it reads SQL text, it does not execute it. */
 export function analyzeMigration(source: string): MigrationAnalysis {
   const globalTables = [...source.matchAll(/--\s*fellow:global\s+([a-z_][a-z0-9_]*)/gi)].map((match) => match[1]!.toLowerCase())
-  const sql = stripComments(source)
+  const sql = maskRoutineBodies(stripComments(source))
   const creates: string[] = []
   const tenantTables: string[] = []
   for (const match of sql.matchAll(new RegExp(String.raw`create\s+table\s+(?:if\s+not\s+exists\s+)?${name}\s*\(([\s\S]*?)\)\s*;`, 'gi'))) {
@@ -55,7 +88,8 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     const leading = statement.length - statement.trimStart().length
     const line = sql.slice(0, offset + leading).split('\n').length
     const compact = statement.trim().replace(/\s+/g, ' ')
-    if (DESTRUCTIVE.some((pattern) => pattern.test(statement))) {
+    const patterns = NAMES_TRUNCATE_ONLY.test(statement) ? DESTRUCTIVE.filter((pattern) => !pattern.source.includes('truncate')) : DESTRUCTIVE
+    if (patterns.some((pattern) => pattern.test(statement))) {
       destructive.push({ statement: compact, line })
     }
     if (!hasTenantSession) {

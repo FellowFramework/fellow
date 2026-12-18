@@ -160,7 +160,10 @@ export default defineRoute({ ..., method: 'POST', idempotent: true })
 A client retrying with the same `Idempotency-Key` header gets the first response (with `idempotent-replayed: true`)
 instead of running the handler twice. The key is scoped to tenant, subject and route; reusing it with a different
 body is refused (422 `idempotency.key_reused`), and a retry while the first request still runs gets 409
-`idempotency.in_progress`. 5xx responses release the key so the client can retry. `idempotent: { required: true }`
+`idempotency.in_progress`. 5xx responses release the key so the client can retry. The typed client (`api.call`,
+`useForm`) sends the header by itself for routes declared `idempotent`: the same key while the same request is retried
+(a double click, a network error), a new one once it succeeds or when the request changes. A `FormData` body gets a
+key only when the caller passes `idempotencyKey`, which also overrides the automatic one. `idempotent: { required: true }`
 makes the header mandatory; `ttlHours` sets how long responses are replayed (default 24).
 
 ## Real-time channels

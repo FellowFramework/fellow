@@ -43,7 +43,7 @@ export function generateClientTypes(project: Project): string {
     const ref = `Types<typeof import('../${file.replace(/\.ts$/, '')}')>`
     if (isPage(contract)) pageTypes.push(`  '${contract.id}': ${ref}['props']`)
     else {
-      routes.push(`  '${contract.id}': { method: '${contract.method}', path: '${contract.path}' },`)
+      routes.push(`  '${contract.id}': { method: '${contract.method}', path: '${contract.path}'${contract.idempotent ? ', idempotent: true' : ''} },`)
       routeTypes.push(`  '${contract.id}': ${ref}`)
     }
   }

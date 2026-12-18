@@ -25,7 +25,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ARCH-001 | error | Import of another module's internals |
 | FW-ARCH-002 | error | Use of another module without declaring the dependency |
 | FW-ARCH-003 | error | Reference to a table owned by another module |
-| FW-ARCH-004 | error | Vue or React page component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`); use `@fellowframework/core/contracts` |
+| FW-ARCH-004 | error | Vue or React page component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`), directly or through a value import of an application file that does; use `@fellowframework/core/contracts` or `import type` |
 | FW-ROUTE-001 | error | Route id not prefixed with the module id |
 | FW-ROUTE-002 | error | Duplicate route id |
 | FW-ROUTE-003 | error | Duplicate method and path |
@@ -42,6 +42,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
 | FW-PAGE-002 | error | Page without props schema |
+| FW-PAGE-003 | warning | A page sets `ssr: true` and `app.ts` does not set `ssr`: every page is rendered on the server, not only that one |
 | FW-ROLE-001 | error | Role not prefixed with the module id |
 | FW-ROLE-002 | error | Role grants a permission declared neither by the module nor by its dependencies |
 | FW-POLICY-001 | error | Policy name not prefixed with the module id |

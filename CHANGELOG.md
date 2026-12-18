@@ -3,6 +3,25 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.46 (2026-12-18)
+
+Fixes reported by an application built on Fellow. No new concepts.
+
+### Fixes
+
+- **Migration analysis reads only what the migration runs.** The body of `create function` and `create procedure` is skipped, so `update` and `delete` inside a function no longer raise `FW-MIG-006` or count as destructive; a `do` block is still read. A trigger `before truncate` and `grant truncate` are not destructive statements. `FW-MIG-003` now says that RLS enabled in a loop is not seen.
+- **The `auth.change` approval lists every change.** The reason was cut at six entries, so a task that changed more roles than that showed only some of them to the person approving.
+- **`fellow migrate` and `fellow doctor` work with a role that cannot create tables.** `fellow_migrations` is created only when missing, so the application can run as a role with data privileges only.
+- **`fellow check` sees a page that reaches server code through another file** (`FW-ARCH-004`): before, only `fellow build` refused it.
+- **A page that answers 4xx in an Inertia visit renders the error page** instead of a JSON error in a modal.
+- **The typed client sends `Idempotency-Key`** for routes declared `idempotent` (Vue and React): the same key on a retry, a new one after success or when the request changes. `idempotencyKey` in `api.call` sets it by hand.
+- A route whose id does not belong to a registered module logs `route.module_unknown` instead of answering 404 in silence.
+
+### Features
+
+- `redactKeys` in `app.ts`: field names of the application (for example `senha`) redacted in logs, audit data and error details like the built-in English ones.
+- `FW-PAGE-003` (warning): one page with `ssr: true` and no `ssr` in `app.ts` renders every page on the server.
+
 ## 1.0.0-alpha.45 (2026-12-17)
 
 TypeScript 7.1 (stable since today) is the type checker, and agents now ask the compiler for types instead of reading

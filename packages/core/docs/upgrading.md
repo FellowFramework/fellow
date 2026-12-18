@@ -29,6 +29,24 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.46
+
+Fixes found by an application in production use. Nothing to change in most applications.
+
+- **`fellow check` may report two things it missed before.** `FW-ARCH-004` now follows value imports: a page that
+  imports a constant from a file that imports `@fellowframework/core` is refused (it already failed in
+  `fellow build`). Use `import type`, or move the value to a file with no server imports. `FW-PAGE-003` warns when a
+  page sets `ssr: true` and `app.ts` does not set `ssr`: state it (`ssr: false` renders only those pages on the server).
+- **Fewer migration warnings.** Function and procedure bodies are no longer read as statements of the migration
+  (`FW-MIG-004`, `FW-MIG-006`), and a trigger `before truncate` is not destructive.
+- **Applications with `idempotent` routes:** run `fellow types` once (the route table of `src/fellow.gen.ts` gains
+  `idempotent: true`; `dev` and `build` do it). The typed client then sends `Idempotency-Key` for those routes.
+- **Pages:** a 4xx from a page during an Inertia visit now renders the error page. A listener of
+  `router.on('httpException')` written to work around the JSON modal can go.
+- **New option:** `redactKeys` in `app.ts`, for sensitive field names that are not English.
+- A route whose id does not start with its module's id answers 404 under `moduleActivation`; the server log now says
+  why (`route.module_unknown`). `fellow check` already refused it (`FW-ROUTE-001`).
+
 ## 1.0.0-alpha.45
 
 - **TypeScript 7.1 is the type checker.** `fellow check` now runs the `tsc` of the TypeScript installed in the

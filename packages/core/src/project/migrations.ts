@@ -19,6 +19,10 @@ type Tx = {
 }
 
 async function ensureTable(): Promise<void> {
+  // `create table if not exists` needs CREATE on the schema even when the table is there: a role with data privileges
+  // only (the application's, when another role runs the migrations) must still be able to read the state.
+  const [found] = (await getPool()`select to_regclass('fellow_migrations') is not null as ok`) as { ok: boolean }[]
+  if (found?.ok) return
   await getPool()`
     create table if not exists fellow_migrations (
       module text not null,

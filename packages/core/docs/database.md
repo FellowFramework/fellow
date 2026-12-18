@@ -120,6 +120,14 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one wi
   on a table with `FORCE ROW LEVEL SECURITY` silently matches zero rows. `fellow check` warns with `FW-MIG-006`;
   backfill tenant rows in a job/script via `listTenants()` + `runAsTenant()`, or iterate `fellow_tenants` calling
   `set_config('app.tenant_id', ..., true)` inside a `DO $$` block.
+- **What the migration analysis reads:** statements that run when the migration is applied. The body of
+  `create function` and `create procedure` is skipped (it runs later, as the caller), a `DO` block is read, and
+  `truncate` counts as destructive only as a statement, not as a trigger event or a privilege. Only statements
+  written out are seen: RLS enabled through `execute format(...)` in a loop is not, so `FW-MIG-003` asks for the
+  literal `alter table ... enable/force row level security`.
+- **A separate role for the application:** `fellow migrate` creates `fellow_migrations` only when it is missing, so a
+  role with data privileges only (no `CREATE` on the schema) can run the application, the tests and `fellow doctor`
+  on a database that another role migrated.
 - **Rolling `ADD COLUMN` migrations:** `sql`, `query` and outer `transaction` automatically retry PostgreSQL `0A000`
   (`cached plan must not change result type`) when an existing connection holds a cached `SELECT *` plan across a live
   schema migration; explicit column lists remain recommended in production queries.

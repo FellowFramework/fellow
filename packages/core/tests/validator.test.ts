@@ -130,6 +130,31 @@ test('discovers .tsx React Inertia pages, generates @fellowframework/react clien
     expect(arch4).toBeDefined()
     expect(arch4?.file).toBe('modules/home/pages/Welcome.tsx')
     expect(arch4?.suggestion).toContain('@fellowframework/react')
+
+    // One page with ssr: true and no `ssr` in app.ts renders every page on the server: check says so.
+    const pageFile = join(dir, 'modules/home/routes/about.page.ts')
+    writeFileSync(join(dir, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n`)
+    writeFileSync(pageFile, `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.about.show', path: '/about', component: 'home/Welcome', ssr: true, props: z.object({}), access: 'public', tenant: 'none', handler: () => ({}) })\n`)
+    writeFileSync(join(dir, 'modules/home/pages/Welcome.tsx'), `export default function Welcome() { return <h1>x</h1> }\n`)
+    const ssrWarnings = async () => validateProject(await loadProject(dir)).filter((d) => d.id === 'FW-PAGE-003').map((d) => [d.severity, d.file])
+    expect(await ssrWarnings()).toEqual([['warning', 'modules/home/routes/about.page.ts']])
+    writeFileSync(join(dir, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: false })\n`)
+    expect(await ssrWarnings()).toEqual([])
+    rmSync(pageFile)
+    rmSync(join(dir, 'app.ts'))
+
+    // The same through a file of the application: a value import is refused, a type import is not.
+    mkdirSync(join(dir, 'modules/home/services'), { recursive: true })
+    writeFileSync(join(dir, 'modules/home/schemas.ts'), `import { z } from '@fellowframework/core'\nexport const LIMIT = 10\nexport const input = z.object({ n: z.number() })\nexport type Input = { n: number }\n`)
+    writeFileSync(join(dir, 'modules/home/limits.ts'), `export { LIMIT } from './schemas'\n`)
+    const page = (imports: string) => writeFileSync(join(dir, 'modules/home/pages/Welcome.tsx'), `import { Head } from '@fellowframework/react'\n${imports}\nexport default function Welcome() { return <Head title="x" /> }\n`)
+    const found = async () => validateProject(await loadProject(dir)).filter((d) => d.id === 'FW-ARCH-004')
+    page(`import type { Input } from '../schemas'\nimport { type Input as Other } from '../schemas'\nexport type Props = Input | Other`)
+    expect(await found()).toEqual([])
+    page(`import { LIMIT } from '../limits'\nexport const limit = LIMIT`)
+    const indirect = await found()
+    expect(indirect.map((d) => [d.file, d.line])).toEqual([['modules/home/pages/Welcome.tsx', 2]])
+    expect(indirect[0]!.message).toContain('"../limits", which reaches the server-only "@fellowframework/core" through modules/home/schemas.ts')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -163,4 +188,34 @@ test('external signed webhook routes omit input.body cleanly and enforce FW-ROUT
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('migration analysis skips function bodies, keeps do blocks, and reads truncate as a statement only', () => {
+  const analysis = analyzeMigration(`
+create table plenario_itens (id uuid primary key, tenant_id uuid not null);
+alter table plenario_itens enable row level security;
+alter table plenario_itens force row level security;
+create trigger plenario_sem_truncate before truncate on plenario_itens execute function plenario_recusar();
+grant select, truncate on plenario_itens to someone;
+create or replace function plenario_fechar(p_id uuid) returns void language plpgsql as $fn$
+begin
+  update plenario_itens set situacao = 'fechada' where id = p_id;
+  delete from plenario_itens where id = p_id;
+  truncate plenario_itens;
+end $fn$;
+create function plenario_limpar() returns void language sql begin atomic
+  delete from plenario_itens;
+end;
+do $$
+begin
+  if true then
+    truncate plenario_itens;
+  end if;
+  update plenario_itens set situacao = 'x';
+end $$;
+`)
+  // Only the do block counts: one truncate, one update, both on their own lines.
+  expect(analysis.destructive.map((item) => [item.line, item.statement.includes('truncate')])).toEqual([[16, true]])
+  expect(analysis.dmlTargets.map((item) => [item.action, item.table, item.line])).toEqual([['update', 'plenario_itens', 21]])
+  expect(analysis.rlsTables).toEqual(['plenario_itens'])
 })
