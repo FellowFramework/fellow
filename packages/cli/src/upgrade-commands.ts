@@ -5,6 +5,7 @@ import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
 import { renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
+import { TYPESCRIPT_RANGE, hasTypeApi } from './agent/types'
 import { FELLOW_RANGE } from './generators'
 import { executePlan, type PlannedFile } from './plan'
 import { readLock } from './registry'
@@ -117,7 +118,16 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
         changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${FELLOW_RANGE}"`)
       }
     }
-    if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: `@fellowframework/* dependencies → ${FELLOW_RANGE}` })
+    // TypeScript 7.1 is the native compiler `fellow check` runs and `fellow inspect` asks: an older one is raised.
+    const reasons = changed !== text ? [`@fellowframework/* dependencies → ${FELLOW_RANGE}`] : []
+    for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
+      const range = group.typescript
+      const floor = range ? rangeFloor(range) : null
+      if (!range || !floor || hasTypeApi(floor)) continue
+      changed = changed.replace(`"typescript": "${range}"`, `"typescript": "${TYPESCRIPT_RANGE}"`)
+      reasons.push(`typescript ${range} → ${TYPESCRIPT_RANGE}`)
+    }
+    if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: reasons.join('; ') })
   }
 
   // Installed agent skills follow the framework version: stale skills teach outdated commands.

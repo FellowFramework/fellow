@@ -185,6 +185,21 @@ test('check runs tsc on Bun and reports real type errors', async () => {
   rmSync(join(root, 'typed'), { recursive: true, force: true })
 }, 60_000)
 
+test('check runs the installed TypeScript 7.1: its stricter checks and its new syntax count', async () => {
+  writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, skipLibCheck: true, types: [], target: 'esnext', module: 'preserve', moduleResolution: 'bundler' }, include: ['typed/**/*.ts'] }))
+  mkdirSync(join(root, 'typed'), { recursive: true })
+  // TypeScript 7.1 refuses a constraint that distribution breaks (TS2344), and reads import attributes on ambient modules.
+  writeFileSync(join(root, 'typed/strict.ts'), 'type Show<A extends number, B extends A> = `${B} extends ${A}`\nexport type Issue<A extends number, B extends A> = A extends B ? never : Show<A, B>\n')
+  writeFileSync(join(root, 'typed/text.d.ts'), 'declare module "*" with { type: "text" } { const content: string; export default content }\n')
+  writeFileSync(join(root, 'typed/notes.md'), 'notes\n')
+  writeFileSync(join(root, 'typed/uses.ts'), 'import notes from "./notes.md" with { type: "text" }\nexport const size: number = notes\n')
+  const { result } = await fellow('check')
+  const types = result.diagnostics.filter((d) => d.id.startsWith('TS')).map((d) => `${d.id} ${d.file}`).sort()
+  expect(types).toEqual(['TS2322 typed/uses.ts', 'TS2344 typed/strict.ts'])
+  rmSync(join(root, 'tsconfig.json'))
+  rmSync(join(root, 'typed'), { recursive: true, force: true })
+}, 60_000)
+
 test('make:factory infers fields from the entity when --fields is omitted', async () => {
   expect((await fellow('make:entity', 'tasks.note', '--fields', 'title:string,count:int,notes:text?')).exitCode).toBe(0)
   const fac = await fellow('make:factory', 'tasks.note')

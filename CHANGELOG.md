@@ -3,6 +3,28 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.45 (2026-12-17)
+
+TypeScript 7.1 (stable since today) is the type checker, and agents now ask the compiler for types instead of reading
+files. Run `fellow upgrade`, then `bun install`.
+
+### Features
+
+- **`fellow check` runs the application's TypeScript 7.1**, the native compiler, instead of `bun check`, which on Bun 1.4 accepts code that 7.1 refuses and does not read its new syntax. With an older TypeScript or none, `bun check` is used; `FELLOW_TYPECHECKER=bun|tsc` overrides. New applications depend on `typescript ^7.1.2` (it was `^5.9.0`), `fellow upgrade` raises it and `fellow doctor` reports it. Cost: about 0.12 s more per check.
+- **`fellow inspect <file>`:** the resolved types of what a file exports, from the compiler: signatures, the shapes a route accepts and returns, what a schema produces, documentation and, with `--refs`, every place each symbol is used. `--json` like every command.
+- **`fellow_types` in `fellow mcp`:** the compiler stays open for the session. A check of one file takes about 15 ms and an inspection about 27 ms (a new `fellow_check` takes about 410 ms). With `proposed`, it type checks contents that are not written yet and names what they would break in other files.
+- **`.astro` files are type checked in new Astro sites**, through TypeScript 7.1's content mapper. Content mappers run with Bun, so a machine without Node.js works. See [ADR 0042](packages/core/docs/adr/0042-typescript-7-1-as-the-type-checker.md).
+
+### Fixes
+
+- `fellow check` no longer asks an Astro site for `src/fellow.gen.ts`, and runs `astro sync` first on a site that never ran it, instead of failing every page.
+- `fellow check` runs the `tsc` of the installed `typescript` package, not whatever `node_modules/.bin/tsc` points at.
+- `@fellowframework/vue`: a cast that TypeScript refuses once `.vue` files are typed.
+
+### Not yet
+
+- The inside of `.vue` files is still not type checked: `@vue/content-mapper` is an alpha that fails under Bun (`fellow docs vue`).
+
 ## 1.0.0-alpha.44 (2026-12-17)
 
 Several processes no longer need a cache server: the PostgreSQL the application already has carries real-time channels, the shared

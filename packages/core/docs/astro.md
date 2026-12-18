@@ -151,9 +151,11 @@ does exactly that.
 - **Islands and typed clients.** `src/fellow.gen.ts` emits framework-neutral `routes` / `Routes` (and `api` / `pages`
   when `@fellowframework/vue` or `@fellowframework/react` is installed); from an Astro island, call endpoints with
   `fetch` and share Zod schemas through `@fellowframework/core/contracts`.
-- **Astro 7 & TypeScript 7.1 content mappers.** Tested on Astro 7 under Bun; if `tsconfig.json` configures
-  `@astrojs/ts-content-mapper` under `contentMappers`, `fellow check` automatically runs
-  `tsc --noEmit --runExternalCode`.
+- **`.astro` files are type checked.** New sites declare `@astrojs/ts-content-mapper` under `contentMappers` in
+  `tsconfig.json`, so `fellow check` (TypeScript 7.1, `tsc --noEmit --runExternalCode`) covers the frontmatter and the
+  expressions of pages and components; `fellow_types` does too. The mapper declares `node` as its runtime: Fellow runs
+  it with Bun, so a machine without Node.js works. On a site that never ran `astro sync`, `fellow check` runs it first,
+  because the types of content collections do not exist before. Tested on Astro 7.
 - **Same origin.** Fellow ships no CORS middleware: serve the islands and the endpoints from one origin.
 - **Server limits.** `server.idleTimeout` in `app.ts` and the clean shutdown (`fellow docs deployment`) belong to Fellow's
   Nitro server too: in an Astro site, the server that runs Astro sets its own.

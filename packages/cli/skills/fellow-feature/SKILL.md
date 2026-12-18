@@ -64,6 +64,10 @@ Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make
 Slow or external work goes to a job (`dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
 with every side effect inside `ctx.step`. Handlers run at least once: make them idempotent. Read `bun fellow docs operations`.
 
+Before changing something other code uses, ask the compiler instead of reading files: `bun fellow inspect <file> --refs --json`
+gives the resolved type of every export, the shapes a route accepts and returns, and each place it is used. Over MCP,
+`fellow_types` with `proposed` checks an edit before it is written and names what it would break elsewhere.
+
 Business rules go in `modules/<module>/services`. Routes stay thin. Write the tests named in `acceptance`, including negative cases (no permission, other tenant, invalid input).
 Sensitive changes are audited (`audit: true` on the route, or `audit()` in the service); checks that depend on the record
 (ownership, state) go in `authorize`. Keep the module's isolation test (`make:isolation`) passing: add seeds and bodies for new routes.

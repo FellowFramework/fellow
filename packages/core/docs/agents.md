@@ -182,7 +182,8 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
 | `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |
-| `fellow_check` | Validator, native `bun check` (or TS 7.1 `contentMappers` via `tsc --runExternalCode`) and, with `tests` (optionally `affected`), the test suite | writes to the test database |
+| `fellow_check` | Validator, type checker (the application's TypeScript 7.1+, else `bun check`) and, with `tests` (optionally `affected`), the test suite | writes to the test database |
+| `fellow_types` | The TypeScript compiler kept open. `check`: type errors of the project or of `files`, and of `proposed` contents that are not written yet. `inspect`: resolved types of a file's exports, route shapes, docs and `references` | read |
 | `fellow_test` | Tests: `affected`, `failed`, `task`, files | writes to the test database |
 | `fellow_generate` | A `make:*` generator; only the plan unless `apply` | writes files |
 | `fellow_migrate` | Pending migrations, non-destructive only; plan unless `apply` | writes to the database |
@@ -222,6 +223,37 @@ start: `fellow_search_docs`, `fellow_get_doc`, `fellow_get_quickstart`, `fellow_
 claude mcp add --transport http fellow-docs https://fellow.run/mcp
 ```
 
+## Types from the compiler
+
+With TypeScript 7.1 or newer in the application, agents ask the compiler instead of reading files and guessing:
+
+```bash
+bun fellow inspect modules/records/routes/documents.create.ts --json   # the shapes the route accepts and returns
+bun fellow inspect modules/records/services/routing.ts --symbol moveDocument --refs --json
+```
+
+`inspect` returns every export with its kind, line, resolved type and documentation; for a route, the TypeScript shapes
+of `params`, `query`, `body` and `output` as the client sees them; for a schema, the type it produces; with `--refs`,
+each file and line that uses the symbol. Long types are shortened unless `--full`.
+
+Over MCP the same compiler stays open for the whole session (`fellow_types`), so a question after the first costs
+milliseconds. `action: "check"` with `proposed: [{ file, text }]` type checks contents that are **not written yet**
+against the real project, and reports what they break in other files: an agent can try a signature change before making
+it. Nothing is written, and the proposal is discarded after the answer.
+
+| In `examples/records` (640 files in the program) | Time |
+|---|---|
+| `fellow_check` (a new process: rules and types) | 413 ms |
+| `fellow_types` check, first call (opens the compiler) | 281 ms |
+| `fellow_types` check of the whole project, later calls | 219 ms |
+| `fellow_types` check of one file | 15 ms |
+| `fellow_types` check of a proposed edit | 204 ms |
+| `fellow_types` inspect | 27 ms |
+
+Without TypeScript 7.1 the tool and the command answer `FW-ENV-008` and say what to install. Files read through content
+mappers (`.astro`, `.vue`) are checked too, with Bun running the mapper. Decision and measurements:
+[ADR 0042](adr/0042-typescript-7-1-as-the-type-checker.md).
+
 ## Context budget
 
 `fellow agent:budget` estimates what the project puts in front of a coding agent before its first task, per
@@ -236,7 +268,7 @@ $ fellow agent:budget            # a new `saas` app with every assistant
   claude       always   1.0K   on demand   5.1K
   antigravity  always   1.3K   on demand   6.0K
   codex        always    330   on demand      0
-  fellow mcp     4.4K for 20 tools (declared in .mcp.json: upfront in clients that load every tool, deferred by Claude Code)
+  fellow mcp     4.8K for 21 tools (declared in .mcp.json: upfront in clients that load every tool, deferred by Claude Code)
 ```
 
 The MCP figure is an upper bound: clients that load every tool definition when they connect pay it in every

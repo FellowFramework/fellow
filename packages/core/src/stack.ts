@@ -991,6 +991,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
       ]
     : [
         '- `bun fellow intel --json` / `bun fellow context "<terms>" --pack --json` — inspect stack, contracts and code on demand',
+        '- `bun fellow inspect <file> --refs --json` — resolved types of a file\'s exports and where each is used, from the compiler',
         '- `bun fellow help --json` / `bun fellow docs <topic>` / `bun fellow skills` — live CLI reference and workflows',
         ...(isApi || isReact ? ['- `bun fellow openapi` — OpenAPI 3.2.1 contract derived from routes'] : []),
         ...(answers.database === 'postgres' ? ['- `bun fellow migrate` — apply SQL migrations (`--dry-run` first)'] : []),

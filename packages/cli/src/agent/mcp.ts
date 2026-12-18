@@ -6,6 +6,7 @@ import { FELLOW_VERSION, z } from '@fellowframework/core'
 import type { Subprocess } from 'bun'
 import type { Command } from '../runtime'
 import { listSkills, readSkill } from './skills'
+import { TypeApiUnavailable, openTypes, type TypeService } from './types'
 
 const BIN = join(import.meta.dir, '..', 'bin.ts')
 
@@ -38,6 +39,7 @@ const NARROW: Record<string, string> = {
   fellow_errors: 'Lower `hours`.',
   fellow_dev_status: 'Lower `limit` or pass `errorsOnly: true`.',
   fellow_schema: 'Pass `table` to inspect one table at a time.',
+  fellow_types: 'Pass `symbol`, or `files` to check only some files.',
 }
 
 interface RunOptions {
@@ -57,6 +59,49 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
   const timeoutMs = positiveNumber(process.env.FELLOW_MCP_TIMEOUT_MS, DEFAULT_TIMEOUT_MS)
   const maxChars = positiveNumber(process.env.FELLOW_MCP_MAX_CHARS, DEFAULT_MAX_CHARS)
   const running = new Set<Subprocess>()
+
+  // One TypeScript compiler for the life of the server: the first call opens the project, the next ones reuse it.
+  let types: Promise<TypeService> | undefined
+  const inProject = z.string().min(1).refine((file) => !file.startsWith('/') && !file.split(/[\\/]/).includes('..'), 'Paths are relative to the project root and stay inside it.')
+  const runTypes = async (input: { action: 'check' | 'inspect'; files?: string[]; proposed?: { file: string; text: string }[]; file?: string; symbol?: string; references?: boolean; full?: boolean }) => {
+    const started = performance.now()
+    let parsed: Record<string, unknown>
+    if (input.action === 'inspect' && !input.file) {
+      parsed = { ok: false, command: 'types', exitCode: 2, data: null, diagnostics: [{ id: 'FW-CLI-001', severity: 'error', rule: 'usage', message: 'action=inspect needs `file`.' }] }
+      return { content: [{ type: 'text' as const, text: JSON.stringify(parsed) }], structuredContent: parsed, isError: true }
+    }
+    try {
+      const work = (async () => {
+        const service = await (types ??= openTypes(root))
+        if (input.action === 'inspect') {
+          return { data: await service.inspect(input.file!, { symbol: input.symbol, references: input.references, full: input.full }), diagnostics: [] as unknown[] }
+        }
+        const { diagnostics, ...data } = await service.check({ files: input.files, proposed: input.proposed })
+        return { data, diagnostics }
+      })()
+      const result = await Promise.race([work, new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`The call ran longer than ${timeoutMs} ms and was stopped.`)), timeoutMs).unref())])
+      parsed = { ok: result.diagnostics.length === 0, command: 'types', exitCode: result.diagnostics.length === 0 ? 0 : 1, data: result.data, diagnostics: result.diagnostics }
+    } catch (cause) {
+      // A compiler that failed is not reused: the next call opens a new one.
+      const broken = types
+      types = undefined
+      void broken?.then((service) => service.close()).catch(() => undefined)
+      const diagnostic = cause instanceof TypeApiUnavailable ? cause.diagnostic : { id: 'FW-MCP-001', severity: 'error', rule: 'mcp', message: redact((cause as Error).message) }
+      parsed = { ok: false, command: 'types', exitCode: 3, data: null, diagnostics: [diagnostic] }
+    }
+    try {
+      mkdirSync(logDir, { recursive: true })
+      appendFileSync(join(logDir, 'mcp.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), tool: 'fellow_types', args: [input.action, ...(input.file ? [input.file] : []), ...(input.files ?? []), ...(input.proposed ?? []).map((entry) => `proposed:${entry.file}`)], exitCode: parsed.exitCode, ms: Math.round(performance.now() - started) })}\n`)
+    } catch {
+      // Logging must never break a tool call.
+    }
+    let body = JSON.stringify(parsed)
+    if (body.length > maxChars) {
+      body = truncate(body, 'types', 'fellow_types', maxChars)
+      parsed = JSON.parse(body) as Record<string, unknown>
+    }
+    return { content: [{ type: 'text' as const, text: body }], structuredContent: parsed, isError: parsed.exitCode !== 0 }
+  }
 
   // The child leads its own process group, so killing the group also stops what it started.
   const stop = (child: Subprocess) => {
@@ -208,8 +253,28 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: z.object({}), annotations: readOnly, ...tool }, (_args, ctx) => run('fellow_doctor', ['doctor'], { signal: ctx.mcpReq.signal }))
     server.registerTool(
       'fellow_check',
-      { title: 'Check', description: 'Architecture Validator, native type checker (`bun check`) and optionally tests (which use the test database). Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
+      { title: 'Check', description: 'Architecture Validator, type checker (TypeScript 7.1+ of the application, else `bun check`) and optionally tests (which use the test database). Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
       ({ tests, affected, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(tests && affected ? ['--affected'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_types',
+      {
+        title: 'Types',
+        description:
+          'The TypeScript compiler, kept open: answers in milliseconds after the first call. action=check: type errors of the project, or only of `files`; with `proposed` (file and full text), checks contents that are NOT written yet, so an edit can be tried before it is made, including what it breaks in other files. action=inspect: what `file` exports, with resolved types, the shapes a route accepts and returns, docs and, with references=true, every place each symbol is used. Needs TypeScript 7.1+ in the application.',
+        inputSchema: z.object({
+          action: z.enum(['check', 'inspect']).default('check'),
+          files: z.array(inProject).max(200).optional(),
+          proposed: z.array(z.object({ file: inProject, text: z.string().max(400_000) })).max(20).optional(),
+          file: inProject.optional(),
+          symbol: z.string().regex(/^[A-Za-z_$][\w$]*$/).optional(),
+          references: z.boolean().default(false),
+          full: z.boolean().default(false),
+        }),
+        annotations: readOnly,
+        ...tool,
+      },
+      (input) => runTypes(input),
     )
     server.registerTool(
       'fellow_test',
@@ -335,6 +400,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
   // Keep running until the client closes stdin, then stop whatever is still running.
   await new Promise<void>((resolve) => process.stdin.on('close', resolve))
   for (const child of running) stop(child)
+  await types?.then((service) => service.close()).catch(() => undefined)
 }
 
 /** Every tool returns the CLI's JSON result; its other fields depend on the command. */

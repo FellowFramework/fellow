@@ -67,6 +67,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
     intro: 'Context retrieval, task plans, Evidence Reports, human approvals, official skills, layered `.agents/` / `.claude/` setup, deterministic hooks and the stdio MCP server. See `fellow docs agents`.',
     commands: [
       'context',
+      'inspect',
       'docs',
       'docs:check',
       'test',

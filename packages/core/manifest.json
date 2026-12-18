@@ -124,6 +124,7 @@
       "fellow_knowledge",
       "fellow_doctor",
       "fellow_check",
+      "fellow_types",
       "fellow_test",
       "fellow_generate",
       "fellow_migrate",

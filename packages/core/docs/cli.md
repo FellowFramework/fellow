@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 106 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 107 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -275,6 +275,18 @@ fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>]
 - `--pack` — Return a context pack: excerpts with file, line range and hash, within a token budget.
 - `--budget <value>` — Token budget of the pack. Default: 6000.
 - `--task <value>` — Use the request of a task as the query.
+
+### `fellow inspect`
+
+Resolved types of what a file exports, from the TypeScript compiler: signatures, the shapes a route accepts and returns, and who uses each symbol.
+
+```bash
+fellow inspect <file> [--symbol <name>] [--refs] [--full]
+```
+
+- `--symbol <value>` — Only this export.
+- `--refs` — List where each symbol is used (file and line).
+- `--full` — Do not shorten long types.
 
 ### `fellow docs`
 

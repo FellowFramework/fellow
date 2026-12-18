@@ -11,6 +11,7 @@ import {
 } from '@fellowframework/core/stack'
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
 import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, type UiLocale } from './generators-app'
+import { TYPESCRIPT_RANGE } from './agent/types'
 import { FELLOW_RANGE, moduleFiles } from './generators'
 import { assertIdentifier } from './names'
 import { executePlan, type PlannedFile } from './plan'
@@ -92,7 +93,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
             nitro: '3.0.261211-rc',
-            typescript: '^5.9.0',
+            typescript: TYPESCRIPT_RANGE,
           },
           engines: { bun: '>=1.4.4' },
         },
@@ -377,7 +378,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
             nitro: '3.0.261211-rc',
-            typescript: '^5.9.0',
+            typescript: TYPESCRIPT_RANGE,
           },
           engines: { bun: '>=1.4.4' },
         },
@@ -471,7 +472,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
             '@types/react': '^19.3.0',
             '@types/react-dom': '^19.3.0',
             nitro: '3.0.261211-rc',
-            typescript: '^5.9.0',
+            typescript: TYPESCRIPT_RANGE,
           },
           engines: { bun: '>=1.4.4' },
         },
@@ -517,7 +518,7 @@ React 19.3 application built with [Fellow Framework](https://fellow.run) over In
 bun install
 bun fellow types            # generate src/fellow.gen.ts (api client, routes and pages)
 bun fellow doctor           # verify the environment
-bun fellow check --tests    # architecture rules, types (` + '`bun check`' + `) and tests
+bun fellow check --tests    # architecture rules, types (TypeScript 7.1) and tests
 bun fellow dev              # start React 19.3 + Inertia v3 + Fellow server on one origin
 bun fellow build            # build .output/ (client + server)
 \`\`\`
@@ -705,13 +706,16 @@ function astroFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
             build: 'astro build',
             preview: 'astro preview',
             check: 'fellow docs:check dist',
+            typecheck: 'astro sync && fellow check',
             fellow: 'fellow',
           },
           dependencies,
           devDependencies: {
+            // TypeScript 7.1 reads `.astro` files through this content mapper: `fellow check` covers pages and components.
+            '@astrojs/ts-content-mapper': '^0.2.1',
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
-            typescript: '^5.9.0',
+            typescript: TYPESCRIPT_RANGE,
           },
           engines: { bun: '>=1.4.4' },
         },
@@ -721,7 +725,7 @@ function astroFiles(name: string, workspace: boolean, ask: boolean): PlannedFile
     },
     {
       path: 'tsconfig.json',
-      content: `${JSON.stringify({ extends: 'astro/tsconfigs/strict', include: ['.astro/types.d.ts', '**/*'], exclude: ['dist'] }, null, 2)}\n`,
+      content: `${JSON.stringify({ extends: 'astro/tsconfigs/strict', contentMappers: [{ package: '@astrojs/ts-content-mapper', extensions: ['.astro'] }], include: ['.astro/types.d.ts', '**/*'], exclude: ['dist'] }, null, 2)}\n`,
     },
     {
       path: 'astro.config.ts',

@@ -116,6 +116,9 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(astroDir, 'docs/adr/0001-stack.md'))).toBe(true)
   expect(readFileSync(join(astroDir, 'src/pages/index.astro'), 'utf8')).toContain('<fellow-ask')
   expect(readFileSync(join(astroDir, 'package.json'), 'utf8')).toContain('@fellowframework/ask')
+  // `.astro` files are type checked through TypeScript 7.1's content mapper.
+  expect(JSON.parse(readFileSync(join(astroDir, 'package.json'), 'utf8')).devDependencies).toMatchObject({ typescript: '^7.1.2', '@astrojs/ts-content-mapper': expect.any(String) })
+  expect(JSON.parse(readFileSync(join(astroDir, 'tsconfig.json'), 'utf8')).contentMappers).toEqual([{ package: '@astrojs/ts-content-mapper', extensions: ['.astro'] }])
 
   // React 19.3 + Inertia v3 (`--template react` shorthand maps to `template: 'web', frontend: 'react'`): zero Vue, typed api + lazy .tsx pages, passes validator, native `bun check`, tests and generators
   const reactDir = join(base, 'react')

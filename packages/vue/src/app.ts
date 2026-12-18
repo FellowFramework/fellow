@@ -47,7 +47,7 @@ export function createFellowApp(options: {
     title: options.title,
     progress: options.progress === false ? false : { color: options.progress?.color ?? '#4b5563' },
     resolve: async (name: string) => {
-      if (name === 'fellow/Error') return ErrorPage as DefineComponent
+      if (name === 'fellow/Error') return ErrorPage as unknown as DefineComponent
       const load = index.get(name)
       if (!load) throw new Error(`Page component "${name}" not found. Expected modules/${name.replace('/', '/pages/')}.vue`)
       const module = (await load()) as { default: DefineComponent & { layout?: unknown } }

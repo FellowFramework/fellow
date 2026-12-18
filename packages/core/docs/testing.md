@@ -103,4 +103,4 @@ Success, invalid input (422), anonymous (401), missing permission (403) and cros
 - `fellow test [bun test args]`: runs tests. When `.env.test` exists in the project root, its variables override
   values that Bun loaded from `.env` (while explicit shell overrides like `DATABASE_URL=... fellow test` still win).
   Exit 1 means tests failed (code); exit 3 means they could not run (environment, e.g. database unreachable).
-- `fellow check --tests`: architecture rules, native `bun check` type checker and tests in one command; add `--affected` during agent iteration loops to run only affected tests.
+- `fellow check --tests`: architecture rules, the type checker (TypeScript 7.1 of the application) and tests in one command; add `--affected` during agent iteration loops to run only affected tests.

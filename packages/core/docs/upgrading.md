@@ -29,6 +29,21 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.45
+
+- **TypeScript 7.1 is the type checker.** `fellow check` now runs the `tsc` of the TypeScript installed in the
+  application when it is 7.1 or newer, and `bun check` only with an older TypeScript or none. `fellow upgrade` raises
+  `typescript` to `^7.1.2` in `package.json`; then run `bun install`. `FELLOW_TYPECHECKER=bun` keeps `bun check`.
+- **Expect a few new errors the first time:** TypeScript 7.1 is stricter than 5.9 and than Bun 1.4's `bun check` about
+  conditional types that distribute over a union (`TS2344`). They are real: fix the type, do not silence it.
+- **New for agents:** `fellow inspect <file>` and the MCP tool `fellow_types` (see `fellow docs agents`). Both need
+  TypeScript 7.1; `fellow doctor` says which one is installed.
+- **Astro sites:** to have `.astro` files checked, add `@astrojs/ts-content-mapper` to `devDependencies` and
+  `"contentMappers": [{ "package": "@astrojs/ts-content-mapper", "extensions": [".astro"] }]` to `tsconfig.json`. New
+  sites come with it. `fellow check` no longer asks an Astro site for `src/fellow.gen.ts`.
+- Content mappers run with Bun, not with the machine's Node.js. One that only works on Node (today,
+  `@vue/content-mapper`) fails under `fellow check`: remove it from `tsconfig.json` until it supports Bun.
+
 ## 1.0.0-alpha.44
 
 - **Run `fellow migrate`:** the core migration `0010_cache` adds `fellow_cache`, used only with `FELLOW_CACHE=postgres`.

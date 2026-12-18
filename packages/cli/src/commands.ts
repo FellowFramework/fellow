@@ -6,18 +6,19 @@ import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, dat
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
+import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, openTypes, pathWithBunAsNode, typeScriptBin } from './agent/types'
 import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
 
 
-async function spawn(context: CommandContext, command: string[], capture = false, cwd = context.root) {
+async function spawn(context: CommandContext, command: string[], capture = false, cwd = context.root, env: Record<string, string | undefined> = process.env) {
   const child = Bun.spawn(command, {
     cwd,
     stdout: capture || context.json ? 'pipe' : 'inherit',
     stderr: capture || context.json ? 'pipe' : 'inherit',
     stdin: 'ignore',
-    env: process.env,
+    env,
   })
   const [stdout, stderr] = await Promise.all([
     child.stdout ? new Response(child.stdout as ReadableStream).text() : '',
@@ -44,28 +45,36 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
   }
 }
 
-function hasContentMappers(tsconfigPath: string): boolean {
-  try {
-    const raw = JSON.parse(readFileSync(tsconfigPath, 'utf8')) as { contentMappers?: unknown }
-    return Array.isArray(raw.contentMappers) && raw.contentMappers.length > 0
-  } catch {
-    return false
-  }
+export type TypeChecker = 'tsc' | 'bun'
+
+/**
+ * Which type checker `fellow check` runs. The application's own TypeScript decides, when it is the native compiler
+ * (7.1 or newer): `bun check` is a port that follows it, and until it catches up the two disagree on new syntax and on
+ * stricter checks. Older or missing TypeScript uses `bun check`. `FELLOW_TYPECHECKER=tsc|bun` overrides.
+ */
+export function chooseTypeChecker(version: string | null, override = process.env.FELLOW_TYPECHECKER): TypeChecker {
+  if (override === 'tsc' || override === 'bun') return override
+  return hasTypeApi(version) ? 'tsc' : 'bun'
 }
 
 /**
- * Runs Bun's native multi-core type checker (`bun check`, ported from TypeScript Go), or Go-native
- * `tsc --noEmit --runExternalCode` when `tsconfig.json` declares TypeScript 7.1 `contentMappers`
- * (e.g. `@vue/content-mapper`, `@astrojs/ts-content-mapper`), falling back to `bun --bun tsc --noEmit`
- * when `FELLOW_TYPECHECKER=tsc` or on Bun < 1.4. Never runs on Node.
+ * Type checks the project with `tsc --noEmit` of the application's TypeScript 7.1+ (the native compiler, with
+ * `--runExternalCode` when `tsconfig.json` declares `contentMappers`), or with `bun check`. Never runs on Node.
  * A failed run that yields no parsable diagnostics is reported as an error: an unrunnable checker must never look green.
  */
 export async function typecheck(context: CommandContext, files: string[] = []): Promise<Diagnostic[]> {
   const tsconfig = join(context.root, 'tsconfig.json')
   if (!existsSync(tsconfig)) return []
   const mappers = hasContentMappers(tsconfig)
-  const preferTsc = process.env.FELLOW_TYPECHECKER === 'tsc' || mappers
-  if (!preferTsc && Bun.semver.satisfies(Bun.version, '>=1.4.0')) {
+  const version = installedTypeScript(context.root)
+  // The compiler of the package whose version was read, not whatever `.bin/tsc` points at.
+  const tsc = typeScriptBin(context.root) ?? localBin(context, 'tsc')
+  // Content mappers exist only in tsc; `bun check` cannot read the files they map.
+  const checker = mappers ? 'tsc' : chooseTypeChecker(version)
+  if (checker === 'bun' || !tsc) {
+    if (mappers || (checker === 'tsc' && !tsc)) {
+      return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun add -d typescript@^7.1.2`.' }]
+    }
     // Run from filesystem root with an explicit `-p <abs-tsconfig>` so a `"check"` script in the
     // project's package.json (`"check": "fellow check --tests"`) never shadows Bun's built-in `bun check`.
     const runCwd = parse(context.root).root
@@ -73,12 +82,9 @@ export async function typecheck(context: CommandContext, files: string[] = []): 
     const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, 'check', '--pretty=false', '-p', tsconfig, ...absFiles], true, runCwd)
     return parseTypecheck(exitCode, stdout, stderr, 'bun check -p tsconfig.json', { fromCwd: runCwd, projectRoot: context.root })
   }
-  const tsc = localBin(context, 'tsc')
-  if (!tsc) {
-    return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun install`.' }]
-  }
   const extra = mappers ? ['--runExternalCode'] : []
-  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', ...extra, '--pretty', 'false'], true)
+  const env = mappers ? { ...process.env, PATH: pathWithBunAsNode(context.root) } : process.env
+  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', ...extra, '--pretty', 'false'], true, context.root, env)
   return parseTypecheck(exitCode, stdout, stderr, mappers ? 'bun --bun tsc --noEmit --runExternalCode' : 'bun --bun tsc --noEmit')
 }
 
@@ -146,13 +152,21 @@ export const projectCommands: Command[] = [
       const project = await loadProject(context.root)
       const diagnostics = [...validateProject(project), ...validateAgentLayer(context.root).diagnostics]
       const generated = join(context.root, CLIENT_TYPES_FILE)
-      if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics)) {
+      // An Astro site without modules has no route contracts, so no generated client either.
+      const isAstro = ['astro.config.ts', 'astro.config.mjs', 'astro.config.js'].some((file) => existsSync(join(context.root, file)))
+      if (!(isAstro && project.modules.length === 0) && existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics)) {
         const expected = generateClientTypes(project)
         if (!existsSync(generated) || readFileSync(generated, 'utf8') !== expected) {
           diagnostics.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'The generated client types are out of date with the route contracts.', suggestion: 'Run `fellow types`.' })
         }
       }
-      if (!context.flags['no-types']) diagnostics.push(...(await typecheck(context)))
+      if (!context.flags['no-types']) {
+        // Astro writes the types of content collections and of `astro:*` modules on `astro sync`: a new site has none
+        // yet, and every page would fail for a reason that is not in the code.
+        const astro = isAstro && !existsSync(join(context.root, '.astro', 'types.d.ts')) ? localBin(context, 'astro') : null
+        if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
+        diagnostics.push(...(await typecheck(context)))
+      }
       let tests: TestSummary | undefined
       let environment = false
       if (context.flags.tests) {
@@ -224,6 +238,12 @@ export const projectCommands: Command[] = [
         } catch {}
         checks.push(found ? { name: pkg, status: 'ok', message: 'installed' } : { name: pkg, status: 'fail', message: 'not installed', suggestion: 'Run `bun install`.', environment: true })
       }
+      const typescript = installedTypeScript(context.root)
+      checks.push(
+        hasTypeApi(typescript)
+          ? { name: 'typescript', status: 'ok', message: `TypeScript ${typescript} (native compiler: \`fellow check\` runs it, and \`fellow inspect\` answers from its API).` }
+          : { name: 'typescript', status: 'warn', message: typescript ? `TypeScript ${typescript}: types are checked by \`bun check\`, and \`fellow inspect\` is unavailable.` : 'TypeScript is not installed.', suggestion: 'Run `bun add -d typescript@^7.1.2`.' },
+      )
       // Fellow builds and serves without Vite (ADR 0017); a leftover Vite setup means a second, unsupported toolchain.
       const viteLeftovers = isAstro ? [] : ['vite.config.ts', 'vite.config.js', 'vite.config.mjs'].filter((file) => existsSync(join(context.root, file)))
       if (viteLeftovers.length) checks.push({ name: 'toolchain', status: 'warn', message: `${viteLeftovers.join(', ')} found; Fellow does not use Vite.`, suggestion: 'Remove the Vite config and the vite / @vitejs/* dependencies.' })
@@ -428,6 +448,37 @@ export const projectCommands: Command[] = [
         return { data: { migrations: states }, text: states.map((state) => `${state.status.padEnd(8)} ${state.file}`).join('\n') || 'No migrations.' }
       } finally {
         await closeDb()
+      }
+    },
+  },
+  {
+    name: 'inspect',
+    summary: 'Resolved types of what a file exports, from the TypeScript compiler: signatures, the shapes a route accepts and returns, and who uses each symbol.',
+    usage: 'fellow inspect <file> [--symbol <name>] [--refs] [--full]',
+    options: [
+      { name: 'symbol', type: 'string', description: 'Only this export.' },
+      { name: 'refs', type: 'boolean', description: 'List where each symbol is used (file and line).' },
+      { name: 'full', type: 'boolean', description: 'Do not shorten long types.' },
+    ],
+    async run(context) {
+      const file = requireArg(context, 0, 'file')
+      if (!existsSync(resolve(context.root, file))) throw new UsageError(`File not found: ${file}. Pass a path relative to the project root.`)
+      let types: Awaited<ReturnType<typeof openTypes>> | undefined
+      try {
+        types = await openTypes(context.root)
+        const result = await types.inspect(file, { symbol: typeof context.flags.symbol === 'string' ? context.flags.symbol : undefined, references: !!context.flags.refs, full: !!context.flags.full })
+        const lines = result.symbols.flatMap((symbol) => [
+          `${paint.bold(symbol.name)}  ${symbol.kind}${symbol.line ? `  ${result.file}:${symbol.line}` : ''}`,
+          ...(symbol.doc ? [`  ${symbol.doc.split('\n')[0]}`] : []),
+          ...(symbol.shapes ? Object.entries(symbol.shapes).map(([name, shape]) => `  ${name}: ${shape}`) : [`  ${symbol.type}`]),
+          ...(symbol.references ? [symbol.references.length ? `  used in: ${symbol.references.map((reference) => `${reference.file}:${reference.line}`).join(', ')}` : '  not used elsewhere'] : []),
+        ])
+        return { data: result, text: lines.length ? lines.join('\n') : `${result.file} exports nothing${context.flags.symbol ? ` named ${String(context.flags.symbol)}` : ''}.` }
+      } catch (cause) {
+        if (cause instanceof TypeApiUnavailable) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [cause.diagnostic], text: renderDiagnostics([cause.diagnostic]) }
+        throw cause
+      } finally {
+        await types?.close()
       }
     },
   },

@@ -133,6 +133,12 @@ OpenAPI 3.2.1 with `fellow openapi`, and host on the same origin (or behind a re
 - `src/fellow.gen.ts` matches the route and page contracts (FW-GEN-003): run `fellow types`, or let `dev`/`build` do it.
   `fellow dev` regenerates it when a route file or a page component is added or removed.
 
+## Type checking
+
+Pages and components are `.tsx`: `fellow check` runs the application's TypeScript 7.1 over all of them, props and JSX
+included, with no plugin. `bun fellow inspect <file> --refs` shows the resolved types of what a file exports and where
+each export is used.
+
 ## Rendering and SSR with hydration
 
 By default React pages render in the browser (React 19.3 features including `<ViewTransition>`, `<Fragment ref={...}>`,

@@ -170,6 +170,30 @@ test.skipIf(!process.env.DATABASE_URL)('a cancelled call stops its whole process
   expect(grandchildren()).toEqual([])
 }, 20_000)
 
+test('fellow_types keeps the compiler open: checks, tries an unwritten edit and inspects', async () => {
+  const service = 'modules/records/services/routing.ts'
+  const first = await call('fellow_types')
+  expect(first.body).toMatchObject({ ok: true, command: 'types', exitCode: 0, diagnostics: [] })
+  const again = await call('fellow_types', { files: [service] })
+  expect(again.body.data.warm).toBe(true)
+
+  const before = readFileSync(join(root, service), 'utf8')
+  const tried = await call('fellow_types', { proposed: [{ file: service, text: before.replace('Promise<{ from: string }>', 'Promise<{ from: number }>') }] })
+  expect(tried.isError).toBe(true)
+  expect(tried.body.exitCode).toBe(1)
+  expect(tried.body.diagnostics.some((d: { file: string }) => d.file !== service)).toBe(true)
+  expect(readFileSync(join(root, service), 'utf8')).toBe(before)
+
+  const inspected = await call('fellow_types', { action: 'inspect', file: 'modules/records/routes/documents.create.ts' })
+  expect(inspected.body.data.symbols[0]).toMatchObject({ kind: 'route', shapes: { body: expect.stringContaining('title: string') } })
+  expect((await call('fellow_types', { action: 'inspect' })).body).toMatchObject({ ok: false, exitCode: 2 })
+  // A path that leaves the project is refused before anything runs.
+  const outside = (await client.callTool({ name: 'fellow_types', arguments: { action: 'inspect', file: '../../package.json' } }).catch((error: Error) => ({ isError: true, error }))) as { isError?: boolean }
+  expect(outside.isError).toBe(true)
+  const log = readFileSync(join(root, '.fellow/logs/mcp.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  expect(log.some((entry) => entry.tool === 'fellow_types' && entry.args.includes(`proposed:${service}`))).toBe(true)
+}, 60_000)
+
 test('credentials in URLs are masked, and truncation keeps valid JSON within the limit', () => {
   expect(redact('connect postgres://fellow:s3cret@127.0.0.1:5432/app failed; redis://:pw@cache:6379')).toBe('connect postgres://***@127.0.0.1:5432/app failed; redis://***@cache:6379')
   expect(redact('https://fellow.run/docs')).toBe('https://fellow.run/docs')
@@ -183,7 +207,7 @@ test('credentials in URLs are masked, and truncation keeps valid JSON within the
 test.skipIf(!process.env.DATABASE_URL)('every tool returns the CLI JSON result, never a raw-output fallback', async () => {
   const calls: [string, Record<string, unknown>][] = [
     ['fellow_intel', {}], ['fellow_plan_stack', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
-    ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
+    ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_types', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
     ['fellow_migrate', {}], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
     ['fellow_dev_status', {}], ['fellow_schema', {}],
     ['fellow_task_check', { id: 'no-such-task' }], ['fellow_task_evidence', { id: 'no-such-task', tests: false }],
