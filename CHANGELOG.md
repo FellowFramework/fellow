@@ -9,7 +9,7 @@ Fixes reported by an application built on Fellow. No new concepts.
 
 ### Fixes
 
-- **Migration analysis reads only what the migration runs.** The body of `create function` and `create procedure` is skipped, so `update` and `delete` inside a function no longer raise `FW-MIG-006` or count as destructive; a `do` block is still read. A trigger `before truncate` and `grant truncate` are not destructive statements. `FW-MIG-003` now says that RLS enabled in a loop is not seen.
+- **Migration analysis:** `update` and `delete` inside the body of `create function` or `create procedure` no longer raise `FW-MIG-006` (that code runs later, with the tenant of the caller); a `do` block is still read. A trigger `before truncate` and `grant truncate` are no longer destructive statements; destructive statements inside function bodies still are. `FW-MIG-003` now says that RLS enabled in a loop is not seen.
 - **The `auth.change` approval lists every change.** The reason was cut at six entries, so a task that changed more roles than that showed only some of them to the person approving.
 - **`fellow migrate` and `fellow doctor` work with a role that cannot create tables.** `fellow_migrations` is created only when missing, so the application can run as a role with data privileges only.
 - **`fellow check` sees a page that reaches server code through another file** (`FW-ARCH-004`): before, only `fellow build` refused it.

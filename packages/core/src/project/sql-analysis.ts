@@ -21,9 +21,9 @@ function stripComments(source: string): string {
 const blank = (text: string) => text.replace(/[^\n]/g, ' ')
 
 /**
- * Blanks the body of `create function` and `create procedure`, keeping line numbers. That code does not run when the
- * migration is applied, only when the function is called, with the tenant of the caller. A `do` block does run in the
- * migration, so it stays.
+ * Blanks the body of `create function` and `create procedure`, keeping line numbers. That code runs when the function
+ * is called, with the tenant of the caller, so the tenant check of UPDATE and DELETE (FW-MIG-006) does not apply to
+ * it. A `do` block runs in the migration, so it stays.
  */
 function maskRoutineBodies(sql: string): string {
   const head = /\bcreate\s+(?:or\s+replace\s+)?(?:function|procedure)\b/gi
@@ -65,7 +65,11 @@ const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
 /** Static analysis of a migration. Heuristic by design: it reads SQL text, it does not execute it. */
 export function analyzeMigration(source: string): MigrationAnalysis {
   const globalTables = [...source.matchAll(/--\s*fellow:global\s+([a-z_][a-z0-9_]*)/gi)].map((match) => match[1]!.toLowerCase())
-  const sql = maskRoutineBodies(stripComments(source))
+  // Structure and destructive statements are read from the whole text: a migration can call the function it creates,
+  // so a `drop table` in a function body still needs approval. Only the tenant check of UPDATE and DELETE skips
+  // function bodies, which run later with the tenant of the caller.
+  const sql = stripComments(source)
+  const outsideRoutines = maskRoutineBodies(sql)
   const creates: string[] = []
   const tenantTables: string[] = []
   for (const match of sql.matchAll(new RegExp(String.raw`create\s+table\s+(?:if\s+not\s+exists\s+)?${name}\s*\(([\s\S]*?)\)\s*;`, 'gi'))) {
@@ -92,13 +96,18 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     if (patterns.some((pattern) => pattern.test(statement))) {
       destructive.push({ statement: compact, line })
     }
-    if (!hasTenantSession) {
-      for (const match of statement.matchAll(updateRe)) {
-        dmlTargets.push({ action: 'update', table: match[1]!.toLowerCase(), line, statement: compact })
-      }
-      for (const match of statement.matchAll(deleteRe)) {
-        dmlTargets.push({ action: 'delete', table: match[1]!.toLowerCase(), line, statement: compact })
-      }
+    offset += statement.length + 1
+  }
+  offset = 0
+  for (const statement of hasTenantSession ? [] : outsideRoutines.split(';')) {
+    const leading = statement.length - statement.trimStart().length
+    const line = outsideRoutines.slice(0, offset + leading).split('\n').length
+    const compact = statement.trim().replace(/\s+/g, ' ')
+    for (const match of statement.matchAll(updateRe)) {
+      dmlTargets.push({ action: 'update', table: match[1]!.toLowerCase(), line, statement: compact })
+    }
+    for (const match of statement.matchAll(deleteRe)) {
+      dmlTargets.push({ action: 'delete', table: match[1]!.toLowerCase(), line, statement: compact })
     }
     offset += statement.length + 1
   }

@@ -227,3 +227,39 @@ test('the client sends Idempotency-Key for idempotent routes: same key on a retr
   expect(new Set([sent[0], sent[2], sent[3]]).size).toBe(3)
   expect(sent.slice(4)).toEqual([null, 'mine-1'])
 })
+
+test('idempotency keys: one per request in parallel, kept while the first still runs, dropped on a stored refusal, no randomUUID needed', async () => {
+  const sent: { n: number; key: string | null }[] = []
+  let answer: (n: number) => Response = () => new Response('{"ok":true}')
+  const api = createClient<Record<string, { params: undefined; query: undefined; body: { n: number }; output: { ok: boolean } }>>(
+    { 'docs.create': { method: 'POST', path: '/api/docs', idempotent: true } },
+    {
+      csrfToken: () => 't',
+      fetch: (async (_url: string, init: RequestInit) => {
+        const n = (JSON.parse(String(init.body)) as { n: number }).n
+        sent.push({ n, key: new Headers(init.headers).get('idempotency-key') })
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        return answer(n)
+      }) as never,
+    },
+  )
+  const original = crypto.randomUUID
+  ;(crypto as { randomUUID?: unknown }).randomUUID = undefined
+  try {
+    answer = () => new Response('{"error":{"code":"idempotency.in_progress","message":"x"}}', { status: 409 })
+    await Promise.allSettled([api.call('docs.create', { body: { n: 1 } }), api.call('docs.create', { body: { n: 2 } })])
+    await Promise.allSettled([api.call('docs.create', { body: { n: 1 } }), api.call('docs.create', { body: { n: 2 } })])
+    const keyOf = (n: number) => sent.filter((item) => item.n === n).map((item) => item.key)
+    expect(keyOf(1)[0]).toMatch(/^[0-9a-f]{32}$/)
+    expect(keyOf(1)[1]).toBe(keyOf(1)[0])
+    expect(keyOf(2)[1]).toBe(keyOf(2)[0])
+    expect(keyOf(1)[0]).not.toBe(keyOf(2)[0])
+    // A 409 of the application is stored under the key: sending it again must use a new one.
+    answer = () => new Response('{"error":{"code":"docs.conflict","message":"x"}}', { status: 409 })
+    await api.call('docs.create', { body: { n: 3 } }).catch(() => undefined)
+    await api.call('docs.create', { body: { n: 3 } }).catch(() => undefined)
+    expect(keyOf(3)[0]).not.toBe(keyOf(3)[1])
+  } finally {
+    crypto.randomUUID = original
+  }
+})

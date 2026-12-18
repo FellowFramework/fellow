@@ -214,8 +214,10 @@ begin
   update plenario_itens set situacao = 'x';
 end $$;
 `)
-  // Only the do block counts: one truncate, one update, both on their own lines.
-  expect(analysis.destructive.map((item) => [item.line, item.statement.includes('truncate')])).toEqual([[16, true]])
+  // The tenant check skips function bodies: only the update of the do block counts.
+  // Destructive statements are read everywhere, since a migration can call the function it creates; the trigger and
+  // the grant that only name `truncate` are not among them.
+  expect(analysis.destructive.map((item) => item.statement.slice(0, 28))).toEqual(['delete from plenario_itens w', 'truncate plenario_itens', 'create function plenario_lim', 'do $$ begin if true then tru'])
   expect(analysis.dmlTargets.map((item) => [item.action, item.table, item.line])).toEqual([['update', 'plenario_itens', 21]])
   expect(analysis.rlsTables).toEqual(['plenario_itens'])
 })

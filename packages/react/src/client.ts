@@ -83,9 +83,14 @@ export function createClient<Routes extends Record<string, RouteShape>>(routes: 
     const qs = search.toString()
     return { route, url: `${options.baseUrl ?? ''}${path}${qs ? `?${qs}` : ''}` }
   }
-  // One pending key per route: a retry of the same request (double click, network error) reuses it, so the server
-  // answers with the first response instead of running twice.
-  const pendingKeys = new Map<string, { request: string; key: string }>()
+  // One pending key per request (route, URL and body): a retry of the same request (double click, network error)
+  // reuses it, so the server answers with the first response instead of running twice.
+  const pendingKeys = new Map<string, string>()
+  // `crypto.randomUUID` exists only in secure contexts; a panel served over plain HTTP on a local network has none.
+  const newKey = () =>
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('')
   return {
     url: (id, args = {}) => build(id, args.params, args.query).url,
     async call(id, ...rest) {
@@ -105,20 +110,22 @@ export function createClient<Routes extends Record<string, RouteShape>>(routes: 
         if (token) headers['x-csrf-token'] = token
       }
       // A FormData body cannot be compared with the previous one: it gets a key only when the caller gives it.
+      let pendingRequest: string | undefined
       const automatic = !args.idempotencyKey && route.idempotent === true && route.method !== 'GET' && !(body instanceof FormData)
       if (args.idempotencyKey) headers['idempotency-key'] = args.idempotencyKey
       else if (automatic) {
-        const request = `${url}\n${typeof body === 'string' ? body : ''}`
-        const pending = pendingKeys.get(id)
-        const key = pending?.request === request ? pending.key : crypto.randomUUID()
-        pendingKeys.set(id, { request, key })
+        pendingRequest = `${id}\n${url}\n${typeof body === 'string' ? body : ''}`
+        const key = pendingKeys.get(pendingRequest) ?? newKey()
+        pendingKeys.set(pendingRequest, key)
         headers['idempotency-key'] = key
       }
       const response = await doFetch(url, { method: route.method, headers, body, credentials: 'same-origin', signal: args.signal })
       const text = await response.text()
       const parsed = text ? JSON.parse(text) : null
-      // A refusal the server will repeat for this key (4xx other than a request still running) ends the attempt too.
-      if (automatic && (response.ok || (response.status < 500 && response.status !== 409))) pendingKeys.delete(id)
+      // The server keeps 2xx and 4xx answers under the key, so those end the attempt. The key stays for what a retry
+      // can change: a 5xx (the server released it) and the first request still running.
+      const stillRunning = (parsed as { error?: { code?: string } } | null)?.error?.code === 'idempotency.in_progress'
+      if (pendingRequest && response.status < 500 && !stillRunning) pendingKeys.delete(pendingRequest)
       if (!response.ok) throw new ApiError(response.status, parsed)
       return parsed
     },
