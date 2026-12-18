@@ -12,6 +12,8 @@ test('Web Operations Dashboard is disabled by default (404) and enforces auth + 
   const originalDb = process.env.DATABASE_URL
   delete process.env.DATABASE_URL
   resetEnv()
+  // The registry is per process: start empty whatever test file ran before this one.
+  resetApp()
   try {
     // 1. Disabled by default.
     const disabled = await opsDashboardHandler(new Request('http://localhost/__fellow/ops'), 'html')
