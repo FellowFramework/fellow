@@ -156,7 +156,7 @@ export {
 export { defineFactory, type Factory, type FactoryContext } from './factory'
 export { COMMENTS_PG_SCHEMA, createCommentsHandler, createEdgeAuth, createMemoryCommentStore, safeRedirectPath, type CommentStore, type EdgeAuth, type EdgeAuthOptions, type EdgeComment, type EdgeCommentsHandler, type EdgeCommentsOptions, type EdgeOAuthProvider, type EdgeSession, type EdgeUser } from './edge'
 export { createPostgresCommentStore, ensureCommentsSchema } from './comments-pg'
-export { FELLOW_VERSION } from './version'
+export { BUN_MINIMUM, FELLOW_VERSION, bunIsSupported } from './version'
 export { FELLOW_MANIFEST, explainExitCode, quickstartCommands, type ExitCodeInfo, type FrameworkManifest, type FrameworkPackage, type FrameworkTemplate } from './manifest'
 export {
   ASSISTANT_FILES,

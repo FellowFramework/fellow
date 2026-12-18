@@ -73,6 +73,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ENV-005 | error | A service became unavailable while tests ran (infrastructure failure) |
 | FW-ENV-006 | error | The type checker exited with an error without reporting diagnostics, so types were not verified |
 | FW-ENV-007 | error | Cannot bind a local server port (`EADDRINUSE`, `EACCES` on listen, or `EADDRNOTAVAIL` in `fellow dev` or `fellow registry:serve`; exit 3) |
+| FW-ENV-009 | error | Bun is older than the minimum this release runs on (1.5.0): every command but `doctor`, `help` and `version` stops; exit 3 |
 | FW-ENV-008 | error | Type intelligence is unavailable (`fellow inspect`, `fellow_types`): no `tsconfig.json`, TypeScript missing or older than 7.1, or the file is not in the project; exit 3 |
 | FW-TASK-001 | error | Task plan is malformed or has empty fields |
 | FW-TASK-002 | error | Task plan has an unresolved ambiguity |

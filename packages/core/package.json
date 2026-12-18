@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.46",
+  "version": "1.0.0-alpha.47",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
@@ -68,6 +68,6 @@
     "valibot": "^1.6.0"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   }
 }

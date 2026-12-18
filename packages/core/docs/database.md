@@ -9,7 +9,7 @@ Explicit, parameterized SQL through `Bun.SQL` on **PostgreSQL 19** (including `p
 | **PostgreSQL** | **PostgreSQL 19** (recommended default) | Earlier PostgreSQL releases supporting `FORCE ROW LEVEL SECURITY` (PG 14+) also work; CI and reference apps test PostgreSQL 19.0 |
 | **pgvector** | **`pgvector` 0.8+ on PostgreSQL 19** (`pgvector/pgvector:pg19`) | Recommended image for AI-Agent-First applications needing vector embeddings + HNSW indexes inside the same RLS-protected database |
 | **Database role** | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Mandatory for application connections; `fellow doctor` and `/__fellow/ready` reject superuser / `BYPASSRLS` roles |
-| **SQL driver** | Built-in `Bun.SQL` (**Bun >= 1.4.4**) | Zero external database drivers ([ADR 0016](adr/0016-keep-bun-sql.md)) |
+| **SQL driver** | Built-in `Bun.SQL` (**Bun >= 1.5**) | Zero external database drivers ([ADR 0016](adr/0016-keep-bun-sql.md)) |
 
 ```ts
 import { sql, transaction, useTenant } from '@fellowframework/core'

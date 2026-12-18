@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
-import { FELLOW_VERSION, FellowError, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
+import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
@@ -206,9 +206,9 @@ export const projectCommands: Command[] = [
       type Check = { name: string; status: 'ok' | 'warn' | 'fail'; message: string; suggestion?: string; environment?: boolean }
       const checks: Check[] = []
       checks.push(
-        Bun.semver.satisfies(Bun.version, '>=1.4.4')
+        bunIsSupported(Bun.version)
           ? { name: 'runtime', status: 'ok', message: `Bun ${Bun.version}` }
-          : { name: 'runtime', status: 'fail', message: `Bun ${Bun.version} is too old (Bun.SQL needs 1.4.4, ADR 0016).`, suggestion: 'Upgrade to Bun 1.4.4 or newer: `bun upgrade`.', environment: true },
+          : { name: 'runtime', status: 'fail', message: `Bun ${Bun.version} is too old: Fellow needs Bun ${BUN_MINIMUM} or newer (ADR 0043).`, suggestion: 'Run `bun upgrade`.', environment: true },
       )
       const project = await loadProject(context.root)
       const stack = detectStackFromRoot(context.root, project)

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
+import { BUN_MINIMUM, FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
 import { renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
@@ -93,7 +93,7 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
   const packageFile = join(context.root, 'package.json')
   if (existsSync(packageFile)) {
     const text = readFileSync(packageFile, 'utf8')
-    const json = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> }
+    const json = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; engines?: { bun?: string } }
     let changed = text
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
       for (const [name, range] of Object.entries(group)) {
@@ -126,6 +126,13 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
       if (!range || !floor || hasTypeApi(floor)) continue
       changed = changed.replace(`"typescript": "${range}"`, `"typescript": "${TYPESCRIPT_RANGE}"`)
       reasons.push(`typescript ${range} → ${TYPESCRIPT_RANGE}`)
+    }
+    // The minimum Bun of the application follows the framework's.
+    const engine = json.engines?.bun
+    const engineFloor = engine ? rangeFloor(engine) : null
+    if (engine && engineFloor && Bun.semver.order(engineFloor, BUN_MINIMUM) < 0) {
+      changed = changed.replace(`"bun": "${engine}"`, `"bun": ">=${BUN_MINIMUM}"`)
+      reasons.push(`engines.bun ${engine} → >=${BUN_MINIMUM}`)
     }
     if (changed !== text) plan.push({ path: 'package.json', content: changed, intent: 'update', reason: reasons.join('; ') })
   }

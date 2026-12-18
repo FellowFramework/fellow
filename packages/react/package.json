@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/react",
-  "version": "1.0.0-alpha.46",
+  "version": "1.0.0-alpha.47",
   "description": "Fellow Framework React 19 integration: typed client, forms with shared validation, pages over Inertia v3 and opt-in SSR hydration. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs/react",
@@ -51,6 +51,6 @@
     "react-dom": "^19.3.1"
   },
   "engines": {
-    "bun": ">=1.4.4"
+    "bun": ">=1.5.0"
   }
 }

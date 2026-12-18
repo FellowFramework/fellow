@@ -1,6 +1,6 @@
 # ADR 0016 — Keep Bun.SQL as the PostgreSQL driver
 
-**Status:** accepted. **Date:** 2026-12-03.
+**Status:** accepted; the minimum Bun is now 1.5.0 ([ADR 0043](0043-bun-1-5-minimum.md)). **Date:** 2026-12-03.
 
 ## Context
 The framework runs on Bun.SQL (ADR 0002). Choosing a driver by preference or performance expectation is not enough:

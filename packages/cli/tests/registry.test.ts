@@ -209,7 +209,7 @@ describe('upgrade tools', () => {
   test('upgrade:check finds stale ranges and skills, upgrade rewrites them, vendored modules are left alone', async () => {
     const old = join(base, 'old')
     app(old, { notes: "{ id: 'notes', version: '1.0.0', fellow: '^0.5.0' }" })
-    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellowframework/core': '^0.5.0', '@fellowframework/vue': 'workspace:*' }, devDependencies: { typescript: '^5.9.0' } }, null, 2))
+    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellowframework/core': '^0.5.0', '@fellowframework/vue': 'workspace:*' }, devDependencies: { typescript: '^5.9.0' }, engines: { bun: '>=1.4.4' } }, null, 2))
     mkdirSync(join(old, '.agents/skills/fellow-fix'), { recursive: true })
     writeFileSync(join(old, '.agents/skills/fellow-fix/SKILL.md'), '---\nname: fellow-fix\nfellow: ^0.5.0\n---\nold\n')
 
@@ -225,6 +225,8 @@ describe('upgrade tools', () => {
     expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.0', '@fellowframework/vue': 'workspace:*' })
     // An older TypeScript is raised to the native compiler; 7.1 or newer is left as it is.
     expect(pkg.devDependencies).toEqual({ typescript: '^7.1.2' })
+    // The minimum Bun of the application follows the framework's.
+    expect(pkg.engines).toEqual({ bun: '>=1.5.0' })
     expect((await fellow(old, 'upgrade:check')).exitCode).toBe(0)
 
     // A module installed from a registry belongs to its publisher: reported, never edited.

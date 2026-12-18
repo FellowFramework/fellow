@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FELLOW_MANIFEST, FELLOW_VERSION, explainExitCode, quickstartCommands } from '../src/index'
+import { BUN_MINIMUM, FELLOW_MANIFEST, FELLOW_VERSION, bunIsSupported, explainExitCode, quickstartCommands } from '../src/index'
 
 const packagesDir = join(import.meta.dir, '../..')
 
@@ -60,4 +60,12 @@ test('quickstartCommands and explainExitCode derive from the manifest', () => {
   })
   expect(explainExitCode(FELLOW_MANIFEST, 3)).toContain('Environment not ready')
   expect(explainExitCode(FELLOW_MANIFEST, 99)).toContain('Defined codes: 0, 1, 2, 3, 70.')
+})
+
+test('the minimum Bun is one fact: engines, manifest and the check that refuses an older one', () => {
+  expect(FELLOW_MANIFEST.requirements.bun).toBe(`>=${BUN_MINIMUM}`)
+  expect(bunIsSupported(Bun.version)).toBe(true)
+  expect(bunIsSupported(BUN_MINIMUM)).toBe(true)
+  for (const old of ['1.4.5', '1.4.99', '0.9.0', '1.5.0-canary.1'.replace('1.5', '1.4')]) expect(bunIsSupported(old)).toBe(false)
+  for (const fine of ['1.5.1', '1.6.0', '2.0.0', '1.6.0-canary.3', '1.5.0-debug']) expect(bunIsSupported(fine)).toBe(true)
 })

@@ -11,10 +11,10 @@
 
 The compiled profile builds the production output and then runs `bun build --compile` on it. Copy the executable and
 the `public/` directory next to it together; static assets are served from there. Cross-compile with
-`--target bun-linux-arm64` (any Bun target). Measured on the example application (4 CPUs, linux-x64): startup
-170 ms vs 190 ms, idle memory about 49 MB vs 46 MB, the same throughput (≈77k req/s on health, ≈4.4k vs 4.0k req/s
-on an authenticated tenant-scoped list), and a 104 MB executable. Reproduce with `bun benchmarks/profiles/run.ts`.
-See `fellow docs adr/0012-compiled-profile`.
+`--target bun-linux-arm64` (any Bun target). Measured on the example application with Bun 1.5.0 (linux-x64): startup
+148 ms vs 155 ms, memory after load 97 MB vs 98 MB, the same throughput (≈7.7k req/s on an authenticated
+tenant-scoped list) and a 155 MB executable. It runs with JIT: ahead-of-time compilation was measured and is not used
+yet ([ADR 0043](adr/0043-bun-1-5-minimum.md)). See `fellow docs adr/0012-compiled-profile`.
 
 Migrations and CLI commands are not part of `.output/`: include `modules/` (or run `bun fellow migrate` from a migration step/container before starting new web/worker instances). Production client builds omit source maps by default (`--sourcemap none`); pass `--sourcemap external` only when uploading maps privately to an error tracker, or `--sourcemap linked` for debugging.
 
@@ -23,14 +23,14 @@ Migrations and CLI commands are not part of `.output/`: include `modules/` (or r
 Use a multi-stage Bun image that builds `.output/` and carries `modules/` + `package.json` + `node_modules` (or a dedicated migrate stage) so `bun fellow migrate` and `bun .output/server/index.mjs` run cleanly in the same release image:
 
 ```dockerfile
-FROM oven/bun:1.4-slim AS build
+FROM oven/bun:1.5-slim AS build
 WORKDIR /app
 COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY . .
 RUN bun fellow types && bun fellow build
 
-FROM oven/bun:1.4-slim AS runtime
+FROM oven/bun:1.5-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=build /app/.output ./.output

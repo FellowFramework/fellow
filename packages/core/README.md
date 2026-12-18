@@ -35,7 +35,7 @@ handler inside the tenant's context. The same contract becomes OpenAPI 3.2.1, th
 ## FAQ
 
 ### Does it run on Node.js?
-No. It needs Bun >= 1.4.4: the package ships TypeScript and uses Bun.SQL and other Bun APIs.
+No. It needs Bun >= 1.5: the package ships TypeScript and uses Bun.SQL and other Bun APIs.
 
 ### Do I have to use Zod?
 Zod is the default, compiled on the server with `z.compile`. Route contracts also accept any

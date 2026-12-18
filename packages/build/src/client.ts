@@ -46,7 +46,7 @@ export async function buildClient(root: string, options: { production?: boolean;
     sourcemap,
     publicPath: PUBLIC_BASE,
     naming: { entry: '[name]-[hash].[ext]', chunk: 'chunk-[hash].[ext]', asset: 'assets/[name]-[hash].[ext]' },
-    // Bun 1.5 readiness: never rely on Bun.build defaults for JSX mode or NODE_ENV (both are proposed to change).
+    // Never rely on Bun.build defaults for JSX mode or NODE_ENV: since Bun 1.5 the default is a production build.
     jsx: { development: !production },
     define: vueDefines(production),
     plugins: [publicUrlPlugin(), fontFilePlugin(root, outdir, PUBLIC_BASE), aliasPlugin(root), vuePlugin({ production }), sassPlugin()],

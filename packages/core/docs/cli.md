@@ -1260,8 +1260,8 @@ added automatically.
 | `json` | `jsonb` | a JSON object or array: `z.union([z.record(z.string(), z.json()), z.array(z.json())])` | textarea with JSON |
 
 `json` takes an object or an array, not a bare number or boolean: the database driver cannot bind those to a `jsonb`
-parameter. There is no list of integers: on Bun 1.4.5, from the second run of the same query on, Bun's PostgreSQL client
-reads an empty `integer[]` back as an object instead of `[]`, which the schema would reject (`text[]` and `uuid[]`
+parameter. There is no list of integers: on Bun 1.5.0, from the second run of the same query on, Bun's PostgreSQL client
+reads an `integer[]` back as an object instead of a list, which the schema would reject (`text[]` and `uuid[]`
 come back as lists). Keep such lists in `json` or a child table.
 
 Names come from the entity in English: `records.document` gives the table `records_documents`, the routes

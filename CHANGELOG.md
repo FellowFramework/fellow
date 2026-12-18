@@ -3,6 +3,24 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.47 (2026-12-18)
+
+Bun 1.5, released today, is now the minimum. Run `bun upgrade`, then `fellow upgrade` and `bun install`.
+
+### Breaking
+
+- **Fellow requires Bun 1.5.0 or newer** (it was 1.4.4). `engines.bun` of every package and of new applications is `>=1.5.0`, and `fellow upgrade` raises it in an application. On an older Bun the CLI stops with `FW-ENV-009` (exit 3; `doctor`, `help` and `version` still run) and the server prints the reason and exits with code 1. See [ADR 0043](packages/core/docs/adr/0043-bun-1-5-minimum.md).
+
+### Verified on Bun 1.5.0
+
+- The whole suite, the example application, the three build profiles, server rendering (Vue and React), `fellow dev`, `LISTEN/NOTIFY`, and cache and real time on Redis, Valkey and KiviDB, with no code change.
+- The compiled profile measured again: the deployment guide has the numbers of Bun 1.5.0.
+- Ahead-of-time compilation (`bun compile`) measured on the stable release: 39% less memory and a 25% shorter startup, 4% less throughput, and limits (experimental, one platform, no `.env`) that keep it out of the defaults for now.
+
+### Docs
+
+- The deployment guide builds on `oven/bun:1.5-slim`.
+
 ## 1.0.0-alpha.46 (2026-12-18)
 
 Fixes reported by an application built on Fellow. No new concepts.

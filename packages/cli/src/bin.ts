@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
+import { BUN_MINIMUM, bunIsSupported, configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
 import { findProjectRoot } from '@fellowframework/core/project'
 import { agentCommands } from './agent/commands'
 import { projectCommands, typecheck } from './commands'
@@ -125,6 +125,13 @@ async function main(raw: string[]): Promise<number> {
   // listeners) go to stderr there, still as JSON lines.
   if (json || name === 'mcp') configureLogger({ write: (entry) => console.error(JSON.stringify(entry)) })
   const started = performance.now()
+  // One answer for every command on an old Bun, instead of whatever fails first. `doctor` and `help` still run.
+  if (!bunIsSupported(Bun.version) && name !== 'doctor' && name !== 'help' && name !== 'version' && !head.includes('--version')) {
+    const diagnostic = { id: 'FW-ENV-009', severity: 'error' as const, rule: 'cli', message: `Bun ${Bun.version} is too old: Fellow needs Bun ${BUN_MINIMUM} or newer.`, suggestion: 'Run `bun upgrade`.' }
+    if (json) console.log(JSON.stringify({ ok: false, command: name, exitCode: EXIT.ENVIRONMENT, data: null, diagnostics: [diagnostic] }))
+    else console.error(`error   ${diagnostic.id}\n        ${diagnostic.message}\n        fix: ${diagnostic.suggestion}`)
+    return EXIT.ENVIRONMENT
+  }
   const finish = (result: CommandResult): number => {
     const exitCode = result.exitCode ?? EXIT.OK
     logInvocation(cwd ? resolve(cwd) : null, name, options, exitCode, performance.now() - started)

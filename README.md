@@ -34,7 +34,7 @@ bunx @fellowframework/cli new my-app --template saas
 - Changes: [CHANGELOG](CHANGELOG.md)
 
 > **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
-> The countdown is officially on. Currently on **1.0.0-alpha.46** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
+> The countdown is officially on. Currently on **1.0.0-alpha.47** as we sprint through beta and release candidates toward our landmark **1.0.0** launch on **March 13, 2027** ([Roadmap](ROADMAP.md) · [versioning strategy](packages/core/docs/adr/0013-versioning-strategy.md)). Jump in early, build with your coding agents, and help shape the final 1.0.0 contracts. What is still ahead is listed under [Status](#status).
 
 ## What is Fellow Framework?
 
@@ -84,7 +84,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 
 ## Try it
 
-Requirements: Bun ≥ 1.4.4 and PostgreSQL 19 with a role that is **not** a superuser.
+Requirements: Bun ≥ 1.5 and PostgreSQL 19 with a role that is **not** a superuser.
 
 New application: `bunx @fellowframework/cli stack` (guided) or `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
 
@@ -187,7 +187,7 @@ Three first-class front ends, plus headless APIs. **Vue 3** (`@fellowframework/v
 For performance and for compatibility with AI tooling. Compiled on the server with `z.compile`, Zod makes a Fellow route about 33% faster and lands within about 15% of ArkType, the fastest library measured, while being the cheapest for the type checker that runs on every agent iteration (0.3 s for 150 schemas, against 1.4 s for ArkType and 0.9 s for Valibot). Zod is also what agents know best (about 438 M weekly npm downloads, against 34.5 M for Valibot and 3.1 M for ArkType), what the official MCP SDK is built on, and it emits JSON Schema natively for OpenAPI and MCP tools. Contracts still accept any Standard Schema, so a route can use ArkType or Valibot. Numbers and method: [ADR 0019](packages/core/docs/adr/0019-standard-schema-compiled-zod.md).
 
 ### Does Fellow run on Node.js?
-No. Fellow runs on Bun only (≥ 1.4.4): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.
+No. Fellow runs on Bun only (≥ 1.5): the server is Nitro 3 with the Bun preset, the client is built with `Bun.build`, and the database driver is Bun.SQL. There is no Vite and no Node.js step.
 
 ### How do AI agents use a Fellow project?
 Through `bun fellow mcp` (20 compact-JSON tools for the project map, Stack Advisor, 11-language + 1-hop AST ranked context, live dev server errors via `fellow_dev_status`, read-only PostgreSQL 19 schema/RLS introspection via `fellow_schema`, `.agents/` & `.claude/` validation via `fellow_agent_check`, docs, knowledge, checks and affected tests), already declared in `.mcp.json`; through the CLI with `--json`; and through the documentation shipped inside `@fellowframework/core` (`fellow docs`), the same text published at https://fellow.run/docs and https://fellow.run/llms-full.txt. Before there is a project, the public MCP server at https://fellow.run/mcp searches the docs, plans stacks and gives the commands to start (`claude mcp add --transport http fellow-docs https://fellow.run/mcp`).

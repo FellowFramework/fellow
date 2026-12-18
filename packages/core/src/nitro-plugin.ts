@@ -14,12 +14,18 @@ import { setKnowledge, type KnowledgeParts } from './knowledge'
 import { setOpenApiDocument, type OpenApiDocument } from './openapi'
 import { applyIdleTimeout, beginShutdown, finishShutdown } from './server'
 import { setPageRenderer, setPageShell, type PageRenderer } from './page'
+import { BUN_MINIMUM, bunIsSupported } from './version'
 
 /**
  * Boots the Fellow application inside Nitro, serves pages inside the shell built by @fellowframework/build, and ends
  * cleanly with the server (Nitro's `shutdown` and `close` hooks).
  */
 export default definePlugin(async () => {
+  if (typeof Bun !== 'undefined' && !bunIsSupported(Bun.version)) {
+    // Throwing here would only be logged as an unhandled rejection while the server keeps answering 500: exit instead.
+    console.error(`Fellow needs Bun ${BUN_MINIMUM} or newer; this server runs on Bun ${Bun.version}. Run \`bun upgrade\`.`)
+    process.exit(1)
+  }
   const hooks = useNitroHooks()
   hooks.hook('request', (event) => applyIdleTimeout(event.req))
   hooks.hook('shutdown', beginShutdown)

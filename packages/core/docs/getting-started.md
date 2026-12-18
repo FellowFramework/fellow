@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-- **Runtime:** Bun `>= 1.4.4` (no Node.js, no Vite)
+- **Runtime:** Bun `>= 1.5` (no Node.js, no Vite)
 - **Database:** PostgreSQL `19` (recommended and CI-tested default — `pgvector/pgvector:pg19` with `pgvector` 0.8+, or `postgres:19-alpine`; earlier PostgreSQL `14+` releases with `FORCE ROW LEVEL SECURITY` also work) with a `NOSUPERUSER NOBYPASSRLS` application role
 - **Server & front ends:** Nitro `3` (`3.0.261211-rc`), Vue `3` or React `19.3` over Inertia `v3` (with opt-in SSR hydration), Astro `7+` (`@fellowframework/astro`), Zod `4` (or any Standard Schema)
 

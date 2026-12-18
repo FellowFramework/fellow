@@ -89,7 +89,7 @@ generated client, so a page that calls a route with the wrong body fails where t
 
 What it does not check yet: the `<script setup>` block and the template **inside `.vue` files**. TypeScript 7.1 can read
 them through a content mapper, and `@vue/content-mapper` exists, but it is an alpha (4.0.0-alpha.13 on 2026-12-17) and
-runs only on Node.js: under Bun 1.4.5 every `.vue` file fails with `Failed to generate the virtual code` (the error
+runs only on Node.js: under Bun 1.5.0 every `.vue` file still fails with `Failed to generate the virtual code` (the error
 TypeScript's synchronous API gives under Bun). Fellow runs content
 mappers with Bun and never with Node, so the Vue template does not declare it. Tried with Node, it does find errors in
 both the script and the template; when it runs on Bun, declaring it under `contentMappers` in `tsconfig.json` is all

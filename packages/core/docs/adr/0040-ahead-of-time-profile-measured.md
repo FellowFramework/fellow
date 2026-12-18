@@ -1,6 +1,6 @@
 # ADR 0040 — Ahead-of-time profile: measured, waiting for Bun 1.5
 
-**Status:** accepted (no profile yet). **Date:** 2026-12-17.
+**Status:** accepted (no profile yet); measured again on the stable Bun 1.5.0 in [ADR 0043](0043-bun-1-5-minimum.md), with the same conclusion. **Date:** 2026-12-17.
 
 ## Context
 

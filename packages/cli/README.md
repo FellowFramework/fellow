@@ -44,7 +44,7 @@ Stack Advisor over Streamable HTTP ([agents guide](https://fellow.run/docs/agent
 environment not ready, `70` internal error. They are public API and never renumbered.
 
 ### What does it need?
-Bun >= 1.4.4, plus PostgreSQL 19 with a non-superuser role for database-backed templates (`web`, `saas`, `api` and
+Bun >= 1.5, plus PostgreSQL 19 with a non-superuser role for database-backed templates (`web`, `saas`, `api` and
 `module`, with Vue or React). Static `astro` sites and stateless apps need no database. Reference:
 https://fellow.run/docs/cli
 

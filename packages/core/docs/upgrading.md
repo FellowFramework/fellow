@@ -29,6 +29,17 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.47
+
+- **Bun 1.5 is required.** Run `bun upgrade` first, then `fellow upgrade` (it raises `engines.bun` in `package.json`)
+  and `bun install`. On an older Bun, every command but `doctor`, `help` and `version` stops with `FW-ENV-009`, and the
+  server prints the reason and exits.
+- Docker images: build and run on `oven/bun:1.5-slim`.
+- Bun 1.5 itself changes a few defaults that Fellow already handled (production builds, `Bun.serve` in production
+  mode). In your own tests, `.resolves`, `.rejects` and `toThrow()` on an async function now need `await`.
+- Nothing else changes: the default build is still `.output/`. Ahead-of-time compilation was measured and stays out
+  of the defaults ([ADR 0043](adr/0043-bun-1-5-minimum.md)).
+
 ## 1.0.0-alpha.46
 
 Fixes found by an application in production use. Nothing to change in most applications.
