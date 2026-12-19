@@ -29,6 +29,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.55
+
+- **Live interactive Operations Dashboard:** `/__fellow/ops` now includes rolling-window latency/throughput cards with
+  inline SVG sparklines (backed by a bounded in-process ring buffer and Bun 1.5 `node:diagnostics_channel`), a Live SSE
+  toggle (`GET /__fellow/ops/stream`), and CSRF-protected action buttons (`POST /__fellow/ops/action` for `job.retry`,
+  `job.cancel`, `workflow.cancel`, and `query.cancel`). The HTML response uses a per-response CSP script nonce.
+  No app code changes are required if `opsDashboard: true` is already enabled.
+- **Snapshot shape:** `OpsDashboardSnapshot` adds a `metrics` field (`requests`, `queries`, `jobs`, `outbound`,
+  `diagnosticsChannelActive`).
+
 ## 1.0.0-alpha.54
 
 - **Contract-graph expansion in `fellow context --pack`:** top-ranked items now expand 1-hop contract links

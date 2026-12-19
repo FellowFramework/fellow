@@ -72,6 +72,16 @@ export async function audit(action: string, input: AuditInput = {}): Promise<voi
     log.info('audit', { action, actor, outcome, resource: input.resource, data: input.data })
     return
   }
+  const redactedData = (redact(input.data ?? {}) as Record<string, unknown>) ?? {}
+  // Preserve numeric LLM token counters on ai.run entries (generic `token` key rule still masks all strings).
+  if (action === 'ai.run' && input.data?.usage && typeof input.data.usage === 'object') {
+    const rawUsage = input.data.usage as Record<string, unknown>
+    const usage: Record<string, number> = {}
+    for (const k of ['inputTokens', 'outputTokens', 'totalTokens', 'cost']) {
+      if (typeof rawUsage[k] === 'number' && Number.isFinite(rawUsage[k])) usage[k] = rawUsage[k]
+    }
+    if (Object.keys(usage).length > 0) redactedData.usage = usage
+  }
   const row = {
     tenant_id: tenantId,
     actor,
@@ -81,7 +91,7 @@ export async function audit(action: string, input: AuditInput = {}): Promise<voi
     outcome,
     ip: input.ip ?? null,
     request_id: context?.requestId ?? null,
-    data: (redact(input.data ?? {}) as Record<string, unknown>) ?? {},
+    data: redactedData,
     created_at: new Date().toISOString(),
   }
   try {

@@ -33,6 +33,8 @@ export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/openapi.json', method: 'GET', handler: join(import.meta.dir, 'handlers/openapi.ts') },
   { route: '/__fellow/ops', method: 'GET', handler: join(import.meta.dir, 'handlers/ops.ts') },
   { route: '/__fellow/ops.json', method: 'GET', handler: join(import.meta.dir, 'handlers/ops-json.ts') },
+  { route: '/__fellow/ops/stream', method: 'GET', handler: join(import.meta.dir, 'handlers/ops-stream.ts') },
+  { route: '/__fellow/ops/action', method: 'POST', handler: join(import.meta.dir, 'handlers/ops-action.ts') },
   { route: '/__fellow/files/**', method: 'GET', handler: join(import.meta.dir, 'handlers/files.ts') },
 ]
 

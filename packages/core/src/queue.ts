@@ -10,6 +10,7 @@ import { log } from './logger'
 import { listen, notify } from './notify'
 import { getApp } from './registry'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
+import { recordMetric } from './metrics'
 
 export interface JobContext {
   jobId: string
@@ -210,8 +211,10 @@ async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 's
   )
   const outcome = await finish(row, error)
   if (error) log[outcome === 'dead' ? 'error' : 'warn'](outcome === 'dead' ? 'job.dead' : 'job.retry', { jobId: row.id, job: row.name, attempt: row.attempts, tenantId: row.tenant_id, error })
+  const jobElapsed = performance.now() - started
   instruments.jobs.add(1, { job: row.name, outcome })
-  instruments.jobDuration.record(performance.now() - started, { job: row.name })
+  instruments.jobDuration.record(jobElapsed, { job: row.name })
+  recordMetric('jobs', jobElapsed, { error: Boolean(error) })
   return outcome
 }
 

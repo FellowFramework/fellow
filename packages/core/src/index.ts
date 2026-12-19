@@ -82,17 +82,37 @@ export { toJsonSchema, validate, setZodCompile, type Schema, type StandardSchema
 export { KNOWLEDGE_PATH, knowledgeHandler, knowledgeText, setKnowledge, type KnowledgeOptions, type KnowledgeParts, type KnowledgeSource } from './knowledge'
 export { OPENAPI_PATH, filterOpenApiDocument, getOpenApiDocument, openApiHandler, setOpenApiDocument, type OpenApiDocument, type OpenApiFilter, type OpenApiOptions } from './openapi'
 export {
+  OPS_DASHBOARD_ACTION_PATH,
   OPS_DASHBOARD_JSON_PATH,
   OPS_DASHBOARD_PATH,
+  OPS_DASHBOARD_STREAM_PATH,
   cancelActiveQuery,
   collectOpsSnapshot,
   listActiveQueries,
+  opsDashboardActionHandler,
   opsDashboardHandler,
+  opsDashboardStreamHandler,
   renderOpsDashboardHtml,
+  renderSparklineSvg,
   type ActiveQuery,
+  type OpsActionType,
   type OpsDashboardOptions,
   type OpsDashboardSnapshot,
 } from './ops-dashboard'
+export {
+  METRICS_DEFAULT_WINDOW_MS,
+  METRICS_MAX_SAMPLES,
+  METRICS_SPARKLINE_POINTS,
+  computeSeriesSummary,
+  getMetricsSnapshot,
+  recordMetric,
+  resetMetrics,
+  startDiagnosticsChannelMetrics,
+  stopDiagnosticsChannelMetrics,
+  type MetricSeries,
+  type MetricSummary,
+  type MetricsSnapshot,
+} from './metrics'
 export type { AuditOption, BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
 export { defineRoute, executeRoute, type FellowRoute, type RouteContract, type RouteTypes } from './route'
 export {

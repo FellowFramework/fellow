@@ -4,6 +4,7 @@ import { getContext, runWithContext } from './context'
 import { FellowError } from './errors'
 import { log } from './logger'
 import { instruments } from './telemetry'
+import { recordMetric } from './metrics'
 
 type Row = Record<string, unknown>
 type CancelablePromise<T> = Promise<T> & { cancel?(): void }
@@ -144,11 +145,16 @@ export function sql<T = Row>(strings: TemplateStringsArray, ...values: unknown[]
 /** Queries slower than FELLOW_SLOW_QUERY_MS (default 500) are logged with their text (never their values). */
 async function timed<T>(text: () => string, promise: Promise<T>): Promise<T> {
   const started = performance.now()
+  let failed = false
   try {
     return await promise
+  } catch (cause) {
+    failed = true
+    throw cause
   } finally {
     const ms = performance.now() - started
     instruments.queries.record(ms)
+    recordMetric('queries', ms, { error: failed })
     if (ms > Number(process.env.FELLOW_SLOW_QUERY_MS ?? 500)) log.warn('db.slow_query', { ms: Math.round(ms), query: text().replace(/\s+/g, ' ').trim().slice(0, 500) })
   }
 }

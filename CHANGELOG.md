@@ -3,6 +3,21 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.55 (2026-12-18)
+
+Phase 3 of the four-pillar plan: live interactive operations control plane with zero external dependencies.
+
+### Added
+
+- **In-process metrics ring buffer (`@fellowframework/core`)**: bounded `METRICS_MAX_SAMPLES = 512` collector computing `p50`/`p95`/`p99`, throughput (`perMinute`), error rate, and sparkline samples for `requests`, `queries`, `jobs`, and outbound HTTP via Bun 1.5's `node:diagnostics_channel` (`undici:request:*`).
+- **Live SSE ops stream (`GET /__fellow/ops/stream`)**: auth + permission gated stream disabling Bun's 10 s idle timeout, emitting `: ping` heartbeats and periodic `snapshot` events with clean abort cleanup.
+- **Audited ops actions (`POST /__fellow/ops/action`)**: auth + permission + CSRF gated (session cookies require `x-csrf-token`; bearer tokens exempt) supporting `job.retry`, `job.cancel`, `workflow.cancel`, and `query.cancel`, logged and audited as `ops.action`.
+- **Upgraded `/__fellow/ops` dashboard**: server-rendered inline SVG sparklines, Live SSE toggle, inline Retry/Cancel buttons, and per-response CSP script nonce (`default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-…'; connect-src 'self'`).
+
+### Fixed
+
+- **Tenant-scoped AI run telemetry in `/__fellow/ops`**: queries `fellow_audit_log` through RLS-scoped `sql` (fixing the previous `fellow_audit` table name and missing tenant context), and preserves finite numeric `inputTokens`/`outputTokens`/`totalTokens`/`cost` counters on `ai.run` audit entries while keeping string secret redaction intact.
+
 ## 1.0.0-alpha.54 (2026-12-18)
 
 Phase 2 of the four-pillar plan: zero-bloat contract-graph retrieval, optional `bun:sqlite` hybrid search, and RLS-safe `pgvector` queries.

@@ -283,12 +283,21 @@ export default defineApp({
 })
 ```
 
-- Serves HTML at `GET /__fellow/ops` and the exact same structured snapshot as JSON at `GET /__fellow/ops.json`.
+- Serves HTML at `GET /__fellow/ops`, JSON at `GET /__fellow/ops.json`, a live Server-Sent Events feed at
+  `GET /__fellow/ops/stream`, and audited action controls at `POST /__fellow/ops/action`.
 - **Disabled by default (404)** and **never public**: every request requires authentication (`401`) and the configured
   permission (default `fellow.ops.view`; `403` denials are recorded in the audit log).
-- Displays runtime/PostgreSQL 19 RLS role health, queue depths, live workers, dead jobs, durable workflows, cron
-  schedules, recent error groups, installed modules and (for tenant-scoped viewers) audit hash-chain integrity —
-  strictly operational metadata, never raw job payloads, cookies or secrets.
+- **Zero-dependency live metrics**: collects rolling-window `p50`/`p95`/`p99`, throughput (`perMinute`), and error rate
+  for HTTP requests, DB queries, background jobs, and outbound HTTP via Bun 1.5's `node:diagnostics_channel`
+  (`undici:request:*`) inside bounded in-process ring buffers (`METRICS_MAX_SAMPLES = 512`), rendered as inline SVG
+  sparklines.
+- **Hardened controls**: HTML ships with a per-response CSP script nonce (`default-src 'none'; style-src 'unsafe-inline';
+  script-src 'nonce-…'; connect-src 'self'`). `POST /__fellow/ops/action` enforces `x-csrf-token` on session cookies
+  (bearer tokens exempt), validates a strict allow-list (`job.retry`, `job.cancel`, `workflow.cancel`, `query.cancel`),
+  logs `ops.action`, and writes an audit entry for tenant-scoped actors.
+- Displays runtime/PostgreSQL 19 RLS role health, active DB queries, AI run/token totals, queue depths, live workers,
+  dead jobs, durable workflows, cron schedules, recent error groups, installed modules and (for tenant-scoped viewers)
+  audit hash-chain integrity — strictly operational metadata, never raw job payloads, cookies or secrets.
 
 ## Backups
 

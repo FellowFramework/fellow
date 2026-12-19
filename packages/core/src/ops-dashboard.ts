@@ -1,26 +1,36 @@
 import { audit, verifyAuditChain, type AuditVerification } from './audit'
 import { resolveAuth } from './auth'
-import { hasPermission, runWithContext, type Identity } from './context'
-import { dbHealth, getPool, type DbHealth } from './db'
+import { HEARTBEAT_MS } from './broadcast'
+import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
+import { dbHealth, getPool, sql, type DbHealth } from './db'
 import { listErrorGroups, type ErrorGroup } from './error-groups'
 import { FellowError, errors, toErrorBody } from './errors'
 import { installedModules } from './lifecycle'
+import { log } from './logger'
+import { getMetricsSnapshot, type MetricSummary, type MetricsSnapshot } from './metrics'
 import { clientIp } from './middleware'
 import { escapeHtml } from './page'
-import { listJobs, queueStats, type QueueStats } from './queue'
+import { cancelJob, listJobs, queueStats, retryJob, type QueueStats } from './queue'
 import { getApp } from './registry'
 import { listSchedules } from './schedule'
+import { timingSafeEqual } from './session'
 import { FELLOW_VERSION } from './version'
-import { listWorkflows, type WorkflowRow } from './workflow'
+import { cancelWorkflow, listWorkflows, type WorkflowRow } from './workflow'
 
 export const OPS_DASHBOARD_PATH = '/__fellow/ops'
 export const OPS_DASHBOARD_JSON_PATH = '/__fellow/ops.json'
+export const OPS_DASHBOARD_STREAM_PATH = '/__fellow/ops/stream'
+export const OPS_DASHBOARD_ACTION_PATH = '/__fellow/ops/action'
+
+export type OpsActionType = 'job.retry' | 'job.cancel' | 'workflow.cancel' | 'query.cancel'
+
+const ALLOWED_OPS_ACTIONS = new Set<OpsActionType>(['job.retry', 'job.cancel', 'workflow.cancel', 'query.cancel'])
 
 /** `opsDashboard` in `defineApp`: built-in auth-protected Web Operations Dashboard. Off unless enabled. */
 export interface OpsDashboardOptions {
-  /** Enable `/__fellow/ops` and `/__fellow/ops.json`. Default: true when an object is provided. */
+  /** Enable `/__fellow/ops`, `/__fellow/ops.json`, `/__fellow/ops/stream`, and `/__fellow/ops/action`. Default: true when an object is provided. */
   enabled?: boolean
-  /** Permission required to view the dashboard. Default: `'fellow.ops.view'`. Never public. */
+  /** Permission required to view and operate the dashboard. Default: `'fellow.ops.view'`. Never public. */
   permission?: string
   /** Window in hours for recent error groups. Default: 24. */
   hours?: number
@@ -33,6 +43,7 @@ export interface OpsDashboardSnapshot {
   hours: number
   viewer: { subject: string; tenantId: string | null }
   database: (DbHealth & { configured: boolean }) | { configured: false; ok: false }
+  metrics: MetricsSnapshot
   queues: QueueStats[]
   workers: { id: string; host: string; queues: string[]; heartbeatAt: string }[]
   deadJobs: { id: string; name: string; queue: string; attempts: number; lastError: string | null }[]
@@ -120,11 +131,15 @@ function resolveOpsConfig(): { permission: string; hours: number } | null {
   }
 }
 
-async function authorizeOps(request: Request, requestId: string, ip?: string): Promise<{ identity: Identity; hours: number }> {
+async function authorizeOps(
+  request: Request,
+  requestId: string,
+  ip?: string,
+): Promise<{ identity: Identity; session?: SessionInfo; hours: number }> {
   const config = resolveOpsConfig()
   if (!config) throw errors.notFound('ops.disabled', 'Operations dashboard is not enabled for this application.')
   const resolvedIp = clientIp(request, ip ?? (request as Request & { ip?: string }).ip)
-  const { identity } = await resolveAuth(request, { ip: resolvedIp })
+  const { identity, session } = await resolveAuth(request, { ip: resolvedIp })
   if (!identity) throw errors.unauthenticated()
   if (!hasPermission(identity, config.permission)) {
     if (getApp().auditDenials !== false && identity.tenantId) {
@@ -134,7 +149,7 @@ async function authorizeOps(request: Request, requestId: string, ip?: string): P
     }
     throw errors.forbidden(config.permission)
   }
-  return { identity, hours: config.hours }
+  return { identity, session, hours: config.hours }
 }
 
 /** Collects an operational snapshot (metadata only, never secrets or raw job payloads). */
@@ -147,6 +162,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
     next: entry.next.toISOString(),
   }))
   const registeredModules = getApp().modules.map((m) => ({ id: m.id, version: m.version, status: 'registered' }))
+  const metrics = getMetricsSnapshot()
 
   if (!process.env.DATABASE_URL) {
     return {
@@ -156,6 +172,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
       hours,
       viewer: { subject: identity.subject, tenantId: identity.tenantId },
       database: { configured: false, ok: false },
+      metrics,
       queues: [],
       workers: [],
       deadJobs: [],
@@ -224,13 +241,13 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
         auditChain = await runWithContext({ requestId: crypto.randomUUID(), identity, tenantId: identity.tenantId }, () => verifyAuditChain())
       } catch {}
       try {
-        const [aiRow] = (await runWithContext({ requestId: crypto.randomUUID(), identity, tenantId: identity.tenantId }, () =>
-          getPool()`
+        const [aiRow] = await runWithContext({ requestId: crypto.randomUUID(), identity, tenantId: identity.tenantId }, () =>
+          sql<{ count: number; tokens: string | number }>`
             select count(*)::int as count, coalesce(sum(coalesce((data->'usage'->>'totalTokens')::bigint, 0)), 0)::bigint as tokens
-            from fellow_audit
+            from fellow_audit_log
             where action = 'ai.run' and created_at >= now() - make_interval(hours => ${hours})
           `,
-        )) as { count: number; tokens: string | number }[]
+        )
         if (aiRow) aiRuns = { count: aiRow.count, tokens: Number(aiRow.tokens) }
       } catch {}
     }
@@ -246,6 +263,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
     hours,
     viewer: { subject: identity.subject, tenantId: identity.tenantId },
     database: { ...health, configured: true },
+    metrics,
     queues,
     workers,
     deadJobs,
@@ -267,8 +285,34 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
   }
 }
 
-/** Renders the self-contained, zero-script-dependency Operations Dashboard HTML. Every dynamic field is escaped. */
-export function renderOpsDashboardHtml(s: OpsDashboardSnapshot): string {
+/** Renders a pure server-side inline SVG sparkline with zero external assets. */
+export function renderSparklineSvg(values: number[], label: string): string {
+  const safeLabel = escapeHtml(label)
+  const clean = values.filter((v) => Number.isFinite(v) && v >= 0)
+  if (clean.length === 0) {
+    return `<svg class="spark" viewBox="0 0 120 28" role="img" aria-label="${safeLabel} (no samples)"><line x1="2" y1="24" x2="118" y2="24" stroke="currentColor" stroke-opacity="0.25" stroke-width="1"/></svg>`
+  }
+  const max = Math.max(...clean, 1)
+  const min = Math.min(...clean, 0)
+  const span = Math.max(max - min, 0.001)
+  const points =
+    clean.length === 1
+      ? `2,${(24 - ((clean[0]! - min) / span) * 20).toFixed(1)} 118,${(24 - ((clean[0]! - min) / span) * 20).toFixed(1)}`
+      : clean
+          .map((value, index) => {
+            const x = 2 + (index / (clean.length - 1)) * 116
+            const y = 24 - ((value - min) / span) * 20
+            return `${x.toFixed(1)},${y.toFixed(1)}`
+          })
+          .join(' ')
+  return `<svg class="spark" viewBox="0 0 120 28" role="img" aria-label="${safeLabel}"><title>${safeLabel}</title><polyline fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" points="${points}"/></svg>`
+}
+
+/** Renders the self-contained Operations Dashboard HTML with inline SVG sparklines, CSP nonce script, SSE live updates and CSRF-protected actions. */
+export function renderOpsDashboardHtml(
+  s: OpsDashboardSnapshot,
+  options: { nonce?: string; csrfToken?: string } = {},
+): string {
   const totalReady = s.queues.reduce((sum, q) => sum + q.ready, 0)
   const totalDead = s.queues.reduce((sum, q) => sum + q.dead, 0)
   const totalErrors = s.errors.reduce((sum, e) => sum + e.count, 0)
@@ -285,6 +329,14 @@ export function renderOpsDashboardHtml(s: OpsDashboardSnapshot): string {
       ? `<span class="badge ok">valid (${s.auditChain.entries} entries)</span>`
       : `<span class="badge err">BROKEN at ${escapeHtml(s.auditChain.brokenAt?.id ?? '?')} (${escapeHtml(s.auditChain.brokenAt?.reason ?? '')})</span>`
 
+  const metricCard = (title: string, m: MetricSummary) => `
+    <div class="card">
+      <div class="meta">${escapeHtml(title)} (${Math.round(s.metrics.windowMs / 60_000)}m)</div>
+      <div class="kpi">${m.p95.toFixed(1)} ms <span class="meta">p95</span></div>
+      ${renderSparklineSvg(m.samples, `${title} latency sparkline`)}
+      <div class="meta">p50 ${m.p50.toFixed(1)} · p99 ${m.p99.toFixed(1)} ms · ${m.perMinute.toFixed(1)}/min · ${m.errorRate.toFixed(1)}% err</div>
+    </div>`
+
   const table = (headers: string[], rows: string[][], empty: string) =>
     rows.length === 0
       ? `<p class="dim">${escapeHtml(empty)}</p>`
@@ -292,28 +344,36 @@ export function renderOpsDashboardHtml(s: OpsDashboardSnapshot): string {
           .map((r) => `<tr>${r.map((cell) => `<td>${cell}</td>`).join('')}</tr>`)
           .join('')}</tbody></table>`
 
+  const nonceAttr = options.nonce ? ` nonce="${escapeHtml(options.nonce)}"` : ''
+  const csrfMeta = options.csrfToken ? `<meta name="fellow-ops-csrf" content="${escapeHtml(options.csrfToken)}">` : ''
+
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${csrfMeta}
 <title>Operations · Fellow Framework</title>
 <style>
-:root{color-scheme:light dark;--fg:#18181b;--bg:#fafafa;--card:#fff;--border:#e4e4e7;--muted:#71717a;--ok:#15803d;--warn:#b45309;--err:#b91c1c}
-@media(prefers-color-scheme:dark){:root{--fg:#f4f4f5;--bg:#09090b;--card:#18181b;--border:#27272a;--muted:#a1a1aa;--ok:#4ade80;--warn:#fbbf24;--err:#f87171}}
+:root{color-scheme:light dark;--fg:#18181b;--bg:#fafafa;--card:#fff;--border:#e4e4e7;--muted:#71717a;--ok:#15803d;--warn:#b45309;--err:#b91c1c;--accent:#2563eb}
+@media(prefers-color-scheme:dark){:root{--fg:#f4f4f5;--bg:#09090b;--card:#18181b;--border:#27272a;--muted:#a1a1aa;--ok:#4ade80;--warn:#fbbf24;--err:#f87171;--accent:#60a5fa}}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--fg);line-height:1.45}
-main{max-width:72rem;margin:0 auto;padding:1.5rem}
+main{max-width:74rem;margin:0 auto;padding:1.5rem}
 header{display:flex;flex-wrap:wrap;gap:.75rem;align-items:baseline;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:1rem;margin-bottom:1.5rem}
 h1{font-size:1.35rem;margin:0}h2{font-size:1rem;margin:0 0 .75rem}
 .meta{font-size:.82rem;color:var(--muted)}.dim{color:var(--muted);font-size:.88rem}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.75rem;margin-bottom:1.5rem}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.75rem;margin-bottom:1rem}
 .card{background:var(--card);border:1px solid var(--border);border-radius:.5rem;padding:1rem;margin-bottom:1rem}
-.kpi{font-size:1.5rem;font-weight:700;margin:.25rem 0}
+.kpi{font-size:1.4rem;font-weight:700;margin:.2rem 0}
+.spark{display:block;width:100%;height:2rem;color:var(--accent);margin:.25rem 0}
 .badge{display:inline-block;padding:.15rem .5rem;border-radius:999px;font-size:.75rem;font-weight:600;border:1px solid var(--border)}
 .badge.ok{color:var(--ok);border-color:var(--ok)}.badge.warn{color:var(--warn);border-color:var(--warn)}.badge.err{color:var(--err);border-color:var(--err)}
+button.ops-btn{font:inherit;font-size:.75rem;padding:.2rem .55rem;border-radius:.35rem;border:1px solid var(--border);background:transparent;color:var(--fg);cursor:pointer}
+button.ops-btn:hover{border-color:var(--accent)}button.ops-btn:disabled{opacity:.5;cursor:not-allowed}
 table{width:100%;border-collapse:collapse;font-size:.86rem}th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);vertical-align:top}
 th{color:var(--muted);font-weight:600}code{font-family:ui-monospace,SFMono-Regular,monospace;font-size:.82rem}
 a{color:inherit}
+#ops-toast{font-size:.8rem;min-height:1.2rem;margin-bottom:.75rem;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -323,31 +383,46 @@ a{color:inherit}
       <h1>Fellow Operations</h1>
       <div class="meta">Fellow <code>${escapeHtml(s.fellow)}</code> · Bun <code>${escapeHtml(s.bun)}</code> · ${dbBadge} · Audit ${auditBadge}</div>
     </div>
-    <div class="meta">Updated ${escapeHtml(s.generatedAt)} · <a href="${OPS_DASHBOARD_PATH}">Refresh</a> · <a href="${OPS_DASHBOARD_JSON_PATH}">JSON</a></div>
+    <div class="meta">
+      <span id="ops-live-status" class="badge dim">snapshot</span>
+      <button type="button" id="ops-live-toggle" class="ops-btn">Live SSE</button>
+      Updated <span id="ops-updated">${escapeHtml(s.generatedAt)}</span> ·
+      <a href="${OPS_DASHBOARD_PATH}">Refresh</a> ·
+      <a href="${OPS_DASHBOARD_JSON_PATH}">JSON</a>
+    </div>
   </header>
+  <div id="ops-toast" aria-live="polite"></div>
 
   <section class="grid">
-    <div class="card"><div class="meta">Live workers</div><div class="kpi">${s.workers.length}</div><div class="meta">${totalReady} job(s) ready</div></div>
-    <div class="card"><div class="meta">Dead jobs</div><div class="kpi">${totalDead}</div><div class="meta"><code>fellow queue:retry --dead</code></div></div>
-    <div class="card"><div class="meta">Errors (${s.hours}h)</div><div class="kpi">${s.errors.length}</div><div class="meta">${totalErrors} occurrence(s)</div></div>
-    <div class="card"><div class="meta">Workflows / Schedules</div><div class="kpi">${s.workflows.length} / ${s.schedules.length}</div><div class="meta">${s.modules.length} module(s)</div></div>
-    <div class="card"><div class="meta">Active DB Queries</div><div class="kpi">${s.activeQueries.length}</div><div class="meta">${s.aiRuns ? `${s.aiRuns.count} AI run(s) · ${s.aiRuns.tokens} tok` : 'AI audit n/a'}</div></div>
+    <div class="card"><div class="meta">Live workers</div><div class="kpi" id="kpi-workers">${s.workers.length}</div><div class="meta" id="kpi-ready">${totalReady} job(s) ready</div></div>
+    <div class="card"><div class="meta">Dead jobs</div><div class="kpi" id="kpi-dead">${totalDead}</div><div class="meta"><code>fellow queue:retry --dead</code></div></div>
+    <div class="card"><div class="meta">Errors (${s.hours}h)</div><div class="kpi" id="kpi-errors">${s.errors.length}</div><div class="meta" id="kpi-errors-total">${totalErrors} occurrence(s)</div></div>
+    <div class="card"><div class="meta">Workflows / Schedules</div><div class="kpi" id="kpi-workflows">${s.workflows.length} / ${s.schedules.length}</div><div class="meta">${s.modules.length} module(s)</div></div>
+    <div class="card"><div class="meta">Active DB Queries</div><div class="kpi" id="kpi-queries">${s.activeQueries.length}</div><div class="meta" id="kpi-ai">${s.aiRuns ? `${s.aiRuns.count} AI run(s) · ${s.aiRuns.tokens} tok` : 'AI audit n/a'}</div></div>
+  </section>
+
+  <section class="grid">
+    ${metricCard('HTTP Requests', s.metrics.requests)}
+    ${metricCard('DB Queries', s.metrics.queries)}
+    ${metricCard('Jobs', s.metrics.jobs)}
+    ${metricCard('Outbound HTTP', s.metrics.outbound)}
   </section>
 
   <section class="card">
     <h2>Active Database Queries</h2>
     ${table(
-      ['PID', 'Duration (ms)', 'State', 'Wait Event', 'Query'],
+      ['PID', 'Duration (ms)', 'State', 'Wait Event', 'Query', 'Action'],
       s.activeQueries.map((q) => [
         `<code>${q.pid}</code>`,
         q.durationMs >= 1000 ? `<span class="badge warn">${q.durationMs}</span>` : String(q.durationMs),
         `<code>${escapeHtml(q.state)}</code>`,
         `<code>${escapeHtml(q.waitEvent ?? '-')}</code>`,
         `<code>${escapeHtml(q.query)}</code>`,
+        `<button type="button" class="ops-btn" data-ops-action="query.cancel" data-ops-id="${escapeHtml(String(q.pid))}">Cancel</button>`,
       ]),
       'No active non-idle queries.',
     )}
-    <p class="meta" style="margin-top:.5rem">Cancel a runaway query with <code>fellow ops:cancel &lt;pid&gt;</code>.</p>
+    <p class="meta" style="margin-top:.5rem">Diagnostics channel: <code>${s.metrics.diagnosticsChannelActive ? 'active' : 'inactive'}</code> · CLI fallback: <code>fellow ops:cancel &lt;pid&gt;</code>.</p>
   </section>
 
   <section class="card">
@@ -389,13 +464,14 @@ a{color:inherit}
   <section class="card">
     <h2>Dead Jobs</h2>
     ${table(
-      ['ID', 'Job', 'Queue', 'Attempts', 'Last Error'],
+      ['ID', 'Job', 'Queue', 'Attempts', 'Last Error', 'Action'],
       s.deadJobs.map((j) => [
         `<code>${escapeHtml(j.id)}</code>`,
         `<code>${escapeHtml(j.name)}</code>`,
         `<code>${escapeHtml(j.queue)}</code>`,
         String(j.attempts),
         escapeHtml(j.lastError ?? '-'),
+        `<button type="button" class="ops-btn" data-ops-action="job.retry" data-ops-id="${escapeHtml(j.id)}">Retry</button>`,
       ]),
       'No dead jobs.',
     )}
@@ -404,7 +480,7 @@ a{color:inherit}
   <section class="card">
     <h2>Durable Workflows</h2>
     ${table(
-      ['ID', 'Workflow', 'Status', 'Version', 'Wake At', 'Updated'],
+      ['ID', 'Workflow', 'Status', 'Version', 'Wake At', 'Updated', 'Action'],
       s.workflows.map((w) => [
         `<code>${escapeHtml(w.id)}</code>`,
         `<code>${escapeHtml(w.name)}</code>`,
@@ -412,6 +488,9 @@ a{color:inherit}
         String(w.version),
         escapeHtml(w.wakeAt ?? '-'),
         escapeHtml(w.updatedAt),
+        ['completed', 'failed', 'cancelled'].includes(w.status)
+          ? '<span class="dim">-</span>'
+          : `<button type="button" class="ops-btn" data-ops-action="workflow.cancel" data-ops-id="${escapeHtml(w.id)}">Cancel</button>`,
       ]),
       'No workflows recorded.',
     )}
@@ -433,34 +512,241 @@ a{color:inherit}
     <p class="meta" style="margin-top:.75rem">Modules: ${s.modules.map((m) => `<code>${escapeHtml(m.id)}@${escapeHtml(m.version)}</code> (${escapeHtml(m.status)})`).join(' · ') || 'none'}</p>
   </section>
 </main>
+<script${nonceAttr}>
+(() => {
+  const toast = document.getElementById('ops-toast');
+  const csrfMeta = document.querySelector('meta[name="fellow-ops-csrf"]');
+  const csrf = csrfMeta ? csrfMeta.getAttribute('content') : '';
+  const liveBtn = document.getElementById('ops-live-toggle');
+  const liveStatus = document.getElementById('ops-live-status');
+  let es = null;
+
+  const setText = (id, text) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(text);
+  };
+
+  if (liveBtn) {
+    liveBtn.addEventListener('click', () => {
+      if (es) {
+        es.close();
+        es = null;
+        liveBtn.textContent = 'Live SSE';
+        if (liveStatus) { liveStatus.textContent = 'snapshot'; liveStatus.className = 'badge dim'; }
+        return;
+      }
+      es = new EventSource('${OPS_DASHBOARD_STREAM_PATH}');
+      liveBtn.textContent = 'Pause SSE';
+      if (liveStatus) { liveStatus.textContent = 'connecting'; liveStatus.className = 'badge warn'; }
+      es.addEventListener('snapshot', (ev) => {
+        try {
+          const s = JSON.parse(ev.data);
+          setText('ops-updated', s.generatedAt);
+          setText('kpi-workers', s.workers.length);
+          setText('kpi-ready', s.queues.reduce((sum, q) => sum + q.ready, 0) + ' job(s) ready');
+          setText('kpi-dead', s.queues.reduce((sum, q) => sum + q.dead, 0));
+          setText('kpi-errors', s.errors.length);
+          setText('kpi-errors-total', s.errors.reduce((sum, e) => sum + e.count, 0) + ' occurrence(s)');
+          setText('kpi-workflows', s.workflows.length + ' / ' + s.schedules.length);
+          setText('kpi-queries', s.activeQueries.length);
+          if (s.aiRuns) setText('kpi-ai', s.aiRuns.count + ' AI run(s) · ' + s.aiRuns.tokens + ' tok');
+          if (liveStatus) { liveStatus.textContent = 'live'; liveStatus.className = 'badge ok'; }
+        } catch {}
+      });
+      es.onerror = () => {
+        if (liveStatus) { liveStatus.textContent = 'reconnecting'; liveStatus.className = 'badge err'; }
+      };
+    });
+  }
+
+  document.addEventListener('click', async (ev) => {
+    const target = ev.target;
+    if (!(target instanceof HTMLButtonElement)) return;
+    const action = target.getAttribute('data-ops-action');
+    const id = target.getAttribute('data-ops-id');
+    if (!action || !id) return;
+    target.disabled = true;
+    try {
+      const headers = { 'content-type': 'application/json' };
+      if (csrf) headers['x-csrf-token'] = csrf;
+      const res = await fetch('${OPS_DASHBOARD_ACTION_PATH}', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action, id }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (toast) toast.textContent = res.ok ? 'Done: ' + action + ' ' + id : 'Error: ' + (body?.error?.message || res.status);
+    } catch (err) {
+      if (toast) toast.textContent = 'Request failed: ' + String(err);
+    } finally {
+      target.disabled = false;
+    }
+  });
+})();
+</script>
 </body>
 </html>
 `
+}
+
+function errorResponse(cause: unknown, requestId: string): Response {
+  const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
+  return Response.json(
+    toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId),
+    { status: error.status, headers: error.headers },
+  )
 }
 
 /** `GET /__fellow/ops` (HTML) or `GET /__fellow/ops.json` (JSON): auth + permission gated operational dashboard. */
 export async function opsDashboardHandler(request: Request, format: 'html' | 'json' = 'html', options: { ip?: string } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   try {
-    const { identity, hours } = await authorizeOps(request, requestId, options.ip)
+    const { identity, session, hours } = await authorizeOps(request, requestId, options.ip)
     const snapshot = await collectOpsSnapshot(identity, hours)
     const headers: Record<string, string> = {
       'cache-control': 'private, no-store',
       'x-robots-tag': 'noindex',
     }
     if (format === 'json') return Response.json(snapshot, { headers })
-    return new Response(renderOpsDashboardHtml(snapshot), {
+    const nonce = crypto.randomUUID().replace(/-/g, '')
+    return new Response(renderOpsDashboardHtml(snapshot, { nonce, csrfToken: session?.csrf }), {
       headers: {
         ...headers,
         'content-type': 'text/html; charset=utf-8',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'`,
       },
     })
   } catch (cause) {
-    const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
+    return errorResponse(cause, requestId)
+  }
+}
+
+/** `GET /__fellow/ops/stream`: auth + permission gated Server-Sent Events stream of live operational snapshots. */
+export async function opsDashboardStreamHandler(
+  request: Request,
+  options: { ip?: string; intervalMs?: number; heartbeatMs?: number } = {},
+): Promise<Response> {
+  const requestId = crypto.randomUUID()
+  try {
+    const { identity, hours } = await authorizeOps(request, requestId, options.ip)
+    ;(request as Request & { runtime?: { bun?: { server?: { timeout(req: Request, seconds: number): void } } } }).runtime?.bun?.server?.timeout(request, 0)
+    const encoder = new TextEncoder()
+    const intervalMs = Math.max(1_000, Math.min(60_000, options.intervalMs ?? 5_000))
+    const heartbeatMs = Math.max(1_000, options.heartbeatMs ?? HEARTBEAT_MS)
+    let closed = false
+    let pollTimer: ReturnType<typeof setInterval> | undefined
+    let pingTimer: ReturnType<typeof setInterval> | undefined
+    let inFlight = false
+
+    const close = () => {
+      if (closed) return
+      closed = true
+      clearInterval(pollTimer)
+      clearInterval(pingTimer)
+      request.signal.removeEventListener('abort', close)
+    }
+
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (chunk: string) => {
+          if (closed) return
+          try {
+            controller.enqueue(encoder.encode(chunk))
+          } catch {
+            close()
+          }
+        }
+        const pushSnapshot = async () => {
+          if (closed || inFlight) return
+          inFlight = true
+          try {
+            const snapshot = await collectOpsSnapshot(identity, hours)
+            send(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
+          } catch {
+            send('event: error\ndata: {"error":"snapshot_failed"}\n\n')
+          } finally {
+            inFlight = false
+          }
+        }
+        request.signal.addEventListener('abort', close, { once: true })
+        await pushSnapshot()
+        if (closed) return
+        pollTimer = setInterval(() => {
+          void pushSnapshot()
+        }, intervalMs)
+        pingTimer = setInterval(() => send(': ping\n\n'), heartbeatMs)
+      },
+      cancel() {
+        close()
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'private, no-cache, no-transform',
+        connection: 'keep-alive',
+        'x-accel-buffering': 'no',
+        'x-robots-tag': 'noindex',
+      },
+    })
+  } catch (cause) {
+    return errorResponse(cause, requestId)
+  }
+}
+
+/** `POST /__fellow/ops/action`: auth + permission + CSRF gated, audited operational action endpoint. */
+export async function opsDashboardActionHandler(request: Request, options: { ip?: string } = {}): Promise<Response> {
+  const requestId = crypto.randomUUID()
+  try {
+    if (request.method !== 'POST') {
+      throw new FellowError('ops.method_not_allowed', 'Use POST for operations actions.', { status: 405, headers: { allow: 'POST' } })
+    }
+    const { identity, session } = await authorizeOps(request, requestId, options.ip)
+    if (session) {
+      const token = request.headers.get('x-csrf-token') ?? request.headers.get('x-xsrf-token')
+      if (!token || !timingSafeEqual(token, session.csrf)) throw errors.csrf()
+    }
+    let body: { action?: unknown; id?: unknown }
+    try {
+      body = (await request.json()) as { action?: unknown; id?: unknown }
+    } catch {
+      throw new FellowError('request.malformed_body', 'Request body is not valid JSON.', { status: 400 })
+    }
+    const action = typeof body?.action === 'string' ? (body.action as OpsActionType) : null
+    const id = typeof body?.id === 'string' || typeof body?.id === 'number' ? String(body.id).trim() : ''
+    if (!action || !ALLOWED_OPS_ACTIONS.has(action)) {
+      throw new FellowError('ops.invalid_action', 'Unsupported operations action.', { status: 400 })
+    }
+    if (!id) {
+      throw new FellowError('ops.invalid_id', 'Action target id is required.', { status: 400 })
+    }
+
+    let result: unknown
+    if (action === 'job.retry') {
+      result = { retried: await retryJob(id) }
+    } else if (action === 'job.cancel') {
+      result = { cancelled: await cancelJob(id) }
+    } else if (action === 'workflow.cancel') {
+      await cancelWorkflow(id)
+      result = { cancelled: true }
+    } else {
+      if (!/^\d+$/.test(id)) throw new FellowError('ops.invalid_pid', 'Process id (pid) must be a positive integer.', { status: 400 })
+      result = await cancelActiveQuery(Number(id))
+    }
+
+    log.info('ops.action', { requestId, action, targetId: id, actor: identity.subject, tenantId: identity.tenantId })
+    if (identity.tenantId) {
+      await runWithContext({ requestId, identity, tenantId: identity.tenantId }, () =>
+        audit('ops.action', { outcome: 'success', resource: { type: 'ops_action', id }, data: { action } }),
+      ).catch(() => {})
+    }
     return Response.json(
-      toErrorBody(error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error, requestId),
-      { status: error.status, headers: error.headers },
+      { ok: true, action, id, result },
+      { headers: { 'cache-control': 'private, no-store', 'x-robots-tag': 'noindex' } },
     )
+  } catch (cause) {
+    return errorResponse(cause, requestId)
   }
 }

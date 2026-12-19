@@ -13,6 +13,7 @@ import { assertModuleAccess, assertModuleEnabled } from './lifecycle'
 import { recordError } from './error-groups'
 import { completeIdempotencyKey, releaseIdempotencyKey, reserveIdempotencyKey, type IdempotencyOptions, type Reservation } from './idempotency'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
+import { recordMetric } from './metrics'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -185,8 +186,10 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   return withRemoteParent(request.headers.get('traceparent'), () =>
     withSpan(`${contract.method} ${contract.path}`, { 'http.request.method': request.method, 'http.route': contract.path, 'fellow.route': contract.id, 'fellow.request_id': requestId }, async (span) => {
       const response = await execute()
+      const elapsed = performance.now() - started
       span.setAttribute('http.response.status_code', response.status)
-      instruments.requests.record(performance.now() - started, { route: contract.id, status: response.status })
+      instruments.requests.record(elapsed, { route: contract.id, status: response.status })
+      recordMetric('requests', elapsed, { error: response.status >= 500 })
       return response
     }, SpanKind.SERVER),
   )
