@@ -8,10 +8,11 @@ No AI provider is required or assumed.
 
 | Step | Command | What it guarantees |
 |---|---|---|
-| Understand | `fellow context <terms> --pack` | Minimal context with traceable origin (file, line range, hash) within a token budget |
+| Understand | `fellow context <terms> --pack [--semantic]` | Minimal context with traceable origin (file, line range, hash) expanded across contract links and optional `bun:sqlite` RRF embeddings |
+| Simulate | `fellow simulate --patch <json>` | Validate proposed file edits in an isolated sandbox before touching disk (`FW-*` diagnostics, approvals, affected tests) |
 | Plan | `fellow task:new "<request>"` then `fellow task:check <id>`; for a small change, `fellow task:new "<request>" --module <id> --test "<test>"` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
 | Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
-| Verify | `fellow check --tests --affected`, `fellow dev:status`, `fellow schema` | Architecture, types, affected tests, live dev errors and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
+| Verify | `fellow check --tests --affected`, `fellow dev:status`, `fellow schema`, `fellow db:explain`, `fellow db:query` | Architecture, types, affected tests, live dev errors, read-only SQL debugging (disabled in production) and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
 | Report | `fellow task:evidence <id>` | Evidence Report built from verifiable facts |
 | Approve | `fellow approve <action> <target>` (a person) | High-risk actions are bound to a human decision |
 

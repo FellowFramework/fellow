@@ -148,4 +148,10 @@ To enable **server-side rendering with React 19 `hydrateRoot` hydration** on fir
 (or export `createFellowSsr({ pages, layout, wrap, title })` from `src/ssr.tsx` using `@fellowframework/react/ssr`).
 For lightweight static HTML without hydration or `--preset static` exports, declare `document` on `definePage` (`fellow docs pages`).
 
-Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`.
+## Streaming AI responses
+
+Consume SSE streams from `agent.stream()` + `toSseResponse()` with the `useAiStream(url, options)` hook from
+`@fellowframework/react/ai`. It uses POST `fetch()` + `ReadableStream` with automatic `x-csrf-token` headers and
+`stop()` abort handling (`fellow docs ai`).
+
+Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`, `fellow docs ai`.

@@ -37,7 +37,7 @@ export interface DocsOptions {
 /** Reading order. A guide that is not listed still appears, under "More": new docs need no change here. */
 export const DOCS_GROUPS: [label: string, slugs: string[]][] = [
   ['Start', ['getting-started', 'conventions', 'principles']],
-  ['Build', ['modules', 'routes', 'pages', 'database', 'services', 'auth', 'tenancy', 'knowledge', 'testing']],
+  ['Build', ['modules', 'routes', 'pages', 'database', 'services', 'auth', 'tenancy', 'knowledge', 'ai', 'testing']],
   ['Front ends', ['vue', 'react', 'astro']],
   ['Agents and CLI', ['agents', 'cli', 'diagnostics']],
   ['Operate', ['operations', 'deployment', 'dependencies']],
@@ -72,15 +72,25 @@ export function readTopic(slug: string, root?: string): string | null {
   return existsSync(file) ? readFileSync(file, 'utf8') : null
 }
 
-const plain = (markdown: string) => markdown.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim()
+const plain = (markdown: string) =>
+  markdown
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/(\*+|`)/g, '')
+    .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:!?]|$)/g, '$1$2')
+    .replace(/\s+/g, ' ')
+    .trim()
 
 function describe(slug: string, markdown: string): Pick<DocsTopic, 'slug' | 'title' | 'description'> {
   const title = /^#\s+(.+)$/m.exec(markdown)?.[1]?.trim() ?? slug
-  const paragraph = markdown
+  const withoutFences = markdown.replace(/```[\s\S]*?```/g, '')
+  const candidates = withoutFences
     .split(/\n{2,}/)
     .map((block) => block.trim())
-    .find((block) => block && !/^(#|```|\||[-*] |\d+\. |>)/.test(block))
-  const text = plain(paragraph ?? '')
+    .filter((block) => block && !/^(#|\||[-*] |\d+\. |>)/.test(block))
+  // Prefer a standalone prose sentence; only keep a lead-in paragraph (with trailing colon stripped) when none comes first.
+  const firstProse = candidates[0] ?? ''
+  const raw = !plain(firstProse).endsWith(':') ? firstProse : firstProse.replace(/:\s*$/, '.')
+  const text = plain(raw)
   return { slug, title: plain(title), description: text.length > 180 ? `${text.slice(0, 177).replace(/\s+\S*$/, '')}…` : text }
 }
 

@@ -103,4 +103,10 @@ first visits, set `ssr: true` in `app.ts` (or export `createFellowSsr({ pages, l
 using `@fellowframework/vue/ssr`). For lightweight static HTML without hydration or `--preset static` exports, declare
 `document` on `definePage`: see `fellow docs pages` and `fellow docs adr/0018-document-and-static-export`.
 
-Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`.
+## Streaming AI responses
+
+Consume SSE streams from `agent.stream()` + `toSseResponse()` with the `useAiStream(url, options)` composable from
+`@fellowframework/vue/ai`. It uses POST `fetch()` + `ReadableStream` with automatic `x-csrf-token` headers and
+`stop()` abort handling (`fellow docs ai`).
+
+Read next: `fellow docs pages`, `fellow docs routes`, `fellow docs auth`, `fellow docs ai`.

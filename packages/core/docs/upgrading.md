@@ -29,6 +29,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.56
+
+- Documentation and `@fellowframework/astro` polish: `ai` now appears under **Build** instead of **More**, card
+  descriptions preserve identifier underscores (`FELLOW_CACHE`, `fellow_jobs`), `getting-started.md` opens with a
+  plain-language intro and 2-minute quickstart, `ai.md` / `ADR 0045` reference `fellow_audit_log`, and `vue.md`,
+  `react.md`, and `agents.md` link to the latest streaming AI and safe SQL tools.
+
 ## 1.0.0-alpha.55
 
 - **Live interactive Operations Dashboard:** `/__fellow/ops` now includes rolling-window latency/throughput cards with

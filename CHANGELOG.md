@@ -3,6 +3,19 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.56 (2026-12-18)
+
+Clearer onboarding documentation and cleaner doc navigation/descriptions in `@fellowframework/astro`.
+
+### Changed
+
+- **`@fellowframework/astro` doc grouping & descriptions**: moved `ai` from the fallback `More` group into `Build`, preserved underscores inside identifiers (fixing `FELLOW_CACHE` / `fellow_jobs` rendering as `FELLOWCACHE` / `fellowjobs` in card descriptions and `llms.txt`), and skipped colon-terminated intro lead-ins when building card summaries.
+- **Onboarding & cross-links (`packages/core/docs`)**: `getting-started.md` now opens with what Fellow gives you and a 2-minute quickstart before version tables; `agents.md` lists `fellow simulate`, `db:explain`, `db:query`, and `context --semantic`; `vue.md` and `react.md` document `useAiStream`; `ai.md` links to `/docs/operations`.
+
+### Fixed
+
+- Updated remaining `fellow_audit` references in `ai.md` and `ADR 0045` to the real table name `fellow_audit_log`.
+
 ## 1.0.0-alpha.55 (2026-12-18)
 
 Phase 3 of the four-pillar plan: live interactive operations control plane with zero external dependencies.

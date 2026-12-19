@@ -1,25 +1,29 @@
 # Getting started
 
-## Supported versions
+Fellow is a full-stack TypeScript framework on **Bun 1.5**, **Nitro 3**, **TypeScript 7.1**, and **PostgreSQL 19** built so **people and AI coding agents work safely in the same codebase**. Out of the box you get modular routes and pages (Vue 3, React 19, Astro, or headless API), sessions/CSRF, multi-tenant row-level security, queues, durable workflows, a live ops dashboard, OpenAPI, MCP, and an audited AI SDK (`@fellowframework/core/ai`) — with one explicit way to write each thing and deterministic verification on every change.
 
-- **Runtime:** Bun `>= 1.5` (no Node.js, no Vite)
-- **Database:** PostgreSQL `19` (recommended and CI-tested default — `pgvector/pgvector:pg19` with `pgvector` 0.8+, or `postgres:19-alpine`; earlier PostgreSQL `14+` releases with `FORCE ROW LEVEL SECURITY` also work) with a `NOSUPERUSER NOBYPASSRLS` application role
-- **Server & front ends:** Nitro `3` (`3.0.261211-rc`), Vue `3` or React `19.3` over Inertia `v3` (with opt-in SSR hydration), Astro `7+` (`@fellowframework/astro`), Zod `4` (or any Standard Schema)
+## Your first 2 minutes
 
-Unsure which template, database or services fit your project? Start with the Stack Advisor (interactive in a terminal, or `--json` for coding agents):
-
-```bash
-bunx @fellowframework/cli stack --write stack.json
-bunx @fellowframework/cli new records --stack stack.json
-```
-
-Or scaffold directly from a template:
+Start directly from a template (or let the Stack Advisor pick the right database, services, and front end):
 
 ```bash
 bunx @fellowframework/cli new records                    # web template (default)
 cd records && bun install && cp .env.example .env
 fellow migrate && fellow dev
 ```
+
+Unsure which template, database or services fit your project? Run the Stack Advisor (interactive in a terminal, or `--json` for coding agents):
+
+```bash
+bunx @fellowframework/cli stack --write stack.json
+bunx @fellowframework/cli new records --stack stack.json
+```
+
+## Supported versions
+
+- **Runtime:** Bun `>= 1.5` (no Node.js, no Vite)
+- **Database:** PostgreSQL `19` (recommended and CI-tested default — `pgvector/pgvector:pg19` with `pgvector` 0.8+, or `postgres:19-alpine`; earlier PostgreSQL `14+` releases with `FORCE ROW LEVEL SECURITY` also work) with a `NOSUPERUSER NOBYPASSRLS` application role
+- **Server & front ends:** Nitro `3` (`3.0.261211-rc`), Vue `3` or React `19.3` over Inertia `v3` (with opt-in SSR hydration), Astro `7+` (`@fellowframework/astro`), Zod `4` (or any Standard Schema)
 
 ## Templates
 

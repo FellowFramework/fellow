@@ -1,5 +1,7 @@
 # Authentication and authorization
 
+Server-side sessions with CSRF, signed bearer tokens, service API keys, OIDC/SSO, external JWKS/userinfo authenticators, and per-request role expansion — ready out of the box without extra auth packages.
+
 ## Identities
 
 An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It comes from one of:
