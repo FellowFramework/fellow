@@ -1,14 +1,40 @@
 import { audit, type AuditOutcome } from './audit'
+import { cache } from './cache'
 import { getContext, hasPermission, runAsTenant, type Identity } from './context'
 import { FellowError, errors } from './errors'
 import { log, redact } from './logger'
 import { consumeQuota, defineQuota, type QuotaDefinition } from './quota'
-import { validate, type Schema } from './validation'
+import { toJsonSchema, validate, type Schema } from './validation'
 
 export interface AiUsage {
   inputTokens: number
   outputTokens: number
   totalTokens: number
+  /** Provider-reported monetary cost when available (e.g. OpenRouter `usage.cost`). */
+  cost?: number
+  /** Unmodified usage payload returned by the last provider step. */
+  raw?: Record<string, unknown>
+}
+
+/** Error thrown when an AI run fails after partial execution, preserving spent `usage` and `steps`. */
+export class AiRunError extends FellowError {
+  readonly usage: AiUsage
+  readonly steps: number
+  readonly provider: string
+  readonly model: string
+
+  constructor(
+    code: string,
+    message: string,
+    meta: { status?: number; cause?: unknown; usage: AiUsage; steps: number; provider: string; model: string; details?: unknown },
+  ) {
+    super(code, message, { status: meta.status, cause: meta.cause, details: meta.details })
+    this.name = 'AiRunError'
+    this.usage = meta.usage
+    this.steps = meta.steps
+    this.provider = meta.provider
+    this.model = meta.model
+  }
 }
 
 export interface AiMessage {
@@ -92,24 +118,34 @@ export interface AiAgentConfig {
   timeoutMs?: number
   /** Automatically redact prompts, tool arguments and outputs in logs/audit. Default: true. */
   redact?: boolean
+  /** Fail over to the next provider when a model/endpoint returns HTTP 404 (e.g. unavailable model). Default: true. */
+  failoverOnNotFound?: boolean
+  /** TTL in seconds for the atomic replay lock preventing concurrent double-execution of approved tools. Default: 300. */
+  approvalLockTtlSeconds?: number
 }
 
-export interface AiRunOptions {
+export interface AiRunOptions<TOutput = unknown> {
   identity?: Identity | null
   tenantId?: string | null
   /** Tool names explicitly approved by a human for this run. */
   approvedTools?: string[]
   /** Optional callback to approve sensitive tool calls interactively. */
   onApproval?: (pending: AiPendingApproval) => Promise<boolean> | boolean
+  /** Optional atomic claim hook for approved tool digests (defaults to `cache.add`). Return false to reject replays. */
+  claimApproval?: (key: string, ttlSeconds: number) => Promise<boolean>
+  /** Optional schema to parse and validate the final text as structured JSON output. */
+  output?: Schema<TOutput>
   /** Optional custom quota check hook (used by tests without a database). */
   quotaCheck?: (input: { name: string; tenantId: string; limit: number; period: QuotaDefinition['period']; tokens: number }) => Promise<void> | void
   /** Optional audit hook override (used by tests without a database). */
   onAudit?: (entry: { action: string; outcome: AuditOutcome; data: Record<string, unknown> }) => Promise<void> | void
 }
 
-export interface AiRunResult {
+export interface AiRunResult<TOutput = unknown> {
   status: 'completed' | 'awaiting-approval'
   text: string
+  /** Validated structured result when `options.output` is provided and the run completed. */
+  data?: TOutput
   steps: number
   toolCalls: { name: string; ok: boolean; status: 'executed' | 'awaiting-approval' | 'denied' | 'error' }[]
   usage: AiUsage
@@ -121,6 +157,7 @@ export interface AiRunResult {
 
 const DEFAULT_MAX_STEPS = 5
 const DEFAULT_TIMEOUT_MS = 30_000
+const DEFAULT_APPROVAL_LOCK_TTL_SECONDS = 300
 const DEFAULT_QUOTA_PERIOD: QuotaDefinition['period'] = 'day'
 
 export function createAiProvider(config: AiProvider): AiProvider {
@@ -132,15 +169,29 @@ export function defineAiTool<TInput, TOutput>(tool: AiTool<TInput, TOutput>): Ai
   return tool
 }
 
-function isRetryableProviderError(cause: unknown): boolean {
-  if (cause instanceof FellowError) return cause.status === 429 || cause.status >= 500
+function isRetryableProviderError(cause: unknown, failoverOnNotFound: boolean): boolean {
+  if (cause instanceof FellowError) return cause.status === 429 || cause.status >= 500 || (failoverOnNotFound && cause.status === 404)
   if (cause && typeof cause === 'object') {
     const status = (cause as { status?: unknown }).status
-    if (typeof status === 'number') return status === 429 || status >= 500
+    if (typeof status === 'number') return status === 429 || status >= 500 || (failoverOnNotFound && status === 404)
     const name = (cause as { name?: unknown }).name
     if (name === 'TimeoutError' || name === 'AbortError') return true
   }
   return cause instanceof TypeError
+}
+
+function safeToolJsonSchema(schema: Schema): Record<string, unknown> {
+  try {
+    return toJsonSchema(schema)
+  } catch {
+    return { type: 'object', properties: {} }
+  }
+}
+
+function parseJsonOutput(text: string): unknown {
+  const trimmed = text.trim()
+  const fenced = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmed)
+  return JSON.parse(fenced ? fenced[1]! : trimmed)
 }
 
 /**
@@ -196,7 +247,7 @@ export function openaiCompatibleProvider(config: {
       }
       const payload = (await response.json()) as {
         choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] } }[]
-        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }
+        usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost?: number; [key: string]: unknown }
       }
       const message = payload.choices?.[0]?.message
       const toolCalls: AiToolCall[] = (message?.tool_calls ?? [])
@@ -213,6 +264,7 @@ export function openaiCompatibleProvider(config: {
         })
       const inputTokens = payload.usage?.prompt_tokens ?? 0
       const outputTokens = payload.usage?.completion_tokens ?? 0
+      const cost = typeof payload.usage?.cost === 'number' && Number.isFinite(payload.usage.cost) ? payload.usage.cost : undefined
       return {
         text: message?.content ?? '',
         toolCalls,
@@ -220,6 +272,8 @@ export function openaiCompatibleProvider(config: {
           inputTokens,
           outputTokens,
           totalTokens: payload.usage?.total_tokens ?? inputTokens + outputTokens,
+          ...(cost !== undefined && { cost }),
+          ...(payload.usage && { raw: payload.usage }),
         },
       }
     },
@@ -238,24 +292,38 @@ function normalizeUsage(raw: Partial<AiUsage> | undefined, fallbackInput: number
   const inputTokens = Math.max(0, raw?.inputTokens ?? fallbackInput)
   const outputTokens = Math.max(0, raw?.outputTokens ?? fallbackOutput)
   const totalTokens = Math.max(inputTokens + outputTokens, raw?.totalTokens ?? 0)
-  return { inputTokens, outputTokens, totalTokens }
+  const cost = typeof raw?.cost === 'number' && Number.isFinite(raw.cost) ? raw.cost : undefined
+  return {
+    inputTokens,
+    outputTokens,
+    totalTokens,
+    ...(cost !== undefined && { cost }),
+    ...(raw?.raw && { raw: raw.raw }),
+  }
 }
 
 /**
  * Defines a multi-tenant, audited, quota-enforced AI agent built on Fellow's security primitives:
- * - Provider failover chain on 429/5xx/timeouts
+ * - Provider failover chain on 429/5xx/timeouts (and 404 unavailable models by default)
  * - Per-tenant token budgets via `fellow_quotas`
  * - Automatic PII/secret redaction in logs and audit records
- * - Permission checks and explicit human approval gates on destructive tools
+ * - Permission checks, human approval gates, and atomic replay locks on destructive tools
+ * - Structured output validation and preserved partial usage/cost on failures
  */
 export function defineAgent(config: AiAgentConfig) {
   const providers = Array.isArray(config.provider) ? config.provider : [config.provider]
   if (providers.length === 0) throw new FellowError('ai.no_provider', `Agent "${config.id}" requires at least one AI provider.`)
   const tools = new Map((config.tools ?? []).map((tool) => [tool.name, tool]))
-  const toolSpecs: AiToolSpec[] = (config.tools ?? []).map((tool) => ({ name: tool.name, description: tool.description }))
+  const toolSpecs: AiToolSpec[] = (config.tools ?? []).map((tool) => ({
+    name: tool.name,
+    description: tool.description,
+    inputSchema: safeToolJsonSchema(tool.input),
+  }))
   const maxSteps = Math.max(1, Math.min(20, config.maxSteps ?? DEFAULT_MAX_STEPS))
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const shouldRedact = config.redact !== false
+  const failoverOnNotFound = config.failoverOnNotFound !== false
+  const approvalLockTtlSeconds = Math.max(1, config.approvalLockTtlSeconds ?? DEFAULT_APPROVAL_LOCK_TTL_SECONDS)
 
   const quotaDef: QuotaDefinition | null = config.quota
     ? defineQuota({
@@ -307,7 +375,7 @@ export function defineAgent(config: AiAgentConfig) {
         return { response, provider }
       } catch (cause) {
         lastError = cause
-        if (i === providers.length - 1 || !isRetryableProviderError(cause)) throw cause
+        if (i === providers.length - 1 || !isRetryableProviderError(cause, failoverOnNotFound)) throw cause
         log.warn('ai.provider_failover', {
           agent: config.id,
           from: provider.name,
@@ -323,7 +391,7 @@ export function defineAgent(config: AiAgentConfig) {
     id: config.id,
     providers: providers.map((p) => ({ name: p.name, model: p.model })),
     tools: [...tools.keys()],
-    async run(prompt: string, options: AiRunOptions = {}): Promise<AiRunResult> {
+    async run<TOutput = unknown>(prompt: string, options: AiRunOptions<TOutput> = {}): Promise<AiRunResult<TOutput>> {
       const started = performance.now()
       const ctx = getContext()
       const identity = options.identity ?? ctx?.identity ?? null
@@ -351,6 +419,8 @@ export function defineAgent(config: AiAgentConfig) {
           usage.inputTokens += stepUsage.inputTokens
           usage.outputTokens += stepUsage.outputTokens
           usage.totalTokens += stepUsage.totalTokens
+          if (stepUsage.cost !== undefined) usage.cost = (usage.cost ?? 0) + stepUsage.cost
+          if (stepUsage.raw) usage.raw = stepUsage.raw
           finalText = response.text ?? ''
 
           const calls = response.toolCalls ?? []
@@ -394,6 +464,15 @@ export function defineAgent(config: AiAgentConfig) {
                   pendingApproval: pending,
                 }
               }
+              const claimKey = `ai:approval:${config.id}:${pending.digest}`
+              const claimed = options.claimApproval
+                ? await options.claimApproval(claimKey, approvalLockTtlSeconds)
+                : tenantId && getContext()?.tenantId !== tenantId
+                  ? await runAsTenant(tenantId, () => cache.add(claimKey, '1', approvalLockTtlSeconds))
+                  : await cache.add(claimKey, '1', approvalLockTtlSeconds)
+              if (!claimed) {
+                throw new FellowError('ai.approval_already_used', `Approval for tool "${tool.name}" was already claimed or executed.`, { status: 409, details: { tool: tool.name, digest: pending.digest } })
+              }
             }
             const output = await tool.execute(parsed.value, { identity, tenantId })
             toolCalls.push({ name: tool.name, ok: true, status: 'executed' })
@@ -401,6 +480,21 @@ export function defineAgent(config: AiAgentConfig) {
             await emitAudit('ai.tool', 'success', { tool: tool.name, arguments: call.arguments, ok: true }, tenantId, options)
             messages.push({ role: 'tool', toolCallId: call.id, name: tool.name, content: JSON.stringify(safeOutput) })
           }
+        }
+
+        let data: TOutput | undefined
+        if (options.output) {
+          let parsedJson: unknown
+          try {
+            parsedJson = parseJsonOutput(finalText)
+          } catch (cause) {
+            throw new FellowError('ai.output_invalid', 'AI response was not valid JSON for the declared output schema.', { status: 502, cause })
+          }
+          const validated = validate<TOutput>(options.output, parsedJson)
+          if (!validated.ok) {
+            throw new FellowError('ai.output_invalid', 'AI response did not match the declared output schema.', { status: 502, details: { issues: validated.issues } })
+          }
+          data = validated.value
         }
 
         const durationMs = Math.round(performance.now() - started)
@@ -414,6 +508,7 @@ export function defineAgent(config: AiAgentConfig) {
         return {
           status: 'completed',
           text: finalText,
+          ...(data !== undefined && { data }),
           steps,
           toolCalls,
           usage,
@@ -423,14 +518,25 @@ export function defineAgent(config: AiAgentConfig) {
         }
       } catch (cause) {
         const durationMs = Math.round(performance.now() - started)
+        const status = cause instanceof FellowError ? cause.status : 500
+        const code = cause instanceof FellowError ? cause.code : 'ai.run_failed'
+        const message = cause instanceof Error ? cause.message : String(cause)
         await emitAudit(
           'ai.run',
-          cause instanceof FellowError && cause.status === 403 ? 'denied' : 'failure',
-          { provider: lastProvider.name, model: lastProvider.model, error: cause instanceof Error ? cause.message : String(cause), durationMs },
+          status === 403 ? 'denied' : 'failure',
+          { provider: lastProvider.name, model: lastProvider.model, error: message, steps, usage, durationMs },
           tenantId,
           options,
         )
-        throw cause
+        throw new AiRunError(code, message, {
+          status,
+          cause,
+          usage: { ...usage },
+          steps,
+          provider: lastProvider.name,
+          model: lastProvider.model,
+          details: cause instanceof FellowError ? cause.details : undefined,
+        })
       }
     },
   }

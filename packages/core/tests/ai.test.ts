@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { FellowError, registerApp, resetApp, z } from '../src'
-import { createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider } from '../src/ai'
+import { FellowError, configureCache, memoryStore, registerApp, resetApp, z } from '../src'
+import { AiRunError, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider } from '../src/ai'
 
 describe('@fellowframework/core/ai', () => {
   test('fails over on 429/5xx provider errors and never retries 400 errors', async () => {
@@ -165,9 +165,134 @@ describe('@fellowframework/core/ai', () => {
       })
       const response = await provider.generate({ messages: [{ role: 'user', content: 'hi' }], tools: [] })
       expect(response.text).toBe('hi there')
-      expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 4, totalTokens: 16 })
+      expect(response.usage).toEqual({ inputTokens: 12, outputTokens: 4, totalTokens: 16, raw: { prompt_tokens: 12, completion_tokens: 4, total_tokens: 16 } })
     } finally {
       server.stop(true)
     }
+  })
+
+  test('forwards tool JSON Schema, fails over on 404, preserves cost/partial usage, blocks approval replay and parses structured output', async () => {
+    configureCache(memoryStore())
+    // 1. Verify real Zod JSON Schema is sent to /chat/completions and cost/raw usage are preserved.
+    let capturedBody: Record<string, unknown> | null = null
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(req) {
+        capturedBody = (await req.json()) as Record<string, unknown>
+        return Response.json({
+          choices: [{ message: { content: '```json\n{"summary":"ok"}\n```', tool_calls: [] } }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, cost: 0.0025 },
+        })
+      },
+    })
+    try {
+      const lookup = defineAiTool({
+        name: 'docs.lookup',
+        description: 'Look up a document',
+        input: z.object({ docId: z.string() }),
+        execute: async ({ docId }) => ({ docId }),
+      })
+      const httpAgent = defineAgent({
+        id: 'schema-agent',
+        provider: openaiCompatibleProvider({ name: 'openrouter', baseUrl: `http://127.0.0.1:${server.port}/v1`, model: 'test-model' }),
+        tools: [lookup],
+      })
+      const res = await httpAgent.run('summarize', { output: z.object({ summary: z.string() }) })
+      const toolsSent = (capturedBody!.tools as { function: { name: string; parameters: { properties: Record<string, unknown> } } }[])
+      expect(toolsSent[0]!.function.name).toBe('docs.lookup')
+      expect(toolsSent[0]!.function.parameters.properties).toHaveProperty('docId')
+      expect(res.data).toEqual({ summary: 'ok' })
+      expect(res.usage.cost).toBeCloseTo(0.0025)
+      expect(res.usage.raw?.cost).toBeCloseTo(0.0025)
+    } finally {
+      server.stop(true)
+    }
+
+    // 2. Failover on HTTP 404 (unavailable model) unless disabled.
+    const calls404: string[] = []
+    const missingModel = createAiProvider({
+      name: 'missing',
+      model: 'gone',
+      async generate() {
+        calls404.push('missing')
+        throw new FellowError('ai.provider_error', 'Model not found', { status: 404 })
+      },
+    })
+    const fallback = createAiProvider({
+      name: 'fallback',
+      model: 'live',
+      async generate() {
+        calls404.push('fallback')
+        return { text: 'recovered', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5, cost: 0.001 } }
+      },
+    })
+    const recovered = await defineAgent({ id: 'fo404', provider: [missingModel, fallback] }).run('hi')
+    expect(calls404).toEqual(['missing', 'fallback'])
+    expect(recovered.text).toBe('recovered')
+
+    calls404.length = 0
+    await expect(
+      defineAgent({ id: 'no-fo404', provider: [missingModel, fallback], failoverOnNotFound: false }).run('hi'),
+    ).rejects.toMatchObject({ status: 404 })
+    expect(calls404).toEqual(['missing'])
+
+    // 3. Partial usage is preserved on AiRunError when a later step fails.
+    let stepNum = 0
+    const partialFail = createAiProvider({
+      name: 'partial',
+      model: 'm',
+      async generate() {
+        stepNum++
+        if (stepNum === 1) {
+          return {
+            toolCalls: [{ id: 't1', name: 'docs.noop', arguments: {} }],
+            usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, cost: 0.004 },
+          }
+        }
+        throw new FellowError('ai.provider_error', 'boom', { status: 500 })
+      },
+    })
+    const noopTool = defineAiTool({ name: 'docs.noop', description: 'noop', input: z.object({}), execute: async () => ({ ok: true }) })
+    let caught: unknown
+    try {
+      await defineAgent({ id: 'partial-agent', provider: partialFail, tools: [noopTool] }).run('go')
+    } catch (err) {
+      caught = err
+    }
+    expect(caught).toBeInstanceOf(AiRunError)
+    expect((caught as AiRunError).usage.totalTokens).toBe(15)
+    expect((caught as AiRunError).usage.cost).toBeCloseTo(0.004)
+    expect((caught as AiRunError).steps).toBe(2)
+
+    // 4. Concurrent/replayed approval cannot execute the same destructive tool twice.
+    let runs = 0
+    const destroy = defineAiTool({
+      name: 'docs.destroy',
+      description: 'destroy',
+      input: z.object({ id: z.string() }),
+      requiresApproval: true,
+      async execute() {
+        runs++
+        return { ok: true }
+      },
+    })
+    const destroyProvider = createAiProvider({
+      name: 'p',
+      model: 'm',
+      async generate(req) {
+        if (req.messages.some((m) => m.role === 'tool')) return { text: 'done' }
+        return { toolCalls: [{ id: 'd1', name: 'docs.destroy', arguments: { id: 'doc-99' } }] }
+      },
+    })
+    const guardAgent = defineAgent({ id: 'replay-agent', provider: destroyProvider, tools: [destroy] })
+    const first = await guardAgent.run('go', { tenantId: 't-replay', approvedTools: ['docs.destroy'] })
+    expect(first.status).toBe('completed')
+    expect(runs).toBe(1)
+    await expect(guardAgent.run('go', { tenantId: 't-replay', approvedTools: ['docs.destroy'] })).rejects.toMatchObject({
+      code: 'ai.approval_already_used',
+      status: 409,
+    })
+    expect(runs).toBe(1)
   })
 })

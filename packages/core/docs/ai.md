@@ -2,11 +2,13 @@
 
 `@fellowframework/core/ai` provides a minimal, dependency-free runtime for running AI agents *inside* a multi-tenant Fellow application with security built in from the start:
 
-- **Provider failover:** pass an array of providers (`[primary, backup]`); transient `429`, `5xx`, timeout and network errors fall through automatically while `4xx` client errors fail fast.
+- **Provider failover:** pass an array of providers (`[primary, backup]`); transient `429`, `5xx`, timeout, network errors, and `404` unavailable-model responses (`failoverOnNotFound`, default `true`) fall through automatically while other `4xx` client errors fail fast.
 - **Per-tenant token budgets:** set `quota: { limit, period }` (`'day' | 'month' | 'total'`) to enforce limits through `fellow_quotas` *before* calling any LLM provider.
+- **Cost & partial usage tracking:** `usage` keeps provider-reported `cost` and `raw` payload (e.g. OpenRouter `usage.cost`); failed multi-step runs throw `AiRunError` carrying the partial `usage` and `steps` already spent.
 - **Automatic PII/secret redaction:** prompts, tool arguments and tool outputs pass through Fellow's `redact()` (respecting `redactKeys` in `app.ts`) before hitting logs or audit rows.
 - **Hash-chained audit trail:** every run (`ai.run`) and tool execution (`ai.tool`) records model, provider, token usage, latency and outcome in `fellow_audit`.
-- **Permission & human-approval gates on tools:** tools declare `permission`, `requiresApproval`, or `destructive`. Missing permissions throw `403`; sensitive tools pause with `status: 'awaiting-approval'` and a SHA-256 `digest` unless explicitly approved.
+- **Permission, approval & replay-lock gates on tools:** tools declare `permission`, `requiresApproval`, or `destructive`. Every tool forwards its Zod/Standard Schema JSON Schema to the model. Missing permissions throw `403`; sensitive tools pause with `status: 'awaiting-approval'` and a SHA-256 `digest`; once approved, an atomic tenant-scoped lock (`cache.add`, configurable via `approvalLockTtlSeconds`) rejects concurrent replays with `409 ai.approval_already_used`.
+- **Structured output validation:** pass `output: z.object(...)` to `agent.run()` to parse JSON (stripping optional markdown fences), validate it with Fellow's schema validator, and return typed `result.data`.
 
 ## Example
 

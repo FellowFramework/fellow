@@ -29,6 +29,20 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.52
+
+- **Hardened `@fellowframework/core/ai`:**
+  - **Bug fix:** tool definitions now forward `inputSchema: toJsonSchema(tool.input)` to OpenAI-compatible providers.
+  - **Approval replay protection:** approved destructive tools claim an atomic tenant-scoped lock (`cache.add`,
+    default 300 s, `approvalLockTtlSeconds` / `claimApproval`), rejecting concurrent double-execution with `409
+    ai.approval_already_used`.
+  - **404 failover:** provider chains now fail over on HTTP `404` unavailable models by default
+    (`failoverOnNotFound: false` opts out).
+  - **Cost, raw & partial usage:** `usage.cost` and `usage.raw` are preserved, and failed runs throw `AiRunError`
+    carrying partial `usage` and `steps`.
+  - **Structured output:** `agent.run(prompt, { output })` parses JSON (including fenced blocks) and validates it
+    into typed `result.data`.
+
 ## 1.0.0-alpha.51
 
 - **Five AI-agent-first bets ([ADR 0045](adr/0045-five-bets-to-surpass-laravel-ai-first.md)):**

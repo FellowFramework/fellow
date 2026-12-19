@@ -3,6 +3,21 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.52 (2026-12-18)
+
+Hardens `@fellowframework/core/ai` against the real-world failure modes surfaced in production AI SDKs.
+
+### Fixed
+
+- **Tool JSON Schema forwarding (`@fellowframework/core/ai`)**: `defineAgent` now passes `inputSchema: toJsonSchema(tool.input)` to providers instead of omitting it.
+- **Concurrent approval replay protection (`@fellowframework/core/ai`)**: executing an approved `requiresApproval` / `destructive` tool claims an atomic tenant-scoped lock via `cache.add` (default 300 s; configurable with `approvalLockTtlSeconds` or `claimApproval`), rejecting concurrent replays with `409 ai.approval_already_used`.
+
+### Added
+
+- **404 model failover (`@fellowframework/core/ai`)**: provider failover chains now also fail over on HTTP `404` unavailable-model responses (`failoverOnNotFound`, default `true`).
+- **Cost, raw usage & partial usage on errors (`@fellowframework/core/ai`)**: preserves `usage.cost` and `usage.raw` from providers, and wraps failed runs in `AiRunError` carrying `usage`, `steps`, `provider` and `model`.
+- **Structured output (`@fellowframework/core/ai`)**: `agent.run(prompt, { output: schema })` parses JSON responses (stripping optional markdown code fences), validates them against the schema, and returns typed `result.data`.
+
 ## 1.0.0-alpha.51 (2026-12-18)
 
 Five architectural bets to lead as an AI-agent-first enterprise framework on Bun 1.5, Nitro 3, TypeScript 7.1 and PostgreSQL 19 ([ADR 0045](packages/core/docs/adr/0045-five-bets-to-surpass-laravel-ai-first.md)).
