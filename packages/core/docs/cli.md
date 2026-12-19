@@ -291,13 +291,14 @@ Context retrieval, task plans, Evidence Reports, human approvals, official skill
 Find the contracts, code, migrations, tests, docs and decisions relevant to a task; --pack returns excerpts with origin.
 
 ```bash
-fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>]
+fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>] [--semantic]
 ```
 
 - `--limit <value>` — Maximum number of results. Default: 10.
 - `--pack` — Return a context pack: excerpts with file, line range and hash, within a token budget.
 - `--budget <value>` — Token budget of the pack. Default: 6000.
 - `--task <value>` — Use the request of a task as the query.
+- `--semantic` — Blend BM25 with cached cosine similarity via bun:sqlite when FELLOW_EMBEDDINGS_URL is set.
 
 ### `fellow inspect`
 

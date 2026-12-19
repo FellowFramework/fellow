@@ -23,6 +23,7 @@ import {
 } from './hooks'
 import { renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
+import { hybridSearch } from './embeddings'
 import { DOCS_DIR, buildItems, buildPack, search } from './search'
 import { listSkills, readSkill } from './skills'
 import { simulateChanges, type SimulatedFile } from './simulate'
@@ -86,12 +87,13 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'context',
       summary: 'Find the contracts, code, migrations, tests, docs and decisions relevant to a task; --pack returns excerpts with origin.',
-      usage: 'fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>]',
+      usage: 'fellow context <terms...> [--limit 10] [--pack] [--budget 6000] [--task <id>] [--semantic]',
       options: [
         { name: 'limit', type: 'string', description: 'Maximum number of results. Default: 10.' },
         { name: 'pack', type: 'boolean', description: 'Return a context pack: excerpts with file, line range and hash, within a token budget.' },
         { name: 'budget', type: 'string', description: 'Token budget of the pack. Default: 6000.' },
         { name: 'task', type: 'string', description: 'Use the request of a task as the query.' },
+        { name: 'semantic', type: 'boolean', description: 'Blend BM25 with cached cosine similarity via bun:sqlite when FELLOW_EMBEDDINGS_URL is set.' },
       ],
       async run(context) {
         let query = context.args.join(' ')
@@ -110,10 +112,18 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             ].join('\n'),
           }
         }
-        const results = search(items, query, Number(context.flags.limit ?? 10))
+        const limit = Number(context.flags.limit ?? 10)
+        const lexical = search(items, query, context.flags.semantic ? Math.max(25, limit) : limit)
+        if (context.flags.semantic) {
+          const hybrid = await hybridSearch(context.root, items, query, lexical, limit)
+          return {
+            data: { query, mode: hybrid.mode, cachedHits: hybrid.cachedHits, results: hybrid.results },
+            text: hybrid.results.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.',
+          }
+        }
         return {
-          data: { query, results },
-          text: results.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.',
+          data: { query, results: lexical },
+          text: lexical.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.',
         }
       },
     },

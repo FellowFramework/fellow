@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.54 (2026-12-18)
+
+Phase 2 of the four-pillar plan: zero-bloat contract-graph retrieval, optional `bun:sqlite` hybrid search, and RLS-safe `pgvector` queries.
+
+### Added
+
+- **Contract-graph expansion (`fellow context --pack`)**: expands top-5 matches along 1-hop contract links (`entity ↔ migration ↔ policy ↔ test`, `page ↔ component`, `route ↔ module.ts`) alongside AST imports.
+- **Optional hybrid embeddings (`fellow context --semantic`)**: caches Float32 vectors in `.fellow/embeddings.sqlite` via `bun:sqlite` only when `FELLOW_EMBEDDINGS_URL` is set, fusing BM25 + cosine rankings with Reciprocal Rank Fusion and falling back transparently to lexical search.
+- **`vectorSearch()` / `buildVectorSearchSql()` (`@fellowframework/core/ai`)**: validates SQL identifiers, sets transaction-local `hnsw.iterative_scan = 'relaxed_order'` for `FORCE ROW LEVEL SECURITY`, and adds an outer `ORDER BY distance ASC` (defending against `pgvector/pgvector#1089`).
+
 ## 1.0.0-alpha.53 (2026-12-18)
 
 Phase 1 of the four-pillar plan: streaming AI across server, Vue, and React, plus safe read-only SQL debugging for local agents.

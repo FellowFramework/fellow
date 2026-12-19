@@ -20,6 +20,8 @@ export interface SearchItem {
   symbols?: string[]
   /** Local project-relative files imported by this item (used for 1-hop import-graph expansion). */
   imports?: string[]
+  /** Related project-relative files connected through Fellow contracts (entity ↔ migration ↔ policy ↔ test). */
+  links?: string[]
 }
 
 export interface SearchResult extends Omit<SearchItem, 'text' | 'source'> {
@@ -252,23 +254,39 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
   }
 
   for (const module of intel.modules) {
-    items.push({ kind: 'module', name: module.id, file: `${module.dir}/module.ts`, source: abs(`${module.dir}/module.ts`), summary: `${module.name ?? module.id}@${module.version} permissions: ${Object.keys(module.permissions).join(', ') || 'none'}`, text: `${module.id} ${module.name} ${module.description} ${Object.entries(module.permissions).flat().join(' ')} ${Object.keys(module.roles).join(' ')}` })
+    const migrationByTable = new Map<string, string>()
+    for (const migration of module.migrations) {
+      for (const table of migration.creates) migrationByTable.set(table, migration.file)
+    }
+    const testContents = module.tests.map((file) => ({
+      file,
+      code: existsSync(abs(file)) ? readFileSync(abs(file), 'utf8') : '',
+    }))
+    const testsMentioning = (needle: string) =>
+      needle.length >= 3 ? testContents.filter((t) => t.code.includes(needle)).map((t) => t.file) : []
+    const moduleManifestFile = `${module.dir}/module.ts`
+
+    items.push({ kind: 'module', name: module.id, file: moduleManifestFile, source: abs(moduleManifestFile), summary: `${module.name ?? module.id}@${module.version} permissions: ${Object.keys(module.permissions).join(', ') || 'none'}`, text: `${module.id} ${module.name} ${module.description} ${Object.entries(module.permissions).flat().join(' ')} ${Object.keys(module.roles).join(' ')}` })
     for (const route of module.routes) {
       const ast = scan(route.file)
-      items.push({ kind: 'route', name: route.id, file: route.file, line: route.line, source: abs(route.file), symbols: ast.symbols, imports: ast.imports, summary: `${route.method} ${route.path} · ${accessLabel(route.access)}`, text: `${route.id} ${route.method} ${route.path} ${route.summary ?? ''} ${accessLabel(route.access)} ${JSON.stringify(route.input)} ${route.errors.join(' ')} ${ast.symbols.join(' ')}` })
+      const access = accessLabel(route.access)
+      const links = [...new Set([...testsMentioning(route.id), ...(access in module.permissions ? [moduleManifestFile] : [])])]
+      items.push({ kind: 'route', name: route.id, file: route.file, line: route.line, source: abs(route.file), symbols: ast.symbols, imports: ast.imports, ...(links.length ? { links } : {}), summary: `${route.method} ${route.path} · ${access}`, text: `${route.id} ${route.method} ${route.path} ${route.summary ?? ''} ${access} ${JSON.stringify(route.input)} ${route.errors.join(' ')} ${ast.symbols.join(' ')}` })
     }
     for (const page of module.pages) {
       const ast = scan(page.file)
-      items.push({ kind: 'page', name: page.id, file: page.file, source: abs(page.file), symbols: ast.symbols, imports: ast.imports, summary: `GET ${page.path} · ${page.component}`, text: `${page.id} ${page.path} ${page.component} ${page.summary ?? ''} ${JSON.stringify(page.props)}` })
+      const links = [...new Set([page.componentFile, ...testsMentioning(page.id)])].filter((f) => existsSync(abs(f)))
+      items.push({ kind: 'page', name: page.id, file: page.file, source: abs(page.file), symbols: ast.symbols, imports: ast.imports, ...(links.length ? { links } : {}), summary: `GET ${page.path} · ${page.component}`, text: `${page.id} ${page.path} ${page.component} ${page.summary ?? ''} ${JSON.stringify(page.props)}` })
       if (existsSync(abs(page.componentFile))) {
         const compAst = scan(page.componentFile)
         const framework = page.componentFile.endsWith('.tsx') ? 'React' : 'Vue'
-        items.push({ kind: 'component', name: page.component, file: page.componentFile, source: abs(page.componentFile), symbols: compAst.symbols, imports: compAst.imports, summary: `${framework} component of ${page.id}`, text: `${page.component} ${readFileSync(abs(page.componentFile), 'utf8').slice(0, 4000)}` })
+        items.push({ kind: 'component', name: page.component, file: page.componentFile, source: abs(page.componentFile), symbols: compAst.symbols, imports: compAst.imports, links: [page.file], summary: `${framework} component of ${page.id}`, text: `${page.component} ${readFileSync(abs(page.componentFile), 'utf8').slice(0, 4000)}` })
       }
     }
     for (const policy of module.policies) {
       const ast = scan(policy.file)
-      items.push({ kind: 'policy', name: policy.name, file: policy.file, source: abs(policy.file), symbols: ast.symbols, imports: ast.imports, summary: `abilities: ${policy.abilities.join(', ')}`, text: `${policy.name} policy ${policy.abilities.join(' ')}` })
+      const links = [...new Set(testsMentioning(policy.name))]
+      items.push({ kind: 'policy', name: policy.name, file: policy.file, source: abs(policy.file), symbols: ast.symbols, imports: ast.imports, ...(links.length ? { links } : {}), summary: `abilities: ${policy.abilities.join(', ')}`, text: `${policy.name} policy ${policy.abilities.join(' ')}` })
     }
     for (const notification of module.notifications) {
       const ast = scan(notification.file)
@@ -276,7 +294,10 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
     }
     for (const entity of module.entities) {
       const ast = scan(entity.file)
-      items.push({ kind: 'entity', name: entity.name, file: entity.file, source: abs(entity.file), symbols: ast.symbols, imports: ast.imports, summary: `table ${entity.table}; fields: ${Object.keys((entity.schema as { properties?: object })?.properties ?? {}).join(', ')}`, text: `${entity.name} entity ${entity.table} ${Object.keys((entity.schema as { properties?: object })?.properties ?? {}).join(' ')} ${ast.symbols.join(' ')}` })
+      const migrationFile = migrationByTable.get(entity.table)
+      const matchingPolicies = module.policies.filter((p) => p.name.toLowerCase().includes(entity.name.toLowerCase())).map((p) => p.file)
+      const links = [...new Set([...(migrationFile ? [migrationFile] : []), ...matchingPolicies, ...testsMentioning(entity.name)])]
+      items.push({ kind: 'entity', name: entity.name, file: entity.file, source: abs(entity.file), symbols: ast.symbols, imports: ast.imports, ...(links.length ? { links } : {}), summary: `table ${entity.table}; fields: ${Object.keys((entity.schema as { properties?: object })?.properties ?? {}).join(', ')}`, text: `${entity.name} entity ${entity.table} ${Object.keys((entity.schema as { properties?: object })?.properties ?? {}).join(' ')} ${ast.symbols.join(' ')}` })
     }
     for (const event of module.events) items.push({ kind: 'event', name: `${event.name}@${event.version}`, file: event.file, source: abs(event.file), summary: 'event', text: `${event.name} event ${JSON.stringify(event.payload)}` })
     for (const service of module.services) {
@@ -287,9 +308,11 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
         items.push({ kind: 'service', name, file: service.file, line: line || undefined, source: abs(service.file), symbols: ast.symbols, imports: ast.imports, summary: `export of ${service.file}`, text: `${name} ${service.file} service ${ast.symbols.join(' ')}` })
       }
     }
-    for (const migration of module.migrations) items.push({ kind: 'migration', name: migration.name, file: migration.file, source: abs(migration.file), summary: `creates ${migration.creates.join(', ') || 'nothing'}${migration.destructive ? ' · destructive' : ''}`, text: `${migration.name} migration ${migration.creates.join(' ')}` })
-    for (const file of module.tests) {
-      const code = existsSync(abs(file)) ? readFileSync(abs(file), 'utf8') : ''
+    for (const migration of module.migrations) {
+      const matchingEntities = module.entities.filter((e) => migration.creates.includes(e.table)).map((e) => e.file)
+      items.push({ kind: 'migration', name: migration.name, file: migration.file, source: abs(migration.file), ...(matchingEntities.length ? { links: matchingEntities } : {}), summary: `creates ${migration.creates.join(', ') || 'nothing'}${migration.destructive ? ' · destructive' : ''}`, text: `${migration.name} migration ${migration.creates.join(' ')}` })
+    }
+    for (const { file, code } of testContents) {
       const names = [...code.matchAll(/\btest(?:\.\w+)?\(\s*['"`](.+?)['"`]/g)].map((match) => match[1]!)
       items.push({ kind: 'test', name: file, file, source: abs(file), summary: `${names.length} test(s)`, text: `${file} test ${names.join(' ')}` })
     }
@@ -412,11 +435,15 @@ export function buildPack(items: SearchItem[], query: string, budgetTokens = 600
   for (let i = 0; i < topItems.length; i++) {
     const item = topItems[i]!
     chosen.push({ item })
-    // Expand 1-hop local imports for the top 5 ranked code items so routes pull their services & entities.
-    if (i < 5 && item.imports?.length) {
-      for (const target of item.imports) {
+    // Expand 1-hop local imports and contract-graph links for the top 5 ranked items.
+    if (i < 5) {
+      for (const target of item.imports ?? []) {
         const dep = byFile.get(target)
         if (dep) chosen.push({ item: dep, reason: `imported-by ${item.name}` })
+      }
+      for (const target of item.links ?? []) {
+        const linked = byFile.get(target)
+        if (linked) chosen.push({ item: linked, reason: `contract-link ${item.name}` })
       }
     }
   }

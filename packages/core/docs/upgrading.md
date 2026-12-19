@@ -29,6 +29,18 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.54
+
+- **Contract-graph expansion in `fellow context --pack`:** top-ranked items now expand 1-hop contract links
+  (`entity ↔ migration ↔ policy ↔ test`, `page ↔ component`, `route ↔ module.ts`) alongside AST imports at zero
+  install cost.
+- **Optional `bun:sqlite` hybrid search (`fellow context --semantic`):** strictly opt-in when
+  `FELLOW_EMBEDDINGS_URL` is configured, caching Float32 vectors in `.fellow/embeddings.sqlite` and merging BM25 +
+  cosine similarity via Reciprocal Rank Fusion (always falling back cleanly to lexical search).
+- **Safe `pgvector` helper (`@fellowframework/core/ai`):** `vectorSearch()` and `buildVectorSearchSql()` enable
+  `hnsw.iterative_scan = 'relaxed_order'` for `FORCE RLS` compatibility and apply an outer `ORDER BY distance ASC`
+  to avoid unsorted cosine HNSW scans ([pgvector/pgvector#1089](https://github.com/pgvector/pgvector/issues/1089)).
+
 ## 1.0.0-alpha.53
 
 - **Streaming AI (`@fellowframework/core/ai` + Vue/React):** `agent.stream()` and `toSseResponse()` stream SSE deltas

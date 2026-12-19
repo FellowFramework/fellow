@@ -2,6 +2,7 @@ import { audit, type AuditOutcome } from './audit'
 import { HEARTBEAT_MS } from './broadcast'
 import { cache } from './cache'
 import { getContext, hasPermission, runAsTenant, type Identity } from './context'
+import { query as dbQuery, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { log, redact } from './logger'
 import { consumeQuota, defineQuota, type QuotaDefinition } from './quota'
@@ -821,5 +822,66 @@ export function toSseResponse(
       connection: 'keep-alive',
       'x-accel-buffering': 'no',
     },
+  })
+}
+
+const PG_IDENT = /^[a-z_][a-z0-9_]*$/i
+
+export interface VectorSearchOptions {
+  /** Table name (validated identifier; must have RLS enforced for multi-tenant data). */
+  table: string
+  /** Vector column name (validated identifier). */
+  column: string
+  /** Query embedding vector (finite numbers). */
+  queryVector: number[] | Float32Array
+  /** Columns to return alongside `distance` (validated identifiers). */
+  select: string[]
+  /** Maximum rows to return (1..100, default 10). */
+  limit?: number
+  /** Optional `hnsw.ef_search` override for recall tuning. */
+  efSearch?: number
+}
+
+/**
+ * Multi-tenant safe `pgvector` cosine similarity search helper:
+ * - Validates every SQL identifier strictly and binds the vector as a parameter.
+ * - Sets transaction-local `hnsw.iterative_scan = 'relaxed_order'` so `FORCE ROW LEVEL SECURITY` filters do not under-return rows.
+ * - Applies an explicit outer `ORDER BY distance ASC` to guard against unsorted HNSW cosine scans (`pgvector/pgvector#1089`).
+ */
+export function buildVectorSearchSql(options: VectorSearchOptions): { text: string; values: unknown[]; limit: number } {
+  if (!PG_IDENT.test(options.table)) throw new FellowError('ai.invalid_identifier', `Invalid table identifier "${options.table}".`)
+  if (!PG_IDENT.test(options.column)) throw new FellowError('ai.invalid_identifier', `Invalid column identifier "${options.column}".`)
+  if (options.select.length === 0) throw new FellowError('ai.invalid_identifier', 'vectorSearch requires at least one column in `select`.')
+  for (const col of options.select) {
+    if (!PG_IDENT.test(col)) throw new FellowError('ai.invalid_identifier', `Invalid select column identifier "${col}".`)
+  }
+  const vec = Array.from(options.queryVector)
+  if (vec.length === 0 || vec.some((n) => !Number.isFinite(n))) {
+    throw new FellowError('ai.invalid_vector', 'queryVector must be a non-empty array of finite numbers.')
+  }
+  const limit = Math.max(1, Math.min(100, Math.floor(options.limit ?? 10)))
+  const literal = `[${vec.join(',')}]`
+  const cols = options.select.map((c) => `"${c}"`).join(', ')
+  const text = `
+    select ${cols}, distance
+    from (
+      select ${cols}, ("${options.column}" <=> $1::vector) as distance
+      from "${options.table}"
+      order by ("${options.column}" <=> $1::vector) asc
+      limit $2
+    ) as _fellow_vec
+    order by distance asc
+  `.trim()
+  return { text, values: [literal, limit], limit }
+}
+
+export async function vectorSearch<T = Record<string, unknown>>(options: VectorSearchOptions): Promise<(T & { distance: number })[]> {
+  const { text, values } = buildVectorSearchSql(options)
+  return transaction(async () => {
+    await dbQuery("select set_config('hnsw.iterative_scan', 'relaxed_order', true)")
+    if (options.efSearch !== undefined && Number.isInteger(options.efSearch) && options.efSearch > 0) {
+      await dbQuery("select set_config('hnsw.ef_search', $1, true)", [String(options.efSearch)])
+    }
+    return dbQuery<T & { distance: number }>(text, values)
   })
 }

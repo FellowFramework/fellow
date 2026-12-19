@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { FellowError, configureCache, memoryStore, registerApp, resetApp, z } from '../src'
-import { AiRunError, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider, toSseResponse, type AiStreamEvent } from '../src/ai'
+import { AiRunError, buildVectorSearchSql, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider, toSseResponse, type AiStreamEvent } from '../src/ai'
 
 describe('@fellowframework/core/ai', () => {
   test('fails over on 429/5xx provider errors and never retries 400 errors', async () => {
@@ -351,5 +351,20 @@ describe('@fellowframework/core/ai', () => {
     } finally {
       streamServer.stop(true)
     }
+  })
+
+  test('buildVectorSearchSql validates identifiers and adds outer ORDER BY distance (pgvector#1089)', () => {
+    const built = buildVectorSearchSql({
+      table: 'docs_chunks',
+      column: 'embedding',
+      queryVector: [0.1, 0.2, 0.3],
+      select: ['id', 'title'],
+      limit: 5,
+    })
+    expect(built.values).toEqual(['[0.1,0.2,0.3]', 5])
+    expect(built.text).toContain('as _fellow_vec')
+    expect(built.text.trim().endsWith('order by distance asc')).toBe(true)
+    expect(() => buildVectorSearchSql({ table: 'bad; drop table x', column: 'v', queryVector: [1], select: ['id'] })).toThrow()
+    expect(() => buildVectorSearchSql({ table: 't', column: 'v', queryVector: [NaN], select: ['id'] })).toThrow()
   })
 })
