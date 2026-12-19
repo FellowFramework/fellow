@@ -3,6 +3,21 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.50 (2026-12-18)
+
+Tighter AI-agent approval gating, fail-closed tenant execution for public routes, filtered OpenAPI contracts, and stable error codes in `useForm`.
+
+### Added
+
+- **`runAsServedTenant(tenantId, fn, { module?, identity? })`**: verifies the tenant is registered and not suspended (and that `module` is installed, active and entitled) before calling `runAsTenant()`. Fail-closed for public routes and jobs.
+- **OpenAPI `include` / `exclude` filters**: `openapi: { include, exclude }` in `app.ts` and the exported `filterOpenApiDocument(doc, { include, exclude })` filter paths with `Bun.Glob` and prune unreferenced `components.schemas` transitively.
+- **`form.errorCode` in Vue and React `useForm`**: exposes the stable `ApiError.code` (cleared on `clearErrors`, `reset`, and validation) so applications can localize generic errors by code instead of English message text.
+
+### Fixed
+
+- **Frozen approval snapshots (`task:evidence` / `fellow approve`)**: tasks already in `awaiting-approval` keep the approvals recorded in their own `evidence.json` (live-checked against `approvals.json`), so later edits from another branch or task do not reopen or pollute an older approval.
+- **Key-level `auth.change` diffing for `app.ts`**: `task:new` records per-key hashes of `defineApp({ ... })`. Edits confined to `ssr`, `errorPage`, or `notFoundPage` no longer trigger `auth.change`; any security/unknown key change names the changed keys in the approval reason, and unparseable `app.ts` or older baselines fail closed.
+
 ## 1.0.0-alpha.49 (2026-12-18)
 
 Bun 1.5 reliability improvements (`query.cancel()` timeouts, atomic Redis `increx`), parallel tests, and two fixes from real application use (OIDC tenant safety and Vue 3.6 Vapor HMR).

@@ -34,6 +34,8 @@ export interface Form<T extends Record<string, unknown>, O> {
   data: T
   setData: SetFormData<T>
   errors: Record<string, string>
+  /** Stable machine-readable error code from the last `ApiError` (e.g. `auth.forbidden`, `rate_limit.exceeded`). */
+  errorCode: string | null
   processing: boolean
   hasErrors: boolean
   /** Last successful result. */
@@ -62,6 +64,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   const dataRef = useRef<T>(data)
   dataRef.current = data
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [errorCode, setErrorCode] = useState<string | null>(null)
   const [processing, setProcessing] = useState(false)
   const [result, setResult] = useState<Routes[K]['output'] | null>(null)
   const optionsRef = useRef(options)
@@ -86,6 +89,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   const clearErrors = useCallback((...fields: string[]) => {
     if (fields.length === 0) {
       setErrors({})
+      setErrorCode(null)
       return
     }
     setErrors((previous) => {
@@ -99,16 +103,19 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
     const schema = optionsRef.current.schema
     if (!schema) {
       setErrors({})
+      setErrorCode(null)
       return true
     }
     const issues = clientIssues(schema, dataRef.current)
     if (!issues) {
       setErrors({})
+      setErrorCode(null)
       return true
     }
     const next: Record<string, string> = {}
     for (const issue of issues) next[issue.path || '_'] ??= issue.message
     setErrors(next)
+    setErrorCode(null)
     return false
   }, [])
 
@@ -117,6 +124,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
     dataRef.current = fresh
     setDataState(fresh)
     setErrors({})
+    setErrorCode(null)
   }, [])
 
   const submit = useCallback(
@@ -133,6 +141,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
         return output
       } catch (error) {
         if (error instanceof ApiError) {
+          setErrorCode(error.code)
           const fields = error.fieldErrors
           setErrors(Object.keys(fields).length ? fields : { _: error.message })
           return null
@@ -150,6 +159,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
       data,
       setData,
       errors,
+      errorCode,
       processing,
       hasErrors: Object.keys(errors).length > 0,
       result,
@@ -158,6 +168,6 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
       reset,
       clearErrors,
     }),
-    [data, setData, errors, processing, result, validate, submit, reset, clearErrors],
+    [data, setData, errors, errorCode, processing, result, validate, submit, reset, clearErrors],
   )
 }

@@ -29,6 +29,22 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.50
+
+- **Frozen approval snapshots on `task:evidence`:** tasks already in `awaiting-approval` keep the approvals recorded
+  in their own `evidence.json`, so edits from later tasks/branches no longer contaminate an older task's pending list.
+- **Key-level `auth.change` diffing for `app.ts`:** `baseline.json` now records per-key hashes of
+  `defineApp({ ... })`. Changes limited to rendering keys (`ssr`, `errorPage`, `notFoundPage`) no longer ask for
+  `auth.change`; any other key change (or unparseable `app.ts` / older baseline) fails closed and names the changed
+  keys.
+- **New `runAsServedTenant(tenantId, fn, { module?, identity? })`:** fail-closed helper for public routes and jobs
+  that verifies the tenant exists and is not suspended (and that `module` is active and entitled) before binding the
+  tenant context.
+- **Filtered OpenAPI contracts:** `openapi.include` / `openapi.exclude` globs (and exported `filterOpenApiDocument`)
+  keep only matching paths and transitively referenced `components.schemas`.
+- **Stable error codes in `useForm`:** `@fellowframework/vue` and `@fellowframework/react` expose `errorCode` from the
+  last `ApiError` (`auth.forbidden`, `rate_limit.exceeded`, etc.) so applications can localize errors by code.
+
 ## 1.0.0-alpha.49
 
 - **Database query timeouts with `query.cancel()`:** set `FELLOW_DB_QUERY_TIMEOUT_MS` (default `0`, disabled) to cancel

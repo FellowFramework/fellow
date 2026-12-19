@@ -10,6 +10,7 @@ import {
   defineRoute,
   endSession,
   executeRoute,
+  filterOpenApiDocument,
   getPool,
   memoryStore,
   OPENAPI_PATH,
@@ -102,6 +103,42 @@ describe('OpenAPI production endpoint (/__fellow/openapi.json)', () => {
     resetApp()
     registerApp({ openapi: { enabled: false } })
     expect((await openApiHandler(new Request('http://test/__fellow/openapi.json'))).status).toBe(404)
+  })
+
+  test('filterOpenApiDocument and openapi.include/exclude prune paths and unreferenced schemas', async () => {
+    const richDoc = {
+      openapi: '3.2.1',
+      info: { title: 'demo', version: '1.0.0' },
+      paths: {
+        '/api/open/items': {
+          get: { responses: { '200': { content: { 'application/json': { schema: { $ref: '#/components/schemas/OpenItem' } } } } } },
+        },
+        '/api/open/internal': {
+          get: { responses: { '200': { content: { 'application/json': { schema: { $ref: '#/components/schemas/Secret' } } } } } },
+        },
+        '/api/admin/users': {
+          get: { responses: { '200': { content: { 'application/json': { schema: { $ref: '#/components/schemas/AdminUser' } } } } } },
+        },
+      },
+      components: {
+        schemas: {
+          OpenItem: { type: 'object', properties: { nested: { $ref: '#/components/schemas/Nested' } } },
+          Nested: { type: 'object', properties: { id: { type: 'string' } } },
+          Secret: { type: 'object' },
+          AdminUser: { type: 'object' },
+        },
+      },
+    }
+    const filtered = filterOpenApiDocument(richDoc, { include: ['/api/open/**'], exclude: ['/api/open/internal'] })
+    expect(Object.keys(filtered.paths as Record<string, unknown>)).toEqual(['/api/open/items'])
+    expect(Object.keys((filtered.components as { schemas: Record<string, unknown> }).schemas).sort()).toEqual(['Nested', 'OpenItem'])
+
+    setOpenApiDocument(richDoc)
+    resetApp()
+    registerApp({ openapi: { access: 'public', include: ['/api/open/**'], exclude: ['/api/open/internal'] } })
+    const res = await openApiHandler(new Request('http://test/__fellow/openapi.json'))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual(filtered)
   })
 
   test('createTestApp wires the generated OpenAPI 3.2.1 document to GET /__fellow/openapi.json', async () => {

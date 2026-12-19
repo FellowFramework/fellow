@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, loadProject, validateProject, type Intelligence } from '@fellowframework/core/project'
 import { UsageError } from '../runtime'
-import { requiredApprovals, type RequiredApproval } from './approvals'
+import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
 import { buildItems, search, type SearchResult } from './search'
 import { compactContracts, contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
 import { fullName, runTests, type TestCase, type TestSummary } from './tests'
@@ -50,6 +50,7 @@ interface Baseline {
   createdAt: string
   files: FileHashes
   contracts: Contracts | null
+  appKeys?: Record<string, string> | null
 }
 
 const BASELINE_NOTE = 'Written by `fellow task:new`: hashes of the files and contract digests at the start of the task, for task:check and task:evidence. Not meant to be read; see plan.json and evidence.md.'
@@ -137,7 +138,13 @@ export async function createTask(root: string, request: string, quick?: QuickPla
   }
   const context = search(buildItems(root, intel), request, 12)
   mkdirSync(dir, { recursive: true })
-  const baseline: Baseline = { $note: BASELINE_NOTE, createdAt: new Date().toISOString(), files: hashFiles(root), contracts: compactContracts(await contractsOf(root)) }
+  const baseline: Baseline = {
+    $note: BASELINE_NOTE,
+    createdAt: new Date().toISOString(),
+    files: hashFiles(root),
+    contracts: compactContracts(await contractsOf(root)),
+    appKeys: hashDefineAppKeys(root),
+  }
   writeFileSync(join(dir, 'baseline.json'), `${JSON.stringify(baseline)}\n`)
   // A quick plan (task:new --test ... --module ...) is complete from the start: the request is the requirement and
   // the acceptance criterion, the tests prove it and the modules bound the scope. The evidence is built as for any task.
@@ -433,7 +440,7 @@ export async function buildEvidence(
     return { id: requirement.id, text: requirement.text, met: criteria.length > 0 && criteria.every((criterion) => criterion.status === 'verified') }
   })
   const migrations = project.modules.flatMap((module) => module.migrations).filter((migration) => files.created.includes(migration.file) || files.modified.includes(migration.file)).map((migration) => ({ file: migration.file, destructive: migration.analysis.destructive.length > 0 }))
-  const approvals = requiredApprovals(root, id, files, contracts)
+  const approvals = requiredApprovals(root, id, files, contracts, { baselineAppKeys: baseline.appKeys })
 
   const risks: Evidence['risks'] = [...(plan?.risks ?? []).map((risk) => ({ ...risk, source: 'plan' as const }))]
   for (const migration of migrations) if (migration.destructive) risks.push({ description: `Destructive migration ${migration.file}`, mitigation: 'Back up the affected tables; requires approval.', source: 'detected' })

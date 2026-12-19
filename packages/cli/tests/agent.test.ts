@@ -309,7 +309,7 @@ describe('assisted fixes and approvals', () => {
     rmSync(join(root, migration))
   })
 
-  test('code that issues credentials, configures external auth or declares signature: external requires auth.change without test or public.ts false positives', () => {
+  test('code that issues credentials, configures external auth or declares signature: external requires auth.change without test or public.ts false positives', async () => {
     const scratch = join(import.meta.dir, `.tmp-auth-approvals-${process.pid}`)
     mkdirSync(join(scratch, 'modules/integracao/routes'), { recursive: true })
     mkdirSync(join(scratch, 'modules/integracao/services'), { recursive: true })
@@ -390,6 +390,37 @@ describe('assisted fixes and approvals', () => {
         `// Unlike signToken or signature: 'external', this route only reads publicUrl.\nimport { publicUrl } from '../../contas/public'\nexport const run = () => publicUrl()\n`,
       )
       expect(requiredApprovals(scratch, 'T-safe', { created: [testFile, safeRoute], modified: [], deleted: [] }, [])).toEqual([])
+
+      // 6. app.ts key-level diffing: pure rendering keys (ssr, errorPage, notFoundPage) skip auth.change;
+      // security keys still require it and name the changed keys; missing baseline fails closed.
+      const { hashDefineAppKeys, taskPendingApprovals } = await import('../src/agent/approvals')
+      writeFileSync(join(scratch, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: true, loginPath: '/login' })\n`)
+      const baselineAppKeys = hashDefineAppKeys(scratch)
+      expect(baselineAppKeys).not.toBeNull()
+      writeFileSync(join(scratch, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: false, loginPath: '/login' })\n`)
+      expect(requiredApprovals(scratch, 'T-app-ssr', { created: [], modified: ['app.ts'], deleted: [] }, [], { baselineAppKeys })).toEqual([])
+      expect(requiredApprovals(scratch, 'T-app-nobase', { created: [], modified: ['app.ts'], deleted: [] }, []).map((entry) => entry.action)).toEqual(['auth.change'])
+      writeFileSync(join(scratch, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: false, loginPath: '/other' })\n`)
+      const appKeyChange = requiredApprovals(scratch, 'T-app-login', { created: [], modified: ['app.ts'], deleted: [] }, [], { baselineAppKeys })
+      expect(appKeyChange).toHaveLength(1)
+      expect(appKeyChange[0]!.why).toContain('app.ts changed (loginPath, ssr)')
+
+      // 7. Tasks already in awaiting-approval keep their frozen evidence approvals when later tasks edit auth files.
+      const frozenTask = join(scratch, '.fellow/tasks/0001-frozen')
+      mkdirSync(frozenTask, { recursive: true })
+      writeFileSync(join(frozenTask, 'baseline.json'), JSON.stringify({ files: {}, contracts: null }))
+      writeFileSync(
+        join(frozenTask, 'evidence.json'),
+        JSON.stringify({
+          status: 'awaiting-approval',
+          approvals: [{ action: 'auth.change', target: '0001-frozen', digest: 'd1', why: 'role notes.editor changed', approved: false }],
+        }),
+      )
+      const frozenPending = await taskPendingApprovals(scratch, '0001-frozen')
+      expect(frozenPending).toHaveLength(1)
+      expect(frozenPending[0]!.why).toBe('role notes.editor changed')
+      recordApproval(scratch, { action: 'auth.change', target: '0001-frozen', digest: 'd1', approvedBy: 'Ana', approvedAt: new Date().toISOString() })
+      expect(await taskPendingApprovals(scratch, '0001-frozen')).toEqual([])
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }

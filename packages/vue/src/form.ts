@@ -28,6 +28,8 @@ export function clientIssues(schema: ClientSchema, value: unknown): { path: stri
 export interface Form<T extends Record<string, unknown>, O> {
   data: T
   errors: Record<string, string>
+  /** Stable machine-readable error code from the last `ApiError` (e.g. `auth.forbidden`, `rate_limit.exceeded`). */
+  errorCode: Ref<string | null>
   processing: Ref<boolean>
   hasErrors: ComputedRef<boolean>
   /** Last successful result. */
@@ -54,10 +56,12 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   const defaults = structuredClone(toRaw(initial))
   const data = reactive(structuredClone(defaults)) as T
   const errors = reactive<Record<string, string>>({})
+  const errorCode = ref<string | null>(null)
   const processing = ref(false)
   const result = ref(null) as Ref<Routes[K]['output'] | null>
   const clearErrors = () => {
     for (const key of Object.keys(errors)) delete errors[key]
+    errorCode.value = null
   }
   const validate = () => {
     clearErrors()
@@ -70,6 +74,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   return {
     data,
     errors,
+    errorCode,
     processing,
     result,
     hasErrors: computed(() => Object.keys(errors).length > 0),
@@ -92,6 +97,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
         return output
       } catch (error) {
         if (error instanceof ApiError) {
+          errorCode.value = error.code
           const fields = error.fieldErrors
           if (Object.keys(fields).length) Object.assign(errors, fields)
           else errors._ = error.message

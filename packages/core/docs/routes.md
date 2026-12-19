@@ -171,9 +171,13 @@ export default defineApp({
   openapi: {
     access: 'authenticated', // default; or 'public' / { permission: 'docs.openapi.read' }
     servers: [{ url: 'https://api.example.com' }],
+    include: ['/api/open/**'], // optional glob allowlist; prunes unreferenced schemas
+    exclude: ['/api/open/internal'], // optional glob denylist applied after include
   },
 })
 ```
+
+For custom routes that serve a filtered contract from `getOpenApiDocument()`, reuse `filterOpenApiDocument(doc, { include, exclude })` from `@fellowframework/core`.
 
 ## Middleware
 

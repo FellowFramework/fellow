@@ -80,7 +80,7 @@ export {
 export { definePolicy, type Ability, type Policy, type PolicyDefinition } from './policy'
 export { toJsonSchema, validate, setZodCompile, type Schema, type StandardSchemaV1, type InferInput, type InferOutput, type ValidationIssue, type ValidationResult } from './validation'
 export { KNOWLEDGE_PATH, knowledgeHandler, knowledgeText, setKnowledge, type KnowledgeOptions, type KnowledgeParts, type KnowledgeSource } from './knowledge'
-export { OPENAPI_PATH, getOpenApiDocument, openApiHandler, setOpenApiDocument, type OpenApiDocument, type OpenApiOptions } from './openapi'
+export { OPENAPI_PATH, filterOpenApiDocument, getOpenApiDocument, openApiHandler, setOpenApiDocument, type OpenApiDocument, type OpenApiFilter, type OpenApiOptions } from './openapi'
 export {
   OPS_DASHBOARD_JSON_PATH,
   OPS_DASHBOARD_PATH,
@@ -217,10 +217,12 @@ export {
   findTenant,
   getTenant,
   listTenants,
+  runAsServedTenant,
   suspendTenant,
   tenantForDomain,
   updateTenant,
   verifyTenant,
+  type RunAsServedTenantOptions,
   type Tenant,
   type TenancyOptions,
 } from './tenants'

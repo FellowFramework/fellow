@@ -43,7 +43,7 @@ createFellowApp({ pages, title: (title) => `${title} · My app` })
 |---|---|
 | `createFellowApp` | Boot the application. Errors and unknown URLs render the built-in `fellow/Error`, or the page named by `errorPage` in `app.ts` (`fellow docs pages`) |
 | `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
-| `useForm(api, routeId, initial, { schema, onSuccess })` | Form bound to a route: validates with the server's Zod schema, maps 422 issues to fields |
+| `useForm(api, routeId, initial, { schema, onSuccess })` | Form bound to a route: validates with the server's Zod schema, maps 422 issues to fields, and exposes `errorCode` from the last `ApiError` |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change: `data`, `error`, `loading`, `refresh()` |
 | `usePagination(api, routeId, { limit })` | Offset pagination over a list route that takes `limit`/`offset` and returns `{ items }` |
 | `createClient`, `ApiError` | The typed client behind `api` (`api.call(routeId, { params, query, body })` for imperative requests); `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |

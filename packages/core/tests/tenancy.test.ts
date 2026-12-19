@@ -24,6 +24,7 @@ import {
   resetApp,
   resetEnv,
   rolloutBucket,
+  runAsServedTenant,
   runAsTenant,
   runWithContext,
   runWithEnvelope,
@@ -306,5 +307,19 @@ describe.skipIf(!enabled)('retention and export', () => {
       await getPool()`delete from fellow_jobs where idempotency_key = ${key}`
       await getPool().unsafe('drop table if exists fwtest_daily')
     }
+  })
+})
+
+describe.skipIf(!enabled)('runAsServedTenant', () => {
+  test('refuses unknown and suspended tenants, and allows active ones', async () => {
+    const unknownId = crypto.randomUUID()
+    await expect(runAsServedTenant(unknownId, async () => 'nope')).rejects.toMatchObject({ code: 'tenant.unknown', status: 403 })
+    await suspendTenant(tenantB)
+    try {
+      await expect(runAsServedTenant(tenantB, async () => 'nope')).rejects.toMatchObject({ code: 'tenant.suspended', status: 403 })
+    } finally {
+      await activateTenant(tenantB)
+    }
+    expect(await runAsServedTenant(tenantA, async () => getContext()?.tenantId)).toBe(tenantA)
   })
 })

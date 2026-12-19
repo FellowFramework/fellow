@@ -1,6 +1,8 @@
 import { cache } from './cache'
+import { runAsTenant, type Identity } from './context'
 import { getPool } from './db'
 import { FellowError } from './errors'
+import { assertModuleAccess } from './lifecycle'
 
 export interface Tenant {
   id: string
@@ -105,4 +107,25 @@ export async function verifyTenant(tenantId: string, request: Request | undefine
     const owner = await tenantForDomain(host).catch(() => null)
     if (owner && owner.id !== tenantId) throw new FellowError('tenant.domain_mismatch', 'This account does not belong to the organization of this domain.', { status: 403 })
   }
+}
+
+export interface RunAsServedTenantOptions {
+  /** Also require this module to be installed, active and entitled for the tenant. */
+  module?: string
+  /** Optional identity to bind inside the tenant context. */
+  identity?: Identity | null
+}
+
+/**
+ * Runs `fn` inside `tenantId` only after confirming the tenant exists, is not suspended, and (when `module` is set)
+ * can be served by that module. Fail-closed for public routes or jobs acting on behalf of a tenant.
+ */
+export async function runAsServedTenant<T>(
+  tenantId: string,
+  fn: () => T | Promise<T>,
+  options: RunAsServedTenantOptions = {},
+): Promise<T> {
+  await verifyTenant(tenantId, undefined, { verifyStatus: true, requireRegistered: true })
+  if (options.module) await assertModuleAccess(options.module, tenantId)
+  return await runAsTenant(tenantId, fn, options.identity ?? null)
 }

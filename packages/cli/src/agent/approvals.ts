@@ -238,11 +238,112 @@ function findReachedCredentialServices(root: string, routePath: string, routeCod
   return findings
 }
 
+const NON_AUTH_APP_KEYS = new Set(['ssr', 'errorPage', 'notFoundPage'])
+
+/**
+ * Hashes each top-level property of `export default defineApp({ ... })` in `app.ts`.
+ * Returns `null` (fail closed) when `app.ts` is missing, contains extra code, spread properties,
+ * computed keys or anything that cannot be split cleanly into static keys.
+ */
+export function hashDefineAppKeys(root: string): Record<string, string> | null {
+  const file = join(root, 'app.ts')
+  if (!existsSync(file)) return null
+  const stripped = withoutComments(readFileSync(file, 'utf8')).trim()
+  const match = /\bexport\s+default\s+defineApp\s*\(\s*\{/.exec(stripped)
+  if (!match) return null
+  const before = stripped.slice(0, match.index).trim()
+  // Only allow import declarations before `export default defineApp({ ... })`.
+  const withoutImports = before.replace(/\bimport\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"][^'"]+['"]\s*;?/g, '').trim()
+  if (withoutImports.length > 0) return null
+
+  const openBrace = match.index + match[0].length - 1
+  let depth = 0
+  let closeBrace = -1
+  let quote: string | null = null
+  for (let i = openBrace; i < stripped.length; i++) {
+    const ch = stripped[i]!
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) {
+        closeBrace = i
+        break
+      }
+    }
+  }
+  if (closeBrace < 0) return null
+  const after = stripped.slice(closeBrace + 1).trim()
+  if (!/^\)\s*;?$/.test(after)) return null
+
+  const body = stripped.slice(openBrace + 1, closeBrace)
+  const entries: string[] = []
+  let start = 0
+  let brace = 0
+  let bracket = 0
+  let paren = 0
+  quote = null
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]!
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = null
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') brace++
+    else if (ch === '}') brace--
+    else if (ch === '[') bracket++
+    else if (ch === ']') bracket--
+    else if (ch === '(') paren++
+    else if (ch === ')') paren--
+    else if (ch === ',' && brace === 0 && bracket === 0 && paren === 0) {
+      entries.push(body.slice(start, i))
+      start = i + 1
+    }
+  }
+  entries.push(body.slice(start))
+
+  const keys: Record<string, string> = {}
+  for (const raw of entries) {
+    const entry = raw.trim()
+    if (!entry) continue
+    if (entry.startsWith('...') || entry.startsWith('[')) return null
+    const prop = /^(?:['"]([A-Za-z0-9_$-]+)['"]|([A-Za-z_$][A-Za-z0-9_$]*))\s*(?::|\(|,|$)/.exec(entry)
+    if (!prop) return null
+    const key = (prop[1] ?? prop[2])!
+    keys[key] = hashContent(entry.replace(/\s+/g, ' '))
+  }
+  return keys
+}
+
+export interface RequiredApprovalOptions {
+  /** Per-key hashes of `defineApp({...})` recorded at task baseline (optional; missing fails closed). */
+  baselineAppKeys?: Record<string, string> | null
+}
+
 /**
  * Approvals a change needs, derived from what actually changed (not from what the agent says it did).
  * `target` for change-level approvals is the task id.
  */
-export function requiredApprovals(root: string, task: string, files: FileChanges, contracts: ContractChange[]): RequiredApproval[] {
+export function requiredApprovals(
+  root: string,
+  task: string,
+  files: FileChanges,
+  contracts: ContractChange[],
+  options: RequiredApprovalOptions = {},
+): RequiredApproval[] {
   const required: Omit<RequiredApproval, 'approved' | 'approvedBy'>[] = []
   for (const path of [...files.created, ...files.modified]) {
     if (!/^modules\/[^/]+\/migrations\/.+\.sql$/.test(path)) continue
@@ -257,7 +358,22 @@ export function requiredApprovals(root: string, task: string, files: FileChanges
   const auth = contracts.filter(
     (change) => change.kind === 'role' || change.kind === 'policy' || ((change.kind === 'permission' || change.kind === 'access') && change.change !== 'added'),
   )
-  const authFiles = [...files.created, ...files.modified, ...files.deleted].filter((path) => AUTH_FILE_PATTERN.test(path) || path === 'app.ts')
+  let appChangedKeys: string[] | null = null
+  const authFiles = [...files.created, ...files.modified, ...files.deleted].filter((path) => {
+    if (path === 'app.ts') {
+      if (files.modified.includes('app.ts') && options.baselineAppKeys) {
+        const currentKeys = hashDefineAppKeys(root)
+        if (currentKeys) {
+          const allKeys = new Set([...Object.keys(options.baselineAppKeys), ...Object.keys(currentKeys)])
+          const changed = [...allKeys].filter((key) => options.baselineAppKeys![key] !== currentKeys[key]).sort()
+          if (changed.length > 0 && changed.every((key) => NON_AUTH_APP_KEYS.has(key))) return false
+          if (changed.length > 0) appChangedKeys = changed
+        }
+      }
+      return true
+    }
+    return AUTH_FILE_PATTERN.test(path)
+  })
   const codeFindings = new Map<string, string>()
   const extraDigestPaths = new Set<string>()
   for (const path of [...files.created, ...files.modified]) {
@@ -289,7 +405,9 @@ export function requiredApprovals(root: string, task: string, files: FileChanges
     const subject = JSON.stringify([authRelevant, subjectPaths.map((path) => [path, fileDigest(root, path)])])
     const fileReasons = [
       ...codeFindings.values(),
-      ...authFiles.filter((path) => !codeFindings.has(path)).map((path) => `${path} changed`),
+      ...authFiles
+        .filter((path) => !codeFindings.has(path))
+        .map((path) => (path === 'app.ts' && appChangedKeys ? `app.ts changed (${appChangedKeys.join(', ')})` : `${path} changed`)),
     ]
     required.push({
       action: 'auth.change',
@@ -316,29 +434,42 @@ interface LiveProjectSnapshot {
   contracts: Contracts | null
 }
 
-function readTaskBaseline(root: string, taskId: string): { files: FileHashes; contracts: Contracts | null } | null {
+function readTaskBaseline(root: string, taskId: string): { files: FileHashes; contracts: Contracts | null; appKeys?: Record<string, string> | null } | null {
   const file = join(root, '.fellow', 'tasks', taskId, 'baseline.json')
   if (!existsSync(file)) return null
   try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { files?: FileHashes; contracts?: Contracts | null }
-    return { files: parsed.files ?? {}, contracts: parsed.contracts ?? null }
+    const parsed = JSON.parse(readFileSync(file, 'utf8')) as { files?: FileHashes; contracts?: Contracts | null; appKeys?: Record<string, string> | null }
+    return { files: parsed.files ?? {}, contracts: parsed.contracts ?? null, ...(parsed.appKeys !== undefined && { appKeys: parsed.appKeys }) }
   } catch {
     return null
   }
 }
 
-function readTaskEvidenceStatus(root: string, taskId: string): string | null {
+function readTaskEvidence(root: string, taskId: string): { status?: string; approvals?: RequiredApproval[] } | null {
   const file = join(root, '.fellow', 'tasks', taskId, 'evidence.json')
   if (!existsSync(file)) return null
   try {
-    return (JSON.parse(readFileSync(file, 'utf8')) as { status?: string }).status ?? null
+    return JSON.parse(readFileSync(file, 'utf8')) as { status?: string; approvals?: RequiredApproval[] }
   } catch {
     return null
   }
 }
 
-/** Pending approvals required by a single task against its recorded baseline. */
+/** Pending approvals required by a single task against its frozen evidence snapshot (when awaiting approval) or baseline. */
 export async function taskPendingApprovals(root: string, taskId: string, snapshot?: LiveProjectSnapshot): Promise<PendingApproval[]> {
+  const evidence = readTaskEvidence(root, taskId)
+  if (evidence?.status === 'awaiting-approval' && Array.isArray(evidence.approvals)) {
+    return evidence.approvals
+      .filter((entry) => !findApproval(root, entry.action, entry.target, entry.digest))
+      .map(({ action, target, digest, why }) => ({
+        action,
+        target,
+        digest,
+        why,
+        task: taskId,
+        command: `fellow approve ${action} ${target}`,
+      }))
+  }
   const baseline = readTaskBaseline(root, taskId)
   if (!baseline) return []
   const currentFiles = snapshot?.files ?? hashFiles(root)
@@ -348,6 +479,7 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
     taskId,
     diffFiles(withoutIgnored(root, baseline.files), currentFiles),
     diffContracts(baseline.contracts, currentContracts),
+    { baselineAppKeys: baseline.appKeys },
   )
     .filter((entry) => !entry.approved)
     .map(({ action, target, digest, why }) => ({
@@ -363,6 +495,7 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
 /**
  * Pending approvals across active tasks (tasks whose latest Evidence Report is not `complete`).
  * Completed historical tasks are skipped so later edits to auth or migration files do not reopen them.
+ * Tasks already in `awaiting-approval` keep their frozen evidence approvals until `task:evidence` is rerun.
  */
 export async function findPendingApprovals(root: string): Promise<PendingApproval[]> {
   const dir = join(root, '.fellow', 'tasks')
@@ -370,7 +503,7 @@ export async function findPendingApprovals(root: string): Promise<PendingApprova
   const active = readdirSync(dir)
     .filter((name) => existsSync(join(dir, name, 'plan.json')) && existsSync(join(dir, name, 'baseline.json')))
     .sort()
-    .filter((id) => readTaskEvidenceStatus(root, id) !== 'complete')
+    .filter((id) => readTaskEvidence(root, id)?.status !== 'complete')
   if (active.length === 0) return []
   const snapshot: LiveProjectSnapshot = { files: hashFiles(root), contracts: await contractsOf(root) }
   const seen = new Set<string>()

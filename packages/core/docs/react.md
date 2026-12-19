@@ -46,7 +46,7 @@ with context providers), `strict` (`true` by default for `<StrictMode>`) and `pr
 |---|---|
 | `createFellowApp` | Boot React 19 over Inertia v3 (`createRoot` + CSRF sync + built-in `fellow/Error`, replaced by the page named by `errorPage` in `app.ts`, `fellow docs pages`) |
 | `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
-| `useForm(api, routeId, initial, { schema, onSuccess })` | Form hook bound to a route: `data`, `setData`, `errors`, `processing`, `submit`, validates with the shared Zod schema and maps 422 issues to fields |
+| `useForm(api, routeId, initial, { schema, onSuccess })` | Form hook bound to a route: `data`, `setData`, `errors`, `errorCode`, `processing`, `submit`, validates with the shared Zod schema and maps 422 issues to fields |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change, aborting stale requests: `data`, `error`, `loading`, `refresh()` |
 | `usePagination(api, routeId, { limit, query })` | Offset pagination over a list route returning `{ items }`: `items`, `page`, `hasPrevious`, `hasNext`, `next()`, `previous()` |
 | `createClient`, `ApiError` | The typed client behind `api`; `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
