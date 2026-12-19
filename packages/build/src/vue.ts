@@ -41,32 +41,41 @@ export function compileSfc(filename: string, source: string, options: CompileOpt
   const scriptHash = hash(`${descriptor.script?.content ?? ''}\0${descriptor.scriptSetup?.content ?? ''}`)
   const isProd = !!options.production
   const hasScript = !!(descriptor.script || descriptor.scriptSetup)
+  const vapor =
+    (descriptor.scriptSetup?.attrs.vapor !== undefined && descriptor.scriptSetup.attrs.vapor !== 'false') ||
+    (descriptor.template?.attrs.vapor !== undefined && descriptor.template.attrs.vapor !== 'false')
   let code: string
-  if (options.hmr && !options.ssr) {
+  if (options.hmr && !options.ssr && !(hasScript && vapor)) {
     const script = hasScript ? compileScript(descriptor, { id, inlineTemplate: false, isProd }) : null
     code = script ? script.content.replace(/export default\s*/, 'const __sfc__ = ') : 'const __sfc__ = {}'
     if (descriptor.template) {
       const template = compileTemplate({
         id, filename, source: descriptor.template.content, scoped, isProd, ssr: false,
+        ...(vapor ? { vapor: true } : {}),
         compilerOptions: { ...CUSTOM_ELEMENTS, scopeId, bindingMetadata: script?.bindings, expressionPlugins: script?.lang === 'ts' ? ['typescript'] : [] },
-      })
+      } as Parameters<typeof compileTemplate>[0])
       if (template.errors.length) throw new Error(`${filename}: ${template.errors.map(String).join('; ')}`)
       code += `\n${template.code.replace(/export function (ssrRender|render)/, 'function render')}\n__sfc__.render = render`
     }
   } else if (hasScript) {
     const script = compileScript(descriptor, {
       id, inlineTemplate: true, isProd,
-      templateOptions: { ssr: !!options.ssr, ssrCssVars: [], compilerOptions: { ...CUSTOM_ELEMENTS, scopeId } },
+      templateOptions: { ssr: !!options.ssr, ssrCssVars: [], ...(vapor ? { vapor: true } : {}), compilerOptions: { ...CUSTOM_ELEMENTS, scopeId } } as Parameters<typeof compileScript>[1]['templateOptions'],
     })
     code = script.content.replace(/export default\s*/, 'const __sfc__ = ')
   } else {
     code = 'const __sfc__ = {}'
     if (descriptor.template) {
-      const template = compileTemplate({ id, filename, source: descriptor.template.content, scoped, isProd, ssr: !!options.ssr, compilerOptions: { ...CUSTOM_ELEMENTS, scopeId } })
+      const template = compileTemplate({
+        id, filename, source: descriptor.template.content, scoped, isProd, ssr: !!options.ssr,
+        ...(vapor ? { vapor: true } : {}),
+        compilerOptions: { ...CUSTOM_ELEMENTS, scopeId },
+      } as Parameters<typeof compileTemplate>[0])
       code += `\n${template.code.replace(/export function (ssrRender|render)/, 'function render')}\n__sfc__.${options.ssr ? 'ssrRender' : 'render'} = render`
     }
   }
   code += '\n'
+  if (vapor) code += `__sfc__.__vapor = true\n`
   if (scoped) code += `__sfc__.__scopeId = '${scopeId}'\n`
   if (!isProd) code += `__sfc__.__file = ${JSON.stringify(filename)}\n`
   if (options.hmr && !options.ssr) code += `__sfc__.__hmrId = '${id}'\n__fellowHot.vue(__sfc__, '${id}', '${scriptHash}')\n`

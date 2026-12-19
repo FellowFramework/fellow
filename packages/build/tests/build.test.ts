@@ -41,6 +41,16 @@ test('compileSfc: template-only and script-only components', () => {
   expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>', { ssr: true }).code).toContain('__sfc__.ssrRender = render')
 })
 
+test('compileSfc: vapor attribute enables inline compilation and __vapor flag in HMR mode', () => {
+  const vaporSfc = `<script setup lang="ts" vapor>\nconst msg = 'hi'\n</script>\n<template><p>{{ msg }}</p></template>`
+  const hot = compileSfc('/app/V.vue', vaporSfc, { hmr: true })
+  expect(hot.code).toContain('__sfc__.__vapor = true')
+  expect(hot.code).not.toContain('__sfc__.render = render')
+  expect(hot.code).toContain(`__fellowHot.vue(__sfc__, "${hot.id}", "${hot.scriptHash}")`)
+  const templateOnly = compileSfc('/app/VT.vue', '<template vapor><p>hi</p></template>', { hmr: true })
+  expect(templateOnly.code).toContain('__sfc__.__vapor = true')
+})
+
 test('index.html is the template; the entry script is replaced by the given tags', () => {
   const root = join(import.meta.dir, `.tmp-shell-${process.pid}`)
   mkdirSync(root, { recursive: true })

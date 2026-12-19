@@ -136,10 +136,11 @@ export const projectCommands: Command[] = [
   {
     name: 'check',
     summary: 'Run the Architecture Validator and the type checker (and tests with --tests).',
-    usage: 'fellow check [--tests [--affected]] [--strict] [--no-types]',
+    usage: 'fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
+      { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`.' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker.' },
     ],
@@ -176,7 +177,7 @@ export const projectCommands: Command[] = [
         if (testFiles && testFiles.length === 0) {
           tests = { category: 'pass', tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
         } else {
-          const result = await runTests(context.root, { files: testFiles, output: context.json })
+          const result = await runTests(context.root, { files: testFiles, parallel: !!context.flags.parallel, output: context.json })
           tests = result.summary
           environment = tests.category === 'environment' || tests.category === 'infrastructure'
           diagnostics.push(...result.diagnostics)

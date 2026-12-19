@@ -13,7 +13,8 @@
 
 `redis` is the name of the protocol, not a preference: Fellow uses it through `Bun.RedisClient`, and the same tests pass
 against Redis 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
-version.
+version. For atomic rate-limit counters, the Redis store uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`)
+on Redis 8.8+ / Valkey 9.2+, and falls back once to an atomic single-round-trip Lua `EVAL` on older servers.
 
 Rate limits count in this store, so with several web processes in `memory` each one allows the whole limit.
 The PostgreSQL store opens up to 4 connections per process besides the pool, so a cache call inside a transaction never

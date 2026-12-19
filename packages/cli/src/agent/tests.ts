@@ -131,6 +131,8 @@ export interface RunTestsOptions {
   files?: string[]
   /** Extra arguments passed to `bun test`. */
   extra?: string[]
+  /** Run test files in parallel using Bun's `--parallel` worker processes (`true` uses CPU cores). */
+  parallel?: boolean | number
   /** Include every test case in the summary. */
   cases?: boolean
   /** Keep the tail of the runner output for failures. */
@@ -150,7 +152,8 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   }
   const report = join(root, '.fellow', 'test-results.xml')
   mkdirSync(dirname(report), { recursive: true })
-  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
+  const parallel = options.parallel === true ? ['--parallel'] : typeof options.parallel === 'number' && options.parallel > 0 ? [`--parallel=${options.parallel}`] : []
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
   const failedCases = cases.filter((test) => test.status === 'fail')
   const infrastructure = failedCases.length > 0 && failedCases.every((test) => INFRASTRUCTURE.test(test.message ?? ''))

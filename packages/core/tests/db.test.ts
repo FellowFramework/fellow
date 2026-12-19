@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { closeDb, dbHealth, getPool, runAsTenant, sql, transaction } from '../src'
+import { closeDb, dbHealth, FellowError, getPool, resetEnv, runAsTenant, sql, transaction } from '../src'
 
 // Requires DATABASE_URL pointing to a non-superuser role (see .env.example).
 const enabled = !!process.env.DATABASE_URL
@@ -67,4 +67,40 @@ test.skipIf(!enabled)('the tenant setting does not leak between pooled connectio
   expect(await labels()).toEqual([])
   const [row] = await sql<{ tenant: string | null }>`select nullif(current_setting('app.tenant_id', true), '') as tenant`
   expect(row!.tenant).toBeNull()
+})
+
+test.skipIf(!enabled)('timed-out queries are canceled with query.cancel() and fail with 503 db.timeout', async () => {
+  const previous = process.env.FELLOW_DB_QUERY_TIMEOUT_MS
+  process.env.FELLOW_DB_QUERY_TIMEOUT_MS = '100'
+  resetEnv()
+  try {
+    let caught: unknown
+    try {
+      await sql`select pg_sleep(5)`
+    } catch (cause) {
+      caught = cause
+    }
+    expect(caught).toBeInstanceOf(FellowError)
+    expect((caught as FellowError).code).toBe('db.timeout')
+    expect((caught as FellowError).status).toBe(503)
+
+    // Tenant-scoped query cancellation inside begin()
+    let tenantCaught: unknown
+    try {
+      await runAsTenant(tenantA, () => sql`select pg_sleep(5)`)
+    } catch (cause) {
+      tenantCaught = cause
+    }
+    expect(tenantCaught).toBeInstanceOf(FellowError)
+    expect((tenantCaught as FellowError).code).toBe('db.timeout')
+    expect((tenantCaught as FellowError).status).toBe(503)
+
+    // Pool stays healthy after cancellation
+    const [ok] = await sql<{ ok: number }>`select 1 as ok`
+    expect(ok?.ok).toBe(1)
+  } finally {
+    if (previous === undefined) delete process.env.FELLOW_DB_QUERY_TIMEOUT_MS
+    else process.env.FELLOW_DB_QUERY_TIMEOUT_MS = previous
+    resetEnv()
+  }
 })

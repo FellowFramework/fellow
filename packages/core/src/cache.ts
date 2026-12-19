@@ -109,9 +109,13 @@ export function postgresStore(url = requireEnv('DATABASE_URL')): CacheStore {
   }
 }
 
+const REDIS_INCREMENT_LUA = "local v = redis.call('INCR', KEYS[1]) if v == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return v"
+
 /** Store on a server that speaks the Redis protocol (Redis, Valkey, KiviDB), through Bun's native client. */
 export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): CacheStore {
   const client = new Bun.RedisClient(url)
+  // `INCREX` requires Redis 8.8+ / Valkey 9.2+; older servers fall back once to an atomic Lua script.
+  let supportsIncrex = true
   return {
     get: (key) => client.get(key),
     async set(key, value, ttl) {
@@ -122,9 +126,25 @@ export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:637
       await client.del(key)
     },
     async increment(key, ttl) {
-      const value = await client.incr(key)
-      if (value === 1) await client.expire(key, ttl)
-      return value
+      const seconds = String(Math.max(1, Math.ceil(ttl)))
+      if (supportsIncrex) {
+        try {
+          const result = (await (client as unknown as { increx(...args: (string | number)[]): Promise<[number | string, number | string]> }).increx(
+            key,
+            'BYINT',
+            1,
+            'EX',
+            seconds,
+            'ENX',
+          )) as [number | string, number | string]
+          return Number(result[0])
+        } catch (cause) {
+          const message = cause instanceof Error ? cause.message : String(cause)
+          if (!/unknown command.*INCREX/i.test(message)) throw cause
+          supportsIncrex = false
+        }
+      }
+      return Number(await client.send('EVAL', [REDIS_INCREMENT_LUA, '1', key, seconds]))
     },
     async add(key, value, ttl) {
       return (await client.send('SET', [key, value, 'NX', 'EX', String(ttl)])) === 'OK'

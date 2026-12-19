@@ -3,6 +3,24 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.49 (2026-12-18)
+
+Bun 1.5 reliability improvements (`query.cancel()` timeouts, atomic Redis `increx`), parallel tests, and two fixes from real application use (OIDC tenant safety and Vue 3.6 Vapor HMR).
+
+### Added
+
+- **Database query timeouts with `query.cancel()`**: set `FELLOW_DB_QUERY_TIMEOUT_MS` (default `0`, disabled) to cancel timed-out SQL queries cleanly through Bun 1.5's `query.cancel()` without dropping the connection, returning HTTP 503 `db.timeout`. Readiness checks (`dbHealth()`) default to a 3 000 ms timeout so `/__fellow/ready` answers 503 instead of hanging when the database is stuck.
+- **`fellow check --tests --parallel`**: passes `--parallel` to `bun test` for faster test runs.
+
+### Changed
+
+- **Atomic Redis rate limits**: `FELLOW_CACHE=redis` now uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`) on Redis 8.8+ / Valkey 9.2+, and falls back once to an atomic single-round-trip Lua `EVAL` on older servers instead of two-step `INCR` + `EXPIRE`.
+
+### Fixed
+
+- **Security (`fellow make:auth --oidc`)**: the generated `mapOidcClaims()` now leaves `tenantId: null` instead of copying `claims.tenant_id` straight from token claims, with a comment explaining how to resolve tenants from a database mapping table.
+- **Vue 3.6 Vapor HMR (`@fellowframework/build`)**: `compileSfc` now detects the `vapor` attribute in `<script setup vapor>` / `<template vapor>`, compiles inline in HMR mode when paired with a script, passes `vapor: true` to `compileTemplate`, and emits `__sfc__.__vapor = true`.
+
 ## 1.0.0-alpha.48 (2026-12-18)
 
 Fellow uses more of Bun 1.5: its type checker by default and, as an option, its ahead-of-time compiler.

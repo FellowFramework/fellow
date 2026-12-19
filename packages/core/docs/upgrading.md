@@ -29,6 +29,20 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.49
+
+- **Database query timeouts with `query.cancel()`:** set `FELLOW_DB_QUERY_TIMEOUT_MS` (default `0`, disabled) to cancel
+  slow or stuck SQL queries via Bun 1.5's `query.cancel()` without dropping the connection, returning HTTP 503
+  `db.timeout`. Readiness checks (`dbHealth()`) now time out after 3 000 ms.
+- **Atomic Redis rate limits:** `FELLOW_CACHE=redis` now uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`)
+  on Redis 8.8+ / Valkey 9.2+, falling back once to an atomic Lua `EVAL` on older servers instead of two-step
+  `INCR` + `EXPIRE`.
+- **Parallel test runs:** `fellow check --tests --parallel` passes `--parallel` to `bun test`.
+- **Security fix in `fellow make:auth --oidc`:** the generated `mapOidcClaims()` now returns `tenantId: null` instead
+  of copying `claims.tenant_id` straight from token claims. Resolve tenants from a database mapping table.
+- **Vue 3.6 Vapor HMR fix:** `compileSfc` in `@fellowframework/build` now handles `vapor` components in HMR mode and
+  emits `__sfc__.__vapor = true`.
+
 ## 1.0.0-alpha.48
 
 - **`fellow check` runs `bun check` again**, also with TypeScript 7.1 installed and with content mappers. It reports

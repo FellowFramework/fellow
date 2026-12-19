@@ -1,11 +1,61 @@
 import { SQL } from 'bun'
 import { getEnv, requireEnv } from './config'
 import { getContext, runWithContext } from './context'
+import { FellowError } from './errors'
 import { log } from './logger'
 import { instruments } from './telemetry'
 
 type Row = Record<string, unknown>
-type Executor = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>
+type CancelablePromise<T> = Promise<T> & { cancel?(): void }
+type Executor = (strings: TemplateStringsArray, ...values: unknown[]) => CancelablePromise<unknown>
+
+const DEFAULT_HEALTH_TIMEOUT_MS = 3_000
+
+/**
+ * Races a Bun.SQL query against a timeout. When the timer fires, it calls `query.cancel()` so PostgreSQL cancels
+ * the running statement cleanly without dropping the connection, and rejects with 503 `db.timeout`.
+ */
+function withQueryTimeout<T>(
+  promise: CancelablePromise<T>,
+  timeoutMs: number,
+  cancelTarget: () => { cancel?(): void } | undefined = () => promise,
+): Promise<T> {
+  if (timeoutMs <= 0) return promise
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try {
+        cancelTarget()?.cancel?.()
+      } catch {
+        // Ignore cancel errors; the timeout error below is returned either way.
+      }
+      promise.catch(() => {})
+      reject(
+        new FellowError('db.timeout', `The database query exceeded ${timeoutMs}ms and was canceled.`, {
+          status: 503,
+          details: { timeoutMs },
+        }),
+      )
+    }, timeoutMs)
+    timer.unref?.()
+    promise.then(
+      (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      },
+      (cause) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(cause)
+      },
+    )
+  })
+}
 
 let pool: SQL | undefined
 
@@ -105,19 +155,28 @@ async function timed<T>(text: () => string, promise: Promise<T>): Promise<T> {
 
 function runSql<T>(strings: TemplateStringsArray, values: unknown[]): Promise<T[]> {
   const context = getContext()
-  if (context?.tx) return (context.tx as Executor)(strings, ...values) as Promise<T[]>
+  const timeoutMs = getEnv().FELLOW_DB_QUERY_TIMEOUT_MS
+  if (context?.tx) return withQueryTimeout((context.tx as Executor)(strings, ...values) as CancelablePromise<T[]>, timeoutMs)
   const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return retryOnCachedPlan(
-      () =>
-        getPool().begin(async (tx) => {
-          await bindTenant(tx as unknown as Executor, context.tenantId)
-          return (tx as unknown as Executor)(strings, ...values)
-        }) as Promise<T[]>,
-      maxRetries,
-    )
+    return retryOnCachedPlan(() => {
+      let active: CancelablePromise<unknown> | undefined
+      const run = getPool().begin(async (tx) => {
+        const exec = tx as unknown as Executor
+        const bind = exec`select set_config('app.tenant_id', ${context.tenantId}, true)`
+        active = bind
+        await bind
+        const stmt = exec(strings, ...values)
+        active = stmt
+        return stmt
+      }) as CancelablePromise<T[]>
+      return withQueryTimeout(run, timeoutMs, () => active)
+    }, maxRetries)
   }
-  return retryOnCachedPlan(() => (getPool() as unknown as Executor)(strings, ...values) as Promise<T[]>, maxRetries)
+  return retryOnCachedPlan(
+    () => withQueryTimeout((getPool() as unknown as Executor)(strings, ...values) as CancelablePromise<T[]>, timeoutMs),
+    maxRetries,
+  )
 }
 
 export interface DbHealth {
@@ -130,13 +189,14 @@ export interface DbHealth {
   error?: string
 }
 
-export async function dbHealth(): Promise<DbHealth> {
+export async function dbHealth(timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS): Promise<DbHealth> {
   const started = performance.now()
   try {
-    const [row] = (await getPool()`
+    const queryPromise = getPool()`
       select current_user as role, r.rolsuper or r.rolbypassrls as bypasses_rls, current_setting('server_version') as version
       from pg_roles r where r.rolname = current_user
-    `) as { role: string; bypasses_rls: boolean; version: string }[]
+    ` as CancelablePromise<{ role: string; bypasses_rls: boolean; version: string }[]>
+    const [row] = await withQueryTimeout(queryPromise, timeoutMs)
     return {
       ok: true,
       latencyMs: Math.round(performance.now() - started),
@@ -158,19 +218,27 @@ export function query<T = Row>(text: string, values: unknown[] = []): Promise<T[
 }
 
 function runQuery<T>(text: string, values: unknown[]): Promise<T[]> {
-  type Unsafe = { unsafe(text: string, values: unknown[]): Promise<unknown> }
+  type Unsafe = { unsafe(text: string, values: unknown[]): CancelablePromise<unknown> }
   const context = getContext()
-  if (context?.tx) return (context.tx as Unsafe).unsafe(text, values) as Promise<T[]>
+  const timeoutMs = getEnv().FELLOW_DB_QUERY_TIMEOUT_MS
+  if (context?.tx) return withQueryTimeout((context.tx as Unsafe).unsafe(text, values) as CancelablePromise<T[]>, timeoutMs)
   const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return retryOnCachedPlan(
-      () =>
-        getPool().begin(async (tx) => {
-          await bindTenant(tx as unknown as Executor, context.tenantId)
-          return (tx as unknown as Unsafe).unsafe(text, values)
-        }) as Promise<T[]>,
-      maxRetries,
-    )
+    return retryOnCachedPlan(() => {
+      let active: CancelablePromise<unknown> | undefined
+      const run = getPool().begin(async (tx) => {
+        const bind = (tx as unknown as Executor)`select set_config('app.tenant_id', ${context.tenantId}, true)`
+        active = bind
+        await bind
+        const stmt = (tx as unknown as Unsafe).unsafe(text, values)
+        active = stmt
+        return stmt
+      }) as CancelablePromise<T[]>
+      return withQueryTimeout(run, timeoutMs, () => active)
+    }, maxRetries)
   }
-  return retryOnCachedPlan(() => (getPool() as unknown as Unsafe).unsafe(text, values) as Promise<T[]>, maxRetries)
+  return retryOnCachedPlan(
+    () => withQueryTimeout((getPool() as unknown as Unsafe).unsafe(text, values) as CancelablePromise<T[]>, timeoutMs),
+    maxRetries,
+  )
 }

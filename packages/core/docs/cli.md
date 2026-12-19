@@ -154,11 +154,12 @@ fellow types
 Run the Architecture Validator and the type checker (and tests with --tests).
 
 ```bash
-fellow check [--tests [--affected]] [--strict] [--no-types]
+fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
 ```
 
 - `--tests` — Also run the test suite.
 - `--affected` — With --tests, run only tests affected by git changes.
+- `--parallel` — With --tests, run test files in parallel using `bun test --parallel`.
 - `--strict` — Treat warnings as failures.
 - `--no-types` — Skip the type checker.
 

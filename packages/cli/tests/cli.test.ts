@@ -402,6 +402,10 @@ test('make:auth --oidc adds the OIDC variables to .env.example once, keeping wha
     expect(content.match(/^OIDC_ISSUER=/gm)?.length).toBe(1)
     expect(content).toContain('OIDC_CLIENT_SECRET=')
     expect(content).toContain('OIDC_REDIRECT_URI=http://localhost:3000/api/oidc/callback')
+    // Generated mapOidcClaims must never copy tenant_id straight from token claims.
+    const oidcService = readFileSync(join(dir, 'modules/oidc/services/oidc.ts'), 'utf8')
+    expect(oidcService).toContain('tenantId: null')
+    expect(oidcService).not.toContain('claims.tenant_id')
     // Running it again changes nothing.
     expect(await run()).toEqual({ exitCode: 0, env: undefined })
     expect(readFileSync(join(dir, '.env.example'), 'utf8')).toBe(content)

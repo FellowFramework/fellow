@@ -25,6 +25,12 @@ export const envSchema = z.object({
     .optional()
     .describe('Reverse proxies in front of the server that append to X-Forwarded-For: true is one, a number is that many. The client IP is read from the right of the header.'),
   FELLOW_DB_POOL_MAX: z.coerce.number().int().positive().default(10).describe('Maximum connections in the pool.'),
+  FELLOW_DB_QUERY_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .nonnegative()
+    .default(0)
+    .describe('Optional database query timeout in milliseconds (0 disables). Timed-out queries are canceled with query.cancel() and fail with 503 db.timeout.'),
 })
 
 export type FellowEnv = z.infer<typeof envSchema>

@@ -32,7 +32,9 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
 page and tests. Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modules/oidc` PKCE module wired to
 `OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`, and adds the variables
 `.env.example` does not list yet. It is application code: edit it. Copy the new lines to `.env` and fill them in:
-`fellow doctor` reports the ones still missing.
+`fellow doctor` reports the ones still missing. The generated `mapOidcClaims()` leaves `tenantId: null` on purpose —
+never derive a session's tenant directly from a token claim; resolve it from a database mapping table so an identity
+provider user or newly created organization can never pick which tenant they enter.
 
 ## External Bearer tokens (`bearer` in `app.ts`)
 

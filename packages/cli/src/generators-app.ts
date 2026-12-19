@@ -1077,12 +1077,14 @@ export function resetOidcClient(): void {
 
 /**
  * Maps verified OIDC claims (ID token + userinfo) into a Fellow session identity.
- * Customize tenant resolution and role mapping for your identity provider (e.g. Zitadel, Keycloak, Auth0).
+ *
+ * Security: \`tenantId\` is intentionally left \`null\` rather than trusting a claim from the token.
+ * Resolve the tenant from a database mapping table (for example \`(issuer, org_id) -> tenant_id\`) so a user
+ * or organization created at the identity provider can never choose which tenant they enter.
  */
 export function mapOidcClaims(claims: OidcClaims): { subject: string; tenantId: string | null; roles: string[]; name?: string } {
-  const tenant = typeof claims.tenant_id === 'string' ? claims.tenant_id : null
   const name = typeof claims.name === 'string' ? claims.name : typeof claims.email === 'string' ? claims.email : undefined
-  return { subject: claims.sub, tenantId: tenant, roles: [], ...(name ? { name } : {}) }
+  return { subject: claims.sub, tenantId: null, roles: [], ...(name ? { name } : {}) }
 }
 `,
     },
@@ -1221,7 +1223,7 @@ test('oidc.callback.complete rejects unknown state', async () => {
 test('oidc.login.start and oidc.session.delete are wired', async () => {
   expect((await app.call('oidc.session.delete')).status).toBe(401)
   expect(app.project.modules.some((mod) => mod.routes.some((r) => r.contract.id === 'oidc.login.start'))).toBe(true)
-  expect(mapOidcClaims({ sub: 'u1', email: 'ada@example.test', name: 'Ada' })).toEqual({
+  expect(mapOidcClaims({ sub: 'u1', tenant_id: 'untrusted-tenant', email: 'ada@example.test', name: 'Ada' })).toEqual({
     subject: 'u1',
     tenantId: null,
     roles: [],
