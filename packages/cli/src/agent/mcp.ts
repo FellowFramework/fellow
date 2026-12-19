@@ -40,6 +40,8 @@ const NARROW: Record<string, string> = {
   fellow_dev_status: 'Lower `limit` or pass `errorsOnly: true`.',
   fellow_schema: 'Pass `table` to inspect one table at a time.',
   fellow_types: 'Pass `symbol`, or `files` to check only some files.',
+  fellow_simulate: 'Simulate fewer files at once or pass `noTypes: true`.',
+  fellow_db_explain: 'Simplify the query or explain one subquery at a time.',
 }
 
 interface RunOptions {
@@ -376,6 +378,46 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
         ...tool,
       },
       ({ table }, ctx) => run('fellow_schema', ['schema', ...(table ? ['--table', table] : [])], { signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_simulate',
+      {
+        title: 'Simulate change (sandbox)',
+        description: 'Validate proposed file changes in an isolated overlay without touching disk: Architecture Validator (FW-*), approvals (including app.ts key diffing), optional type check, and affected tests.',
+        inputSchema: z.object({
+          files: z.array(z.object({ path: z.string().min(1), content: z.string() })).min(1).max(20),
+          noTypes: z.boolean().default(false),
+        }),
+        annotations: readOnly,
+        ...tool,
+      },
+      async ({ files, noTypes }, ctx) => {
+        const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+        const { tmpdir } = await import('node:os')
+        const dir = mkdtempSync(join(tmpdir(), 'fellow-mcp-sim-'))
+        const patchFile = join(dir, 'patch.json')
+        try {
+          writeFileSync(patchFile, JSON.stringify({ files }))
+          return await run('fellow_simulate', ['simulate', '--patch', patchFile, ...(noTypes ? ['--no-types'] : [])], { signal: ctx.mcpReq.signal })
+        } finally {
+          rmSync(dir, { recursive: true, force: true })
+        }
+      },
+    )
+    server.registerTool(
+      'fellow_db_explain',
+      {
+        title: 'Read-only EXPLAIN & RLS check',
+        description: 'Run a strictly read-only EXPLAIN (FORMAT JSON) inside a rolled-back READ ONLY transaction with a query.cancel() timeout, warning about sequential scans and non-LEAKPROOF functions under FORCE ROW LEVEL SECURITY.',
+        inputSchema: z.object({
+          query: z.string().min(6),
+          tenant: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
+        }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ query, tenant }, ctx) =>
+        run('fellow_db_explain', ['db:explain', ...(tenant ? ['--tenant', tenant] : [])], { text: [query], signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_agent_check',

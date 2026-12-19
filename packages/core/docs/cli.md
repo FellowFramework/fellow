@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 107 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 111 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -200,6 +200,16 @@ fellow schema [--table <name>]
 
 - `--table <value>` — Inspect a single table.
 
+### `fellow db:explain`
+
+Run a strictly read-only EXPLAIN (FORMAT JSON) with RLS and non-LEAKPROOF function checks.
+
+```bash
+fellow db:explain "<SELECT ...>" [--tenant <uuid>]
+```
+
+- `--tenant <value>` — Tenant UUID to bind via app.tenant_id inside the read-only transaction.
+
 ### `fellow intel`
 
 Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.
@@ -333,6 +343,19 @@ fellow fix [--dry-run] [--id FW-...]
 
 - `--dry-run` — Show the fixes without writing files.
 - `--id <value>` — Only fix diagnostics with this id.
+
+### `fellow simulate`
+
+Simulate proposed file changes in an isolated overlay (validator, approvals, types, affected tests) without touching disk.
+
+```bash
+fellow simulate (--file <path> [--content-file <src>] | --patch <json-file>) [--no-types]
+```
+
+- `--file <value>` — Project-relative path to simulate (reads content from --content-file or stdin).
+- `--content-file <value>` — File holding the proposed content for --file.
+- `--patch <value>` — JSON file containing { "files": [{ "path": "...", "content": "..." }] }.
+- `--no-types` — Skip type checking on the overlay.
 
 ### `fellow task:new`
 
@@ -875,6 +898,25 @@ Explain a failure from a request id, error fingerprint, job id or workflow id: w
 
 ```bash
 fellow diagnose <request-id|fingerprint|job-id|workflow-id>
+```
+
+### `fellow ops:queries`
+
+List active non-idle PostgreSQL queries in the current database.
+
+```bash
+fellow ops:queries [--min-ms 0] [--limit 20]
+```
+
+- `--min-ms <value>` — Only include queries running at least this many milliseconds. Default: 0.
+- `--limit <value>` — Maximum rows to return (1-50). Default: 20.
+
+### `fellow ops:cancel`
+
+Cancel a single active PostgreSQL query in the current database via pg_cancel_backend.
+
+```bash
+fellow ops:cancel <pid>
 ```
 
 ### `fellow backup`

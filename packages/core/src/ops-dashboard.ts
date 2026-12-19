@@ -1,7 +1,7 @@
 import { audit, verifyAuditChain, type AuditVerification } from './audit'
 import { resolveAuth } from './auth'
 import { hasPermission, runWithContext, type Identity } from './context'
-import { dbHealth, type DbHealth } from './db'
+import { dbHealth, getPool, type DbHealth } from './db'
 import { listErrorGroups, type ErrorGroup } from './error-groups'
 import { FellowError, errors, toErrorBody } from './errors'
 import { installedModules } from './lifecycle'
@@ -49,6 +49,64 @@ export interface OpsDashboardSnapshot {
   }[]
   modules: { id: string; version: string; status: string }[]
   auditChain: AuditVerification | null
+  activeQueries: ActiveQuery[]
+  aiRuns: { count: number; tokens: number } | null
+}
+
+export interface ActiveQuery {
+  pid: number
+  durationMs: number
+  state: string
+  waitEvent: string | null
+  /** Truncated query text (never bound parameter values). */
+  query: string
+}
+
+/** Lists active non-idle queries in the current database (excluding this call). */
+export async function listActiveQueries(options: { minMs?: number; limit?: number } = {}): Promise<ActiveQuery[]> {
+  const minMs = Math.max(0, options.minMs ?? 0)
+  const limit = Math.max(1, Math.min(50, options.limit ?? 20))
+  const rows = (await getPool()`
+    select
+      pid,
+      greatest(0, round(extract(epoch from (now() - query_start)) * 1000))::int as duration_ms,
+      coalesce(state, 'unknown') as state,
+      wait_event,
+      left(regexp_replace(coalesce(query, ''), '\s+', ' ', 'g'), 240) as query
+    from pg_stat_activity
+    where datname = current_database()
+      and pid <> pg_backend_pid()
+      and state is distinct from 'idle'
+      and query_start is not null
+      and extract(epoch from (now() - query_start)) * 1000 >= ${minMs}
+    order by query_start asc
+    limit ${limit}
+  `) as { pid: number; duration_ms: number; state: string; wait_event: string | null; query: string }[]
+  return rows.map((row) => ({
+    pid: row.pid,
+    durationMs: row.duration_ms,
+    state: row.state,
+    waitEvent: row.wait_event,
+    query: row.query,
+  }))
+}
+
+/** Cancels a single running query in the current database using `pg_cancel_backend`. Refuses self or foreign-DB PIDs. */
+export async function cancelActiveQuery(pid: number): Promise<{ pid: number; canceled: boolean }> {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    throw new FellowError('ops.invalid_pid', 'Process id (pid) must be a positive integer.', { status: 400 })
+  }
+  const [row] = (await getPool()`
+    select pg_cancel_backend(pid) as canceled
+    from pg_stat_activity
+    where pid = ${pid}
+      and datname = current_database()
+      and pid <> pg_backend_pid()
+  `) as { canceled: boolean }[]
+  if (!row) {
+    throw new FellowError('ops.query_not_found', `No active query with pid ${pid} in the current database.`, { status: 404 })
+  }
+  return { pid, canceled: Boolean(row.canceled) }
 }
 
 function resolveOpsConfig(): { permission: string; hours: number } | null {
@@ -106,6 +164,8 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
       errors: [],
       modules: registeredModules,
       auditChain: null,
+      activeQueries: [],
+      aiRuns: null,
     }
   }
 
@@ -117,6 +177,8 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
   let errorGroups: ErrorGroup[] = []
   let modules = registeredModules
   let auditChain: AuditVerification | null = null
+  let activeQueries: ActiveQuery[] = []
+  let aiRuns: OpsDashboardSnapshot['aiRuns'] = null
 
   if (health.ok) {
     try {
@@ -161,7 +223,20 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
       try {
         auditChain = await runWithContext({ requestId: crypto.randomUUID(), identity, tenantId: identity.tenantId }, () => verifyAuditChain())
       } catch {}
+      try {
+        const [aiRow] = (await runWithContext({ requestId: crypto.randomUUID(), identity, tenantId: identity.tenantId }, () =>
+          getPool()`
+            select count(*)::int as count, coalesce(sum(coalesce((data->'usage'->>'totalTokens')::bigint, 0)), 0)::bigint as tokens
+            from fellow_audit
+            where action = 'ai.run' and created_at >= now() - make_interval(hours => ${hours})
+          `,
+        )) as { count: number; tokens: string | number }[]
+        if (aiRow) aiRuns = { count: aiRow.count, tokens: Number(aiRow.tokens) }
+      } catch {}
     }
+    try {
+      activeQueries = await listActiveQueries({ minMs: 0, limit: 20 })
+    } catch {}
   }
 
   return {
@@ -187,6 +262,8 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
     })),
     modules,
     auditChain,
+    activeQueries,
+    aiRuns,
   }
 }
 
@@ -254,6 +331,23 @@ a{color:inherit}
     <div class="card"><div class="meta">Dead jobs</div><div class="kpi">${totalDead}</div><div class="meta"><code>fellow queue:retry --dead</code></div></div>
     <div class="card"><div class="meta">Errors (${s.hours}h)</div><div class="kpi">${s.errors.length}</div><div class="meta">${totalErrors} occurrence(s)</div></div>
     <div class="card"><div class="meta">Workflows / Schedules</div><div class="kpi">${s.workflows.length} / ${s.schedules.length}</div><div class="meta">${s.modules.length} module(s)</div></div>
+    <div class="card"><div class="meta">Active DB Queries</div><div class="kpi">${s.activeQueries.length}</div><div class="meta">${s.aiRuns ? `${s.aiRuns.count} AI run(s) · ${s.aiRuns.tokens} tok` : 'AI audit n/a'}</div></div>
+  </section>
+
+  <section class="card">
+    <h2>Active Database Queries</h2>
+    ${table(
+      ['PID', 'Duration (ms)', 'State', 'Wait Event', 'Query'],
+      s.activeQueries.map((q) => [
+        `<code>${q.pid}</code>`,
+        q.durationMs >= 1000 ? `<span class="badge warn">${q.durationMs}</span>` : String(q.durationMs),
+        `<code>${escapeHtml(q.state)}</code>`,
+        `<code>${escapeHtml(q.waitEvent ?? '-')}</code>`,
+        `<code>${escapeHtml(q.query)}</code>`,
+      ]),
+      'No active non-idle queries.',
+    )}
+    <p class="meta" style="margin-top:.5rem">Cancel a runaway query with <code>fellow ops:cancel &lt;pid&gt;</code>.</p>
   </section>
 
   <section class="card">

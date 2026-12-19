@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-alpha.50",
+  "version": "1.0.0-alpha.51",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
@@ -39,7 +39,8 @@
     "./manifest": "./src/manifest.ts",
     "./manifest.json": "./manifest.json",
     "./stack": "./src/stack.ts",
-    "./otel": "./src/otel.ts"
+    "./otel": "./src/otel.ts",
+    "./ai": "./src/ai.ts"
   },
   "files": [
     "src",

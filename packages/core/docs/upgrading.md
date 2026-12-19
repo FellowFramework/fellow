@@ -29,6 +29,20 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.51
+
+- **Five AI-agent-first bets ([ADR 0045](adr/0045-five-bets-to-surpass-laravel-ai-first.md)):**
+  - **`fellow simulate` / MCP `fellow_simulate`:** validate proposed file overlays in an isolated temporary directory
+    (Architecture Validator, approvals, optional type check, affected tests) without touching disk.
+  - **`fellow db:explain` / MCP `fellow_db_explain`:** strictly read-only `EXPLAIN (FORMAT JSON)` inside a rolled-back
+    `READ ONLY` transaction with `query.cancel()` timeout, warning on sequential scans and non-`LEAKPROOF` functions
+    under `FORCE ROW LEVEL SECURITY`.
+  - **`@fellowframework/core/ai`:** dependency-free multi-tenant AI SDK (`defineAgent`, `defineAiTool`,
+    `createAiProvider`, `openaiCompatibleProvider`) with failover, per-tenant token quotas, PII/secret redaction,
+    hash-chained audit trails, permissions, and human-approval gates on destructive tools. See [AI agents](ai.md).
+  - **Operations control plane:** `/__fellow/ops` now shows active PostgreSQL queries and tenant AI runs/tokens, plus
+    new `fellow ops:queries` and `fellow ops:cancel <pid>` commands.
+
 ## 1.0.0-alpha.50
 
 - **Frozen approval snapshots on `task:evidence`:** tasks already in `awaiting-approval` keep the approvals recorded

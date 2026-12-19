@@ -84,9 +84,12 @@ export { OPENAPI_PATH, filterOpenApiDocument, getOpenApiDocument, openApiHandler
 export {
   OPS_DASHBOARD_JSON_PATH,
   OPS_DASHBOARD_PATH,
+  cancelActiveQuery,
   collectOpsSnapshot,
+  listActiveQueries,
   opsDashboardHandler,
   renderOpsDashboardHtml,
+  type ActiveQuery,
   type OpsDashboardOptions,
   type OpsDashboardSnapshot,
 } from './ops-dashboard'

@@ -3,6 +3,17 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.51 (2026-12-18)
+
+Five architectural bets to lead as an AI-agent-first enterprise framework on Bun 1.5, Nitro 3, TypeScript 7.1 and PostgreSQL 19 ([ADR 0045](packages/core/docs/adr/0045-five-bets-to-surpass-laravel-ai-first.md)).
+
+### Added
+
+- **Virtual change sandbox (`fellow simulate` / MCP `fellow_simulate`)**: validates single-file or multi-file proposed overlays in an isolated temp directory without mutating disk, returning `FW-*` diagnostics, approval predictions (including key-level `app.ts` diffing), optional type errors and affected tests in one JSON call.
+- **Read-only query advisor (`fellow db:explain` / MCP `fellow_db_explain`)**: runs `EXPLAIN (FORMAT JSON)` inside a rolled-back `BEGIN READ ONLY` transaction with a `query.cancel()` timeout, warning on sequential scans with filters on `FORCE ROW LEVEL SECURITY` tables and non-`LEAKPROOF` functions.
+- **Multi-tenant AI SDK (`@fellowframework/core/ai`)**: dependency-free `defineAgent`, `defineAiTool`, `createAiProvider`, and `openaiCompatibleProvider` with provider failover (`429`/`5xx`/timeouts), per-tenant token quotas (`fellow_quotas`), automatic redaction (`redact()` + `redactKeys`), hash-chained audit logs (`fellow_audit`), tool permissions, and human-approval gates on destructive tools.
+- **Integrated operations queries & AI metrics**: `/__fellow/ops` now reports active non-idle PostgreSQL queries (`pg_stat_activity`) and per-tenant AI run/token totals from `fellow_audit`, paired with `fellow ops:queries` and `fellow ops:cancel <pid>`.
+
 ## 1.0.0-alpha.50 (2026-12-18)
 
 Tighter AI-agent approval gating, fail-closed tenant execution for public routes, filtered OpenAPI contracts, and stable error codes in `useForm`.

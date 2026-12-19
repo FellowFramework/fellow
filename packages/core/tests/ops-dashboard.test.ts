@@ -79,9 +79,14 @@ test('renderOpsDashboardHtml escapes untrusted error text to prevent XSS', () =>
     errors: [{ fingerprint: 'abc', count: 2, name: 'Error', message: '<img src=x onerror=alert(1)>', route: '/x', location: null, lastSeen: '2026-12-05T12:00:00Z' }],
     modules: [],
     auditChain: null,
+    activeQueries: [{ pid: 42, durationMs: 1200, state: 'active', waitEvent: null, query: '<script>evil()</script>' }],
+    aiRuns: { count: 3, tokens: 420 },
   })
   expect(html).not.toContain('<script>alert(1)</script>')
   expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
   expect(html).not.toContain('<img src=x onerror=alert(1)>')
   expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  expect(html).not.toContain('<script>evil()</script>')
+  expect(html).toContain('&lt;script&gt;evil()&lt;/script&gt;')
+  expect(html).toContain('3 AI run(s) · 420 tok')
 })

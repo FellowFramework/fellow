@@ -2,6 +2,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeF
 import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 import {
   FELLOW_VERSION,
+  cancelActiveQuery,
   cancelJob,
   cancelWorkflow,
   closeDb,
@@ -9,6 +10,7 @@ import {
   findErrorGroup,
   getPool,
   getWorkflow,
+  listActiveQueries,
   listErrorGroups,
   listJobs,
   listSchedules,
@@ -503,6 +505,43 @@ export const opsCommands: Command[] = [
       const objects = listing.stdout.split('\n').filter((line) => line && !line.startsWith(';')).length
       const failed = diagnostics.some((d) => d.severity === 'error')
       return { exitCode: failed ? EXIT.FAILED : EXIT.OK, data: { file: relative(context.root, file), sha256, objects, tables }, diagnostics, text: failed ? '' : `${paint.green('Backup OK')} ${objects} object(s), ${tables} table(s) with data, sha256 ${sha256.slice(0, 16)}…` }
+    },
+  },
+  {
+    name: 'ops:queries',
+    summary: 'List active non-idle PostgreSQL queries in the current database.',
+    usage: 'fellow ops:queries [--min-ms 0] [--limit 20]',
+    options: [
+      { name: 'min-ms', type: 'string', description: 'Only include queries running at least this many milliseconds. Default: 0.' },
+      { name: 'limit', type: 'string', description: 'Maximum rows to return (1-50). Default: 20.' },
+    ],
+    async run(context) {
+      return withDb(async () => {
+        const queries = await listActiveQueries({
+          minMs: Number(context.flags['min-ms'] ?? 0),
+          limit: Number(context.flags.limit ?? 20),
+        })
+        return {
+          data: { queries },
+          text: queries.map((q) => `${String(q.pid).padStart(7)} ${String(q.durationMs).padStart(7)}ms  ${q.state.padEnd(20)} ${q.query}`).join('\n') || 'No active queries.',
+        }
+      })
+    },
+  },
+  {
+    name: 'ops:cancel',
+    summary: 'Cancel a single active PostgreSQL query in the current database via pg_cancel_backend.',
+    usage: 'fellow ops:cancel <pid>',
+    mutates: true,
+    async run(context) {
+      const pid = Number(requireArg(context, 0, 'pid'))
+      return withDb(async () => {
+        const result = await cancelActiveQuery(pid)
+        return {
+          data: result,
+          text: result.canceled ? `${paint.green('Canceled')} query pid ${result.pid}.` : `Query pid ${result.pid} was not canceled (already finished or not permitted).`,
+        }
+      })
     },
   },
   {

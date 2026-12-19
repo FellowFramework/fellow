@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { FELLOW_VERSION, hasErrors, type Diagnostic } from '@fellowframework/core'
+import { join, resolve } from 'node:path'
+import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { checkDocs } from './docs-check'
+import { explainQuery } from './explain'
 import { planFixes } from './fix'
 import {
   evaluatePreToolHook,
@@ -23,6 +24,7 @@ import { renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
 import { DOCS_DIR, buildItems, buildPack, search } from './search'
 import { listSkills, readSkill } from './skills'
+import { simulateChanges, type SimulatedFile } from './simulate'
 import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
 import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
@@ -586,6 +588,76 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           return { data: out, text: JSON.stringify(out) }
         }
         throw new UsageError(`Unknown hook event "${event}". Expected: pre-tool, stop, or session-start.`)
+      },
+    },
+    {
+      name: 'simulate',
+      summary: 'Simulate proposed file changes in an isolated overlay (validator, approvals, types, affected tests) without touching disk.',
+      usage: 'fellow simulate (--file <path> [--content-file <src>] | --patch <json-file>) [--no-types]',
+      options: [
+        { name: 'file', type: 'string', description: 'Project-relative path to simulate (reads content from --content-file or stdin).' },
+        { name: 'content-file', type: 'string', description: 'File holding the proposed content for --file.' },
+        { name: 'patch', type: 'string', description: 'JSON file containing { "files": [{ "path": "...", "content": "..." }] }.' },
+        { name: 'no-types', type: 'boolean', description: 'Skip type checking on the overlay.' },
+      ],
+      async run(context) {
+        let proposed: SimulatedFile[] = []
+        if (context.flags.patch) {
+          const patchFile = resolve(context.root, String(context.flags.patch))
+          if (!existsSync(patchFile)) throw new UsageError(`Patch file "${patchFile}" not found.`)
+          const parsed = JSON.parse(readFileSync(patchFile, 'utf8')) as { files?: SimulatedFile[] }
+          if (!Array.isArray(parsed.files)) throw new UsageError('Patch JSON must contain a `files` array of { path, content }.')
+          proposed = parsed.files
+        } else if (context.flags.file) {
+          const path = String(context.flags.file)
+          const content = context.flags['content-file']
+            ? readFileSync(resolve(context.root, String(context.flags['content-file'])), 'utf8')
+            : await new Response(Bun.stdin.stream()).text()
+          proposed = [{ path, content }]
+        } else {
+          throw new UsageError('Pass --file <path> (with --content-file or stdin) or --patch <json-file>.')
+        }
+        const result = await simulateChanges(context.root, proposed, {
+          typecheck: context.flags['no-types'] ? undefined : (overlayRoot) => deps.typecheck({ ...context, root: overlayRoot }),
+        })
+        const summary = [
+          paint.bold(`Simulation: ${result.safe ? paint.green('safe') : paint.red('blocked')} (${result.durationMs} ms)`),
+          `Files: ${result.files.join(', ')}`,
+          ...(result.diagnostics.length ? [renderDiagnostics(result.diagnostics)] : [paint.green('No validator or type problems.')]),
+          ...(result.approvals.length ? [`Approvals required: ${result.approvals.map((a) => `${a.action} (${a.target})`).join(', ')}`] : []),
+          `Affected tests: ${result.affected.all ? 'all' : result.affected.files.length}`,
+        ].join('\n')
+        return {
+          exitCode: result.safe ? EXIT.OK : EXIT.FAILED,
+          data: result,
+          diagnostics: result.diagnostics,
+          text: summary,
+        }
+      },
+    },
+    {
+      name: 'db:explain',
+      summary: 'Run a strictly read-only EXPLAIN (FORMAT JSON) with RLS and non-LEAKPROOF function checks.',
+      usage: 'fellow db:explain "<SELECT ...>" [--tenant <uuid>]',
+      options: [
+        { name: 'tenant', type: 'string', description: 'Tenant UUID to bind via app.tenant_id inside the read-only transaction.' },
+      ],
+      async run(context) {
+        const query = context.args.join(' ').trim()
+        if (!query) throw new UsageError('Provide a read-only SELECT, WITH, or TABLE query.')
+        const tenantId = context.flags.tenant ? String(context.flags.tenant) : null
+        try {
+          const result = await explainQuery(query, { tenantId })
+          const warningLines = result.warnings.map((w) => paint.yellow(`warning: ${w}`))
+          return {
+            data: result,
+            text: [`EXPLAIN OK (${result.durationMs} ms, read-only${tenantId ? `, tenant ${tenantId}` : ''})`, ...warningLines, JSON.stringify(result.plan, null, 2)].join('\n'),
+          }
+        } catch (cause) {
+          throw new UsageError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          await closeDb()
+        }
       },
     },
     {

@@ -137,6 +137,8 @@
       "fellow_queue_status",
       "fellow_dev_status",
       "fellow_schema",
+      "fellow_simulate",
+      "fellow_db_explain",
       "fellow_agent_check"
     ],
     "neverExposed": [
