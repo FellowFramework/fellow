@@ -7,14 +7,23 @@
 | development | `fellow dev` | Nitro dev server + Fellow module server on Bun, state-preserving HMR ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | Local work |
 | production | `fellow build` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — plus `public/`), run with `bun .output/server/index.mjs` | Containers, VMs, PaaS — the default |
 | compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Hosts without Bun, single-file delivery |
+| aot (experimental) | `fellow build --profile aot` | `.output/aot/<name>` executable compiled to machine code + `.output/aot/public/` | Hosts where memory and startup matter, built on the platform that runs it |
 | static | `fellow build --preset static` | `.output/public/`: one HTML file per public page (`/docs/vue` → `docs/vue.html`), plus `public/` | Documentation and landing pages on a static host; no server, no database (see `fellow docs pages`) |
 
 The compiled profile builds the production output and then runs `bun build --compile` on it. Copy the executable and
 the `public/` directory next to it together; static assets are served from there. Cross-compile with
 `--target bun-linux-arm64` (any Bun target). Measured on the example application with Bun 1.5.0 (linux-x64): startup
 148 ms vs 155 ms, memory after load 97 MB vs 98 MB, the same throughput (≈7.7k req/s on an authenticated
-tenant-scoped list) and a 155 MB executable. It runs with JIT: ahead-of-time compilation was measured and is not used
-yet ([ADR 0043](adr/0043-bun-1-5-minimum.md)). See `fellow docs adr/0012-compiled-profile`.
+tenant-scoped list) and a 155 MB executable. It runs with JIT. See `fellow docs adr/0012-compiled-profile`.
+
+The aot profile compiles the same output ahead of time (`bun build --compile --aot`, experimental in Bun 1.5). On the
+example application: 80 MB executable, startup 116 ms, memory after load 60 MB against 97 MB, and about 5% less
+throughput. It reads `.env` like the other profiles. It builds only for the platform it runs on, so `--target` is
+refused: build it in the image or on the machine that matches production.
+
+`--trim` (experimental), with either executable profile, removes the Bun and Node.js APIs the application never calls:
+155 MB becomes 86 MB in the compiled profile and 80 MB becomes 65 MB ahead of time, with the same answers. The
+executable then ignores `bunfig.toml`. Numbers and limits: [ADR 0044](adr/0044-bun-check-default-and-aot-profile.md).
 
 Migrations and CLI commands are not part of `.output/`: include `modules/` (or run `bun fellow migrate` from a migration step/container before starting new web/worker instances). Production client builds omit source maps by default (`--sourcemap none`); pass `--sourcemap external` only when uploading maps privately to an error tracker, or `--sourcemap linked` for debugging.
 

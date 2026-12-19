@@ -41,7 +41,7 @@ schemas from `@fellowframework/core/contracts`.
 
 ### Does it work with Astro 7 and TypeScript 7.1 content mappers?
 Yes. `@fellowframework/astro` is tested on Astro 7 (`>=5.0.0`) under Bun, and `fellow check` automatically detects
-`contentMappers` (such as `@astrojs/ts-content-mapper`) in `tsconfig.json` and runs `tsc --noEmit --runExternalCode`.
+`contentMappers` (such as `@astrojs/ts-content-mapper`) in `tsconfig.json` and runs `bun check --runExternalCode`.
 
 ### Can I add questions answered from the docs?
 Yes: `<fellow-ask>` from `@fellowframework/ask` is a custom element; fellow.run uses it on its home page.

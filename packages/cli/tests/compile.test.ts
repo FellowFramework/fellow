@@ -22,4 +22,23 @@ describe('compiled profile', () => {
     const child = Bun.spawn([executable], { stdout: 'pipe' })
     expect((await new Response(child.stdout).text()).trim()).toEndWith('/compiled/server/index.mjs')
   }, 60_000)
+
+  test('the ahead-of-time profile writes .output/aot, still reads .env, takes --trim and refuses a target', async () => {
+    const dir = join(base, 'aot')
+    mkdirSync(join(dir, '.output/server'), { recursive: true })
+    mkdirSync(join(dir, '.output/public'), { recursive: true })
+    writeFileSync(join(dir, '.output/public/a.txt'), 'a')
+    writeFileSync(join(dir, '.env'), 'FELLOW_AOT_PROBE=from-dotenv\n')
+    writeFileSync(join(dir, '.output/server/index.mjs'), 'globalThis.__nitro_main__ = import.meta.url; console.log(globalThis.__nitro_main__, process.env.FELLOW_AOT_PROBE)\n')
+    await expect(compileOutput(dir, 'app', { aot: true, target: 'bun-linux-arm64' })).rejects.toMatchObject({ code: 'build.aot_target' })
+    for (const trim of [false, true]) {
+      const { executable, assets } = await compileOutput(dir, 'app', { aot: true, trim })
+      expect(assets).toBe(1)
+      const { FELLOW_AOT_PROBE: _, ...env } = process.env
+      const child = Bun.spawn([executable], { stdout: 'pipe', cwd: dir, env })
+      const [entry, probe] = (await new Response(child.stdout).text()).trim().split(' ')
+      expect(entry).toEndWith('/aot/server/index.mjs')
+      expect(probe).toBe('from-dotenv')
+    }
+  }, 120_000)
 })

@@ -15,12 +15,14 @@ test('the type checker follows the TypeScript the application installed', () => 
   expect(hasTypeApi('7.0.4')).toBe(false)
   expect(hasTypeApi('5.9.3')).toBe(false)
   expect(hasTypeApi(null)).toBe(false)
-  expect(chooseTypeChecker('7.1.2', undefined)).toBe('tsc')
+  // `bun check` is the default; the application's tsc runs only on request, and only the native compiler.
+  expect(chooseTypeChecker('7.1.2', undefined)).toBe('bun')
   expect(chooseTypeChecker('5.9.3', undefined)).toBe('bun')
   expect(chooseTypeChecker(null, undefined)).toBe('bun')
   expect(chooseTypeChecker('7.1.2', 'bun')).toBe('bun')
-  expect(chooseTypeChecker('5.9.3', 'tsc')).toBe('tsc')
-  expect(chooseTypeChecker('7.1.2', 'anything')).toBe('tsc')
+  expect(chooseTypeChecker('7.1.2', 'tsc')).toBe('tsc')
+  expect(chooseTypeChecker('5.9.3', 'tsc')).toBe('bun')
+  expect(chooseTypeChecker('7.1.2', 'anything')).toBe('bun')
   // The compiler that runs is the one of the package whose version was read.
   expect(hasTypeApi(installedTypeScript(root))).toBe(true)
   expect(typeScriptBin(root)).toEndWith('typescript/bin/tsc')

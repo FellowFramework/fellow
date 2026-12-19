@@ -197,9 +197,9 @@ test('cross-lingual queries retrieve English version, PostgreSQL 19, and pgvecto
   const docs = [
     '# Fellow',
     '## Version and status',
-    'Requirements: Bun >= 1.4.4, PostgreSQL 19 (postgres:19-alpine or pgvector/pgvector:pg19), Nitro 3.',
+    'Requirements: Bun >= 1.5, PostgreSQL 19 (postgres:19-alpine or pgvector/pgvector:pg19), Nitro 3.',
     '## Database — Supported versions and requirements',
-    'PostgreSQL 19 is the recommended default database. Bun.SQL requires Bun >= 1.4.4.',
+    'PostgreSQL 19 is the recommended default database. Bun.SQL requires Bun >= 1.5.',
     '## Database — pgvector and AI-native vector search',
     'Enable CREATE EXTENSION IF NOT EXISTS vector on pgvector/pgvector:pg19 for tenant-isolated vector embeddings and HNSW search.',
     '## Multi-tenancy and security — Tenant context',

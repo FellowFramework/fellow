@@ -3,6 +3,23 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.48 (2026-12-18)
+
+Fellow uses more of Bun 1.5: its type checker by default and, as an option, its ahead-of-time compiler.
+
+### Added
+
+- **`fellow build --profile aot`** (experimental): an executable compiled to machine code ahead of time, in `.output/aot/`. On the example application it uses 60 MB after load instead of 97 MB and starts in 116 ms instead of 148 ms, with about 5% less throughput. It reads `.env`, and builds only for the platform it runs on (`--target` is refused). The default build is unchanged.
+- **`fellow build --trim`** (experimental), with `--profile compiled` or `aot`: removes the Bun and Node.js APIs the application never calls. 155 MB becomes 86 MB (compiled) and 80 MB becomes 65 MB (aot).
+
+### Changed
+
+- **`fellow check` runs `bun check` again**, including with content mappers (`.astro`). On Bun 1.5 it reports the same errors as `tsc` 7.1.2 (17 planted errors, seven projects) and is faster: 329 ms instead of 439 ms on the example application. `FELLOW_TYPECHECKER=tsc` runs the application's `tsc`. `fellow inspect` and `fellow_types` still use the application's TypeScript 7.1. See [ADR 0044](packages/core/docs/adr/0044-bun-check-default-and-aot-profile.md).
+
+### Fixed
+
+- The line that anchors asset paths in an executable no longer uses `require`, which failed when compiled ahead of time.
+
 ## 1.0.0-alpha.47 (2026-12-18)
 
 Bun 1.5, released today, is now the minimum. Run `bun upgrade`, then `fellow upgrade` and `bun install`.

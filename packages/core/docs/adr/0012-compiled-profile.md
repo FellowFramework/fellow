@@ -1,6 +1,6 @@
 # ADR 0012 — Compiled profile
 
-**Status:** accepted. **Date:** 2026-12-03.
+**Status:** accepted; an ahead-of-time profile and `--trim` were added by [ADR 0044](0044-bun-check-default-and-aot-profile.md). **Date:** 2026-12-03.
 
 ## Context
 The compiled profile is an option to be measured, not as the default: a single executable makes

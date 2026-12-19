@@ -1,6 +1,6 @@
 # ADR 0042 — TypeScript 7.1 as the type checker and as the source of types for agents
 
-**Status:** accepted; amends [ADR 0023](0023-react-inertia-native-typecheck-and-runtime-mcp.md) (default type checker) and
+**Status:** accepted; the default type checker is `bun check` again since [ADR 0044](0044-bun-check-default-and-aot-profile.md), the rest stands; amends [ADR 0023](0023-react-inertia-native-typecheck-and-runtime-mcp.md) (default type checker) and
 [ADR 0024](0024-ssr-hydration-multilingual-context-and-ops-dashboard.md) (content mappers). **Date:** 2026-12-17.
 
 ## Context

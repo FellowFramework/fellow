@@ -152,7 +152,7 @@ does exactly that.
   when `@fellowframework/vue` or `@fellowframework/react` is installed); from an Astro island, call endpoints with
   `fetch` and share Zod schemas through `@fellowframework/core/contracts`.
 - **`.astro` files are type checked.** New sites declare `@astrojs/ts-content-mapper` under `contentMappers` in
-  `tsconfig.json`, so `fellow check` (TypeScript 7.1, `tsc --noEmit --runExternalCode`) covers the frontmatter and the
+  `tsconfig.json`, so `fellow check` (`bun check --runExternalCode`) covers the frontmatter and the
   expressions of pages and components; `fellow_types` does too. The mapper declares `node` as its runtime: Fellow runs
   it with Bun, so a machine without Node.js works. On a site that never ran `astro sync`, `fellow check` runs it first,
   because the types of content collections do not exist before. Tested on Astro 7.

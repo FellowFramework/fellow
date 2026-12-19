@@ -29,6 +29,15 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.48
+
+- **`fellow check` runs `bun check` again**, also with TypeScript 7.1 installed and with content mappers. It reports
+  what `tsc` 7.1 reports and is faster. Nothing to change; `FELLOW_TYPECHECKER=tsc` keeps the application's `tsc`.
+  Keep `typescript` installed: `fellow inspect` and `fellow_types` use it.
+- **New, optional: `fellow build --profile aot`** builds an executable compiled ahead of time into `.output/aot/`
+  (about 40% less memory, experimental, only for the platform that builds it), and `--trim` makes the executable of
+  either profile smaller. The default build is unchanged. See [deployment](deployment.md).
+
 ## 1.0.0-alpha.47
 
 - **Bun 1.5 is required.** Run `bun upgrade` first, then `fellow upgrade` (it raises `engines.bun` in `package.json`)

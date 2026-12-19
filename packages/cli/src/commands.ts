@@ -48,44 +48,39 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
 export type TypeChecker = 'tsc' | 'bun'
 
 /**
- * Which type checker `fellow check` runs. The application's own TypeScript decides, when it is the native compiler
- * (7.1 or newer): `bun check` is a port that follows it, and until it catches up the two disagree on new syntax and on
- * stricter checks. Older or missing TypeScript uses `bun check`. `FELLOW_TYPECHECKER=tsc|bun` overrides.
+ * Which type checker `fellow check` runs. `bun check`, which since Bun 1.5 follows TypeScript 7.1 and reads content
+ * mappers, is the default (ADR 0044). `FELLOW_TYPECHECKER=tsc` runs the application's own `tsc` instead, when that is
+ * the native compiler (7.1 or newer): never `tsc` 5.
  */
 export function chooseTypeChecker(version: string | null, override = process.env.FELLOW_TYPECHECKER): TypeChecker {
-  if (override === 'tsc' || override === 'bun') return override
-  return hasTypeApi(version) ? 'tsc' : 'bun'
+  return override === 'tsc' && hasTypeApi(version) ? 'tsc' : 'bun'
 }
 
 /**
- * Type checks the project with `tsc --noEmit` of the application's TypeScript 7.1+ (the native compiler, with
- * `--runExternalCode` when `tsconfig.json` declares `contentMappers`), or with `bun check`. Never runs on Node.
+ * Type checks the project with `bun check`, or with `tsc --noEmit` of the application's TypeScript 7.1+ when
+ * `FELLOW_TYPECHECKER=tsc`. Either one gets `--runExternalCode` when `tsconfig.json` declares `contentMappers`, with
+ * Bun standing in for the `node` the mappers ask for. Never runs on Node.
  * A failed run that yields no parsable diagnostics is reported as an error: an unrunnable checker must never look green.
  */
 export async function typecheck(context: CommandContext, files: string[] = []): Promise<Diagnostic[]> {
   const tsconfig = join(context.root, 'tsconfig.json')
   if (!existsSync(tsconfig)) return []
   const mappers = hasContentMappers(tsconfig)
-  const version = installedTypeScript(context.root)
   // The compiler of the package whose version was read, not whatever `.bin/tsc` points at.
-  const tsc = typeScriptBin(context.root) ?? localBin(context, 'tsc')
-  // Content mappers exist only in tsc; `bun check` cannot read the files they map.
-  const checker = mappers ? 'tsc' : chooseTypeChecker(version)
-  if (checker === 'bun' || !tsc) {
-    if (mappers || (checker === 'tsc' && !tsc)) {
-      return [{ id: 'FW-ENV-004', severity: 'warning', rule: 'typescript-installed', message: 'TypeScript is not installed; type checking was skipped.', suggestion: 'Run `bun add -d typescript@^7.1.2`.' }]
-    }
-    // Run from filesystem root with an explicit `-p <abs-tsconfig>` so a `"check"` script in the
-    // project's package.json (`"check": "fellow check --tests"`) never shadows Bun's built-in `bun check`.
-    const runCwd = parse(context.root).root
-    const absFiles = files.map((file) => resolve(context.root, file))
-    const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, 'check', '--pretty=false', '-p', tsconfig, ...absFiles], true, runCwd)
-    return parseTypecheck(exitCode, stdout, stderr, 'bun check -p tsconfig.json', { fromCwd: runCwd, projectRoot: context.root })
-  }
+  const tsc = typeScriptBin(context.root)
+  const checker = tsc ? chooseTypeChecker(installedTypeScript(context.root)) : 'bun'
   const extra = mappers ? ['--runExternalCode'] : []
   const env = mappers ? { ...process.env, PATH: pathWithBunAsNode(context.root) } : process.env
-  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', ...extra, '--pretty', 'false'], true, context.root, env)
-  return parseTypecheck(exitCode, stdout, stderr, mappers ? 'bun --bun tsc --noEmit --runExternalCode' : 'bun --bun tsc --noEmit')
+  if (checker === 'tsc' && tsc) {
+    const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, '--bun', tsc, '--noEmit', ...extra, '--pretty', 'false'], true, context.root, env)
+    return parseTypecheck(exitCode, stdout, stderr, mappers ? 'bun --bun tsc --noEmit --runExternalCode' : 'bun --bun tsc --noEmit')
+  }
+  // Run from filesystem root with an explicit `-p <abs-tsconfig>` so a `"check"` script in the
+  // project's package.json (`"check": "fellow check --tests"`) never shadows Bun's built-in `bun check`.
+  const runCwd = parse(context.root).root
+  const absFiles = files.map((file) => resolve(context.root, file))
+  const { exitCode, stdout, stderr } = await spawn(context, [process.execPath, 'check', ...extra, '--pretty=false', '-p', tsconfig, ...absFiles], true, runCwd, env)
+  return parseTypecheck(exitCode, stdout, stderr, mappers ? 'bun check --runExternalCode -p tsconfig.json' : 'bun check -p tsconfig.json', { fromCwd: runCwd, projectRoot: context.root })
 }
 
 export function parseTypecheck(
@@ -742,11 +737,12 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'build',
-    summary: 'Build for production into .output/ (profile production), a single executable (profile compiled, experimental), or static files (--preset static).',
-    usage: 'fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]',
+    summary: 'Build for production into .output/ (profile production), a single executable (profiles compiled and aot, experimental), or static files (--preset static).',
+    usage: 'fellow build [--profile production|compiled|aot] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]',
     options: [
-      { name: 'profile', type: 'string', description: 'production (default) or compiled (single executable, experimental).' },
-      { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64.' },
+      { name: 'profile', type: 'string', description: 'production (default), compiled (single executable, experimental) or aot (single executable compiled to machine code ahead of time, experimental).' },
+      { name: 'trim', type: 'boolean', description: 'With --profile compiled or aot: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental).' },
+      { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64. Not available with --profile aot.' },
       { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.' },
       { name: 'sourcemap', type: 'string', description: 'Client source maps in production: none (default), external, or linked.' },
     ],
@@ -754,7 +750,10 @@ export const projectCommands: Command[] = [
       const profile = String(context.flags.profile ?? 'production')
       const target = context.flags.target ? String(context.flags.target) : undefined
       const sourcemap = context.flags.sourcemap ? String(context.flags.sourcemap) : undefined
-      if (!['production', 'compiled'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled.`)
+      if (!['production', 'compiled', 'aot'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled, aot.`)
+      const trim = context.flags.trim === true
+      if (profile === 'aot' && target) throw new UsageError('--target is not available with --profile aot: the ahead-of-time compiler builds only for the platform it runs on. Use --profile compiled to cross-compile.')
+      if (trim && profile === 'production') throw new UsageError('--trim needs --profile compiled or --profile aot.')
       if (sourcemap && !['none', 'external', 'linked'].includes(sourcemap)) {
         throw new UsageError(`Unknown sourcemap "${sourcemap}". Expected: none, external, linked.`)
       }
@@ -773,11 +772,11 @@ export const projectCommands: Command[] = [
       if (context.flags.preset === 'static') return { data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' }
       if (profile === 'production') return { data: { profile, output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
       const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
-      const compiled = await compileOutput(context.root, name, target)
+      const compiled = await compileOutput(context.root, name, { target, aot: profile === 'aot', trim })
       const executable = relative(context.root, compiled.executable)
       return {
         data: { profile, executable, bytes: compiled.bytes, assets: compiled.assets, start: `./${executable}` },
-        text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole .output/compiled directory. Start: ./${executable}`,
+        text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole ${relative(context.root, join(compiled.executable, '..'))} directory. Start: ./${executable}`,
       }
     },
   },

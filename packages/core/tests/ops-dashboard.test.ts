@@ -67,7 +67,7 @@ test('renderOpsDashboardHtml escapes untrusted error text to prevent XSS', () =>
   const html = renderOpsDashboardHtml({
     generatedAt: '2026-12-05T12:00:00Z',
     fellow: '1.0.0-alpha.15',
-    bun: '1.4.5',
+    bun: '1.5.0',
     hours: 24,
     viewer: { subject: 'admin', tenantId: null },
     database: { configured: false, ok: false },

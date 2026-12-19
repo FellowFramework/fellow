@@ -129,14 +129,15 @@ fellow dev:status [--errors] [--limit 50]
 
 ### `fellow build`
 
-Build for production into .output/ (profile production), a single executable (profile compiled, experimental), or static files (--preset static).
+Build for production into .output/ (profile production), a single executable (profiles compiled and aot, experimental), or static files (--preset static).
 
 ```bash
-fellow build [--profile production|compiled] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]
+fellow build [--profile production|compiled|aot] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]
 ```
 
-- `--profile <value>` — production (default) or compiled (single executable, experimental).
-- `--target <value>` — Executable target for --profile compiled, e.g. bun-linux-x64.
+- `--profile <value>` — production (default), compiled (single executable, experimental) or aot (single executable compiled to machine code ahead of time, experimental).
+- `--trim` — With --profile compiled or aot: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental).
+- `--target <value>` — Executable target for --profile compiled, e.g. bun-linux-x64. Not available with --profile aot.
 - `--preset <value>` — Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.
 - `--sourcemap <value>` — Client source maps in production: none (default), external, or linked.
 
