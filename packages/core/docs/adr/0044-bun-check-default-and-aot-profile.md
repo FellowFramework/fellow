@@ -34,7 +34,7 @@ The rule the maintainer set: Fellow uses the best the current Bun and TypeScript
 
 Bun 1.5.0, TypeScript 7.1.2, linux-x64.
 
-**Type checkers agree.** A file with 17 planted errors of different kinds (missing module, wrong assignments and
+**Type checkers agree.** A probe file whose planted mistakes give 12 errors of different kinds (missing module, wrong assignments and
 arguments, `readonly`, `private`, `unknown`, generics, `Iterator.zip`, `using`, a `switch` that does not return,
 `satisfies`) was put in seven projects: the four application templates, an Astro site with its content mapper, the
 example application and this repository. Both checkers reported the same errors at the same positions in all seven.
@@ -47,7 +47,7 @@ another directory and when given a list of files.
 | `fellow check`, Astro site with a content mapper | 176 ms | 253 ms |
 | This repository (209 files), type check alone | 154 ms | 414 ms |
 
-`bun check --incremental` was tried and not adopted: on projects this size it is slower than a full check.
+`bun check --incremental` was tried once and not adopted: on a project this size it was slower than a full check.
 
 **Executables.** The example application; every variant gave the same answers as the default build in 8 requests
 (pages, errors, a static asset), and a page rendered on the server by Vue and by React is byte-identical in each.
@@ -58,6 +58,10 @@ another directory and when given a list of files.
 | `compiled --trim` | 86 MB | as `compiled`, measured once | as `compiled`, measured once | not measured |
 | `aot` | 80 MB | 116 ms | 60 MB | 7,324 req/s |
 | `aot --trim` | 65 MB | 126 ms | 63 MB | 7,404 req/s |
+
+Sizes, answers, server rendering and `.env` were checked on executables built by `fellow build`. Startup, memory and
+throughput of the two `aot` rows come from executables built by hand the same day with `bun compile`, before the
+profile existed.
 
 The first shape of the profile failed and was fixed before release: the line that anchors Nitro's asset paths used
 `require`, which an ahead-of-time executable does not have at the top of a module.

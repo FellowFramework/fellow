@@ -14,7 +14,7 @@ Fellow uses more of Bun 1.5: its type checker by default and, as an option, its 
 
 ### Changed
 
-- **`fellow check` runs `bun check` again**, including with content mappers (`.astro`). On Bun 1.5 it reports the same errors as `tsc` 7.1.2 (17 planted errors, seven projects) and is faster: 329 ms instead of 439 ms on the example application. `FELLOW_TYPECHECKER=tsc` runs the application's `tsc`. `fellow inspect` and `fellow_types` still use the application's TypeScript 7.1. See [ADR 0044](packages/core/docs/adr/0044-bun-check-default-and-aot-profile.md).
+- **`fellow check` runs `bun check` again**, including with content mappers (`.astro`). On Bun 1.5 it reports the same errors as `tsc` 7.1.2 (12 planted errors, seven projects) and is faster: 329 ms instead of 439 ms on the example application. `FELLOW_TYPECHECKER=tsc` runs the application's `tsc`. `fellow inspect` and `fellow_types` still use the application's TypeScript 7.1. See [ADR 0044](packages/core/docs/adr/0044-bun-check-default-and-aot-profile.md).
 
 ### Fixed
 
