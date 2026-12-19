@@ -49,12 +49,12 @@ class RingBuffer {
     if (this.size < this.capacity) this.size += 1
   }
 
-  since(cutoff: number): Sample[] {
+  since(cutoff: number, until: number): Sample[] {
     const out: Sample[] = []
     const start = (this.head - this.size + this.capacity) % this.capacity
     for (let i = 0; i < this.size; i += 1) {
       const item = this.items[(start + i) % this.capacity]
-      if (item && item.at >= cutoff) out.push(item)
+      if (item && item.at >= cutoff && item.at <= until) out.push(item)
     }
     return out
   }
@@ -106,7 +106,7 @@ export function recordMetric(series: MetricSeries, ms: number, options: { error?
 /** Computes percentiles, throughput, error rate and sparkline points for one metric series. */
 export function computeSeriesSummary(series: MetricSeries, windowMs = METRICS_DEFAULT_WINDOW_MS, now = Date.now()): MetricSummary {
   const safeWindowMs = Math.max(1_000, windowMs)
-  const samples = buffers[series].since(now - safeWindowMs)
+  const samples = buffers[series].since(now - safeWindowMs, now)
   const count = samples.length
   if (count === 0) {
     return { count: 0, errorCount: 0, errorRate: 0, p50: 0, p95: 0, p99: 0, perMinute: 0, samples: [] }

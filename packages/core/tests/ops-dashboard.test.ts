@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   METRICS_MAX_SAMPLES,
   audit,
@@ -20,6 +20,10 @@ import {
 } from '../src/index'
 
 const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+
+beforeEach(() => {
+  resetMetrics()
+})
 
 afterEach(() => {
   resetApp()
