@@ -3,6 +3,20 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.53 (2026-12-18)
+
+Phase 1 of the four-pillar plan: streaming AI across server, Vue, and React, plus safe read-only SQL debugging for local agents.
+
+### Added
+
+- **Streaming AI (`@fellowframework/core/ai`)**: `agent.stream()`, SSE parsing in `openaiCompatibleProvider` (`include_usage: true`), pre-token failover (`429`/`5xx`/`404`/timeout), and `toSseResponse()` with Bun idle-timeout protection (`server.timeout(req, 0)`), `: ping` heartbeats, and immediate abort cleanup on client disconnect.
+- **Vue & React `useAiStream`**: exported from `@fellowframework/vue/ai` and `@fellowframework/react/ai`, consuming POST SSE streams with automatic `x-csrf-token` support and `stop()` cancellation.
+- **Safe read-only SQL debug (`fellow db:query` / MCP `fellow_db_query`)**: disabled in production (`NODE_ENV`/`FELLOW_ENV`), runs inside rolled-back `BEGIN READ ONLY` with `query.cancel()` timeout, forced `LIMIT` (default 50, max 200), sensitive-column masking + `redact()`, and `Array.from()` normalization for `Int32Array`/`Float32Array` (per `oven-sh/bun#51179`).
+
+### Changed
+
+- Updated `ADR 0043` and `cli.md` to accurately note that `integer[]`/`real[]` returning typed arrays on binary/prepared queries is intentional Bun wire-format behavior (`oven-sh/bun#51179`).
+
 ## 1.0.0-alpha.52 (2026-12-18)
 
 Hardens `@fellowframework/core/ai` against the real-world failure modes surfaced in production AI SDKs.

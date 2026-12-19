@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { FellowError, configureCache, memoryStore, registerApp, resetApp, z } from '../src'
-import { AiRunError, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider } from '../src/ai'
+import { AiRunError, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider, toSseResponse, type AiStreamEvent } from '../src/ai'
 
 describe('@fellowframework/core/ai', () => {
   test('fails over on 429/5xx provider errors and never retries 400 errors', async () => {
@@ -140,6 +140,7 @@ describe('@fellowframework/core/ai', () => {
       expect(done.text).toBe('Deleted doc-1')
       expect(executed).toBe(true)
       expect(audited.some((e) => e.action === 'ai.tool' && e.outcome === 'success' && (e.data.arguments as Record<string, unknown>).secretToken === '[redacted]')).toBe(true)
+      expect(audited.some((e) => e.action === 'ai.run' && typeof (e.data.usage as Record<string, unknown> | undefined)?.totalTokens === 'number')).toBe(true)
     } finally {
       resetApp()
     }
@@ -294,5 +295,61 @@ describe('@fellowframework/core/ai', () => {
       status: 409,
     })
     expect(runs).toBe(1)
+  })
+
+  test('streams SSE deltas with usage.cost, pre-token failover, and toSseResponse abort cleanup', async () => {
+    const encoder = new TextEncoder()
+    const streamServer = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch() {
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n'))
+            controller.enqueue(encoder.encode('data: {"choices":[{"delta":{"content":"lo!"}}]}\n\n'))
+            controller.enqueue(encoder.encode('data: {"choices":[],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11,"cost":0.0012}}\n\n'))
+            controller.enqueue(encoder.encode('data: [DONE]\n\n'))
+            controller.close()
+          },
+        })
+        return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+      },
+    })
+    try {
+      const failing = createAiProvider({
+        name: 'down',
+        model: 'old',
+        async generate() {
+          throw new FellowError('ai.provider_error', 'Unavailable', { status: 404 })
+        },
+      })
+      const live = openaiCompatibleProvider({
+        name: 'stream-live',
+        baseUrl: `http://127.0.0.1:${streamServer.port}/v1`,
+        model: 'fast',
+      })
+      const agent = defineAgent({ id: 'stream-agent', provider: [failing, live] })
+      const events: AiStreamEvent[] = []
+      for await (const event of agent.stream('say hi')) events.push(event)
+      expect(events.filter((e) => e.type === 'delta').map((e) => e.text).join('')).toBe('Hello!')
+      const done = events.find((e) => e.type === 'done')
+      expect(done?.provider).toBe('stream-live')
+      expect(done?.usage?.totalTokens).toBe(11)
+      expect(done?.usage?.cost).toBeCloseTo(0.0012)
+
+      const abortController = new AbortController()
+      const sse = toSseResponse(agent.stream('hi', { signal: abortController.signal }), new Request('http://test/ai/stream'), {
+        heartbeatMs: 60_000,
+        abortController,
+      })
+      expect(sse.headers.get('content-type')).toContain('text/event-stream')
+      expect(sse.headers.get('cache-control')).toContain('no-cache')
+      expect(sse.headers.get('x-accel-buffering')).toBe('no')
+      const bodyText = await sse.text()
+      expect(bodyText).toContain('"type":"delta"')
+      expect(bodyText).toContain('"type":"done"')
+    } finally {
+      streamServer.stop(true)
+    }
   })
 })

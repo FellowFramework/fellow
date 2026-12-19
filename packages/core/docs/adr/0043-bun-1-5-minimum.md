@@ -69,8 +69,10 @@ on the server by Vue and by React is byte-identical in the ahead-of-time executa
 ## Consequences
 
 - An application on Bun 1.4 must run `bun upgrade` before installing this release; the CLI and the server say so.
-- Still true on Bun 1.5.0: the PostgreSQL client reads `integer[]` back as an object from the second run of a query on
-  (generators keep refusing integer lists), and `@vue/content-mapper` does not run under Bun.
+- By design in Bun 1.5.0 ([oven-sh/bun#51179](https://github.com/oven-sh/bun/issues/51179)): the PostgreSQL client
+  follows the wire format and returns `Int32Array` / `Float32Array` for `integer[]` / `real[]` on binary/prepared runs
+  (`Array.from()` converts them; `fellow db:query` normalizes automatically). Generators keep refusing integer lists,
+  and `@vue/content-mapper` still does not run under Bun.
 - Not measured: arm64, long runs, the ahead-of-time compiler's `--explain` and `--aot-order`.
 
 ## Conditions for reassessment

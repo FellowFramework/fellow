@@ -1,4 +1,5 @@
 import { audit, type AuditOutcome } from './audit'
+import { HEARTBEAT_MS } from './broadcast'
 import { cache } from './cache'
 import { getContext, hasPermission, runAsTenant, type Identity } from './context'
 import { FellowError, errors } from './errors'
@@ -68,10 +69,28 @@ export interface AiGenerateResponse {
   usage?: Partial<AiUsage>
 }
 
+export interface AiStreamChunk {
+  type: 'delta' | 'usage' | 'done'
+  text?: string
+  usage?: Partial<AiUsage>
+}
+
+export interface AiStreamEvent {
+  type: 'delta' | 'usage' | 'done' | 'error'
+  text?: string
+  usage?: AiUsage
+  provider?: string
+  model?: string
+  code?: string
+  message?: string
+  durationMs?: number
+}
+
 export interface AiProvider {
   readonly name: string
   readonly model: string
   generate(request: AiGenerateRequest): Promise<AiGenerateResponse>
+  stream?(request: AiGenerateRequest): AsyncIterable<AiStreamChunk>
 }
 
 export interface AiTool<TInput = unknown, TOutput = unknown> {
@@ -127,6 +146,8 @@ export interface AiAgentConfig {
 export interface AiRunOptions<TOutput = unknown> {
   identity?: Identity | null
   tenantId?: string | null
+  /** Optional abort signal forwarded to provider requests and streams. */
+  signal?: AbortSignal
   /** Tool names explicitly approved by a human for this run. */
   approvedTools?: string[]
   /** Optional callback to approve sensitive tool calls interactively. */
@@ -277,6 +298,89 @@ export function openaiCompatibleProvider(config: {
         },
       }
     },
+    async *stream(request) {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
+          ...(config.headers ?? {}),
+        },
+        body: JSON.stringify({
+          model: config.model,
+          stream: true,
+          stream_options: { include_usage: true },
+          messages: request.messages.map((m) => ({
+            role: m.role,
+            content: m.content,
+            ...(m.name ? { name: m.name } : {}),
+            ...(m.toolCallId ? { tool_call_id: m.toolCallId } : {}),
+          })),
+        }),
+        signal: request.signal ?? AbortSignal.timeout(timeoutMs),
+      })
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => '')
+        throw new FellowError('ai.provider_error', `AI provider "${config.name ?? 'openai-compatible'}" responded ${response.status}.`, {
+          status: response.status,
+          details: { body: text.slice(0, 300) },
+        })
+      }
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
+          for (const rawLine of lines) {
+            const line = rawLine.trim()
+            if (!line.startsWith('data:')) continue
+            const data = line.slice(5).trim()
+            if (!data) continue
+            if (data === '[DONE]') {
+              yield { type: 'done' }
+              return
+            }
+            let chunk: {
+              choices?: { delta?: { content?: string | null } }[]
+              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; cost?: number; [key: string]: unknown }
+            }
+            try {
+              chunk = JSON.parse(data)
+            } catch {
+              continue
+            }
+            const delta = chunk.choices?.[0]?.delta?.content
+            if (typeof delta === 'string' && delta.length > 0) {
+              yield { type: 'delta', text: delta }
+            }
+            if (chunk.usage) {
+              const inputTokens = chunk.usage.prompt_tokens ?? 0
+              const outputTokens = chunk.usage.completion_tokens ?? 0
+              const cost = typeof chunk.usage.cost === 'number' && Number.isFinite(chunk.usage.cost) ? chunk.usage.cost : undefined
+              yield {
+                type: 'usage',
+                usage: {
+                  inputTokens,
+                  outputTokens,
+                  totalTokens: chunk.usage.total_tokens ?? inputTokens + outputTokens,
+                  ...(cost !== undefined && { cost }),
+                  raw: chunk.usage,
+                },
+              }
+            }
+          }
+        }
+        yield { type: 'done' }
+      } finally {
+        await reader.cancel().catch(() => undefined)
+      }
+    },
   }
 }
 
@@ -342,6 +446,16 @@ export function defineAgent(config: AiAgentConfig) {
     options: AiRunOptions,
   ) => {
     const safeData = shouldRedact ? (redact(data) as Record<string, unknown>) : data
+    // Preserve numeric usage telemetry (logger's generic `token` key rule would otherwise mask token counts).
+    if (shouldRedact && data.usage && typeof data.usage === 'object') {
+      const rawUsage = data.usage as Partial<AiUsage>
+      safeData.usage = {
+        inputTokens: rawUsage.inputTokens ?? 0,
+        outputTokens: rawUsage.outputTokens ?? 0,
+        totalTokens: rawUsage.totalTokens ?? 0,
+        ...(rawUsage.cost !== undefined && { cost: rawUsage.cost }),
+      }
+    }
     if (options.onAudit) {
       await options.onAudit({ action, outcome, data: safeData })
       return
@@ -539,5 +653,173 @@ export function defineAgent(config: AiAgentConfig) {
         })
       }
     },
+    async *stream(prompt: string, options: AiRunOptions = {}): AsyncIterable<AiStreamEvent> {
+      const started = performance.now()
+      const ctx = getContext()
+      const identity = options.identity ?? ctx?.identity ?? null
+      const tenantId = options.tenantId ?? ctx?.tenantId ?? identity?.tenantId ?? null
+      const safePrompt = shouldRedact ? String(redact(prompt)) : prompt
+      const messages: AiMessage[] = [
+        ...(config.system ? [{ role: 'system' as const, content: config.system }] : []),
+        { role: 'user', content: prompt },
+      ]
+      const usage: AiUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
+      let activeProvider = providers[0]!
+      let emittedText = ''
+      let hasDelta = false
+      let aborted = false
+      const onAbort = () => {
+        aborted = true
+      }
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+
+      try {
+        await checkQuota(tenantId, estimateTokens(prompt), options)
+        let lastError: unknown
+        for (let i = 0; i < providers.length; i++) {
+          activeProvider = providers[i]!
+          try {
+            const signal = options.signal ?? AbortSignal.timeout(timeoutMs)
+            if (activeProvider.stream) {
+              for await (const chunk of activeProvider.stream({ messages, tools: toolSpecs, signal })) {
+                if (chunk.type === 'delta' && chunk.text) {
+                  hasDelta = true
+                  emittedText += chunk.text
+                  yield { type: 'delta', text: chunk.text, provider: activeProvider.name, model: activeProvider.model }
+                } else if (chunk.type === 'usage' && chunk.usage) {
+                  const normalized = normalizeUsage(chunk.usage, usage.inputTokens, usage.outputTokens)
+                  usage.inputTokens = normalized.inputTokens
+                  usage.outputTokens = normalized.outputTokens
+                  usage.totalTokens = normalized.totalTokens
+                  if (normalized.cost !== undefined) usage.cost = normalized.cost
+                  if (normalized.raw) usage.raw = normalized.raw
+                  yield { type: 'usage', usage: { ...usage }, provider: activeProvider.name, model: activeProvider.model }
+                }
+              }
+            } else {
+              const response = await activeProvider.generate({ messages, tools: toolSpecs, signal })
+              if (response.text) {
+                hasDelta = true
+                emittedText += response.text
+                yield { type: 'delta', text: response.text, provider: activeProvider.name, model: activeProvider.model }
+              }
+              const stepUsage = normalizeUsage(response.usage, estimateTokens(prompt), estimateTokens(response.text ?? ''))
+              usage.inputTokens += stepUsage.inputTokens
+              usage.outputTokens += stepUsage.outputTokens
+              usage.totalTokens += stepUsage.totalTokens
+              if (stepUsage.cost !== undefined) usage.cost = (usage.cost ?? 0) + stepUsage.cost
+              if (stepUsage.raw) usage.raw = stepUsage.raw
+            }
+            lastError = undefined
+            break
+          } catch (cause) {
+            lastError = cause
+            if (hasDelta || options.signal?.aborted || i === providers.length - 1 || !isRetryableProviderError(cause, failoverOnNotFound)) {
+              throw cause
+            }
+            log.warn('ai.provider_failover', {
+              agent: config.id,
+              from: activeProvider.name,
+              to: providers[i + 1]!.name,
+              reason: cause instanceof Error ? cause.message : String(cause),
+            })
+          }
+        }
+        if (lastError) throw lastError
+        if (usage.totalTokens === 0) {
+          const fallback = normalizeUsage(undefined, estimateTokens(prompt), estimateTokens(emittedText))
+          usage.inputTokens = fallback.inputTokens
+          usage.outputTokens = fallback.outputTokens
+          usage.totalTokens = fallback.totalTokens
+        }
+        const durationMs = Math.round(performance.now() - started)
+        await emitAudit(
+          'ai.run',
+          'success',
+          { status: 'completed', stream: true, promptPreview: safePrompt.slice(0, 120), provider: activeProvider.name, model: activeProvider.model, usage, durationMs },
+          tenantId,
+          options,
+        )
+        yield { type: 'done', usage: { ...usage }, provider: activeProvider.name, model: activeProvider.model, durationMs }
+      } catch (cause) {
+        const durationMs = Math.round(performance.now() - started)
+        const status = cause instanceof FellowError ? cause.status : 500
+        const code = aborted ? 'ai.aborted' : cause instanceof FellowError ? cause.code : 'ai.stream_error'
+        const message = cause instanceof Error ? cause.message : String(cause)
+        await emitAudit(
+          'ai.run',
+          status === 403 ? 'denied' : 'failure',
+          { stream: true, provider: activeProvider.name, model: activeProvider.model, error: message, usage, durationMs },
+          tenantId,
+          options,
+        )
+        if (!aborted) {
+          yield { type: 'error', code, message, usage: { ...usage }, provider: activeProvider.name, model: activeProvider.model, durationMs }
+        }
+      } finally {
+        options.signal?.removeEventListener('abort', onAbort)
+      }
+    },
   }
+}
+
+/**
+ * Wraps an `AiStreamEvent` iterable in a Nitro/Bun-safe Server-Sent Events `Response`:
+ * - Disables Bun's 10 s idle timeout via `runtime.bun.server.timeout(request, 0)`
+ * - Emits `: ping` heartbeats below proxies' idle thresholds (`HEARTBEAT_MS`)
+ * - Triggers `abortController.abort()` immediately when the client disconnects
+ */
+export function toSseResponse(
+  events: AsyncIterable<AiStreamEvent>,
+  request: Request,
+  options: { heartbeatMs?: number; abortController?: AbortController } = {},
+): Response {
+  ;(request as Request & { runtime?: { bun?: { server?: { timeout(req: Request, seconds: number): void } } } }).runtime?.bun?.server?.timeout(request, 0)
+  const encoder = new TextEncoder()
+  let timer: ReturnType<typeof setInterval> | undefined
+  let closed = false
+  const close = () => {
+    if (closed) return
+    closed = true
+    clearInterval(timer)
+    options.abortController?.abort()
+  }
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (payload: string) => {
+        if (closed) return
+        try {
+          controller.enqueue(encoder.encode(payload))
+        } catch {
+          close()
+        }
+      }
+      timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? HEARTBEAT_MS)
+      request.signal.addEventListener('abort', close, { once: true })
+      try {
+        for await (const event of events) {
+          if (closed) break
+          send(`data: ${JSON.stringify(event)}\n\n`)
+        }
+      } finally {
+        clearInterval(timer)
+        request.signal.removeEventListener('abort', close)
+        if (!closed) {
+          closed = true
+          try {
+            controller.close()
+          } catch {}
+        }
+      }
+    },
+    cancel: close,
+  })
+  return new Response(stream, {
+    headers: {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache, no-transform',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    },
+  })
 }

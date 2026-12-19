@@ -42,6 +42,7 @@ const NARROW: Record<string, string> = {
   fellow_types: 'Pass `symbol`, or `files` to check only some files.',
   fellow_simulate: 'Simulate fewer files at once or pass `noTypes: true`.',
   fellow_db_explain: 'Simplify the query or explain one subquery at a time.',
+  fellow_db_query: 'Lower `limit` or project fewer columns.',
 }
 
 interface RunOptions {
@@ -418,6 +419,22 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       },
       ({ query, tenant }, ctx) =>
         run('fellow_db_explain', ['db:explain', ...(tenant ? ['--tenant', tenant] : [])], { text: [query], signal: ctx.mcpReq.signal }),
+    )
+    server.registerTool(
+      'fellow_db_query',
+      {
+        title: 'Read-only SQL query (local dev)',
+        description: 'Run a strictly read-only SELECT/WITH/TABLE query locally (disabled in production) inside a rolled-back READ ONLY transaction with forced LIMIT (max 200), typed-array normalization (Int32Array/Float32Array -> Array), and automatic sensitive-column redaction.',
+        inputSchema: z.object({
+          query: z.string().min(6),
+          tenant: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i).optional(),
+          limit: z.number().int().min(1).max(200).default(50),
+        }),
+        annotations: readOnly,
+        ...tool,
+      },
+      ({ query, tenant, limit }, ctx) =>
+        run('fellow_db_query', ['db:query', '--limit', String(limit), ...(tenant ? ['--tenant', tenant] : [])], { text: [query], signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_agent_check',

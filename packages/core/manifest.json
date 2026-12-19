@@ -139,6 +139,7 @@
       "fellow_schema",
       "fellow_simulate",
       "fellow_db_explain",
+      "fellow_db_query",
       "fellow_agent_check"
     ],
     "neverExposed": [

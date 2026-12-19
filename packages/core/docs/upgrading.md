@@ -29,6 +29,18 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.53
+
+- **Streaming AI (`@fellowframework/core/ai` + Vue/React):** `agent.stream()` and `toSseResponse()` stream SSE deltas
+  with pre-token failover, `usage.cost`/`raw`, Bun 10 s idle-timeout protection, `: ping` heartbeats, and immediate
+  abort cleanup on disconnect. New `useAiStream` hook in `@fellowframework/vue/ai` and `@fellowframework/react/ai`.
+- **Safe local SQL debug (`fellow db:query` / MCP `fellow_db_query`):** strictly read-only (`BEGIN READ ONLY` +
+  `ROLLBACK`, `query.cancel()` timeout, forced `LIMIT` 1–200, default 50), disabled in production, masks sensitive
+  columns and `redactKeys`, and normalizes Bun's `Int32Array`/`Float32Array` results with `Array.from()`
+  ([oven-sh/bun#51179](https://github.com/oven-sh/bun/issues/51179)).
+- **ADR 0043 / CLI docs updated:** accurately notes that Bun 1.5's typed-array return on binary/prepared `integer[]`
+  and `real[]` queries is intentional wire-format behavior.
+
 ## 1.0.0-alpha.52
 
 - **Hardened `@fellowframework/core/ai`:**

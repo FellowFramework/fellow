@@ -60,6 +60,56 @@ function extractCalledFunctions(sql: string): string[] {
   return [...names]
 }
 
+export type ReadOnlyCancelable<T> = Promise<T> & { cancel?(): void }
+export type ReadOnlyExec = {
+  (strings: TemplateStringsArray, ...values: unknown[]): ReadOnlyCancelable<unknown>
+  unsafe(text: string): ReadOnlyCancelable<unknown>
+}
+
+/**
+ * Runs a callback with a strictly validated read-only query inside `BEGIN READ ONLY`, optional tenant binding,
+ * bounded `query.cancel()` timeout, and unconditional `ROLLBACK`.
+ */
+export async function runReadOnlyQuery(
+  rawSql: string,
+  options: { tenantId?: string | null; timeoutMs?: number },
+  fn: (tx: ReadOnlyExec, safeSql: string, timed: <T>(start: () => ReadOnlyCancelable<T>) => Promise<T>) => Promise<void>,
+): Promise<void> {
+  const safeSql = assertReadOnlyQuery(rawSql)
+  const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_EXPLAIN_TIMEOUT_MS)
+  let completed = false
+
+  const timed = async <T>(start: () => ReadOnlyCancelable<T>): Promise<T> => {
+    const queryPromise = start()
+    const timer = setTimeout(() => {
+      try {
+        queryPromise.cancel?.()
+      } catch {}
+    }, timeoutMs)
+    timer.unref?.()
+    try {
+      return await queryPromise
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  await getPool().begin(async (rawTx) => {
+    const tx = rawTx as unknown as ReadOnlyExec
+    await tx.unsafe('set transaction read only')
+    if (options.tenantId) {
+      await tx`select set_config('app.tenant_id', ${options.tenantId}, true)`
+    }
+    await fn(tx, safeSql, timed)
+    completed = true
+    await tx.unsafe('rollback')
+  }).catch((cause: unknown) => {
+    // Expected if the inner rollback closed the implicit transaction block cleanly.
+    const message = cause instanceof Error ? cause.message : String(cause)
+    if (!completed || !/no transaction in progress|already rolled back/i.test(message)) throw cause
+  })
+}
+
 /**
  * Runs a strictly read-only `EXPLAIN (FORMAT JSON)` inside a `BEGIN READ ONLY` transaction (always rolled back)
  * with a bounded `query.cancel()` timeout. Also warns on sequential scans over RLS-protected tables and
@@ -69,40 +119,15 @@ export async function explainQuery(
   rawSql: string,
   options: { tenantId?: string | null; timeoutMs?: number } = {},
 ): Promise<ExplainResult> {
-  const safeSql = assertReadOnlyQuery(rawSql)
-  const timeoutMs = Math.max(100, options.timeoutMs ?? DEFAULT_EXPLAIN_TIMEOUT_MS)
   const started = performance.now()
   const warnings: string[] = []
-
-  type Cancelable<T> = Promise<T> & { cancel?(): void }
-  type Exec = {
-    (strings: TemplateStringsArray, ...values: unknown[]): Cancelable<unknown>
-    unsafe(text: string): Cancelable<unknown>
-  }
-
   let plan: unknown = null
   const rlsTables = new Set<string>()
   const nonLeakproofFns = new Set<string>()
 
-  await getPool().begin(async (rawTx) => {
-    const tx = rawTx as unknown as Exec
-    await tx.unsafe('set transaction read only')
-    if (options.tenantId) {
-      await tx`select set_config('app.tenant_id', ${options.tenantId}, true)`
-    }
-    const queryPromise = tx.unsafe(`explain (format json) ${safeSql}`) as Cancelable<{ 'QUERY PLAN': unknown }[]>
-    const timer = setTimeout(() => {
-      try {
-        queryPromise.cancel?.()
-      } catch {}
-    }, timeoutMs)
-    timer.unref?.()
-    try {
-      const [row] = await queryPromise
-      plan = row?.['QUERY PLAN'] ?? null
-    } finally {
-      clearTimeout(timer)
-    }
+  await runReadOnlyQuery(rawSql, options, async (tx, safeSql, timed) => {
+    const [row] = (await timed(() => tx.unsafe(`explain (format json) ${safeSql}`))) as { 'QUERY PLAN': unknown }[]
+    plan = row?.['QUERY PLAN'] ?? null
 
     const nodes = collectPlanNodes(plan)
     const relationNames = [...new Set(nodes.map((n) => n['Relation Name']).filter((name): name is string => typeof name === 'string'))]
@@ -129,12 +154,6 @@ export async function explainQuery(
       `) as { name: string }[]
       for (const row of fnRows) nonLeakproofFns.add(row.name)
     }
-
-    await tx.unsafe('rollback')
-  }).catch((cause: unknown) => {
-    // Expected if the inner rollback closed the implicit transaction block cleanly.
-    const message = cause instanceof Error ? cause.message : String(cause)
-    if (!/no transaction in progress|already rolled back/i.test(message) && plan === null) throw cause
   })
 
   const nodes = collectPlanNodes(plan)

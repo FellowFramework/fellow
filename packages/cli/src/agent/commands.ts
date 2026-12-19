@@ -6,6 +6,7 @@ import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
+import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
 import { explainQuery } from './explain'
 import { planFixes } from './fix'
@@ -652,6 +653,32 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           return {
             data: result,
             text: [`EXPLAIN OK (${result.durationMs} ms, read-only${tenantId ? `, tenant ${tenantId}` : ''})`, ...warningLines, JSON.stringify(result.plan, null, 2)].join('\n'),
+          }
+        } catch (cause) {
+          throw new UsageError(cause instanceof Error ? cause.message : String(cause))
+        } finally {
+          await closeDb()
+        }
+      },
+    },
+    {
+      name: 'db:query',
+      summary: 'Run a strictly read-only SQL query locally with forced LIMIT, typed-array normalization and redaction.',
+      usage: 'fellow db:query "<SELECT ...>" [--tenant <uuid>] [--limit 50]',
+      options: [
+        { name: 'tenant', type: 'string', description: 'Tenant UUID to bind via app.tenant_id inside the read-only transaction.' },
+        { name: 'limit', type: 'string', description: 'Maximum rows to return (1-200). Default: 50.' },
+      ],
+      async run(context) {
+        const query = context.args.join(' ').trim()
+        if (!query) throw new UsageError('Provide a read-only SELECT, WITH, or TABLE query.')
+        const tenantId = context.flags.tenant ? String(context.flags.tenant) : null
+        const limit = context.flags.limit ? Number(context.flags.limit) : 50
+        try {
+          const result = await queryReadOnly(query, { tenantId, limit })
+          return {
+            data: result,
+            text: `${result.rowCount} row(s)${result.truncated ? ' (truncated)' : ''} in ${result.durationMs} ms (read-only${tenantId ? `, tenant ${tenantId}` : ''})\n${JSON.stringify(result.rows, null, 2)}`,
           }
         } catch (cause) {
           throw new UsageError(cause instanceof Error ? cause.message : String(cause))

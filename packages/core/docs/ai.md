@@ -9,6 +9,7 @@
 - **Hash-chained audit trail:** every run (`ai.run`) and tool execution (`ai.tool`) records model, provider, token usage, latency and outcome in `fellow_audit`.
 - **Permission, approval & replay-lock gates on tools:** tools declare `permission`, `requiresApproval`, or `destructive`. Every tool forwards its Zod/Standard Schema JSON Schema to the model. Missing permissions throw `403`; sensitive tools pause with `status: 'awaiting-approval'` and a SHA-256 `digest`; once approved, an atomic tenant-scoped lock (`cache.add`, configurable via `approvalLockTtlSeconds`) rejects concurrent replays with `409 ai.approval_already_used`.
 - **Structured output validation:** pass `output: z.object(...)` to `agent.run()` to parse JSON (stripping optional markdown fences), validate it with Fellow's schema validator, and return typed `result.data`.
+- **Streaming SSE (`agent.stream` + `toSseResponse`):** streams deltas with `stream_options: { include_usage: true }`, fails over before the first emitted token, aborts upstream `fetch()` when the client disconnects, disables Bun's 10 s idle timeout, and sends `: ping` heartbeats. Consume it in Vue or React with `useAiStream` from `@fellowframework/vue/ai` or `@fellowframework/react/ai` (supports POST, CSRF tokens, and `stop()`).
 
 ## Example
 

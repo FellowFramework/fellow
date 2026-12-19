@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 111 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 112 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -209,6 +209,17 @@ fellow db:explain "<SELECT ...>" [--tenant <uuid>]
 ```
 
 - `--tenant <value>` — Tenant UUID to bind via app.tenant_id inside the read-only transaction.
+
+### `fellow db:query`
+
+Run a strictly read-only SQL query locally with forced LIMIT, typed-array normalization and redaction.
+
+```bash
+fellow db:query "<SELECT ...>" [--tenant <uuid>] [--limit 50]
+```
+
+- `--tenant <value>` — Tenant UUID to bind via app.tenant_id inside the read-only transaction.
+- `--limit <value>` — Maximum rows to return (1-200). Default: 50.
 
 ### `fellow intel`
 
@@ -1304,9 +1315,10 @@ added automatically.
 | `json` | `jsonb` | a JSON object or array: `z.union([z.record(z.string(), z.json()), z.array(z.json())])` | textarea with JSON |
 
 `json` takes an object or an array, not a bare number or boolean: the database driver cannot bind those to a `jsonb`
-parameter. There is no list of integers: on Bun 1.5.0, from the second run of the same query on, Bun's PostgreSQL client
-reads an `integer[]` back as an object instead of a list, which the schema would reject (`text[]` and `uuid[]`
-come back as lists). Keep such lists in `json` or a child table.
+parameter. There is no list of integers: by design in Bun 1.5.0 (oven-sh/bun#51179), Bun's PostgreSQL client returns
+`integer[]` and `real[]` as typed arrays (`Int32Array` / `Float32Array`) on binary/prepared runs, which
+`JSON.stringify` serializes as objects unless converted with `Array.from()` (`text[]` and `uuid[]` come back as
+plain arrays). Keep such lists in `json` or a child table, or normalize with `Array.from()`.
 
 Names come from the entity in English: `records.document` gives the table `records_documents`, the routes
 `records.documents.create` and the path `/api/records/documents`. For an entity named in another language, where the
