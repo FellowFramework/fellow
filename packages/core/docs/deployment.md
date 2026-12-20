@@ -5,31 +5,38 @@
 | Profile | Command | Output | Use |
 |---|---|---|---|
 | development | `fellow dev` | Nitro dev server + Fellow module server on Bun, state-preserving HMR ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | Local work |
-| production | `fellow build` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — plus `public/`), run with `bun .output/server/index.mjs` | Containers, VMs, PaaS — the default |
-| compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Hosts without Bun, single-file delivery |
-| aot (experimental) | `fellow build --profile aot` | `.output/aot/<name>` executable compiled to machine code + `.output/aot/public/` | Hosts where memory and startup matter, built on the platform that runs it |
+| aot (default, experimental) | `fellow build` | `.output/aot/<name>` executable compiled to machine code + `.output/aot/public/` | Default delivery: lower memory and faster startup, built on the platform that runs it ([ADR 0046](adr/0046-bun-aot-default-delivery.md)) |
+| production | `fellow build --profile production` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — plus `public/`), run with `bun .output/server/index.mjs` | Bun containers/PaaS, OpenTelemetry SDK dynamic imports, or JIT execution |
+| compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Cross-compilation (`--target`) or hosts without Bun needing JIT |
 | static | `fellow build --preset static` | `.output/public/`: one HTML file per public page (`/docs/vue` → `docs/vue.html`), plus `public/` | Documentation and landing pages on a static host; no server, no database (see `fellow docs pages`) |
 
-The compiled profile builds the production output and then runs `bun build --compile` on it. Copy the executable and
-the `public/` directory next to it together; static assets are served from there. Cross-compile with
-`--target bun-linux-arm64` (any Bun target). Measured on the example application with Bun 1.5.0 (linux-x64): startup
-148 ms vs 155 ms, memory after load 97 MB vs 98 MB, the same throughput (≈7.7k req/s on an authenticated
-tenant-scoped list) and a 155 MB executable. It runs with JIT. See `fellow docs adr/0012-compiled-profile`.
+`fellow build` defaults to the ahead-of-time (`aot`) profile (`bun build --compile --aot`, experimental in Bun 1.5;
+[ADR 0046](adr/0046-bun-aot-default-delivery.md)). On the example application (linux-x64): 80 MB executable, startup
+116 ms vs 155 ms, memory after load 60 MB vs 98 MB, and about 5% less throughput than JIT. It reads `.env` like the
+other profiles (`--compile-autoload-dotenv`). It builds only for the platform it runs on, so `--target` is refused:
+build it in CI or in the container image that matches production.
 
-The aot profile compiles the same output ahead of time (`bun build --compile --aot`, experimental in Bun 1.5). On the
-example application: 80 MB executable, startup 116 ms, memory after load 60 MB against 97 MB, and about 5% less
-throughput. It reads `.env` like the other profiles. It builds only for the platform it runs on, so `--target` is
-refused: build it in the image or on the machine that matches production.
+The `production` profile (`fellow build --profile production`) skips executable compilation and leaves `.output/` to
+run with `bun .output/server/index.mjs`. Use it when you rely on dynamic optional imports such as `startTelemetry()`
+(OpenTelemetry SDK packages are loaded by computed `import()` and are not bundled into single executables) or when
+you want JIT throughput on Bun.
 
-`--trim` (experimental), with either executable profile, removes the Bun and Node.js APIs the application never calls:
-155 MB becomes 86 MB in the compiled profile and 80 MB becomes 65 MB ahead of time, with the same answers. The
-executable then ignores `bunfig.toml`. Numbers and limits: [ADR 0044](adr/0044-bun-check-default-and-aot-profile.md).
+The `compiled` profile (`fellow build --profile compiled`) builds the production output and runs `bun build --compile`
+with JIT. Copy the executable and the `public/` directory next to it together; static assets are served from there.
+Cross-compile with `--target bun-linux-arm64` (any Bun target). Measured on the example application with Bun 1.5.0
+(linux-x64): startup 148 ms vs 155 ms, memory after load 97 MB vs 98 MB, the same throughput (≈7.7k req/s on an
+authenticated tenant-scoped list) and a 155 MB executable. See `fellow docs adr/0012-compiled-profile`.
 
-Migrations and CLI commands are not part of `.output/`: include `modules/` (or run `bun fellow migrate` from a migration step/container before starting new web/worker instances). Production client builds omit source maps by default (`--sourcemap none`); pass `--sourcemap external` only when uploading maps privately to an error tracker, or `--sourcemap linked` for debugging.
+`--trim` (experimental), with either executable profile (`aot` or `compiled`), is off by default. It removes the Bun
+and Node.js APIs the application never calls: 155 MB becomes 86 MB in the compiled profile and 80 MB becomes 65 MB
+ahead of time, with the same answers. The executable then ignores `bunfig.toml`. Numbers and limits:
+[ADR 0044](adr/0044-bun-check-default-and-aot-profile.md) and [ADR 0046](adr/0046-bun-aot-default-delivery.md).
+
+Migrations and CLI commands are not part of `.output/aot/` or `.output/compiled/`: include `modules/` (or run `bun fellow migrate` from a migration step/container before starting new web/worker instances). Production client builds omit source maps by default (`--sourcemap none`); pass `--sourcemap external` only when uploading maps privately to an error tracker, or `--sourcemap linked` for debugging.
 
 ## Container (Dockerfile)
 
-Use a multi-stage Bun image that builds `.output/` and carries `modules/` + `package.json` + `node_modules` (or a dedicated migrate stage) so `bun fellow migrate` and `bun .output/server/index.mjs` run cleanly in the same release image:
+Use a multi-stage Bun image that compiles `.output/aot/<name>` on the target platform and carries `modules/` + `package.json` + `node_modules` (or a dedicated migrate stage) so the web executable, `bun fellow migrate` and `bun fellow work` run cleanly in the same release image. Replace `my-app` with your `package.json` `name`:
 
 ```dockerfile
 FROM oven/bun:1.5-slim AS build
@@ -42,25 +49,27 @@ RUN bun fellow types && bun fellow build
 FROM oven/bun:1.5-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=build /app/.output ./.output
+COPY --from=build /app/.output/aot ./.output/aot
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/app.ts ./app.ts
 COPY --from=build /app/modules ./modules
 USER bun
 EXPOSE 3000
-CMD ["bun", ".output/server/index.mjs"]
+CMD ["./.output/aot/my-app"]
 ```
+
+If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
 Run migrations once per release before switching traffic (for example `bun fellow migrate` in a pre-deploy hook or one-off container) and start `bun fellow work` as a separate container from the same image when using background jobs, workflows or schedules.
 
-Because the same release image runs both web (`bun .output/server/index.mjs`) and worker (`bun fellow work`, which does not listen on port 3000), configure HTTP health checks (`/__fellow/health` and `/__fellow/ready`) on the **web** service in your orchestrator (Docker Compose, Swarm, CapRover or Kubernetes) instead of baking an HTTP `HEALTHCHECK` into the shared `Dockerfile`—otherwise worker containers will be marked `unhealthy` and restarted in a loop (if you bake a `HEALTHCHECK` into a web-only image, pass `--no-healthcheck` when running `bun fellow work`).
+Because the same release image runs both web (`./.output/aot/my-app`) and worker (`bun fellow work`, which does not listen on port 3000), configure HTTP health checks (`/__fellow/health` and `/__fellow/ready`) on the **web** service in your orchestrator (Docker Compose, Swarm, CapRover or Kubernetes) instead of baking an HTTP `HEALTHCHECK` into the shared `Dockerfile`—otherwise worker containers will be marked `unhealthy` and restarted in a loop (if you bake a `HEALTHCHECK` into a web-only image, pass `--no-healthcheck` when running `bun fellow work`).
 
 ## Processes
 
 | Process | Command | Scale |
 |---|---|---|
-| web | `bun .output/server/index.mjs` (or the executable) | horizontally, behind a load balancer |
+| web | `./.output/aot/<name>` (default) or `bun .output/server/index.mjs` (`--profile production`) | horizontally, behind a load balancer |
 | worker | `fellow work` | one or more; required when the app uses jobs, durable events, workflows or schedules |
 
 Deploy both from the same release. On `SIGTERM` the worker finishes running jobs; the web process

@@ -253,7 +253,7 @@ export const stackCommands: Command[] = [
       { name: 'knowledge', type: 'string', description: 'Built-in knowledge endpoint: none, docs, docs+contracts.' },
       { name: 'ask', type: 'string', description: 'Include @fellowframework/ask (<fellow-ask>, WebMCP/MCP): true or false.' },
       { name: 'telemetry', type: 'string', description: 'Telemetry: none, otel.' },
-      { name: 'deploy', type: 'string', description: 'Deploy target: bun-server, compiled-binary, static, cloudflare-static.' },
+      { name: 'deploy', type: 'string', description: 'Deploy target: aot-binary, bun-server, compiled-binary, static, cloudflare-static.' },
       { name: 'scale', type: 'string', description: 'Scale profile: single-instance, multi-instance.' },
       { name: 'docker', type: 'string', description: 'Generate local docker-compose.yml when services need it: true or false.' },
       { name: 'assistants', type: 'string', description: 'AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.' },

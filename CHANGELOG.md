@@ -3,6 +3,27 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.57 (2026-12-20)
+
+Bun ahead-of-time compilation (`bun build --compile --aot`) is now the default delivery profile for Fellow applications ([ADR 0046](packages/core/docs/adr/0046-bun-aot-default-delivery.md)).
+
+### Changed
+
+- **`fellow build` defaults to `--profile aot`**: compiles the production output to native machine code in `.output/aot/<name>` with `.output/aot/public/` next to it, keeping `--compile-autoload-dotenv` enabled and `--trim` opt-in (`--trim` ignores `bunfig.toml`).
+  - `--profile production` emits `.output/` run by Bun (`bun .output/server/index.mjs`).
+  - `--profile compiled` emits a JIT single executable and supports `--target` cross-compilation.
+  - `--preset static` and non-`bun` Nitro presets (without an explicit `--profile`) skip executable compilation.
+  - Passing `--target` without `--profile` fails with exit `2`, directing users to `--profile compiled`.
+- **Stack Advisor & templates**: added `'aot-binary'` to `STACK_DEPLOYS` as the default deploy target for server applications (keeping `'bun-server'` and `'compiled-binary'`). New non-Astro templates and `examples/records` set `scripts.start` to `./.output/aot/<name>` and sync `scripts.build`/`scripts.start` when `--stack` explicitly selects `bun-server` or `compiled-binary`.
+- **Docs & ADRs**: added ADR 0046, updated ADR 0012/0043/0044 status links, updated `deployment.md` (default AoT `Dockerfile`), `operations.md` (documented graceful `startTelemetry()` fallback inside single executables), `services.md`, `cli.md`, `README.md`, and `packages/build/README.md`.
+
+### Verification
+
+- Full parity verified on linux-x64 (Bun 1.5.0, PostgreSQL 19.0) across `production`, `compiled`, `aot`, `aot --trim` and a standalone AoT copy with no `node_modules` (`.env` autoload, `/__fellow/ready`, RLS tenant isolation, Inertia visits, hashed `immutable` assets, 404/401/422, `SIGTERM` with open SSE).
+- Redis 7.4, Valkey 9 and KiviDB cache contracts passed (19/19 each).
+- OpenTelemetry probe inside AoT degraded cleanly (`telemetry.unavailable`, `{ started: false }`).
+- 20 s soak test on `.output/aot/records` (32 concurrent workers, PG19 + Redis 7.4): 367,185 requests, 0 errors, 18,359 req/s, p50 0.57 ms, p95 6.42 ms, p99 7.86 ms, RSS 43.1 → 61.2 → 61.3 MB, clean `SIGTERM` exit `0` in 3 ms.
+
 ## 1.0.0-alpha.56 (2026-12-18)
 
 Clearer onboarding documentation and cleaner doc navigation/descriptions in `@fellowframework/astro`.

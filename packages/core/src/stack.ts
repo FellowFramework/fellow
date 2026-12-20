@@ -12,7 +12,7 @@ export const STACK_NOTIFICATION_CHANNELS = ['database', 'smtp', 'webhook'] as co
 export const STACK_OPERATIONS = ['jobs', 'workflows', 'schedules', 'realtime'] as const
 export const STACK_KNOWLEDGE_MODES = ['none', 'docs', 'docs+contracts'] as const
 export const STACK_TELEMETRY_MODES = ['none', 'otel'] as const
-export const STACK_DEPLOYS = ['bun-server', 'compiled-binary', 'static', 'cloudflare-static'] as const
+export const STACK_DEPLOYS = ['aot-binary', 'bun-server', 'compiled-binary', 'static', 'cloudflare-static'] as const
 export const STACK_SCALES = ['single-instance', 'multi-instance'] as const
 export const STACK_TEMPLATES = ['web', 'saas', 'astro', 'api', 'module'] as const
 export const STACK_ASSISTANTS = ['claude', 'codex', 'gemini', 'qwen'] as const
@@ -306,7 +306,7 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
       ? frontend === 'astro'
         ? 'cloudflare-static'
         : 'static'
-      : 'bun-server')
+      : 'aot-binary')
 
   const isStatic = deploy === 'static' || deploy === 'cloudflare-static'
   const scale: StackScale = input.scale ?? 'single-instance'
@@ -541,15 +541,21 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
       plainQuestion: 'Where do you plan to host this project?',
       whyItMatters: 'Selects the right build profile and verifies compatibility (for example, static hosts vs Bun servers).',
       required: false,
-      default: isStaticSite ? (resolved.frontend === 'astro' ? 'cloudflare-static' : 'static') : 'bun-server',
+      default: isStaticSite ? (resolved.frontend === 'astro' ? 'cloudflare-static' : 'static') : 'aot-binary',
       options: isStaticSite
         ? [
             { value: 'cloudflare-static', label: 'Cloudflare Workers / Pages (static)', summary: 'Zero-server static site with optional Worker for `/mcp` and headers (like fellow.run).' },
             { value: 'static', label: 'Any static host (Netlify, GitHub Pages, nginx)', summary: 'Plain HTML/CSS/JS files with no server runtime.' },
           ]
         : [
-            { value: 'bun-server', label: 'Container / VM / PaaS with Bun (recommended)', summary: '`fellow build` → `bun .output/server/index.mjs`.' },
-            { value: 'compiled-binary', label: 'Single executable (no Bun on host)', summary: '`fellow build --profile compiled` produces one standalone binary + `public/`.' },
+            {
+              value: 'aot-binary',
+              label: 'Single AOT executable (default)',
+              summary: '`fellow build` compiles to native machine code in `.output/aot/<name>` + `public/` (experimental in Bun 1.5).',
+              note: 'Builds only for the platform it runs on (build in CI or Docker matching production). `fellow work` and `fellow migrate` run via Bun CLI; optional OpenTelemetry SDK (`import()` by variable name) is not bundled.',
+            },
+            { value: 'bun-server', label: 'Container / VM / PaaS with Bun', summary: '`fellow build --profile production` → `bun .output/server/index.mjs`.' },
+            { value: 'compiled-binary', label: 'Single JIT executable (cross-compile)', summary: '`fellow build --profile compiled --target <target>` produces one standalone JIT binary + `public/`.' },
           ],
     })
   }
@@ -611,7 +617,7 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
       severity: 'error',
       rule: 'stack-static-incompatible-with-server',
       message: `Deploy target "${answers.deploy}" serves static files only and cannot run PostgreSQL, server routes or background workers.`,
-      suggestion: 'Use `deploy: "bun-server"` or `"compiled-binary"`, or keep the static Astro site separate from a Bun API.',
+      suggestion: 'Use `deploy: "aot-binary"`, `"bun-server"` or `"compiled-binary"`, or keep the static Astro site separate from a Bun API.',
     })
   }
 
@@ -750,7 +756,13 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
     : [
         {
           name: 'web',
-          command: answers.deploy === 'compiled-binary' ? `./.output/compiled/${answers.projectName}` : isAstro ? 'bun ./dist/server/entry.mjs' : 'bun .output/server/index.mjs',
+          command: isAstro
+            ? 'bun ./dist/server/entry.mjs'
+            : answers.deploy === 'aot-binary'
+              ? `./.output/aot/${answers.projectName}`
+              : answers.deploy === 'compiled-binary'
+                ? `./.output/compiled/${answers.projectName}`
+                : 'bun .output/server/index.mjs',
           when: 'Always (scale horizontally behind a load balancer).',
         },
         ...(hasWorker ? [{ name: 'worker', command: 'bun fellow work', when: 'Required for background jobs, workflows and scheduled tasks.' }] : []),
@@ -758,21 +770,27 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
 
   const buildCommand = isAstro
     ? 'bun run build'
-    : answers.deploy === 'compiled-binary'
-      ? 'bun fellow build --profile compiled'
-      : answers.deploy === 'static'
-        ? 'bun fellow build --preset static'
-        : 'bun fellow build'
+    : answers.deploy === 'aot-binary'
+      ? 'bun fellow build'
+      : answers.deploy === 'bun-server'
+        ? 'bun fellow build --profile production'
+        : answers.deploy === 'compiled-binary'
+          ? 'bun fellow build --profile compiled'
+          : answers.deploy === 'static'
+            ? 'bun fellow build --preset static'
+            : 'bun fellow build'
 
   const startCommand = isAstro
     ? answers.deploy === 'cloudflare-static'
       ? 'bunx wrangler deploy'
       : 'bun run preview'
-    : answers.deploy === 'compiled-binary'
-      ? `./.output/compiled/${answers.projectName}`
-      : isStatic
-        ? 'Serve `.output/public/` on any static host'
-        : 'bun .output/server/index.mjs'
+    : answers.deploy === 'aot-binary'
+      ? `./.output/aot/${answers.projectName}`
+      : answers.deploy === 'compiled-binary'
+        ? `./.output/compiled/${answers.projectName}`
+        : isStatic
+          ? 'Serve `.output/public/` on any static host'
+          : 'bun .output/server/index.mjs'
 
   const setup: string[] = [`cd ${answers.projectName}`, 'bun install']
   if (isVue || isReact) setup.push('bun fellow types')
@@ -821,6 +839,18 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
       buildCommand,
       startCommand,
       notes: [
+        ...(answers.deploy === 'aot-binary'
+          ? [
+              'Copy `.output/aot/public/` alongside the AOT executable.',
+              'AOT builds only for the platform it runs on: run `fellow build` in CI or a container matching production. Pass `--trim` to shrink the binary (ignores `bunfig.toml`).',
+              ...(hasWorker || answers.database === 'postgres'
+                ? ['Migrations and `fellow work` are not inside the executable: keep `modules/`, `package.json` and `node_modules` in the release image to run `bun fellow migrate` / `bun fellow work`.']
+                : []),
+              ...(answers.telemetry === 'otel'
+                ? ['Optional OpenTelemetry SDK packages loaded by computed `import()` are not bundled into single executables; use `--profile production` if you rely on `startTelemetry()`.']
+                : []),
+            ]
+          : []),
         ...(answers.deploy === 'compiled-binary' ? ['Copy `.output/compiled/public/` alongside the compiled executable.'] : []),
         ...(answers.deploy === 'cloudflare-static' ? ['Static Astro sites run cleanly on Cloudflare Workers/Pages; do not use `@astrojs/cloudflare` under Bun.'] : []),
         ...(answers.database === 'postgres' ? ['Run `fellow migrate` before starting new application instances.'] : []),

@@ -76,18 +76,19 @@ describe.skipIf(!chromium)('examples/records without Vite', () => {
     await browser?.close()
   })
 
-  test('fellow build produces a Bun server whose pages hydrate from Bun.build chunks', async () => {
+  test('fellow build produces an AOT Bun executable whose pages hydrate from Bun.build chunks', async () => {
     const build = Bun.spawnSync(['bun', bin, 'build', '--json'], { cwd: app, env: { ...process.env, FELLOW_NO_LOG: '1' } })
     expect(build.exitCode).toBe(0)
     const shell = readFileSync(join(app, '.fellow', 'shell.html'), 'utf8')
     expect(shell).toMatch(/<script type="module" src="\/_fellow\/main-[\w]+\.js"><\/script>/)
     expect(shell).toMatch(/<link rel="stylesheet" href="\/_fellow\/main-[\w]+\.css"/)
     expect(existsSync(join(app, '.output', 'server', 'index.mjs'))).toBe(true)
+    expect(existsSync(join(app, '.output', 'aot', 'records'))).toBe(true)
     // No Vite anywhere in the server bundle.
     expect(readFileSync(join(app, '.output', 'server', 'index.mjs'), 'utf8')).not.toContain('vite')
 
     const port = 3611
-    const server = Bun.spawn(['bun', '.output/server/index.mjs'], { cwd: app, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PORT: String(port) } })
+    const server = Bun.spawn([join(app, '.output/aot/records')], { cwd: app, stdout: 'pipe', stderr: 'pipe', env: { ...process.env, PORT: String(port) } })
     try {
       await waitFor(`http://localhost:${port}/login`)
       const page = await browser.newPage()

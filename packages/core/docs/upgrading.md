@@ -29,6 +29,20 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.57
+
+- **Bun AoT is now the default build profile** ([ADR 0046](adr/0046-bun-aot-default-delivery.md)): `fellow build`
+  now emits a native executable in `.output/aot/<name>` with `.output/aot/public/` next to it (`.env` autoload stays
+  enabled; `--trim` stays opt-in and disables `bunfig.toml`).
+  - If your scripts, CI, or `Dockerfile` run `bun .output/server/index.mjs`, switch to
+    `fellow build --profile production` (or update them to ship `.output/aot/` and run `./.output/aot/<name>`).
+  - If you cross-compile with `--target`, pass `--profile compiled --target <target>` (`--target` is refused under
+    `aot`).
+  - If you rely on `startTelemetry()` (OpenTelemetry SDK loaded by computed `import()`), build with
+    `--profile production`.
+- **Stack Advisor**: `aot-binary` is now the default deploy target for server applications (`bun-server` and
+  `compiled-binary` remain valid). `fellow new --stack` syncs `scripts.build` and `scripts.start` accordingly.
+
 ## 1.0.0-alpha.56
 
 - Documentation and `@fellowframework/astro` polish: `ai` now appears under **Build** instead of **More**, card

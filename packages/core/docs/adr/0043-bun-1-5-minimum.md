@@ -1,6 +1,6 @@
 # ADR 0043 — Bun 1.5 is the minimum; ahead-of-time compilation stays an option
 
-**Status:** accepted; the two points it left open were decided in [ADR 0044](0044-bun-check-default-and-aot-profile.md); amends [ADR 0016](0016-keep-bun-sql.md) (minimum Bun) and updates the numbers of
+**Status:** accepted; the two points it left open were decided in [ADR 0044](0044-bun-check-default-and-aot-profile.md), and `aot` became the default build profile in [ADR 0046](0046-bun-aot-default-delivery.md); amends [ADR 0016](0016-keep-bun-sql.md) (minimum Bun) and updates the numbers of
 [ADR 0040](0040-ahead-of-time-profile-measured.md). **Date:** 2026-12-18.
 
 ## Context

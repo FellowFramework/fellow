@@ -103,7 +103,7 @@ Limits, said plainly:
   instance mounts); otherwise a URL works on one instance and answers `404` on the others.
 - `signedFileUrl(key, seconds, options)` signs a full disk key (`tenants/<id>/...` or `global/...`) without a tenant
   context, for jobs and scripts. Prefer `storage.temporaryUrl`, which adds the prefix and uses S3's own URL.
-- Fellow's files route lives in Fellow's Nitro server (dev, `bun` builds, the compiled profile) and in test apps
+- Fellow's files route lives in Fellow's Nitro server (dev, `aot`/`compiled` executables, `bun` builds) and in test apps
   (`app.request('GET', url)`). An Astro site does not mount it (`fellow docs astro`).
 
 ## Notifications

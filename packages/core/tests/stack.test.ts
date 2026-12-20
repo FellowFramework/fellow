@@ -211,6 +211,28 @@ test('stack module bundles cleanly for browsers and Cloudflare Workers without s
   expect(code).not.toMatch(/["'](?:node|bun):/)
 })
 
+test('server apps default to aot-binary while bun-server and compiled-binary stay available', () => {
+  const defaultWeb = planStack({ answers: { projectName: 'portal', kind: 'web-app', frontend: 'vue' }, useDefaults: true })
+  expect(defaultWeb.status).toBe('ready')
+  expect(defaultWeb.blueprint!.deploy.target).toBe('aot-binary')
+  expect(defaultWeb.blueprint!.deploy.buildCommand).toBe('bun fellow build')
+  expect(defaultWeb.blueprint!.deploy.startCommand).toBe('./.output/aot/portal')
+  expect(defaultWeb.blueprint!.processes[0]!.command).toBe('./.output/aot/portal')
+  expect(defaultWeb.blueprint!.deploy.notes.some((n) => n.includes('.output/aot/public/'))).toBe(true)
+  expect(defaultWeb.blueprint!.deploy.notes.some((n) => n.includes('fellow work'))).toBe(true)
+
+  const otelApp = planStack({ answers: { projectName: 'obs', kind: 'api', database: 'none', telemetry: 'otel' }, useDefaults: true })
+  expect(otelApp.blueprint!.deploy.notes.some((n) => n.includes('OpenTelemetry'))).toBe(true)
+
+  const bunServer = planStack({ answers: { projectName: 'jit', kind: 'api', database: 'none', deploy: 'bun-server' }, useDefaults: true })
+  expect(bunServer.blueprint!.deploy.buildCommand).toBe('bun fellow build --profile production')
+  expect(bunServer.blueprint!.deploy.startCommand).toBe('bun .output/server/index.mjs')
+
+  const compiled = planStack({ answers: { projectName: 'cross', kind: 'api', database: 'none', deploy: 'compiled-binary' }, useDefaults: true })
+  expect(compiled.blueprint!.deploy.buildCommand).toBe('bun fellow build --profile compiled')
+  expect(compiled.blueprint!.deploy.startCommand).toBe('./.output/compiled/cross')
+})
+
 test('detectProjectStack infers active stack and reports drift against .fellow/stack.json', async () => {
   const root = join(import.meta.dir, `.tmp-stack-detect-${process.pid}`)
   mkdirSync(join(root, 'modules/health/routes'), { recursive: true })
@@ -236,6 +258,7 @@ test('detectProjectStack infers active stack and reports drift against .fellow/s
 
     const intel = buildIntelligence(project)
     expect(intel.stack.blueprint.template).toBe('api')
+    expect(intel.stack.blueprint.deploy.target).toBe('aot-binary')
 
     // Write a blueprint that requests @fellowframework/ask while it is missing from package.json → drift detected.
     const bp = planStack({ answers: { projectName: 'pulse-api', kind: 'api', database: 'none', ask: true }, useDefaults: true }).blueprint!

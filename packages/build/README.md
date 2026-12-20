@@ -12,8 +12,9 @@ You rarely import it: the CLI drives it.
 | Command | Output |
 |---|---|
 | `fellow dev` | Nitro dev server and the module server on Bun, with HMR that keeps component state and live error telemetry (`fellow dev:status`) |
-| `fellow build` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — and `public/`), run with `bun .output/server/index.mjs` |
-| `fellow build --profile compiled` | A single executable, for hosts without Bun |
+| `fellow build` | `.output/aot/<name>` native Bun AoT executable + `.output/aot/public/` (default, experimental in Bun 1.5; [ADR 0046](https://fellow.run/docs/adr/0046-bun-aot-default-delivery)) |
+| `fellow build --profile production` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — and `public/`), run with `bun .output/server/index.mjs` |
+| `fellow build --profile compiled` | A single JIT executable (`.output/compiled/<name>`), supporting `--target` cross-compilation |
 | `fellow build --preset static` | One HTML file per public page, for a static host |
 
 ## FAQ

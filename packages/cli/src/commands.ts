@@ -738,23 +738,28 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'build',
-    summary: 'Build for production into .output/ (profile production), a single executable (profiles compiled and aot, experimental), or static files (--preset static).',
-    usage: 'fellow build [--profile production|compiled|aot] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]',
+    summary: 'Build for production as a native Bun AOT executable (default, .output/aot/), a Bun server (.output/, --profile production), a JIT executable (--profile compiled), or static files (--preset static).',
+    usage: 'fellow build [--profile aot|production|compiled] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]',
     options: [
-      { name: 'profile', type: 'string', description: 'production (default), compiled (single executable, experimental) or aot (single executable compiled to machine code ahead of time, experimental).' },
-      { name: 'trim', type: 'boolean', description: 'With --profile compiled or aot: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental).' },
+      { name: 'profile', type: 'string', description: 'aot (default: single executable compiled to machine code ahead of time, experimental in Bun 1.5), production (.output/ run by Bun), or compiled (single JIT executable, experimental).' },
+      { name: 'trim', type: 'boolean', description: 'With --profile aot or compiled: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental; ignores bunfig.toml).' },
       { name: 'target', type: 'string', description: 'Executable target for --profile compiled, e.g. bun-linux-x64. Not available with --profile aot.' },
       { name: 'preset', type: 'string', description: 'Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.' },
       { name: 'sourcemap', type: 'string', description: 'Client source maps in production: none (default), external, or linked.' },
     ],
     async run(context) {
-      const profile = String(context.flags.profile ?? 'production')
+      const explicitProfile = context.flags.profile !== undefined
+      const profile = String(context.flags.profile ?? 'aot')
       const target = context.flags.target ? String(context.flags.target) : undefined
+      const preset = context.flags.preset ? String(context.flags.preset) : undefined
       const sourcemap = context.flags.sourcemap ? String(context.flags.sourcemap) : undefined
-      if (!['production', 'compiled', 'aot'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: production, compiled, aot.`)
+      if (!['aot', 'production', 'compiled'].includes(profile)) throw new UsageError(`Unknown profile "${profile}". Profiles: aot, production, compiled.`)
       const trim = context.flags.trim === true
-      if (profile === 'aot' && target) throw new UsageError('--target is not available with --profile aot: the ahead-of-time compiler builds only for the platform it runs on. Use --profile compiled to cross-compile.')
-      if (trim && profile === 'production') throw new UsageError('--trim needs --profile compiled or --profile aot.')
+      const compilePreset = preset === undefined || preset === 'bun'
+      if (profile === 'aot' && target && (explicitProfile || compilePreset)) {
+        throw new UsageError('--target is not available with --profile aot: the ahead-of-time compiler builds only for the platform it runs on. Use --profile compiled to cross-compile.')
+      }
+      if (trim && profile === 'production') throw new UsageError('--trim needs --profile aot or --profile compiled.')
       if (sourcemap && !['none', 'external', 'linked'].includes(sourcemap)) {
         throw new UsageError(`Unknown sourcemap "${sourcemap}". Expected: none, external, linked.`)
       }
@@ -762,7 +767,7 @@ export const projectCommands: Command[] = [
       const { buildApp } = await import('@fellowframework/build')
       try {
         await buildApp(context.root, {
-          preset: context.flags.preset ? String(context.flags.preset) : undefined,
+          preset,
           sourcemap: sourcemap as 'none' | 'external' | 'linked' | undefined,
           logLevel: context.json ? 1 : 3,
         })
@@ -770,14 +775,17 @@ export const projectCommands: Command[] = [
         const message = cause instanceof Error ? cause.message : String(cause)
         return { exitCode: EXIT.FAILED, data: { output: '.output' }, diagnostics: [{ id: 'FW-BUILD-001', severity: 'error', rule: 'build-succeeds', message: message.slice(0, 4000) }] }
       }
-      if (context.flags.preset === 'static') return { data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' }
-      if (profile === 'production') return { data: { profile, output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
+      if (preset === 'static') return { data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' }
+      if (profile === 'production' || (!explicitProfile && !compilePreset)) {
+        return { data: { profile: 'production', output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
+      }
       const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
       const compiled = await compileOutput(context.root, name, { target, aot: profile === 'aot', trim })
       const executable = relative(context.root, compiled.executable)
+      const dir = relative(context.root, join(compiled.executable, '..'))
       return {
         data: { profile, executable, bytes: compiled.bytes, assets: compiled.assets, start: `./${executable}` },
-        text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole ${relative(context.root, join(compiled.executable, '..'))} directory. Start: ./${executable}`,
+        text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole ${dir} directory. Start: ./${executable}`,
       }
     },
   },

@@ -164,7 +164,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
       ? existsSync(join(root, 'wrangler.jsonc')) || existsSync(join(root, 'wrangler.toml')) || frontend === 'astro'
         ? 'cloudflare-static'
         : 'static'
-      : 'bun-server'
+      : 'aot-binary'
 
   const scale: StackAnswers['scale'] = cache === 'redis' || cache === 'postgres' ? 'multi-instance' : 'single-instance'
 

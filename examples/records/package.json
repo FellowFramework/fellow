@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "fellow dev",
     "build": "fellow build",
-    "start": "bun .output/server/index.mjs",
+    "start": "./.output/aot/records",
     "test": "fellow test",
     "check": "fellow check --tests",
     "fellow": "fellow"

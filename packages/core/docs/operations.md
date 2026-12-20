@@ -252,6 +252,10 @@ import { startTelemetry } from '@fellowframework/core/otel'
 export default defineApp({ boot: async () => void (await startTelemetry({ serviceName: 'records' })) })
 ```
 
+Single-executable builds (`fellow build`, `--profile aot`, `--profile compiled`) cannot bundle optional packages loaded
+by computed `import()`, so `startTelemetry()` logs `telemetry.unavailable` and returns `{ started: false }` without
+crashing. Build with `fellow build --profile production` when exporting telemetry through the OpenTelemetry SDK.
+
 Logs are JSON lines with `requestId`, `tenantId` and `subject`. Queries slower than `FELLOW_SLOW_QUERY_MS`
 (default 500) log `db.slow_query` with the statement text, never its values.
 

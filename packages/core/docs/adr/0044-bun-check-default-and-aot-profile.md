@@ -1,6 +1,6 @@
 # ADR 0044 — `bun check` is the type checker again; ahead-of-time compilation is an opt-in profile
 
-**Status:** accepted; amends [ADR 0042](0042-typescript-7-1-as-the-type-checker.md) (default type checker),
+**Status:** accepted; default build profile and Stack Advisor deploy target superseded by [ADR 0046](0046-bun-aot-default-delivery.md) (which makes `aot` the default); amends [ADR 0042](0042-typescript-7-1-as-the-type-checker.md) (default type checker),
 [ADR 0012](0012-compiled-profile.md) and [ADR 0040](0040-ahead-of-time-profile-measured.md) (profiles), and closes the
 points [ADR 0043](0043-bun-1-5-minimum.md) left open. **Date:** 2026-12-18.
 

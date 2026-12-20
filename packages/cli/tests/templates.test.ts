@@ -71,16 +71,20 @@ test('every template scaffolds an application that passes check (rules and types
     const check = await fellow(dir, 'check')
     expect({ template, diagnostics: check.result.diagnostics }).toEqual({ template, diagnostics: [] })
   }
-  // The scaffolded app builds with @fellowframework/build alone (Bun.build + Nitro), no Vite.
+  // The scaffolded app builds with @fellowframework/build + Bun AOT by default (no Vite).
   const built = await fellow(join(base, 'web'), 'build')
   expect({ exitCode: built.exitCode, diagnostics: built.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  expect(built.result.data.profile).toBe('aot')
+  expect(existsSync(join(base, 'web/.output/aot/demo_web'))).toBe(true)
+  expect(existsSync(join(base, 'web/.output/aot/public'))).toBe(true)
   expect(existsSync(join(base, 'web/.output/server/index.mjs'))).toBe(true)
+  expect(JSON.parse(readFileSync(join(base, 'web/package.json'), 'utf8')).scripts.start).toBe('./.output/aot/demo_web')
   expect(readFileSync(join(base, 'web/.fellow/shell.html'), 'utf8')).toMatch(/\/_fellow\/main-\w+\.js/)
   expect(existsSync(join(base, 'web/CLAUDE.md'))).toBe(true)
   expect(existsSync(join(base, 'saas/modules/accounts/module.ts'))).toBe(true)
   expect(readFileSync(join(base, 'saas/app.ts'), 'utf8')).toContain('moduleActivation: true')
 
-  // Headless API template: no Vue, no index.html, passes check, tests, doctor (without DATABASE_URL) and build!
+  // Headless API template: no Vue, no index.html, passes check, tests, doctor (without DATABASE_URL) and AOT build!
   const apiDir = join(base, 'api')
   const createdApi = await fellow(null, 'new', 'demo_api', '--template', 'api', '--workspace', '--dir', apiDir)
   expect(createdApi.exitCode).toBe(0)
@@ -88,6 +92,7 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(apiDir, 'src/fellow.gen.ts'))).toBe(false)
   expect(existsSync(join(apiDir, 'CLAUDE.md'))).toBe(true)
   expect(readFileSync(join(apiDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
+  expect(JSON.parse(readFileSync(join(apiDir, 'package.json'), 'utf8')).scripts.start).toBe('./.output/aot/demo_api')
   symlinkSync(installed, join(apiDir, 'node_modules'), 'dir')
   const apiCheck = await fellow(apiDir, 'check', '--tests')
   expect({ exitCode: apiCheck.exitCode, diagnostics: apiCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
@@ -95,7 +100,14 @@ test('every template scaffolds an application that passes check (rules and types
   expect({ exitCode: apiDoctor.exitCode, checks: apiDoctor.result.data.checks }).toMatchObject({ exitCode: 0 })
   const apiBuilt = await fellow(apiDir, 'build')
   expect({ exitCode: apiBuilt.exitCode, diagnostics: apiBuilt.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  expect(apiBuilt.result.data.profile).toBe('aot')
+  expect(existsSync(join(apiDir, '.output/aot/demo_api'))).toBe(true)
   expect(existsSync(join(apiDir, '.output/server/index.mjs'))).toBe(true)
+  // --target without --profile refuses cleanly because AOT only builds for its own platform.
+  expect((await fellow(apiDir, 'build', '--target', 'bun-linux-arm64')).exitCode).toBe(2)
+  // Explicit --profile production skips executable compilation and keeps .output/.
+  const apiProd = await fellow(apiDir, 'build', '--profile', 'production')
+  expect({ exitCode: apiProd.exitCode, profile: apiProd.result.data.profile }).toEqual({ exitCode: 0, profile: 'production' })
 
   // Astro template + --stack with @fellowframework/ask
   const astroDir = join(base, 'astro')

@@ -96,7 +96,7 @@ fellow stack [--answers <json-or-file>] [--kind ...] [--frontend ...] [--databas
 - `--knowledge <value>` — Built-in knowledge endpoint: none, docs, docs+contracts.
 - `--ask <value>` — Include @fellowframework/ask (<fellow-ask>, WebMCP/MCP): true or false.
 - `--telemetry <value>` — Telemetry: none, otel.
-- `--deploy <value>` — Deploy target: bun-server, compiled-binary, static, cloudflare-static.
+- `--deploy <value>` — Deploy target: aot-binary, bun-server, compiled-binary, static, cloudflare-static.
 - `--scale <value>` — Scale profile: single-instance, multi-instance.
 - `--docker <value>` — Generate local docker-compose.yml when services need it: true or false.
 - `--assistants <value>` — AI coding assistants to generate instruction files for: claude,codex,qwen,gemini, all, or none.
@@ -129,14 +129,14 @@ fellow dev:status [--errors] [--limit 50]
 
 ### `fellow build`
 
-Build for production into .output/ (profile production), a single executable (profiles compiled and aot, experimental), or static files (--preset static).
+Build for production as a native Bun AOT executable (default, .output/aot/), a Bun server (.output/, --profile production), a JIT executable (--profile compiled), or static files (--preset static).
 
 ```bash
-fellow build [--profile production|compiled|aot] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]
+fellow build [--profile aot|production|compiled] [--trim] [--target bun-linux-x64] [--preset bun|static] [--sourcemap none|external|linked]
 ```
 
-- `--profile <value>` — production (default), compiled (single executable, experimental) or aot (single executable compiled to machine code ahead of time, experimental).
-- `--trim` — With --profile compiled or aot: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental).
+- `--profile <value>` — aot (default: single executable compiled to machine code ahead of time, experimental in Bun 1.5), production (.output/ run by Bun), or compiled (single JIT executable, experimental).
+- `--trim` — With --profile aot or compiled: remove the Bun and Node.js APIs the application never calls (smaller executable, experimental; ignores bunfig.toml).
 - `--target <value>` — Executable target for --profile compiled, e.g. bun-linux-x64. Not available with --profile aot.
 - `--preset <value>` — Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.
 - `--sourcemap <value>` — Client source maps in production: none (default), external, or linked.

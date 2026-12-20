@@ -50,13 +50,13 @@ function defaultAnswersForTemplate(
     case 'astro':
       return { ...base, kind: 'site', frontend: 'astro', database: 'none', deploy: 'cloudflare-static', ask: false }
     case 'api':
-      return { ...base, kind: 'api', frontend: 'none', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
+      return { ...base, kind: 'api', frontend: 'none', database: 'none', auth: 'none', deploy: 'aot-binary', ask: false }
     case 'module':
       return { ...base, kind: 'module', frontend, database: 'postgres' }
     case 'web':
     default:
       return frontend === 'react'
-        ? { ...base, kind: 'web-app', frontend: 'react', database: 'none', auth: 'none', deploy: 'bun-server', ask: false }
+        ? { ...base, kind: 'web-app', frontend: 'react', database: 'none', auth: 'none', deploy: 'aot-binary', ask: false }
         : { ...base, kind: 'web-app', frontend: 'vue', database: 'postgres' }
   }
 }
@@ -71,6 +71,7 @@ FELLOW_SECRET=
 function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
   const copy = UI_COPY[locale]
+  const executable = name.replace(/[^\w.-]/g, '-') || 'fellow-app'
   return [
     {
       path: 'package.json',
@@ -82,7 +83,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
           scripts: {
             dev: 'fellow dev',
             build: 'fellow build',
-            start: 'bun .output/server/index.mjs',
+            start: `./.output/aot/${executable}`,
             test: 'fellow test',
             check: 'fellow check --tests',
             fellow: 'fellow',
@@ -355,6 +356,7 @@ test('health.status.get returns ok', async () => {
 
 function apiFiles(name: string, workspace: boolean): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
+  const executable = name.replace(/[^\w.-]/g, '-') || 'fellow-app'
   return [
     {
       path: 'package.json',
@@ -366,7 +368,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
           scripts: {
             dev: 'fellow dev',
             build: 'fellow build',
-            start: 'bun .output/server/index.mjs',
+            start: `./.output/aot/${executable}`,
             test: 'fellow test',
             check: 'fellow check --tests',
             openapi: 'fellow openapi',
@@ -425,7 +427,7 @@ bun fellow doctor           # verify the environment
 bun fellow check --tests    # architecture rules, types and tests
 bun fellow openapi          # inspect the OpenAPI 3.2.1 contract
 bun fellow dev              # start the API server
-bun fellow build            # build .output/server/index.mjs
+bun fellow build            # build .output/aot/${executable} (AOT executable)
 \`\`\`
 `,
     },
@@ -440,6 +442,7 @@ bun fellow build            # build .output/server/index.mjs
 function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLocale = 'en'): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
   const copy = UI_COPY[locale]
+  const executable = name.replace(/[^\w.-]/g, '-') || 'fellow-app'
   return [
     {
       path: 'package.json',
@@ -451,7 +454,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
           scripts: {
             dev: 'fellow dev',
             build: 'fellow build',
-            start: 'bun .output/server/index.mjs',
+            start: `./.output/aot/${executable}`,
             test: 'fellow test',
             check: 'fellow check --tests',
             openapi: 'fellow openapi',
@@ -520,7 +523,7 @@ bun fellow types            # generate src/fellow.gen.ts (api client, routes and
 bun fellow doctor           # verify the environment
 bun fellow check --tests    # architecture rules, types (TypeScript 7.1) and tests
 bun fellow dev              # start React 19.3 + Inertia v3 + Fellow server on one origin
-bun fellow build            # build .output/ (client + server)
+bun fellow build            # build .output/aot/${executable} (AOT executable + public/)
 \`\`\`
 
 Create new React Inertia pages with \`bun fellow make:page home/About\` or a full resource with \`bun fellow make:resource <module>.<entity> --fields title:string --page\`.
@@ -1086,11 +1089,24 @@ export function templateFiles(
   }
 
   if (bp) {
-    // Sync @fellowframework/ask into package.json when enabled in the blueprint.
+    // Sync @fellowframework/ask and deploy scripts into package.json when specified in the blueprint.
     const pkgFile = files.get('package.json')
-    if (pkgFile && bp.answers.ask) {
-      const pkg = JSON.parse(pkgFile.content) as { dependencies?: Record<string, string> }
-      pkg.dependencies = { ...(pkg.dependencies ?? {}), '@fellowframework/ask': version }
+    if (pkgFile && (bp.answers.ask || template !== 'astro')) {
+      const pkg = JSON.parse(pkgFile.content) as { name?: string; dependencies?: Record<string, string>; scripts?: Record<string, string> }
+      if (bp.answers.ask) pkg.dependencies = { ...(pkg.dependencies ?? {}), '@fellowframework/ask': version }
+      if (template !== 'astro' && pkg.scripts) {
+        const executable = (pkg.name ?? name).replace(/[^\w.-]/g, '-') || 'fellow-app'
+        if (bp.deploy.target === 'bun-server') {
+          pkg.scripts.build = 'fellow build --profile production'
+          pkg.scripts.start = 'bun .output/server/index.mjs'
+        } else if (bp.deploy.target === 'compiled-binary') {
+          pkg.scripts.build = 'fellow build --profile compiled'
+          pkg.scripts.start = `./.output/compiled/${executable}`
+        } else if (bp.deploy.target === 'aot-binary') {
+          pkg.scripts.build = 'fellow build'
+          pkg.scripts.start = `./.output/aot/${executable}`
+        }
+      }
       files.set('package.json', { path: 'package.json', content: `${JSON.stringify(pkg, null, 2)}\n` })
     }
 
