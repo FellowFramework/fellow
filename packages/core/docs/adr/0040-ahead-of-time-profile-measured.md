@@ -1,6 +1,6 @@
 # ADR 0040 — Ahead-of-time profile: measured, waiting for Bun 1.5
 
-**Status:** superseded on the profile by [ADR 0044](0044-bun-check-default-and-aot-profile.md), which adds it as an opt-in; measured again on the stable Bun 1.5.0 in [ADR 0043](0043-bun-1-5-minimum.md), with the same conclusion. **Date:** 2026-12-17.
+**Status:** superseded on the profile by [ADR 0044](0044-bun-check-default-and-aot-profile.md), which adds it as an opt-in, and by [ADR 0046](0046-bun-aot-default-delivery.md), which makes `aot` the default delivery profile; measured again on the stable Bun 1.5.0 in [ADR 0043](0043-bun-1-5-minimum.md), with the same conclusion. **Date:** 2026-12-17.
 
 ## Context
 
