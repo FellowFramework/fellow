@@ -193,4 +193,4 @@ external databases ([ADR 0026](adr/0026-edge-oauth-and-fellow-comments.md)).
   documentation gives vague answers: the fix is in `docs/`.
 - **Translation happens in the browser**, so search engines still see the original language.
 - **WebMCP is a proposal** that few browsers ship; the tool is registered where it exists and ignored elsewhere.
-- **Semantic embeddings are deferred** until zero-install browser/OS primitives (such as Chrome's proposed Embedding API) mature and prove gains in `benchmarks/agent`: see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).
+- **`<fellow-ask>` search is lexical.** Browser embeddings wait for built-in primitives such as Chrome's proposed Embedding API. In the CLI, `fellow context --semantic` already offers opt-in hybrid search: see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).

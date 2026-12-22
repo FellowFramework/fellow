@@ -3,6 +3,16 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.58 (2026-12-22)
+
+Corrects what the framework says about itself: semantic search has shipped since 1.0.0-alpha.54 but was still listed as missing.
+
+### Fixed
+
+- **`FELLOW_MANIFEST.notYet`** no longer lists "Semantic search with embeddings". Optional hybrid semantic context search (`fellow context --semantic`, opt-in embeddings with lexical fallback) and pgvector `vectorSearch()` under forced RLS is described as available in `README.md` and `ROADMAP.md`.
+- **[ADR 0025](packages/core/docs/adr/0025-zero-install-semantic-search-strategy.md)** is now "partially implemented": it separates what shipped (opt-in embeddings) from what is planned (contract graph, browser and OS embedders) and states that the gain for agents is still unmeasured. `knowledge.md` and `agents.md` follow it.
+- **Counts**: `README.md`, `ROADMAP.md` and `packages/cli/README.md` said 20 MCP tools (there are 24), and `ROADMAP.md` said 56 validator rules (there are 57).
+
 ## 1.0.0-alpha.57 (2026-12-20)
 
 Bun ahead-of-time compilation (`bun build --compile --aot`) is now the default delivery profile for Fellow applications ([ADR 0046](packages/core/docs/adr/0046-bun-aot-default-delivery.md)).

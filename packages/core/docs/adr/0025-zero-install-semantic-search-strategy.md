@@ -1,10 +1,17 @@
 # ADR 0025 — Zero-install strategy for semantic search and embeddings
 
-**Status:** proposed (deferred — documented for planning, not yet implemented). **Date:** 2026-12-05.
+**Status:** partially implemented. **Date:** 2026-12-05. **Updated:** 2026-12-22.
+
+- **Shipped in 1.0.0-alpha.54:** the opt-in embeddings of item 3 (`fellow context --semantic` with
+  `FELLOW_EMBEDDINGS_URL`, a `bun:sqlite` vector cache, RRF with BM25 and lexical fallback) and, for application data,
+  pgvector `vectorSearch()` under forced RLS (`@fellowframework/core/ai`).
+- **Still planned:** contract-graph expansion (item 1), browser embeddings (item 2) and embedders built into the
+  operating system.
+- **Still unmeasured:** no benchmark shows yet that hybrid ranking helps agents (item 4), so it stays off by default.
 
 ## Context
 
-`FELLOW_MANIFEST.notYet` still lists `"Semantic search with embeddings"`. Today Fellow provides:
+When this decision was written, Fellow had no embeddings and provided:
 
 - **In the CLI / MCP (`fellow context --pack`):** deterministic multilingual BM25 across 11 languages (`en`, `zh`, `de`,
   `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`) plus 1-hop AST symbol and local-import expansion via
@@ -31,7 +38,7 @@ Platform capabilities as of December 2026:
 - **MCP Sampling:** marked deprecated in the MCP `2026-07-28` specification update, so relying on MCP clients to supply
   completions or embeddings back to an MCP server is not a viable direction.
 
-## Decision (Planned)
+## Decision
 
 Do **not** bundle an ML runtime, download model weights automatically, or require users to install external local model
 servers to get better retrieval. When Fellow adds semantic retrieval, it will follow a **zero-install-first** strategy
@@ -59,15 +66,15 @@ split cleanly between the browser and the CLI:
    - Store any optional local vector cache in an ignored `bun:sqlite` file keyed by `(model, dimensions, content_sha)`
      and merge rankings with BM25 via RRF, always falling back transparently to lexical + structural search when
      unavailable.
-4. **Evidence gate before removing from `notYet`:**
+4. **Evidence gate before turning it on by default:**
    - Measure real-agent tasks in `benchmarks/agent` (tool calls, context tokens, correction cycles and acceptance pass
      rate) comparing lexical + structural graph against hybrid embeddings. Only promote features that prove measurable
      gains without degrading latency or setup simplicity.
 
 ## Consequences
 
-- No implementation work starts now; `"Semantic search with embeddings"` remains honestly listed in
-  `FELLOW_MANIFEST.notYet`.
+- The opt-in search is listed as available since it ships and works; `FELLOW_MANIFEST.notYet` keeps
+  "Measurement with real agents", which covers the evidence of item 4.
 - Users never face surprise multi-gigabyte model downloads or extra local daemons.
 - Future work in `@fellowframework/ask` stays aligned with Chrome Built-in AI and W3C WebML standards, while
   `fellow context` leverages Fellow's unique advantage: machine-readable contracts and AST structure.

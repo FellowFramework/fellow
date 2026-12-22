@@ -289,5 +289,6 @@ grow it ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-c
 ## Benchmark
 
 `benchmarks/agent` in the Fellow repository: tasks on a reference application, judged by hidden acceptance tests,
-the validator and the scope of the change, with metrics taken from the CLI logs. See its README. Planned zero-install
-retrieval roadmap (contract-graph expansion and browser/OS built-in embeddings): [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).
+the validator and the scope of the change, with metrics taken from the CLI logs. See its README. Retrieval
+strategy (the opt-in `fellow context --semantic`, and what is still planned: contract-graph expansion and browser/OS
+built-in embeddings): [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).

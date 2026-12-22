@@ -29,6 +29,11 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.58
+
+- Documentation and manifest only, no code changes needed: `FELLOW_MANIFEST.notYet` no longer lists embeddings-based
+  search, available since 1.0.0-alpha.54 as `fellow context --semantic` (opt-in) and pgvector `vectorSearch()`.
+
 ## 1.0.0-alpha.57
 
 - **Bun AoT is now the default build profile** ([ADR 0046](adr/0046-bun-aot-default-delivery.md)): `fellow build`

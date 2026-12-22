@@ -18,7 +18,7 @@ Every alpha we ship right now is forged against real multi-tenant production wor
 
 | Phase | Channel | Focus | Stability |
 |---|---|---|---|
-| **1. Alpha (Now)** | `1.0.0-alpha.N` | Real-world pilot apps, agent-first contract completions, zero-Vite Bun + Nitro 3 SSR, multi-tenant security hardening, 5-layer agent architecture (`.agents/` + `.claude/`), 20 MCP tools | Rapid iteration; breaking changes documented with automatic `fellow upgrade` codemods |
+| **1. Alpha (Now)** | `1.0.0-alpha.N` | Real-world pilot apps, agent-first contract completions, zero-Vite Bun + Nitro 3 SSR, multi-tenant security hardening, 5-layer agent architecture (`.agents/` + `.claude/`), 24 MCP tools | Rapid iteration; breaking changes documented with automatic `fellow upgrade` codemods |
 | **2. Beta** | `1.0.0-beta.N` | Real-agent benchmark measurements (`benchmarks/agent`), independent third-party module publishing end-to-end, external security review, public contract freeze | Public contracts frozen; fixes and validation feedback only |
 | **3. Release Candidate** | `1.0.0-rc.N` | Final pinning on stable Nitro 3 and Bun releases, production soak testing, zero-downtime migration and upgrade verification | Release-blocking fixes only |
 | **4. Stable Launch — March 13, 2027** | **`1.0.0`** | **Public 1.0.0 Stable launch** — locked contracts, semver guarantee, full docs and agent ecosystem | Strict semantic versioning |
@@ -33,14 +33,13 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 - **Front ends:** First-class **Vue 3** (`@fellowframework/vue`), **React 19** (`@fellowframework/react`) with opt-in SSR hydration, and **Astro** (`@fellowframework/astro`), plus `<fellow-ask>` (`@fellowframework/ask`) with WebMCP and HTTP `/mcp`.
 - **Multi-tenant security:** Forced PostgreSQL 19 RLS, tenant registry, `apiKeyBearer` service keys, `jwksBearer` & hardened `userinfoBearer` (negative cache + per-IP failure caps), pre-auth IP rate limiting, CHIPS `SameSite=None; Partitioned` sessions, CSP `frame-ancestors`, hash-chained audit log, quotas, feature flags, retention, `safeFetch`, and cross-tenant `checkIsolation`.
 - **Operations & modules:** Transactional PostgreSQL queues, outbox events, durable workflows with compensations, per-tenant cron, SSE channels, Web Operations Dashboard (`/__fellow/ops`), backups/restore with human approval, per-tenant module activation, entitlements, and Ed25519-signed module registries.
-- **Agent-native engineering:** 56 static Architecture Validator rules (`FW-*`), 5-layer `.agents/` & `.claude/` customization with deterministic hooks (`fellow hook`), 11-language + 1-hop AST `fellow context --pack`, Task Planner + Evidence Reports, interactive `[y/N]` human approvals, native `bun check` + TS 7.1 `contentMappers`, `fellow schema`, `fellow dev:status`, and 20 compact-JSON MCP tools.
+- **Agent-native engineering:** 57 static Architecture Validator rules (`FW-*`), 5-layer `.agents/` & `.claude/` customization with deterministic hooks (`fellow hook`), 11-language + 1-hop AST `fellow context --pack`, optional hybrid semantic context search (`fellow context --semantic`, opt-in embeddings with lexical fallback) and pgvector `vectorSearch()` under forced RLS, Task Planner + Evidence Reports, interactive `[y/N]` human approvals, native `bun check` + TS 7.1 `contentMappers`, `fellow schema`, `fellow dev:status`, and 24 compact-JSON MCP tools.
 
 ---
 
 ## Remaining before 1.0.0 Stable (March 13, 2027)
 
 - **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)). A first small run (Claude Code headless, Sonnet and Haiku, the `fellow mcp` server on and off, one run per cell) is in `benchmarks/agent/results/*-mini-*.json` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md): Claude Code defers MCP tool definitions and agents used the CLI almost exclusively. Still to come: repeated runs, other harnesses and model tiers, and Fellow's rules on and off.
-- **Semantic search with embeddings:** optional zero-install / local embeddings behind the existing `fellow context` interface ([ADR 0025](packages/core/docs/adr/0025-zero-install-semantic-search-strategy.md)).
 - **Hosted public module registry & key revocation:** moving beyond self-hosted static/HTTP registries to an official public registry with publisher key revocation ([ADR 0011](packages/core/docs/adr/0011-registry-distribution.md)).
 - **Stable upstream foundation pinning:** pinning final stable Nitro 3 and Bun releases ahead of the `1.0.0-rc` window ([ADR 0013](packages/core/docs/adr/0013-versioning-strategy.md)).
 
