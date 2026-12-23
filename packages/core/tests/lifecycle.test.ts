@@ -110,6 +110,7 @@ describe.skipIf(!enabled)('module lifecycle', () => {
   test('createTestApp enforces app.ts moduleActivation by default when DB is active and activates via app.activate()', async () => {
     const dir = join(import.meta.dir, `.tmp-activation-${process.pid}`)
     mkdirSync(join(dir, 'modules/fwtest_live/routes'), { recursive: true })
+    let app: Awaited<ReturnType<typeof createTestApp>> | undefined
     try {
       symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(dir, 'node_modules'), 'dir')
       writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'activation-test', type: 'module' }))
@@ -123,7 +124,7 @@ describe.skipIf(!enabled)('module lifecycle', () => {
         `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwtest_live.ping', method: 'GET', path: '/api/fwtest-live/ping', access: { permission: 'fwtest_live.ping' }, tenant: 'required', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
       )
 
-      const app = await createTestApp({ root: dir })
+      app = await createTestApp({ root: dir })
       const tenant = crypto.randomUUID()
       const identity = { subject: 'ana', tenantId: tenant, permissions: ['fwtest_live.ping'] }
 
@@ -136,6 +137,8 @@ describe.skipIf(!enabled)('module lifecycle', () => {
       expect(after.status).toBe(200)
       expect(after.body).toEqual({ ok: true })
     } finally {
+      // An app left open keeps the job queues of the whole process, and the next test file sees them.
+      await app?.close()
       await getPool()`delete from fellow_modules where id = 'fwtest_live'`
       rmSync(dir, { recursive: true, force: true })
     }
