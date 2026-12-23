@@ -19,7 +19,7 @@ test('records.documents.get never crosses tenants', async () => {
 })
 ```
 
-- `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body }`.
+- `app.call(routeId, { identity, params, query, body, headers, ip })` returns `{ status, headers, body, bytes }`: `body` is the parsed JSON or the text, `bytes` the response as sent (an image or a PDF).
 - `app.request(method, path, init)` dispatches a raw HTTP request through path matching using the same specificity rules as Nitro's `rou3` router (static segments > `:param` > `*` > `**` catch-alls). It also serves `/__fellow/openapi.json`, `/__fellow/knowledge.txt`, and `storage.temporaryUrl` links (`/__fellow/files/...`, on the in-memory disk), so a test can follow the URL a route returns: `(await app.request('GET', body.url)).body`.
 - `testIdentity()` creates an identity in a fresh random tenant id, so tests do not need to clean the database
   and can run against a shared development database. `testIdentity({ name: 'Ana' })` keeps the display name, for
@@ -52,7 +52,7 @@ When `app.ts` sets `moduleActivation: true` and tests run against a database (`m
 
 - Use `await app.activate(tenantId, 'records')` (or `await app.activate(tenantId)` for all non-core modules) to activate modules for a test tenant.
 - Mark always-on modules `core: true` in `module.ts`, or pass `createTestApp({ moduleActivation: false })` only when testing a module in isolation.
-- `app.checkIsolation({ module?, seed(tenantId), bodies?, markers?, verify?, skip? })` automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled. Pass `module` to limit the check to one module's routes; `fellow make:isolation <module>` generates this test using a local factory when one exists, or a custom `seed(tenantId)` template for route-only integration modules without factories.
+- `app.checkIsolation({ module?, seed(tenantId), bodies?, markers?, verify?, skip?, reportOnly? })` fails the test when another tenant reaches the seeded data (`reportOnly: true` returns the leaks instead). It automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled. Pass `module` to limit the check to one module's routes; `fellow make:isolation <module>` generates this test using a local factory when one exists, or a custom `seed(tenantId)` template for route-only integration modules without factories.
 
 ## Configuration in tests (`config.reset()`)
 

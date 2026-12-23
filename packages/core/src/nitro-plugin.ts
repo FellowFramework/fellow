@@ -28,6 +28,12 @@ export default definePlugin(async () => {
   }
   const hooks = useNitroHooks()
   hooks.hook('request', (event) => applyIdleTimeout(event.req))
+  hooks.hook('response', (response) => {
+    // Files of public/ leave with validators and no rule, so every browser and CDN decides for itself how long an old
+    // icon lives. With a validator, asking again costs a 304. Hashed files in /_fellow/ already have a rule of their own.
+    const { headers } = response
+    if (!headers.has('cache-control') && headers.has('etag') && headers.has('last-modified')) headers.set('cache-control', 'no-cache')
+  })
   hooks.hook('shutdown', beginShutdown)
   hooks.hook('close', finishShutdown)
   await boot

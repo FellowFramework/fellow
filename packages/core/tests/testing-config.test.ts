@@ -56,6 +56,25 @@ test('a test app serves storage.temporaryUrl links, so a route that returns one 
   }
 })
 
+test('a test reads the bytes of a response, and a tenant leak fails it', async () => {
+  const routes = join(dir, 'modules/fwcfg/routes')
+  writeFileSync(join(routes, 'logo.get.ts'), `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwcfg.logo', method: 'GET', path: '/api/fwcfg/logo', access: 'public', tenant: 'none', contentType: 'image/png', output: z.instanceof(Uint8Array), handler: () => new Uint8Array([137, 80, 255, 0]) })\n`)
+  writeFileSync(join(routes, 'note.get.ts'), `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwcfg.note', method: 'GET', path: '/api/fwcfg/notes/:id', input: { params: z.object({ id: z.string() }) }, access: 'authenticated', tenant: 'required', output: z.object({ id: z.string() }), handler: ({ input }) => ({ id: input.params.id }) })\n`)
+  const app = await createTestApp({ root: dir, moduleActivation: false })
+  try {
+    expect([...(await app.call('fwcfg.logo')).bytes]).toEqual([137, 80, 255, 0])
+    const json = await app.call('fwcfg.mode')
+    expect(JSON.parse(new TextDecoder().decode(json.bytes))).toEqual(json.body)
+    // The route answers whoever asks for the id: every tenant reads the note of any other.
+    const seed = async () => ({ id: 'note-of-tenant-a' })
+    await expect(app.checkIsolation({ seed })).rejects.toThrow('fwcfg.note (200)')
+    expect((await app.checkIsolation({ seed, reportOnly: true })).leaks).toHaveLength(1)
+    expect((await app.checkIsolation({ seed, skip: ['fwcfg.note'] })).leaks).toEqual([])
+  } finally {
+    await app.close()
+  }
+})
+
 test.skipIf(!process.env.DATABASE_URL)('jobs of a test app are run by its own process only, and leave with it', async () => {
   const ran: string[] = []
   const job = defineJob({ name: 'fwcfg.note.send', payload: z.object({ note: z.string() }), handler: ({ note }) => void ran.push(note) })

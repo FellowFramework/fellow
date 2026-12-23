@@ -37,7 +37,10 @@ export interface CallOptions {
 export interface CallResult<T = any> {
   status: number
   headers: Headers
+  /** Parsed JSON, or the text of any other response. */
   body: T
+  /** The body as sent: images, PDFs and other files, which text would damage. */
+  bytes: Uint8Array
 }
 
 export interface Agent {
@@ -100,6 +103,8 @@ export interface IsolationOptions {
   verify?: () => Promise<boolean>
   /** Route ids to leave out. */
   skip?: string[]
+  /** Return the report with its leaks instead of failing. Default: false. */
+  reportOnly?: boolean
 }
 
 export interface IsolationReport {
@@ -150,6 +155,10 @@ async function checkIsolation(
     else if (ok && secrets.some((secret) => text.includes(secret))) report.leaks.push({ route: contract.id, status: response.status, reason: "tenant A's data appears in tenant B's response" })
   }
   if (options.verify && !(await runAsTenant(a, options.verify))) report.leaks.push({ route: '(verify)', status: 0, reason: "tenant A's data changed after tenant B's calls" })
+  // A report nobody reads is a test that always passes.
+  if (report.leaks.length > 0 && !options.reportOnly) {
+    throw new FellowError('testing.tenant_leak', `Tenant isolation is broken:\n${report.leaks.map((leak) => `- ${leak.route} (${leak.status}): ${leak.reason}`).join('\n')}`, { details: report })
+  }
   return report
 }
 
@@ -204,10 +213,11 @@ const TEST_QUEUES = `test:${process.pid}:${crypto.randomUUID().slice(0, 8)}:`
 let openApps = 0
 
 async function parse(response: Response): Promise<CallResult> {
-  const text = await response.text()
+  const bytes = new Uint8Array(await response.arrayBuffer())
+  const text = new TextDecoder().decode(bytes)
   let body: unknown = text
   if ((response.headers.get('content-type') ?? '').includes('json')) body = text ? JSON.parse(text) : null
-  return { status: response.status, headers: response.headers, body }
+  return { status: response.status, headers: response.headers, body, bytes }
 }
 
 /**
@@ -306,7 +316,7 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
       }
       return parse(await run(contract, request, { ...(match.groups ?? {}) }, undefined, ip))
     }
-    return { status: methodMismatch ? 405 : 404, headers: new Headers(), body: null }
+    return { status: methodMismatch ? 405 : 404, headers: new Headers(), body: null, bytes: new Uint8Array() }
   }
 
   const app: TestApp = {

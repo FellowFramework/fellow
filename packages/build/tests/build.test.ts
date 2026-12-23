@@ -313,6 +313,8 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
     writeFileSync(join(root, 'src/main.ts'), "import './app.css'\nexport const booted = true\n")
     writeFileSync(join(root, 'src/app.css'), '@font-face { font-family: x; src: url(./brand.woff2) }\n')
     writeFileSync(join(root, 'src/brand.woff2'), 'font')
+    mkdirSync(join(root, 'public'), { recursive: true })
+    writeFileSync(join(root, 'public/icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
     writeFileSync(join(root, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n`)
     writeFileSync(
       join(root, 'modules/home/module.ts'),
@@ -358,6 +360,13 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
       expect({ path, status: response.status, cache: response.headers.get('cache-control') }).toEqual({ path, status: 200, cache: 'public, max-age=31536000, immutable' })
     }
     expect((await fetch(`http://127.0.0.1:${port}/_fellow/missing-chunk.js`)).headers.get('cache-control')).toBe('no-store')
+
+    // Other files of public/ keep their name when they change: kept, but checked before each use.
+    const icon = await fetch(`http://127.0.0.1:${port}/icon.svg`)
+    expect([icon.status, icon.headers.get('cache-control')]).toEqual([200, 'no-cache'])
+    const again = await fetch(`http://127.0.0.1:${port}/icon.svg`, { headers: { 'if-none-match': icon.headers.get('etag')! } })
+    expect([again.status, again.headers.get('cache-control')]).toEqual([304, 'no-cache'])
+    expect((await fetch(`http://127.0.0.1:${port}/`)).headers.get('cache-control')).not.toBe('no-cache')
 
     // A browser visit gets the page shell with the error page, still 404; API, assets and non-HTML clients stay JSON.
     const html = { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' }

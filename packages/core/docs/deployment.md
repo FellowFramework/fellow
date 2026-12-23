@@ -53,11 +53,18 @@ COPY --from=build /app/.output/aot ./.output/aot
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/app.ts ./app.ts
+COPY --from=build /app/tsconfig.json ./tsconfig.json
 COPY --from=build /app/modules ./modules
+COPY --from=build /app/src ./src
 USER bun
 EXPOSE 3000
 CMD ["./.output/aot/my-app"]
 ```
+
+`bun fellow migrate` and `bun fellow work` run from the sources, so the image needs everything your modules import:
+`tsconfig.json` defines the `~` alias (without it a module that imports `~/modules/...` stops with `FW-LOAD-001: Cannot find
+package '~'`), and `src/` holds what modules share. Leave out the `src` line if the application has no such directory, and
+add a line for any other directory your modules import from.
 
 If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
@@ -114,7 +121,9 @@ Keep the sum over all processes below PostgreSQL's `max_connections` (default 10
 The client build writes every script, stylesheet and font under `public/_fellow/` with a content hash in its name,
 and the server sends them with `Cache-Control: public, max-age=31536000, immutable`: a returning visitor reuses them
 without asking the server, and a CDN in front can keep them. A missing `/_fellow/` file is `404` with `no-store`.
-Pages and other files in `public/` (such as `favicon.svg`) get no long-lived cache header, so a deploy shows at once.
+Other files in `public/` (such as `favicon.svg` or a logo) keep their name when they change, so they go out with
+`Cache-Control: no-cache`: browsers and CDNs keep a copy but ask before using it, and an unchanged file costs a `304`.
+Pages get no long-lived cache header, so a deploy shows at once.
 
 ## Environment
 

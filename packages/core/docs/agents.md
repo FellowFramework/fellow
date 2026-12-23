@@ -251,8 +251,9 @@ it. Nothing is written, and the proposal is discarded after the answer.
 | `fellow_types` check of a proposed edit | 204 ms |
 | `fellow_types` inspect | 27 ms |
 
-Without TypeScript 7.1 the tool and the command answer `FW-ENV-008` and say what to install. Files read through content
-mappers (`.astro`, `.vue`) are checked too, with Bun running the mapper. Decision and measurements:
+Without TypeScript 7.1 the tool and the command answer `FW-ENV-008` and say what to install. `.astro` files
+are checked too, through a content mapper that Bun runs. `.vue` files are not (`fellow docs vue`), and `fellow check` says
+how many it left out (`data.notTypeChecked.vue` in `--json`). Decision and measurements:
 [ADR 0042](adr/0042-typescript-7-1-as-the-type-checker.md).
 
 ## Context budget

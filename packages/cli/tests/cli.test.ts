@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // The scratch app lives inside the workspace so that `@fellowframework/core` resolves.
@@ -181,6 +182,13 @@ test('check runs tsc on Bun and reports real type errors', async () => {
   const typeErrors = result.diagnostics.filter((d) => d.id === 'TS2322')
   expect(typeErrors).toHaveLength(1)
   expect(result.diagnostics.some((d) => d.id === 'FW-ENV-006')).toBe(false)
+  // What the type checker does not read is said, not left for the reader to know.
+  expect(result.data.notTypeChecked).toBeUndefined()
+  mkdirSync(join(root, 'src/components'), { recursive: true })
+  writeFileSync(join(root, 'src/components/Card.vue'), '<template><p>{{ missing.name }}</p></template>\n')
+  expect((await fellow('check')).result.data.notTypeChecked).toEqual({ vue: 1 })
+  expect((await fellow('check', '--no-types')).result.data.notTypeChecked).toBeUndefined()
+  rmSync(join(root, 'src'), { recursive: true, force: true })
   rmSync(join(root, 'tsconfig.json'))
   rmSync(join(root, 'typed'), { recursive: true, force: true })
 }, 60_000)
@@ -548,5 +556,38 @@ test('make:migration, make:page --path --component, and make:schedule broken-imp
     expect(sched.result.diagnostics[0]!.message).toContain('missingHelper')
   } finally {
     rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test('the image of the deployment guide has every file that migrations and workers load', async () => {
+  const guide = readFileSync(join(import.meta.dir, '../../core/docs/deployment.md'), 'utf8')
+  const copied = [...guide.matchAll(/^COPY --from=build \/app\/(\S+) /gm)].map((match) => match[1]!)
+  expect(copied).toContain('tsconfig.json')
+  const app = join(import.meta.dir, '../../../examples/records')
+  // Outside the repository, where no tsconfig.json of a parent directory can answer for the missing one.
+  const image = mkdtempSync(join(tmpdir(), 'fellow-image-'))
+  const load = async () => {
+    const child = Bun.spawn(['bun', '--no-env-file', join(import.meta.dir, '../src/bin.ts'), 'check', '--no-types', '--json'], { cwd: image, stdout: 'pipe', stderr: 'ignore' })
+    const { diagnostics } = JSON.parse(await new Response(child.stdout).text()) as { diagnostics: { id: string; message: string }[] }
+    return diagnostics.filter((diagnostic) => diagnostic.id === 'FW-LOAD-001').map((diagnostic) => diagnostic.message)
+  }
+  try {
+    for (const path of copied) {
+      if (path.startsWith('.output/')) continue
+      if (path === 'node_modules') symlinkSync(join(app, path), join(image, path), 'dir')
+      else cpSync(join(app, path), join(image, path), { recursive: true })
+    }
+    mkdirSync(join(image, 'src/shared'), { recursive: true })
+    writeFileSync(join(image, 'src/shared/limits.ts'), 'export const MAX = 10\n')
+    mkdirSync(join(image, 'modules/home/jobs'), { recursive: true })
+    writeFileSync(
+      join(image, 'modules/home/jobs/tidy.ts'),
+      "import { defineJob, z } from '@fellowframework/core'\nimport { MAX } from '~/src/shared/limits'\nexport default defineJob({ name: 'home.note.tidy', payload: z.object({}), maxAttempts: MAX, handler: () => {} })\n",
+    )
+    expect(await load()).toEqual([])
+    rmSync(join(image, 'tsconfig.json'))
+    expect((await load()).join()).toContain("'~")
+  } finally {
+    rmSync(image, { recursive: true, force: true })
   }
 })

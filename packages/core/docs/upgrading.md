@@ -63,6 +63,10 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
   counted twice. The audit log keeps `promptChars` instead of `promptPreview`; set `auditPrompt: true` to keep both.
 - **A route handler that returns a `Response` answers 500** instead of `200 {}`, unless the route declares a
   `contentType` that is not JSON, and then the `Response` is sent (`fellow docs routes`, "Streams and images").
+- **`app.checkIsolation()` throws when it finds a leak.** A test that expected leaks passes `reportOnly: true`.
+- **Container images:** if your `Dockerfile` came from the deployment guide, add `tsconfig.json` and `src` to the runtime
+  stage (`fellow docs deployment`).
+- Files in `public/` go out with `Cache-Control: no-cache`. A CDN rule of your own for those paths still applies.
 
 ## 1.0.0-alpha.58
 

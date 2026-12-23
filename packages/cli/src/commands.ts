@@ -6,7 +6,7 @@ import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, dat
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
-import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, openTypes, pathWithBunAsNode, typeScriptBin } from './agent/types'
+import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
 import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
@@ -186,11 +186,12 @@ export const projectCommands: Command[] = [
       const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
       const environmentIds = new Set(['FW-ENV-002', 'FW-ENV-005', 'FW-ENV-006'])
       if (diagnostics.some((d) => d.id === 'FW-ENV-006')) environment = true
+      const vueFiles = context.flags['no-types'] ? 0 : await uncheckedVueFiles(context.root)
       return {
         exitCode: failed ? (environment && !diagnostics.some((d) => d.severity === 'error' && !environmentIds.has(d.id)) ? EXIT.ENVIRONMENT : EXIT.FAILED) : EXIT.OK,
-        data: { modules: project.modules.length, routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0), tests },
+        data: { modules: project.modules.length, routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0), tests, ...(vueFiles > 0 && { notTypeChecked: { vue: vueFiles } }) },
         diagnostics,
-        text: `${renderDiagnostics(diagnostics) || paint.green('No problems found.')}${tests ? `\n\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})` : ''}`,
+        text: `${renderDiagnostics(diagnostics) || paint.green('No problems found.')}${vueFiles > 0 ? `\n${paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s) (fellow docs vue).`)}` : ''}${tests ? `\n\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})` : ''}`,
       }
     },
   },

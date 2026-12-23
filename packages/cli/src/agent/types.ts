@@ -42,6 +42,25 @@ export function hasContentMappers(tsconfigPath: string): boolean {
 }
 
 /**
+ * `.vue` files of the project that the type checker does not read: all of them, unless `tsconfig.json` declares a content
+ * mapper for the extension. `fellow check` says how many, so a clean result is not taken for more than it is.
+ */
+export async function uncheckedVueFiles(root: string): Promise<number> {
+  try {
+    const raw = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { contentMappers?: { extensions?: string[] }[] }
+    if (raw.contentMappers?.some((mapper) => mapper.extensions?.includes('.vue'))) return 0
+  } catch {
+    // Without a readable tsconfig.json no mapper is declared.
+  }
+  let count = 0
+  for (const dir of ['src', 'modules']) {
+    if (!existsSync(join(root, dir))) continue
+    for await (const file of new Bun.Glob('**/*.vue').scan({ cwd: join(root, dir) })) if (!file.split('/').includes('node_modules')) count++
+  }
+  return count
+}
+
+/**
  * Content mappers declare `node` as the program that runs them. Fellow never runs on Node, and a Bun-only machine has
  * none: this is a PATH whose first `node` is Bun, for the type checker alone. The link lives inside the application
  * (`node_modules/.cache/fellow/bin`), never in a shared temporary directory where another user could plant a `node`.
