@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-alpha.59 (unreleased)
+## 1.0.0-alpha.59 (2026-12-23)
 
 Security fix for applications that sign people in with `createOidcClient`: upgrade, then read the notes in `upgrading.md`.
 
