@@ -151,7 +151,21 @@ stored name become spaces, and delivery always goes to the address alone);
 `logChannel` logs attachments by name and size, never their content. Write your own channel against the exported
 `Channel`, `Delivery` and `MailMessage` types.
 
-Channels: `logChannel` (default), `databaseChannel` (in-app, `fellow_notifications`, tenant-isolated;
+`notify` returns one result per channel: `{ channel, ok, error?, skipped? }`. `ok: true` means the channel accepted the
+message. `ok: false` with `skipped: 'no_address'` means nothing was sent because the recipient has no `email` (mail) or
+`phone` (SMS, WhatsApp): a job that retries on failure should not retry it, since the next attempt ends the same way.
+
+```ts
+const results = await notify(recipient, invited, { link })
+if (results.some((result) => !result.ok && !result.skipped)) throw new Error('Delivery failed') // the job tries again
+```
+
+**A channel nobody configured** writes the whole message to the log in development. In production (`NODE_ENV` or
+`FELLOW_ENV` is `production`) it fails with `ok: false` and logs only the notification's name: invitation and password
+links must not reach the log, and a missing `SMTP_URL` must not look like a sent e-mail. `logChannel()` configured by
+hand logs the text everywhere.
+
+Channels: `logChannel` (default in development), `databaseChannel` (in-app, `fellow_notifications`, tenant-isolated;
 `listNotifications`, `markNotificationRead`), `smtpChannel({ url, from })`, `webhookChannel({ url })` for SMS and
 WhatsApp gateways, `memoryChannel` (tests: `app.notifications`). Configure them in `app.ts`'s `boot` with
 `configureNotifications`. A failing channel does not stop the others. Notifications run inline by default; dispatch a

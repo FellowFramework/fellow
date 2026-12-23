@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   closeDb,
   configureCache,
+  configureLogger,
   configureNotifications,
   createOidcClient,
   databaseChannel,
@@ -27,6 +28,7 @@ import {
   runAsTenant,
   smtpChannel,
   startSession,
+  webhookChannel,
 } from '../src'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
@@ -168,6 +170,51 @@ describe('notifications', () => {
     ])
     expect(mail.sent[0]).toMatchObject({ tenantId: tenant, message: { subject: 'Assigned: Memo 1' } })
     await expect(notify({ subject: 'ana' }, assigned, { title: 1 } as never)).rejects.toMatchObject({ code: 'validation.failed' })
+  })
+
+  test('a recipient without an address is not reported as notified', async () => {
+    configureNotifications({
+      mail: smtpChannel({ url: 'smtp://127.0.0.1:1', from: 'noreply@x.test' }),
+      sms: webhookChannel({ url: 'http://127.0.0.1:1' }),
+      database: memoryChannel(),
+    })
+    expect(await notify({ subject: 'ana' }, assigned, { title: 'Memo' })).toEqual([
+      { channel: 'mail', ok: false, skipped: 'no_address' },
+      { channel: 'database', ok: true },
+      { channel: 'sms', ok: false, skipped: 'no_address' },
+    ])
+    // With an address the message is tried, and a server that is down is a failure, not a skip.
+    const [mail] = await notify({ subject: 'ana', email: 'ana@x.test' }, assigned, { title: 'Memo' })
+    expect(mail).toMatchObject({ channel: 'mail', ok: false, error: expect.any(String) })
+    expect(mail!.skipped).toBeUndefined()
+  })
+
+  test('an unconfigured channel logs the message in development and fails in production without logging it', async () => {
+    const lines: string[] = []
+    const saved = { NODE_ENV: process.env.NODE_ENV, FELLOW_ENV: process.env.FELLOW_ENV }
+    const invite = defineNotification({ name: 'notes.user.invited', payload: z.object({ link: z.string() }), channels: { mail: ({ link }) => ({ subject: 'Invitation', text: `Open ${link}` }) } })
+    const send = () => notify({ subject: 'ana', email: 'ana@x.test' }, invite, { link: 'https://app.test/invite#the-secret' })
+    resetNotifications()
+    configureLogger({ write: (entry) => void lines.push(JSON.stringify(entry)) })
+    try {
+      expect(await send()).toEqual([{ channel: 'mail', ok: true }])
+      expect(lines.join('\n')).toContain('the-secret')
+      for (const variable of ['NODE_ENV', 'FELLOW_ENV'] as const) {
+        lines.length = 0
+        process.env[variable] = 'production'
+        const [result] = await send()
+        process.env[variable] = saved[variable] ?? ''
+        expect(result).toMatchObject({ channel: 'mail', ok: false, error: expect.stringContaining('"mail" is not configured') })
+        expect(lines.join('\n')).toContain('notes.user.invited')
+        expect(lines.join('\n')).not.toContain('the-secret')
+      }
+    } finally {
+      configureLogger()
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
   })
 
   test('the SMTP channel sends reply-to, sender, headers and attachments, and refuses header injection', async () => {

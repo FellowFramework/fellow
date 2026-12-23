@@ -96,8 +96,14 @@ export interface Delivery {
   message: unknown
 }
 
+/** Returned by a channel that had nowhere to send: the recipient has no address for it. */
+export interface DeliverySkipped {
+  skipped: 'no_address'
+}
+
 export interface Channel {
-  send(delivery: Delivery): Promise<void>
+  /** Resolves when the message was handed over, or to `{ skipped }` when there was no address. Throws when it failed. */
+  send(delivery: Delivery): Promise<void | DeliverySkipped>
 }
 
 export function defineNotification<S extends z.ZodType, C extends ChannelName>(definition: NotificationDefinition<S, C>): NotificationDefinition<S, C> {
@@ -106,7 +112,10 @@ export function defineNotification<S extends z.ZodType, C extends ChannelName>(d
 
 // ── Channels ───────────────────────────────────────────────────────────────
 
-/** Writes deliveries to the structured log. Default for every channel in development. */
+/**
+ * Writes deliveries to the structured log, text included. Default for every channel outside production; in production
+ * an unconfigured channel fails instead, because invitation and password links would end up in the log.
+ */
 export function logChannel(): Channel {
   return {
     async send(delivery) {
@@ -155,7 +164,7 @@ export function smtpChannel(options: { url: string; from: string }): Channel {
   let transport: Promise<{ sendMail(message: object): Promise<unknown> }> | undefined
   return {
     async send(delivery) {
-      if (!delivery.recipient.email) return
+      if (!delivery.recipient.email) return { skipped: 'no_address' }
       transport ??= import('nodemailer').then((nodemailer) => nodemailer.createTransport(options.url))
       const message = delivery.message as MailMessage
       await (await transport).sendMail({
@@ -191,7 +200,7 @@ export function webhookChannel(options: {
 }): Channel {
   return {
     async send(delivery) {
-      if (!delivery.recipient.phone) return
+      if (!delivery.recipient.phone) return { skipped: 'no_address' }
       const body = options.transform?.(delivery) ?? { to: delivery.recipient.phone, text: (delivery.message as TextMessage).text, notification: delivery.notification }
       const response = await safeFetch(options.url, { allowHosts: options.allowHosts, method: 'POST', headers: { 'content-type': 'application/json', ...options.headers }, body: JSON.stringify(body) })
       if (!response.ok) throw new Error(`Webhook channel responded ${response.status}`)
@@ -201,7 +210,7 @@ export function webhookChannel(options: {
 
 const channels: Partial<Record<ChannelName, Channel>> = {}
 
-/** Configures channels. Channels left unconfigured fall back to the log channel. */
+/** Configures channels. A channel left unconfigured writes to the log, except in production, where it fails. */
 export function configureNotifications(config: Partial<Record<ChannelName, Channel>>): void {
   Object.assign(channels, config)
 }
@@ -213,13 +222,25 @@ export function resetNotifications(): void {
 /** Recorded results of a `notify` call, one per channel. */
 export interface NotifyResult {
   channel: ChannelName
+  /** The channel accepted the message. `false` when it failed (`error`) or had nowhere to send (`skipped`). */
   ok: boolean
   error?: string
+  /** Nothing was sent and trying again will not help: the recipient has no e-mail or phone for this channel. */
+  skipped?: 'no_address'
+}
+
+const isProduction = () => process.env.NODE_ENV === 'production' || process.env.FELLOW_ENV === 'production'
+
+function channelFor(name: ChannelName): Channel {
+  const configured = channels[name]
+  if (configured) return configured
+  if (isProduction()) throw new FellowError('notification.channel_not_configured', `Notification channel "${name}" is not configured: set it with configureNotifications() in app.ts.`)
+  return logChannel()
 }
 
 /**
  * Sends a notification through each of its channels. The payload is validated first.
- * A failing channel does not stop the others; failures are returned and logged.
+ * A failing channel does not stop the others; failures and recipients without an address are returned and logged.
  *
  * PROVISIONAL: delivery is synchronous. The durable queue will make it asynchronous with retries.
  */
@@ -236,8 +257,11 @@ export async function notify<S extends z.ZodType, C extends ChannelName>(
     try {
       const message = render(parsed.data, recipient)
       if (channel === 'mail') checkMailMessage(message as MailMessage)
-      await (channels[channel] ?? logChannel()).send({ channel, notification: notification.name, recipient, tenantId, message })
-      results.push({ channel, ok: true })
+      const outcome = await channelFor(channel).send({ channel, notification: notification.name, recipient, tenantId, message })
+      if (outcome?.skipped) {
+        log.warn('notification.skipped', { notification: notification.name, channel, recipient: recipient.subject, reason: outcome.skipped })
+        results.push({ channel, ok: false, skipped: outcome.skipped })
+      } else results.push({ channel, ok: true })
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause)
       log.error('notification.failed', { notification: notification.name, channel, error })

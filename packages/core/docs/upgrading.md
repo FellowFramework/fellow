@@ -49,6 +49,12 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
 - **Security fix in request bodies:** a `multipart/form-data` body with many fields of the same name could hold the
   process for over a minute. Upgrading is enough. A form may now carry at most 1000 fields and files; a route that
   takes more sets `maxFormParts` next to `maxBodyBytes`, and the rest answer `413 request.too_many_parts`.
+- **`notify` returns `ok: false` in two cases that used to be `ok: true`.** Look at code that reads the result:
+  - The recipient has no e-mail or phone for the channel: `{ ok: false, skipped: 'no_address' }`. A job that throws when
+    `!result.ok` would now retry until it is dead; make it `!result.ok && !result.skipped`.
+  - Production, and the channel was never configured: it fails with `notification.channel_not_configured` in the log
+    instead of writing the message there. Before deploying, check that `SMTP_URL` (and the variable of each other
+    channel in `app.ts`) is set. To keep a channel in the log on purpose, configure it with `logChannel()`.
 
 ## 1.0.0-alpha.58
 

@@ -170,6 +170,7 @@ export {
   webhookChannel,
   type Channel,
   type ChannelName,
+  type DeliverySkipped,
   type Delivery,
   type MailAttachment,
   type MailMessage,
