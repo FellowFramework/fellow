@@ -29,6 +29,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-alpha.60
+
+- `fellow build` (the default `aot` profile) no longer fails with `TS18068` when `tsconfig.json` declares
+  `contentMappers`. A project that moved to `--profile production` only because of that error can go back to
+  `fellow build`; mind that the server is then the executable in `.output/aot/`, so the start command and the container
+  image change with it (`fellow docs deployment`). Nothing else to do.
+
 ## 1.0.0-alpha.59
 
 - **Security fix in `createOidcClient`:** a login now finishes only in the browser that started it. `authorizationUrl()`

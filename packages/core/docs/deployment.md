@@ -14,7 +14,8 @@
 [ADR 0046](adr/0046-bun-aot-default-delivery.md)). On the example application (linux-x64): 80 MB executable, startup
 116 ms vs 155 ms, memory after load 60 MB vs 98 MB, and about 5% less throughput than JIT. It reads `.env` like the
 other profiles (`--compile-autoload-dotenv`). It builds only for the platform it runs on, so `--target` is refused:
-build it in CI or in the container image that matches production.
+build it in CI or in the container image that matches production. The executable profiles compile the output Nitro has
+already bundled, so the application's `tsconfig.json` (`contentMappers`, for example) does not affect that step.
 
 The `production` profile (`fellow build --profile production`) skips executable compilation and leaves `.output/` to
 run with `bun .output/server/index.mjs`. Use it when you rely on dynamic optional imports such as `startTelemetry()`

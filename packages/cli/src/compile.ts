@@ -41,6 +41,11 @@ export async function compileOutput(root: string, name: string, options: Compile
   const anchored = join(output, 'server', 'index.compiled.mjs')
   // No `require` here: an ahead-of-time executable has none at the top of an ES module.
   writeFileSync(anchored, source.replace(NITRO_MAIN, "globalThis.__nitro_main__ = Bun.pathToFileURL(process.execPath.replace(/[\\\\/][^\\\\/]*$/, '') + '/server/index.mjs').href;"))
+  // What is compiled here is JavaScript Nitro has already bundled, so the application's `tsconfig.json` has nothing to
+  // add; the ahead-of-time compiler still reads the nearest one, and stops at `contentMappers` (TS18068) with no flag
+  // that allows them. An empty one next to the entry is the nearest.
+  const neutral = join(output, 'server', 'tsconfig.json')
+  writeFileSync(neutral, '{}\n')
   const out = join(output, aot ? 'aot' : 'compiled')
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
@@ -49,6 +54,7 @@ export async function compileOutput(root: string, name: string, options: Compile
   const child = Bun.spawn([process.execPath, 'build', '--compile', '--minify-syntax', ...flags, anchored, '--outfile', executable], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
   rmSync(anchored, { force: true })
+  rmSync(neutral, { force: true })
   if (code !== 0) throw new FellowError('build.compile_failed', `bun build --compile failed: ${stderr.trim().split('\n').slice(-3).join(' ')}`)
   let assets = 0
   if (existsSync(join(output, 'public'))) {

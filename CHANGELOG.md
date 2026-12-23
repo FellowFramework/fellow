@@ -3,6 +3,12 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.60 (2026-12-23)
+
+### Fixed
+
+- **`fellow build` works in a project that declares `contentMappers`.** The default `aot` profile stopped with `FW-ERR-build.compile_failed` (`TS18068: Content mappers require the '--runExternalCode' command line flag`) when `tsconfig.json` listed a content mapper such as `@vue/content-mapper`: Bun's ahead-of-time compiler reads the nearest `tsconfig.json`, and no flag allows mappers there. The executable is built from JavaScript that is already bundled, so the application's `tsconfig.json` no longer reaches that step. `fellow check` still uses it, mappers included.
+
 ## 1.0.0-alpha.59 (2026-12-23)
 
 Security fix for applications that sign people in with `createOidcClient`: upgrade, then read the notes in `upgrading.md`.

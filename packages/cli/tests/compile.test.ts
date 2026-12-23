@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compileOutput } from '../src/compile'
 
@@ -40,5 +40,19 @@ describe('compiled profile', () => {
       expect(entry).toEndWith('/aot/server/index.mjs')
       expect(probe).toBe('from-dotenv')
     }
+  }, 120_000)
+
+  test('the tsconfig.json of the application does not reach the compiler: content mappers do not stop the build', async () => {
+    const dir = join(base, 'mappers')
+    mkdirSync(join(dir, '.output/server'), { recursive: true })
+    writeFileSync(join(dir, 'tsconfig.json'), JSON.stringify({ include: ['modules'], contentMappers: [{ package: '@vue/content-mapper', extensions: ['.vue'] }] }))
+    writeFileSync(join(dir, '.output/server/index.mjs'), 'globalThis.__nitro_main__ = import.meta.url; console.log("started")\n')
+    for (const aot of [true, false]) {
+      const { executable } = await compileOutput(dir, 'app', { aot })
+      const child = Bun.spawn([executable], { stdout: 'pipe' })
+      expect((await new Response(child.stdout).text()).trim()).toBe('started')
+    }
+    // Nothing of the compilation stays in the production output.
+    expect(readdirSync(join(dir, '.output/server'))).toEqual(['index.mjs'])
   }, 120_000)
 })
