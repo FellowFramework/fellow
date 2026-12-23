@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { closeDb, dbHealth, getEnv, resetEnv, type Diagnostic } from '@fellowframework/core'
+import { closeDb, dbHealth, getEnv, getPool, resetEnv, type Diagnostic } from '@fellowframework/core'
 import { loadProject, type Project } from '@fellowframework/core/project'
 import { moduleOfFile } from './snapshot'
 
@@ -30,7 +30,9 @@ export interface TestSummary {
   output?: string
 }
 
-const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_POSTGRES_CONNECTION|Connection terminated|too many clients|the database system is (starting|shutting)/i
+/** PostgreSQL out of connections: whatever fails after this in the run may be a consequence. */
+const EXHAUSTED = /too many clients already|remaining connection slots are reserved/i
+const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_POSTGRES_CONNECTION|Connection terminated|too many clients|remaining connection slots|the database system is (starting|shutting)/i
 
 const decode = (value: string) => value.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const attribute = (tag: string, name: string) => {
@@ -98,9 +100,31 @@ async function spawnCapture(root: string, command: string[], env: Record<string,
   return { exitCode: await child.exited, stdout, stderr }
 }
 
-/** Checks that the services tests depend on are reachable before running them. */
-async function environmentProblem(project: Project, testEnv: Record<string, string | undefined>): Promise<string | null> {
-  if (!project.modules.some((module) => module.migrations.length > 0)) return null
+/** Connections each test process needs to work: one for a transaction, one outside it, one to listen, one spare. */
+const MIN_POOL = 4
+const DEFAULT_POOL = 10
+
+/**
+ * Splits the free connections of the server among the parallel test processes. Each one opens up to
+ * `FELLOW_DB_POOL_MAX` (10 by default), so one per CPU core asks for more than PostgreSQL's default of 100 allows.
+ */
+export function parallelPlan(requested: number, freeConnections: number): { workers: number; pool: number } {
+  // A tenth stays free for whoever else uses the server.
+  const usable = Math.max(MIN_POOL, Math.floor(freeConnections * 0.9))
+  const workers = Math.max(1, Math.min(requested, Math.floor(usable / MIN_POOL)))
+  return { workers, pool: Math.min(DEFAULT_POOL, Math.floor(usable / workers)) }
+}
+
+async function freeConnections(): Promise<number> {
+  const [row] = (await getPool()`
+    select current_setting('max_connections')::int - current_setting('superuser_reserved_connections')::int
+      - current_setting('reserved_connections')::int - coalesce((select sum(numbackends) from pg_stat_database), 0)::int as free`) as { free: number }[]
+  return row!.free
+}
+
+/** Checks that the services tests depend on are reachable before running them, and reads what a parallel run may use. */
+async function prepareEnvironment(project: Project, testEnv: Record<string, string | undefined>, parallel: boolean): Promise<{ problem: string | null; free?: number }> {
+  if (!project.modules.some((module) => module.migrations.length > 0)) return { problem: null }
   const previous = new Map<string, string | undefined>()
   for (const [key, value] of Object.entries(testEnv)) {
     if (process.env[key] !== value) {
@@ -111,11 +135,12 @@ async function environmentProblem(project: Project, testEnv: Record<string, stri
   }
   if (previous.size > 0) resetEnv()
   try {
-    if (!getEnv().DATABASE_URL) return 'DATABASE_URL is not set.'
+    if (!getEnv().DATABASE_URL) return { problem: 'DATABASE_URL is not set.' }
     const health = await dbHealth()
-    return health.ok ? null : `Database is unreachable: ${health.error}`
+    if (!health.ok) return { problem: `Database is unreachable: ${health.error}` }
+    return { problem: null, ...(parallel && { free: await freeConnections() }) }
   } catch (cause) {
-    return (cause as Error).message
+    return { problem: (cause as Error).message }
   } finally {
     await closeDb()
     for (const [key, value] of previous) {
@@ -125,6 +150,8 @@ async function environmentProblem(project: Project, testEnv: Record<string, stri
     if (previous.size > 0) resetEnv()
   }
 }
+
+const EXHAUSTED_ADVICE = 'PostgreSQL ran out of connections during the run, so this result says nothing about the code. Close other clients, lower FELLOW_DB_POOL_MAX or raise max_connections, then rerun.'
 
 export interface RunTestsOptions {
   /** Test files or bun test filters. Empty: every test. */
@@ -143,7 +170,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   const project = await loadProject(root)
   const empty = { tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
   const testEnv = resolveTestEnv(root)
-  const problem = await environmentProblem(project, testEnv)
+  const { problem, free } = await prepareEnvironment(project, testEnv, !!options.parallel)
   if (problem) {
     return {
       summary: { category: 'environment', ...empty },
@@ -152,11 +179,21 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   }
   const report = join(root, '.fellow', 'test-results.xml')
   mkdirSync(dirname(report), { recursive: true })
-  const parallel = options.parallel === true ? ['--parallel'] : typeof options.parallel === 'number' && options.parallel > 0 ? [`--parallel=${options.parallel}`] : []
+  const parallel: string[] = []
+  if (options.parallel) {
+    const requested = options.parallel === true ? navigator.hardwareConcurrency : options.parallel
+    const plan = free === undefined ? { workers: requested, pool: undefined } : parallelPlan(requested, free)
+    parallel.push(`--parallel=${plan.workers}`)
+    if (plan.pool !== undefined) testEnv.FELLOW_DB_POOL_MAX ??= String(plan.pool)
+  }
   const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
   const failedCases = cases.filter((test) => test.status === 'fail')
-  const infrastructure = failedCases.length > 0 && failedCases.every((test) => INFRASTRUCTURE.test(test.message ?? ''))
+  // Out of connections, a test fails for want of data, a file that cannot start leaves no test in the report at all, and
+  // the reason may only be in the output: nothing in such a run says that the code is wrong.
+  const exhausted = run.exitCode !== 0 && (failedCases.some((test) => EXHAUSTED.test(test.message ?? '')) || EXHAUSTED.test(run.stderr))
+  const isInfrastructure = (test: TestCase) => exhausted || INFRASTRUCTURE.test(test.message ?? '')
+  const infrastructure = exhausted || (failedCases.length > 0 && failedCases.every(isInfrastructure))
   const summary: TestSummary = {
     category: run.exitCode === 0 ? 'pass' : infrastructure ? 'infrastructure' : 'code',
     tests: cases.length,
@@ -172,15 +209,17 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
       ? []
       : failedCases.length > 0
         ? failedCases.map((test) => ({
-            id: infrastructure ? 'FW-ENV-005' : 'FW-TEST-002',
+            id: isInfrastructure(test) ? 'FW-ENV-005' : 'FW-TEST-002',
             severity: 'error' as const,
-            rule: infrastructure ? 'infrastructure-available' : 'tests-pass',
+            rule: isInfrastructure(test) ? 'infrastructure-available' : 'tests-pass',
             file: test.file,
             line: test.line || undefined,
             message: `Test failed: ${fullName(test)}${test.message ? ` — ${test.message.split('\n')[0]}` : ''}`,
-            suggestion: infrastructure ? 'A service became unavailable during the run. Check it with `fellow doctor`, then rerun.' : `Run \`bun test ${test.file}\` to see the failure.`,
+            suggestion: exhausted ? EXHAUSTED_ADVICE : isInfrastructure(test) ? 'A service became unavailable during the run. Check it with `fellow doctor`, then rerun.' : `Run \`bun test ${test.file}\` to see the failure.`,
           }))
-        : [{ id: 'FW-TEST-002', severity: 'error', rule: 'tests-pass', message: `Test run failed with exit code ${run.exitCode}.`, suggestion: 'Run `bun test` to see the output.' }]
+        : exhausted
+          ? [{ id: 'FW-ENV-005', severity: 'error', rule: 'infrastructure-available', message: 'PostgreSQL ran out of connections during the test run.', suggestion: EXHAUSTED_ADVICE }]
+          : [{ id: 'FW-TEST-002', severity: 'error', rule: 'tests-pass', message: `Test run failed with exit code ${run.exitCode}.`, suggestion: 'Run `bun test` to see the output.' }]
   return { summary, diagnostics }
 }
 

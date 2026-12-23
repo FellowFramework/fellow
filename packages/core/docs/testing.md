@@ -31,6 +31,21 @@ test('records.documents.get never crosses tenants', async () => {
   `runRetention(project, { tenantIds: [tenant.id] })` (or `applyRetention(modules, { tenantIds })`).
 - Omit `identity` for an anonymous call. When `identity` is omitted and `headers` includes `Authorization` or `Cookie`, `app.call()` runs `resolveAuth` (including any `bearer` authenticators configured in `app.ts`); pass `identity: null` explicitly to bypass header authentication.
 
+## Jobs, and tests in parallel
+
+`runJobs()` runs the jobs this test process dispatched, and only those: `createTestApp()` keeps them in queues of its
+own (`app.close()` deletes what is left). A `fellow work` running on the same database does not take them, and a test does
+not run jobs left by another. A test that hands work to another process asks for the real queues with
+`createTestApp({ sharedQueues: true })`.
+
+`fellow check --tests --parallel` starts one process per CPU core, all on **the same database**. Fellow splits the free
+connections of the server among them (`FELLOW_DB_POOL_MAX`, unless you set it) and starts fewer processes when there are
+not enough. What your tests share is yours to separate: use a random tenant (`testIdentity()`), not a fixed one, and
+never clean up with a condition that matches the rows of another file, such as every account at `@example.test`.
+
+When PostgreSQL does run out of connections, the run is reported as `infrastructure` (`FW-ENV-005`, exit code 3), not as
+wrong code: change the environment and rerun before touching the code.
+
 ## Module activation in tests
 
 When `app.ts` sets `moduleActivation: true` and tests run against a database (`migrate: true` or `DATABASE_URL` set), `createTestApp()` **respects `app.ts`** so tests fail with `404` if a non-core module was not activated — matching the real server.

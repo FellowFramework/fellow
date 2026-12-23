@@ -86,6 +86,20 @@ export async function dispatch<S extends z.ZodType>(job: JobDefinition<S>, paylo
   return enqueue(job, payload, { ...options, envelope, idempotencyKey: tenantKey(envelope.tenantId, key) })
 }
 
+let scope = ''
+
+/**
+ * Keeps the jobs of this process apart from everyone else's in the same database: every queue name is stored with the
+ * prefix, and only this process claims it. `createTestApp` sets it, so test files that run in parallel, or next to a
+ * `fellow work`, never take each other's jobs. An empty prefix restores the shared queues. Not part of the public API.
+ */
+export function scopeQueues(prefix: string): void {
+  scope = prefix
+}
+
+const stored = (queue: string) => `${scope}${queue}`
+const unscoped = (queue: string) => (scope && queue.startsWith(scope) ? queue.slice(scope.length) : queue)
+
 const WAKE_CHANNEL = 'fellow_jobs'
 const announced = new WeakMap<object, Set<string>>()
 
@@ -111,11 +125,11 @@ export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payloa
   const runAt = options.runAt ?? new Date(Date.now() + (options.delay ?? 0) * 1000)
   const rows = await sql<{ id: string }>`
     insert into fellow_jobs (tenant_id, queue, name, payload, envelope, max_attempts, run_at, idempotency_key)
-    values (${envelope.tenantId}, ${job.queue ?? 'default'}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.maxAttempts ?? 5}, ${runAt}, ${options.idempotencyKey ?? null})
+    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.maxAttempts ?? 5}, ${runAt}, ${options.idempotencyKey ?? null})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`
   if (!rows[0]) return { id: null, duplicate: true }
-  if (runAt.getTime() <= Date.now()) await wakeWorkers(job.queue ?? 'default')
+  if (runAt.getTime() <= Date.now()) await wakeWorkers(stored(job.queue ?? 'default'))
   return { id: String(rows[0].id), duplicate: false }
 }
 
@@ -224,7 +238,7 @@ async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 's
  */
 export async function runJobs(options: { queues?: string[]; max?: number; workerId?: string } = {}): Promise<{ processed: number; completed: number; retried: number; dead: number }> {
   const workerId = options.workerId ?? `once:${hostname()}:${process.pid}`
-  const queues = options.queues ?? [...new Set(['default', ...[...jobs.values()].map((job) => job.queue ?? 'default')])]
+  const queues = (options.queues ?? [...new Set(['default', ...[...jobs.values()].map((job) => job.queue ?? 'default')])]).map(stored)
   const totals = { processed: 0, completed: 0, retried: 0, dead: 0 }
   while (totals.processed < (options.max ?? Infinity)) {
     const batch = await claim(workerId, queues, 1)
@@ -251,7 +265,7 @@ export interface Worker {
  */
 export function startWorker(options: { queues?: string[]; concurrency?: number; pollMs?: number; onTick?: () => Promise<void> } = {}): Worker {
   const id = `${hostname()}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`
-  const queues = options.queues ?? ['default']
+  const queues = (options.queues ?? ['default']).map(stored)
   const concurrency = options.concurrency ?? 4
   let running = 0
   let stopped = false
@@ -341,12 +355,13 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
 }
 
 export async function listJobs(filter: { status?: JobRow['status']; name?: string; tenantId?: string; limit?: number } = {}): Promise<JobRow[]> {
-  return (await getPool()`
+  const rows = (await getPool()`
     select * from fellow_jobs
     where (${filter.status ?? null}::text is null or status = ${filter.status ?? null})
       and (${filter.name ?? null}::text is null or name = ${filter.name ?? null})
       and (${filter.tenantId ?? null}::uuid is null or tenant_id = ${filter.tenantId ?? null}::uuid)
     order by id desc limit ${Math.min(filter.limit ?? 50, 1000)}`) as JobRow[]
+  return rows.map((row) => ({ ...row, queue: unscoped(row.queue) }))
 }
 
 /** Puts a dead (or cancelled) job back in the queue with a fresh attempt budget. */
@@ -379,7 +394,7 @@ export async function queueStats(): Promise<{ queues: QueueStats[]; workers: { i
       extract(epoch from now() - min(run_at) filter (where status = 'pending' and run_at <= now()))::int as "oldestReadySeconds"
     from fellow_jobs group by queue order by queue`) as QueueStats[]
   const workers = (await getPool()`select id, host, queues, heartbeat_at from fellow_workers where heartbeat_at > now() - interval '60 seconds' order by id`) as never
-  return { queues, workers }
+  return { queues: queues.map((entry) => ({ ...entry, queue: unscoped(entry.queue) })), workers }
 }
 
 /** Deletes completed and cancelled jobs older than `days` (dead jobs are kept for inspection). */

@@ -159,7 +159,7 @@ fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
 
 - `--tests` — Also run the test suite.
 - `--affected` — With --tests, run only tests affected by git changes.
-- `--parallel` — With --tests, run test files in parallel using `bun test --parallel`.
+- `--parallel` — With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.
 - `--strict` — Treat warnings as failures.
 - `--no-types` — Skip the type checker.
 

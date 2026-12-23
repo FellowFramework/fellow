@@ -140,7 +140,7 @@ export const projectCommands: Command[] = [
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
-      { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`.' },
+      { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker.' },
     ],

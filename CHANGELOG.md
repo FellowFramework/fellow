@@ -17,6 +17,9 @@ Security fix for applications that sign people in with `createOidcClient`: upgra
 ### Fixed
 
 - **`notify` no longer reports a message nobody received as sent.** A recipient without an e-mail (mail) or phone (SMS, WhatsApp) returned `ok: true`. It is now `{ ok: false, skipped: 'no_address' }`, logged as `notification.skipped`. A channel of your own can return `{ skipped: 'no_address' }` too.
+- **Parallel tests no longer fail with correct code.** `fellow check --tests --parallel` started one process per core on one database, where they took each other's jobs and together asked for more connections than PostgreSQL has. `createTestApp()` now keeps jobs in queues of its own process, which also stops a running `fellow work` from taking them (`sharedQueues: true` restores the old behaviour), and the free connections are split among the processes.
+- **Running out of connections is reported as `infrastructure`, never as wrong code.** `remaining connection slots are reserved` was not recognized, one failure that was only a consequence turned the whole run into `code`, and a file that could not start was not explained at all. A service that a single test could not reach is now `FW-ENV-005` on that test, without hiding the failures next to it.
+- **`useForm` (Vue) accepts values taken from page props.** An array or object nested in the initial values (`{ roles: props.roles }`) is a reactive proxy, and the form threw `DataCloneError` in the browser.
 - **`createOidcClient` recovers after a provider outage.** The promise of a failed discovery was kept, so one login attempt while the provider was down broke single sign-on until the process restarted. Discovery is retried on the next login, and an unreachable provider answers `503 auth.idp_unavailable`, as in `jwksBearer` and `userinfoBearer`.
 
 ## 1.0.0-alpha.58 (2026-12-22)

@@ -19,6 +19,7 @@ import { executePage, type FellowPage } from './page'
 import { buildKnowledge, buildOpenApi, isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
 import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
+import { scopeQueues } from './queue'
 import { configureStorage, FILES_PATH, memoryDisk, serveSignedFile } from './storage'
 import { createTenant as registerTenant, type Tenant } from './tenants'
 
@@ -198,6 +199,10 @@ function compareRoutePrecedence(a: Contract, b: Contract): number {
   return a.id.localeCompare(b.id)
 }
 
+/** Queue prefix of this process, and how many test apps are using it. */
+const TEST_QUEUES = `test:${process.pid}:${crypto.randomUUID().slice(0, 8)}:`
+let openApps = 0
+
 async function parse(response: Response): Promise<CallResult> {
   const text = await response.text()
   let body: unknown = text
@@ -209,8 +214,12 @@ async function parse(response: Response): Promise<CallResult> {
  * Loads the application for tests: modules, roles, `app.ts` and listeners are registered,
  * cache and storage run in memory and notifications are captured.
  * With `migrate: true`, pending migrations are applied first.
+ *
+ * Jobs go to queues of this process: `runJobs()` runs the ones this process dispatched and no others, and a
+ * `fellow work` on the same database does not take them. `sharedQueues: true` uses the real queue names, for a test
+ * that hands work to another process.
  */
-export async function createTestApp(options: { root?: string; migrate?: boolean; moduleActivation?: boolean } = {}): Promise<TestApp> {
+export async function createTestApp(options: { root?: string; migrate?: boolean; moduleActivation?: boolean; sharedQueues?: boolean } = {}): Promise<TestApp> {
   const project = await loadProject(options.root)
   if (project.diagnostics.length > 0) {
     throw new FellowError('testing.project_invalid', 'Project failed to load.', { details: project.diagnostics })
@@ -255,6 +264,9 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     registerApp({ moduleActivation: false })
   }
   if (options.migrate) await migrate(project)
+  scopeQueues(options.sharedQueues ? '' : TEST_QUEUES)
+  openApps++
+  let closed = false
 
   const activate = async (tenantId: string, ...moduleIds: string[]) => {
     const ordered = sortModules(project.modules).ordered
@@ -368,6 +380,18 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
       }
     },
     async close() {
+      if (!closed) {
+        closed = true
+        if (--openApps === 0) {
+          scopeQueues('')
+          // Nobody else can run what is left in these queues, nor in those of a run that was interrupted.
+          if (process.env.DATABASE_URL) {
+            await Promise.resolve()
+              .then(() => getPool()`delete from fellow_jobs where starts_with(queue, ${TEST_QUEUES}) or (queue ~ '^test:[0-9]+:[0-9a-f]{8}:' and created_at < now() - interval '1 day')`)
+              .catch(() => undefined)
+          }
+        }
+      }
       if (trackedTenants.size > 0 && process.env.DATABASE_URL) {
         const ids = [...trackedTenants]
         trackedTenants.clear()

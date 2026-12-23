@@ -25,6 +25,19 @@ export function clientIssues(schema: ClientSchema, value: unknown): { path: stri
   return parsed.success ? null : parsed.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))
 }
 
+/**
+ * Copies form values, unwrapping reactive proxies at every level: `structuredClone` refuses a proxy, `toRaw` unwraps only
+ * the outer one, and values taken from page props carry them inside (`{ roles: props.roles }`).
+ */
+function clonePlain(value: unknown): unknown {
+  const raw = toRaw(value)
+  if (Array.isArray(raw)) return raw.map(clonePlain)
+  if (raw && typeof raw === 'object' && [Object.prototype, null].includes(Object.getPrototypeOf(raw))) {
+    return Object.fromEntries(Object.entries(raw).map(([key, item]) => [key, clonePlain(item)]))
+  }
+  return structuredClone(raw)
+}
+
 export interface Form<T extends Record<string, unknown>, O> {
   data: T
   errors: Record<string, string>
@@ -53,7 +66,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   options: { schema?: ClientSchema; params?: Record<string, string>; onSuccess?: (result: Routes[K]['output']) => void } = {},
 ): Form<NonNullable<Routes[K]['body']> & Record<string, unknown>, Routes[K]['output']> {
   type T = NonNullable<Routes[K]['body']> & Record<string, unknown>
-  const defaults = structuredClone(toRaw(initial))
+  const defaults = clonePlain(initial) as T
   const data = reactive(structuredClone(defaults)) as T
   const errors = reactive<Record<string, string>>({})
   const errorCode = ref<string | null>(null)

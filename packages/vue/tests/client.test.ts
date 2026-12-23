@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { reactive } from 'vue'
 import { createClient } from '../src/client'
 import { useForm } from '../src/form'
 
@@ -25,6 +26,18 @@ test('the Vue client sends Idempotency-Key for idempotent routes and reuses it o
   expect(sent[1]).toBe(sent[0])
   expect(sent[2]).not.toBe(sent[0])
   expect(sent[3]).toBeNull()
+})
+
+test('useForm accepts values nested in reactive page props, and never writes back to them', () => {
+  const api = createClient<Record<string, { params: undefined; query: undefined; body: { name: string }; output: { ok: boolean } }>>({ 'docs.create': { method: 'POST', path: '/api/docs' } })
+  const props = reactive({ roles: ['editor'], owner: { name: 'Ana', born: new Date(0) }, tags: [{ id: 1 }] })
+  const form = useForm(api, 'docs.create', { name: 'a', roles: props.roles, owner: props.owner, nested: { tags: props.tags } } as never) as unknown as { data: { roles: string[]; owner: { name: string; born: Date }; nested: { tags: { id: number }[] } }; reset(): void }
+  expect(form.data).toEqual({ name: 'a', roles: ['editor'], owner: { name: 'Ana', born: new Date(0) }, nested: { tags: [{ id: 1 }] } } as never)
+  form.data.roles.push('admin')
+  form.data.nested.tags[0]!.id = 2
+  expect([props.roles, props.tags[0]!.id]).toEqual([['editor'], 1])
+  form.reset()
+  expect([form.data.roles, form.data.nested.tags]).toEqual([['editor'], [{ id: 1 }]])
 })
 
 test('useForm exposes errorCode from ApiError and clears it on clearErrors/reset', async () => {

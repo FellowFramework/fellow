@@ -1,6 +1,8 @@
 import { afterAll, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { defineJob, dispatch, getPool, listJobs, runJobs, z } from '../src'
+import { scopeQueues } from '../src/queue'
 import { createTestApp, testIdentity } from '../src/testing'
 
 const dir = join(import.meta.dir, `.tmp-testing-config-${process.pid}`)
@@ -52,6 +54,36 @@ test('a test app serves storage.temporaryUrl links, so a route that returns one 
   } finally {
     await app.close()
   }
+})
+
+test.skipIf(!process.env.DATABASE_URL)('jobs of a test app are run by its own process only, and leave with it', async () => {
+  const ran: string[] = []
+  const job = defineJob({ name: 'fwcfg.note.send', payload: z.object({ note: z.string() }), handler: ({ note }) => void ran.push(note) })
+  const storedQueue = async (id: string) => {
+    const [row] = (await getPool()`select queue, status from fellow_jobs where id = ${id}`) as { queue: string; status: string }[]
+    return row
+  }
+  const app = await createTestApp({ root: dir })
+  const { id } = await dispatch(job, { note: 'mine' })
+  const stored = await storedQueue(id!)
+  expect(stored!.queue).toMatch(/^test:\d+:[0-9a-f]{8}:default$/)
+  expect((await listJobs({ name: job.name }))[0]).toMatchObject({ id, queue: 'default' })
+
+  // What a `fellow work` or another test process sees: its queues do not include this job.
+  scopeQueues('')
+  await runJobs({ queues: ['default'] })
+  expect(ran).toEqual([])
+  scopeQueues(stored!.queue.slice(0, -'default'.length))
+  expect(await runJobs()).toMatchObject({ processed: 1, completed: 1 })
+  expect(ran).toEqual(['mine'])
+  await app.close()
+  expect(await storedQueue(id!)).toBeUndefined()
+
+  const shared = await createTestApp({ root: dir, sharedQueues: true })
+  const handed = await dispatch(job, { note: 'shared' }, { delay: 3600 })
+  expect((await storedQueue(handed.id!))!.queue).toBe('default')
+  await getPool()`delete from fellow_jobs where id = ${handed.id}`
+  await shared.close()
 })
 
 test('testIdentity keeps the display name, so a route that shows identity.name can be tested', () => {

@@ -5,7 +5,7 @@ import { PassThrough } from 'node:stream'
 import { readApprovals, recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
 import { nextTaskNumber, resolveTask } from '../src/agent/tasks'
-import { parseJunit, resolveTestEnv } from '../src/agent/tests'
+import { parallelPlan, parseJunit, resolveTestEnv, runTests } from '../src/agent/tests'
 import { UsageError, confirmInteractive, isAffirmative } from '../src/runtime'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
@@ -669,6 +669,43 @@ describe('test orchestrator', () => {
       { name: 'works', suite: 'suite', file: 'a.test.ts', line: 3, status: 'pass', timeMs: 2 },
       { name: 'breaks', suite: '', file: 'a.test.ts', line: 9, status: 'fail', timeMs: 100, message: 'Expected: 200\nReceived: 415' },
     ])
+  })
+
+  test('a parallel run shares out the connections PostgreSQL has free', () => {
+    // 20 cores against a default server: 20 pools of 10 would ask for 200 of 97.
+    expect(parallelPlan(20, 97)).toEqual({ workers: 20, pool: 4 })
+    expect(parallelPlan(4, 97)).toEqual({ workers: 4, pool: 10 })
+    expect(parallelPlan(20, 30)).toEqual({ workers: 6, pool: 4 })
+    expect(parallelPlan(20, 0)).toEqual({ workers: 1, pool: 4 })
+    for (const free of [10, 47, 97, 500]) for (const cores of [1, 8, 64]) {
+      const { workers, pool } = parallelPlan(cores, free)
+      expect(workers * pool).toBeLessThanOrEqual(free)
+    }
+  })
+
+  test('a database out of connections is never reported as wrong code, and an unrelated failure still is', async () => {
+    const scratch = join(import.meta.dir, `.tmp-classify-${process.pid}`)
+    const slots = 'remaining connection slots are reserved for roles with the SUPERUSER attribute'
+    const run = async (files: Record<string, string>) => {
+      rmSync(scratch, { recursive: true, force: true })
+      mkdirSync(scratch, { recursive: true })
+      writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'classify', type: 'module' }))
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(scratch, name), `import { beforeAll, expect, test } from 'bun:test'\n${body}`)
+      const { summary, diagnostics } = await runTests(scratch)
+      return { category: summary.category, ids: diagnostics.map((diagnostic) => diagnostic.id).sort() }
+    }
+    try {
+      const wrong = "test('is wrong', () => expect(1).toBe(2))\n"
+      // One test met the error; another only found the data missing.
+      expect(await run({ 'a.test.ts': `test('connects', () => { throw new Error('${slots}') })\n${wrong}` })).toEqual({ category: 'infrastructure', ids: ['FW-ENV-005', 'FW-ENV-005'] })
+      // The file never started, so the reason is only in the output.
+      expect(await run({ 'a.test.ts': `throw new Error('${slots}')\n` })).toEqual({ category: 'infrastructure', ids: ['FW-ENV-005'] })
+      // A service that one test could not reach does not excuse the other.
+      expect(await run({ 'a.test.ts': `test('calls out', () => { throw new Error('connect ECONNREFUSED 127.0.0.1:1') })\n${wrong}` })).toEqual({ category: 'code', ids: ['FW-ENV-005', 'FW-TEST-002'] })
+      expect(await run({ 'a.test.ts': wrong })).toEqual({ category: 'code', ids: ['FW-TEST-002'] })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 
   test('selects tests of changed modules and their dependents', async () => {
