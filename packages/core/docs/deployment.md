@@ -135,7 +135,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used only to listen for notifications (real-time channels between processes, immediate start of jobs) |
 | `REDIS_URL` | with Redis, Valkey or KiviDB | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |
-| `FELLOW_CACHE=postgres` | several web instances | Cache and rate limits shared through your database (the default, `memory`, is per process). `redis` uses a server that speaks that protocol (Redis, Valkey, KiviDB) instead |
+| `FELLOW_CACHE=postgres` | several web instances | Cache, rate limits and single sign-on attempts shared through your database (the default, `memory`, is per process: a login that starts in one and returns to another fails). `redis` uses a server that speaks that protocol (Redis, Valkey, KiviDB) instead |
 | `FELLOW_BROADCAST` | optional | Real-time channels across instances and workers: `postgres` (default with `DATABASE_URL`), `redis` (Redis, Valkey, KiviDB) or `memory` |
 | `FELLOW_STORAGE=s3` | several instances | Object storage instead of `FELLOW_STORAGE_PATH` on local disk. With the local disk, `storage.temporaryUrl` links are served by the instance that has the file, so several web instances need S3 or one shared volume |
 | `FELLOW_TRUST_PROXY` | behind a proxy | Number of reverse proxies in front of the server (`true` is one; `2` for a CDN in front of nginx). The client IP (rate limits, audit) is read from the right of `X-Forwarded-For`. Set it to the proxies **every** request passes through: a larger number lets clients that reach the server around a proxy choose their IP |
@@ -153,6 +153,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`. Fellow automatically retries
    PostgreSQL `0A000` (`cached plan must not change result type`) if a running instance holds a cached `SELECT *` plan
    during a live `ADD COLUMN` migration, though listing explicit columns in queries remains best practice for zero-downtime rollouts.
-4. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
-5. At least one `fellow work` process; `fellow queue:status` shows live workers.
-6. Scheduled `fellow backup` with `fellow backup:verify`. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.
+4. HSTS and a Content-Security-Policy (`fellow docs routes`, "HSTS and Content-Security-Policy"): Fellow does not send them by default.
+5. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
+6. At least one `fellow work` process; `fellow queue:status` shows live workers.
+7. Scheduled `fellow backup` with `fellow backup:verify`. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.

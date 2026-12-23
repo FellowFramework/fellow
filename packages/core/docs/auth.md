@@ -44,6 +44,9 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   },
   ```
 
+  With more than one web process, share the cache (`FELLOW_CACHE=postgres` or `redis`): the attempt lives there, and in the
+  default `memory` a callback that reaches another process is refused as unknown, with the same `auth.oidc_state_invalid`.
+
   When the provider cannot be reached both methods throw `503 auth.idp_unavailable`; nothing is remembered, so the next
   attempt works as soon as the provider is back, and a callback that hit the outage can be reloaded.
   Use `redirect(url.href)` in login/callback routes (see `fellow docs routes`), map the claims to a user, then call `startSession`.

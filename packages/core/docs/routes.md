@@ -161,6 +161,39 @@ export default defineApp({
 `frameAncestors` also accepts `'none'` (`x-frame-options: DENY` + `frame-ancestors 'none'`) and `'self'` (`SAMEORIGIN` +
 `frame-ancestors 'self'`); `security.headers` overrides or removes (`false`) individual headers.
 
+### HSTS and Content-Security-Policy
+
+Fellow sends neither by default, because both can lock people out: HSTS makes browsers refuse plain HTTP for as long as
+it says, and a policy blocks every script, image or connection it does not name. Turn them on in production:
+
+```ts
+const csp = [
+  "default-src 'self'", // connections (API, real-time channels), fonts and frames
+  "script-src 'self'", // stops injected scripts: pages carry their data as JSON, never as inline code
+  "style-src 'self' 'unsafe-inline'", // `style` attributes and transitions of components
+  "img-src 'self' data:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join('; ')
+
+export default defineApp({
+  security: {
+    frameAncestors: 'self', // added to the policy
+    headers:
+      process.env.NODE_ENV === 'production'
+        ? { 'strict-transport-security': 'max-age=31536000', 'content-security-policy': csp }
+        : {}, // `fellow dev` reloads through inline scripts
+  },
+})
+```
+
+The pages of the `saas` template render under this policy with no violation. Add the hosts your pages use: object storage
+in `img-src`, an analytics script in `script-src` and `connect-src`, a single sign-on page in `form-action` when a form
+submits to a route that redirects there. To try a policy without blocking anything, send it as
+`content-security-policy-report-only` first and watch the browser console. Start HSTS with a short `max-age` (`300`),
+and add `includeSubDomains` only when every subdomain answers over HTTPS.
+
 ## Serving OpenAPI 3.2.1 in production (`/__fellow/openapi.json`)
 
 The build generates the OpenAPI 3.2.1 contract from your route contracts and bundles it into `.output/` (and compiled

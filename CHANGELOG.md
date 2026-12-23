@@ -30,6 +30,11 @@ Security fix for applications that sign people in with `createOidcClient`: upgra
 - **Tests can read binary responses**: `bytes` next to `body` in the result of `app.call()` and `app.request()`.
 - **`createOidcClient` recovers after a provider outage.** The promise of a failed discovery was kept, so one login attempt while the provider was down broke single sign-on until the process restarted. Discovery is retried on the next login, and an unreachable provider answers `503 auth.idp_unavailable`, as in `jwksBearer` and `userinfoBearer`.
 
+### Documentation
+
+- `routes.md` has a Content-Security-Policy and HSTS that work with Fellow pages, tried in a browser on the compiled `saas` template, and the production checklist asks for them.
+- `auth.md` and `deployment.md` say that single sign-on with more than one web process needs a shared cache.
+
 ## 1.0.0-alpha.58 (2026-12-22)
 
 Corrects what the framework says about itself: semantic search has shipped since 1.0.0-alpha.54 but was still listed as missing.
