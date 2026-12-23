@@ -203,8 +203,9 @@ const TOKEN_REJECTION_CODES = new Set([
   'ERR_JWKS_MULTIPLE_MATCHING_KEYS',
 ])
 
-const idpUnavailable = (cause?: unknown) =>
-  new FellowError('auth.idp_unavailable', 'The identity provider could not be reached to verify the token.', { status: 503, cause })
+/** Shared with `createOidcClient`; not part of the public API. */
+export const idpUnavailable = (cause?: unknown) =>
+  new FellowError('auth.idp_unavailable', 'The identity provider could not be reached.', { status: 503, cause })
 
 function assertHttpUrl(raw: string, label: string, allowInsecure: boolean): URL {
   let url: URL

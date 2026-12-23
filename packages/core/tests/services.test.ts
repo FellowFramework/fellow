@@ -19,6 +19,7 @@ import {
   memoryChannel,
   memoryStore,
   notify,
+  redirect,
   registerApp,
   resetApp,
   resetEnv,
@@ -292,13 +293,13 @@ describe.skipIf(!enabled)('factories', () => {
 })
 
 describe('OpenID Connect', () => {
-  test('authorization code + PKCE against a provider; state is single-use', async () => {
+  /** A provider with discovery, keys and token endpoint. `code` is whatever the test registers for a nonce and challenge. */
+  async function startProvider(port = 0) {
     const { privateKey, publicKey } = await generateKeyPair('RS256')
     const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
-    let nonce = ''
-    let challenge = ''
+    const grants = new Map<string, { nonce: string; challenge: string }>()
     const server: Bun.Server<undefined> = Bun.serve({
-      port: 0,
+      port,
       async fetch(request): Promise<Response> {
         const url = new URL(request.url)
         const issuer: string = `http://localhost:${server.port}`
@@ -316,10 +317,10 @@ describe('OpenID Connect', () => {
         if (url.pathname === '/jwks') return Response.json({ keys: [jwk] })
         if (url.pathname === '/token') {
           const form = new URLSearchParams(await request.text())
-          const verifier = form.get('code_verifier')!
-          const digest = Buffer.from(new Bun.CryptoHasher('sha256').update(verifier).digest()).toString('base64url')
-          if (form.get('code') !== 'the-code' || digest !== challenge) return Response.json({ error: 'invalid_grant' }, { status: 400 })
-          const idToken = await new SignJWT({ nonce, email: 'ana@idp.test' })
+          const grant = grants.get(form.get('code')!)
+          const digest = Buffer.from(new Bun.CryptoHasher('sha256').update(form.get('code_verifier')!).digest()).toString('base64url')
+          if (!grant || digest !== grant.challenge) return Response.json({ error: 'invalid_grant' }, { status: 400 })
+          const idToken = await new SignJWT({ nonce: grant.nonce, email: 'ana@idp.test' })
             .setProtectedHeader({ alg: 'RS256', kid: 'k1' })
             .setIssuer(issuer)
             .setAudience('fellow-app')
@@ -332,27 +333,176 @@ describe('OpenID Connect', () => {
         return new Response('not found', { status: 404 })
       },
     })
+    return {
+      port: server.port!,
+      issuer: `http://localhost:${server.port}`,
+      /** The person signs in at the provider: returns the query string of the callback. */
+      signIn(authorize: URL): string {
+        const code = crypto.randomUUID()
+        grants.set(code, { nonce: authorize.searchParams.get('nonce')!, challenge: authorize.searchParams.get('code_challenge')! })
+        return `?code=${code}&state=${authorize.searchParams.get('state')}`
+      },
+      stop: () => server.stop(true),
+    }
+  }
+
+  const clientFor = (issuer: string) =>
+    createOidcClient({ issuer, clientId: 'fellow-app', clientSecret: 'secret', redirectUri: 'http://app.test/callback', allowInsecureRequests: true })
+
+  /** Login and callback routes, and a browser that keeps cookies between them. */
+  function appFor(oidc: ReturnType<typeof createOidcClient>, origin = 'http://app.test') {
+    const login = defineRoute({
+      id: 'notes.oidc.start',
+      method: 'GET',
+      path: '/login',
+      output: z.null(),
+      status: 302,
+      access: 'public',
+      tenant: 'none',
+      handler: async () => redirect((await oidc.authorizationUrl()).href),
+    })
+    const callback = defineRoute({
+      id: 'notes.oidc.complete',
+      method: 'GET',
+      path: '/callback',
+      output: z.object({ sub: z.string() }),
+      access: 'public',
+      tenant: 'none',
+      handler: async ({ request }) => ({ sub: (await oidc.callback(request.url)).sub }),
+    })
+    return () => {
+      const jar = new Map<string, string>()
+      const send = async (contract: typeof login.contract | typeof callback.contract, path: string) => {
+        const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ')
+        const response = await executeRoute(contract, new Request(`${origin}${path}`, { headers: cookie ? { cookie } : {} }), { identity: null })
+        for (const line of response.headers.getSetCookie()) {
+          const [name, value] = line.split(';')[0]!.split('=') as [string, string]
+          if (/max-age=0/i.test(line)) jar.delete(name)
+          else jar.set(name, value)
+        }
+        return response
+      }
+      return {
+        jar,
+        start: async () => {
+          const response = await send(login.contract, '/login')
+          return { response, authorize: new URL(response.headers.get('location') ?? 'http://none.test') }
+        },
+        complete: (query: string) => send(callback.contract, `/callback${query}`),
+      }
+    }
+  }
+
+  const errorCode = async (response: Response) => ((await response.json()) as { error: { code: string } }).error.code
+
+  test('authorization code + PKCE against a provider; state is single-use', async () => {
+    const provider = await startProvider()
     try {
-      const oidc = createOidcClient({
-        issuer: `http://localhost:${server.port}`,
-        clientId: 'fellow-app',
-        clientSecret: 'secret',
-        redirectUri: 'http://app.test/callback',
-        allowInsecureRequests: true,
-      })
+      const oidc = clientFor(provider.issuer)
       const authorize = await oidc.authorizationUrl()
       expect(authorize.searchParams.get('code_challenge_method')).toBe('S256')
-      nonce = authorize.searchParams.get('nonce')!
-      challenge = authorize.searchParams.get('code_challenge')!
-      const state = authorize.searchParams.get('state')!
-      const callback = `http://app.test/callback?code=the-code&state=${state}`
+      const callback = `http://app.test/callback${provider.signIn(authorize)}`
 
       const claims = await oidc.callback(callback)
       expect(claims).toMatchObject({ sub: 'idp-ana', email: 'ana@idp.test' })
       await expect(oidc.callback(callback)).rejects.toMatchObject({ code: 'auth.oidc_state_invalid' })
       await expect(oidc.callback('http://app.test/callback?code=x&state=forged')).rejects.toMatchObject({ code: 'auth.oidc_state_invalid' })
     } finally {
-      server.stop(true)
+      provider.stop()
+    }
+  })
+
+  test('a login only finishes in the browser that started it', async () => {
+    const provider = await startProvider()
+    try {
+      const browser = appFor(clientFor(provider.issuer))
+      const attacker = browser()
+      const victim = browser()
+      const { response, authorize } = await attacker.start()
+      const cookie = response.headers.get('set-cookie')!
+      expect(cookie).toMatch(/^fellow_oidc_[0-9a-f]{16}=[\w-]{43}; Path=\/; Max-Age=600; HttpOnly; SameSite=Lax$/)
+      // Neither the cookie nor what it proves can be read from the address.
+      expect(authorize.href).not.toContain([...attacker.jar.values()][0]!)
+      const query = provider.signIn(authorize)
+
+      // The link prepared by the attacker, opened with no cookie, with a login of its own, and with a made-up secret.
+      const refused = await victim.complete(query)
+      expect([refused.status, await errorCode(refused)]).toEqual([400, 'auth.oidc_state_invalid'])
+      await victim.start()
+      expect((await victim.complete(query)).status).toBe(400)
+      victim.jar.set([...attacker.jar.keys()][0]!, 'x'.repeat(43))
+      expect((await victim.complete(query)).status).toBe(400)
+
+      // A refusal does not spend the attempt: whoever started it still finishes, once, and the cookie goes away.
+      const done = await attacker.complete(query)
+      expect([done.status, await done.json()]).toEqual([200, { sub: 'idp-ana' }])
+      expect(attacker.jar.size).toBe(0)
+      expect((await attacker.complete(query)).status).toBe(400)
+    } finally {
+      provider.stop()
+    }
+  })
+
+  test('two tabs sign in at once; over HTTPS the cookie is __Host- and an unprefixed one is ignored', async () => {
+    const provider = await startProvider()
+    try {
+      const tabs = appFor(clientFor(provider.issuer))()
+      const first = await tabs.start()
+      const second = await tabs.start()
+      expect((await tabs.complete(provider.signIn(first.authorize))).status).toBe(200)
+      expect((await tabs.complete(provider.signIn(second.authorize))).status).toBe(200)
+
+      const secure = appFor(clientFor(provider.issuer), 'https://app.test')()
+      const { response, authorize } = await secure.start()
+      expect(response.headers.get('set-cookie')).toMatch(/^__Host-fellow_oidc_[^;]+; Path=\/; Max-Age=600; HttpOnly; Secure; SameSite=Lax$/)
+      const [name, value] = [...secure.jar][0]!
+      secure.jar.clear()
+      secure.jar.set(name.replace('__Host-', ''), value) // what a sibling subdomain could plant
+      const query = provider.signIn(authorize)
+      expect((await secure.complete(query)).status).toBe(400)
+      secure.jar.set(name, value)
+      expect((await secure.complete(query)).status).toBe(200)
+    } finally {
+      provider.stop()
+    }
+  })
+
+  test('a login started outside a request is refused by a callback route', async () => {
+    const provider = await startProvider()
+    try {
+      const oidc = clientFor(provider.issuer)
+      const query = provider.signIn(await oidc.authorizationUrl())
+      const refused = await appFor(oidc)().complete(query)
+      expect([refused.status, await errorCode(refused)]).toEqual([400, 'auth.oidc_state_invalid'])
+      // And one started in a request does not finish outside it.
+      const { authorize } = await appFor(oidc)().start()
+      await expect(oidc.callback(`http://app.test/callback${provider.signIn(authorize)}`)).rejects.toMatchObject({ code: 'auth.oidc_state_invalid' })
+    } finally {
+      provider.stop()
+    }
+  })
+
+  test('the same client recovers when the provider comes back, on the way out and on the way back', async () => {
+    const reserved = await startProvider()
+    const { port, issuer } = reserved
+    reserved.stop()
+    const oidc = clientFor(issuer)
+    const browser = appFor(oidc)()
+    const down = await browser.start()
+    expect([down.response.status, await errorCode(down.response)]).toEqual([503, 'auth.idp_unavailable'])
+
+    const provider = await startProvider(port)
+    try {
+      const { authorize } = await browser.start()
+      const query = provider.signIn(authorize)
+      // Another process receives the callback while the provider is unreachable: nothing is spent, a reload finishes.
+      const other = clientFor('http://localhost:1')
+      const elsewhere = appFor(other)()
+      for (const [name, value] of browser.jar) elsewhere.jar.set(name, value)
+      expect((await elsewhere.complete(query)).status).toBe(503)
+      expect((await browser.complete(query)).status).toBe(200)
+    } finally {
+      provider.stop()
     }
   })
 })

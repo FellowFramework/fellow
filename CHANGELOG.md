@@ -3,6 +3,18 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-alpha.59 (unreleased)
+
+Security fix for applications that sign people in with `createOidcClient`: upgrade, then read the notes in `upgrading.md`.
+
+### Security
+
+- **`createOidcClient` binds each login to the browser that started it.** State, nonce and PKCE proved that the application had started the login, not that this browser had: a callback link prepared by someone else signed the person who opened it in to the other account (login CSRF). `authorizationUrl()` now sets a per-attempt `HttpOnly`, `SameSite=Lax` cookie (`__Host-` over HTTPS) holding a random secret, only its SHA-256 is stored with the attempt, and `callback()` / `exchange()` refuse any other browser with `400 auth.oidc_state_invalid` without spending the attempt. `createEdgeAuth` already did this and is unchanged.
+
+### Fixed
+
+- **`createOidcClient` recovers after a provider outage.** The promise of a failed discovery was kept, so one login attempt while the provider was down broke single sign-on until the process restarted. Discovery is retried on the next login, and an unreachable provider answers `503 auth.idp_unavailable`, as in `jwksBearer` and `userinfoBearer`.
+
 ## 1.0.0-alpha.58 (2026-12-22)
 
 Corrects what the framework says about itself: semantic search has shipped since 1.0.0-alpha.54 but was still listed as missing.

@@ -23,6 +23,29 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   and merges those claims (e.g. `email`, `name`, organization claims) with the verified ID token claims while preserving `sub`.
   Both `callback(url)` and `exchange(url)` reconstruct the callback URL from `redirectUri` plus the incoming query parameters,
   so HTTPS reverse proxies that terminate TLS never cause `http://` `redirect_uri` mismatches.
+  **The login finishes only in the browser that started it.** `authorizationUrl()` sets a short-lived `HttpOnly`,
+  `SameSite=Lax` cookie (`__Host-fellow_oidc_…` over HTTPS, one per attempt) on the current response, and the callback
+  refuses any other browser with `400 auth.oidc_state_invalid`; without it, a callback link prepared by someone else
+  would sign the victim in to the attacker's account. Two things follow: call both methods directly in route handlers
+  (not inside `runAsTenant`, a job or a script, where there is no response to carry the cookie), and start the login on
+  the same host as `redirectUri` (`localhost` and `127.0.0.1`, or `www.` and the bare domain, are different hosts). An
+  application served on several hosts (one domain per tenant, for example) sends the person to that host first:
+
+  ```ts
+  handler: async ({ request }) => {
+    const url = new URL(request.url)
+    const main = new URL(config().OIDC_REDIRECT_URI)
+    // `direct` marks the second pass, so a proxy that rewrites `Host` never causes a redirect loop.
+    if (request.headers.get('host') !== main.host && !url.searchParams.has('direct')) {
+      url.searchParams.set('direct', '1')
+      return redirect(`${main.origin}${url.pathname}${url.search}`)
+    }
+    return redirect((await getOidcClient().authorizationUrl()).href)
+  },
+  ```
+
+  When the provider cannot be reached both methods throw `503 auth.idp_unavailable`; nothing is remembered, so the next
+  attempt works as soon as the provider is back, and a callback that hit the outage can be reloaded.
   Use `redirect(url.href)` in login/callback routes (see `fellow docs routes`), map the claims to a user, then call `startSession`.
 - **Edge OAuth (Google & GitHub)**. `@fellowframework/core/edge` exports `createEdgeAuth` (pure Web Crypto + `fetch`,
   zero Bun/Node imports — runs identically in Cloudflare Workers and Bun) with PKCE S256 for Google and GitHub,
