@@ -131,7 +131,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
-| `NODE_ENV=production` | yes | Disables development tokens and verbose errors |
+| `NODE_ENV=production` | yes, in every process | Disables development tokens and verbose errors, and keeps undelivered messages out of the log. The ahead-of-time executable assumes it; `fellow work` runs from source and does not |
 | `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used only to listen for notifications (real-time channels between processes, immediate start of jobs) |
 | `REDIS_URL` | with Redis, Valkey or KiviDB | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |

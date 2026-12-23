@@ -34,6 +34,8 @@ Security fix for applications that sign people in with `createOidcClient`: upgra
 
 - `routes.md` has a Content-Security-Policy and HSTS that work with Fellow pages, tried in a browser on the compiled `saas` template, and the production checklist asks for them.
 - `auth.md` and `deployment.md` say that single sign-on with more than one web process needs a shared cache.
+- `deployment.md` says that `fellow work` needs `NODE_ENV=production` too: it runs from source, and without the variable it still writes undelivered messages to its log.
+- ADR 0047 (failures that passed unnoticed) and ADR 0048 (job queues per test process) record the decisions behind this version.
 
 ## 1.0.0-alpha.58 (2026-12-22)
 

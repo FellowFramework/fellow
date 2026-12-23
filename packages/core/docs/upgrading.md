@@ -55,6 +55,7 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
   - Production, and the channel was never configured: it fails with `notification.channel_not_configured` in the log
     instead of writing the message there. Before deploying, check that `SMTP_URL` (and the variable of each other
     channel in `app.ts`) is set. To keep a channel in the log on purpose, configure it with `logChannel()`.
+    `fellow work` needs `NODE_ENV=production` for this: without it, the worker still writes the message to its log.
 - **Test apps have job queues of their own.** `runJobs()` in a test no longer runs jobs that another process queued. A
   test that dispatches for a separate `fellow work`, or reads `fellow_jobs.queue` with SQL, passes
   `createTestApp({ sharedQueues: true })`.
