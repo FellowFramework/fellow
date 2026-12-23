@@ -46,6 +46,9 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
 - **`createOidcClient` recovers after a provider outage.** A failed discovery was remembered until the process
   restarted. It is now retried on the next login, and an unreachable provider is reported as `503 auth.idp_unavailable`
   instead of a generic `500` (or `401 auth.oidc_failed` on the callback).
+- **Security fix in request bodies:** a `multipart/form-data` body with many fields of the same name could hold the
+  process for over a minute. Upgrading is enough. A form may now carry at most 1000 fields and files; a route that
+  takes more sets `maxFormParts` next to `maxBodyBytes`, and the rest answer `413 request.too_many_parts`.
 
 ## 1.0.0-alpha.58
 

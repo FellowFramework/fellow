@@ -68,6 +68,8 @@ export interface BaseContract {
   idempotent?: boolean | IdempotencyOptions
   /** Maximum accepted request body in bytes. Default: 1 MiB for JSON/raw, 10 MiB for multipart. */
   maxBodyBytes?: number
+  /** Maximum fields and files in a multipart body. Default: 1000. More answers 413 `request.too_many_parts`. */
+  maxFormParts?: number
   errors?: string[]
 }
 
@@ -99,52 +101,77 @@ export function parseInput(schema: Schema | undefined, value: unknown, source: s
   return result.value
 }
 
-async function readRawBody(request: Request, limit?: number): Promise<{ rawText: string; buffer: ArrayBuffer }> {
-  const max = limit ?? 1024 * 1024
-  const declared = Number(request.headers.get('content-length') ?? 0)
-  if (declared > max) {
-    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+const bodyTooLarge = (max: number) => new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+
+/**
+ * Reads the whole body, stopping as soon as it passes `max`. A chunked body declares no length, so the header alone
+ * cannot refuse it: it is counted while it arrives, never held in memory first.
+ */
+async function readBytes(request: Request, max: number): Promise<Uint8Array<ArrayBuffer>> {
+  const declared = request.headers.get('content-length')
+  if (Number(declared ?? 0) > max) throw bodyTooLarge(max)
+  if (!request.body) return new Uint8Array()
+  if (declared !== null && !request.headers.has('transfer-encoding')) {
+    const bytes = new Uint8Array(await request.arrayBuffer())
+    if (bytes.byteLength > max) throw bodyTooLarge(max)
+    return bytes
   }
-  const buffer = await request.arrayBuffer()
-  if (buffer.byteLength > max) {
-    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  const chunks: Uint8Array[] = []
+  let size = 0
+  const reader = request.body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > max) {
+      await reader.cancel().catch(() => undefined)
+      throw bodyTooLarge(max)
+    }
+    chunks.push(value)
   }
-  return { rawText: new TextDecoder().decode(buffer), buffer }
+  return new Uint8Array(Bun.concatArrayBuffers(chunks))
 }
 
-async function readBody(request: Request, limit?: number): Promise<unknown> {
+async function readRawBody(request: Request, limit?: number): Promise<{ rawText: string; buffer: ArrayBuffer }> {
+  const bytes = await readBytes(request, limit ?? 1024 * 1024)
+  return { rawText: new TextDecoder().decode(bytes), buffer: bytes.buffer }
+}
+
+/** Far more than a form sends; a 10 MB body of empty parts carries almost 200,000. `maxFormParts` raises it for a route. */
+const MAX_FORM_PARTS = 1000
+
+async function readForm(request: Request, contentType: string, maxBytes: number, maxParts: number): Promise<Record<string, unknown>> {
+  const bytes = await readBytes(request, maxBytes)
+  const form = await new Response(bytes, { headers: { 'content-type': contentType } }).formData().catch(() => {
+    throw new FellowError('request.malformed_body', 'Request body is not valid multipart/form-data.', { status: 400 })
+  })
+  const fields = new Map<string, unknown>()
+  let parts = 0
+  for (const [key, value] of form.entries()) {
+    if (++parts > maxParts) throw new FellowError('request.too_many_parts', `Form has more than ${maxParts} fields and files.`, { status: 413, details: { maxParts } })
+    const current = fields.get(key)
+    // One array per name, appended in place: copying it for every part would take time with the square of their number.
+    if (Array.isArray(current)) current.push(value)
+    else fields.set(key, fields.has(key) ? [current, value] : value)
+  }
+  return Object.fromEntries(fields)
+}
+
+async function readBody(request: Request, limits: { maxBodyBytes?: number; maxFormParts?: number }): Promise<unknown> {
   const contentType = request.headers.get('content-type') ?? ''
-  const multipart = contentType.startsWith('multipart/form-data')
-  const max = limit ?? (multipart ? 10 * 1024 * 1024 : 1024 * 1024)
-  const declared = Number(request.headers.get('content-length') ?? 0)
-  if (declared > max) {
-    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
+  if (contentType.startsWith('multipart/form-data')) {
+    return readForm(request, contentType, limits.maxBodyBytes ?? 10 * 1024 * 1024, limits.maxFormParts ?? MAX_FORM_PARTS)
   }
-  if (multipart) {
-    const form = await request.formData().catch(() => {
-      throw new FellowError('request.malformed_body', 'Request body is not valid multipart/form-data.', { status: 400 })
-    })
-    const out: Record<string, unknown> = {}
-    let total = 0
-    for (const [key, value] of form.entries()) {
-      total += typeof value === 'string' ? value.length : (value as Blob).size
-      const current = out[key]
-      out[key] = current === undefined ? value : Array.isArray(current) ? [...current, value] : [current, value]
-    }
-    if (total > max) throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
-    return out
-  }
+  const max = limits.maxBodyBytes ?? 1024 * 1024
+  if (Number(request.headers.get('content-length') ?? 0) > max) throw bodyTooLarge(max)
   // No body at all: the schema decides (an optional body accepts it, a required one reports the field).
   if (!contentType && request.body === null) return undefined
   if (!contentType && request.headers.get('content-length') === '0') return undefined
   if (!JSON_CONTENT_TYPE.test(contentType)) {
     throw new FellowError('request.unsupported_media_type', 'Request body must be application/json or multipart/form-data.', { status: 415 })
   }
-  const text = await request.text()
+  const text = new TextDecoder().decode(await readBytes(request, max))
   if (text === '') return undefined
-  if (new TextEncoder().encode(text).byteLength > max) {
-    throw new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
-  }
   try {
     return JSON.parse(text)
   } catch {
@@ -284,7 +311,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
               parsedBody = parseInput(contract.input.body, json, 'body')
             }
           } else {
-            parsedBody = contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract.maxBodyBytes), 'body') : undefined
+            parsedBody = contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract), 'body') : undefined
           }
           const input = {
             params: parseInput(contract.input?.params, rawParams, 'params'),

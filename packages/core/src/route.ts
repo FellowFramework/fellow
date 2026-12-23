@@ -40,6 +40,8 @@ export interface RouteContract<
   /** Route middleware, run after global middleware. */
   middleware?: Middleware[]
   maxBodyBytes?: number
+  /** Maximum fields and files in a multipart body. Default: 1000. */
+  maxFormParts?: number
   /** Success status code. Defaults to 200. */
   status?: number
   /**

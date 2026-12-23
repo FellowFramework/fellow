@@ -223,6 +223,80 @@ describe('routes', () => {
     const tooBig = await executeRoute(upload.contract, new Request('http://x/api/files', { method: 'POST', body: big }), { identity: null })
     expect(tooBig.status).toBe(413)
   })
+
+  describe('bodies built to exhaust the server', () => {
+    const collect = (options: { maxBodyBytes?: number; maxFormParts?: number } = {}) =>
+      defineRoute({
+        id: 'notes.files.collect',
+        method: 'POST',
+        path: '/api/collect',
+        input: { body: z.record(z.string(), z.union([z.string(), z.array(z.string())])) },
+        output: z.record(z.string(), z.union([z.string(), z.array(z.string())])),
+        access: 'public',
+        tenant: 'none',
+        ...options,
+        handler: ({ input }) => input.body,
+      }).contract
+    const send = (contract: ReturnType<typeof collect>, init: RequestInit) => executeRoute(contract, new Request('http://x/api/collect', { method: 'POST', ...init }), { identity: null })
+    const form = (parts: [string, string][]) => {
+      const body = new FormData()
+      for (const [name, value] of parts) body.append(name, value)
+      return body
+    }
+    const repeated = (count: number) => form(Array.from({ length: count }, (_, index) => ['tag', String(index)]))
+
+    test('repeated fields keep their order, and a form past the part limit answers 413', async () => {
+      const tags = Array.from({ length: 1000 }, (_, index) => String(index))
+      expect(await (await send(collect(), { body: repeated(1000) })).json()).toEqual({ tag: tags })
+      const refused = await send(collect(), { body: repeated(1001) })
+      expect([refused.status, await refused.json()]).toEqual([413, { error: expect.objectContaining({ code: 'request.too_many_parts', details: { maxParts: 1000 } }) }])
+      expect((await send(collect({ maxFormParts: 1500 }), { body: repeated(1001) })).status).toBe(200)
+      expect((await send(collect({ maxFormParts: 2 }), { body: form([['a', '1'], ['b', '2'], ['c', '3']]) })).status).toBe(413)
+    })
+
+    test('a field named like an object member is only a field', async () => {
+      const response = await send(collect(), { body: form([['constructor', 'a'], ['toString', 'b'], ['toString', 'c']]) })
+      expect(await response.json()).toEqual({ constructor: 'a', toString: ['b', 'c'] } as never)
+    })
+
+    test('a body with no declared length is refused while it arrives, not after it is in memory', async () => {
+      const chunk = new TextEncoder().encode('x'.repeat(1024))
+      for (const type of ['application/json', 'multipart/form-data; boundary=b']) {
+        let pulled = 0
+        let cancelled = false
+        const body = new ReadableStream<Uint8Array>({
+          pull: (controller) => (++pulled > 10_000 ? controller.close() : controller.enqueue(chunk)),
+          cancel: () => void (cancelled = true),
+        })
+        const response = await send(collect({ maxBodyBytes: 8 * 1024 }), { body, headers: { 'content-type': type } })
+        expect([type, response.status]).toEqual([type, 413])
+        expect(pulled).toBeLessThan(20)
+        expect(cancelled).toBe(true)
+      }
+    })
+
+    test('a server refuses chunked uploads past the limit and keeps answering', async () => {
+      const contract = collect({ maxBodyBytes: 64 * 1024 })
+      const server = Bun.serve({ port: 0, fetch: (request) => executeRoute(contract, request, { identity: null }) })
+      try {
+        const chunked = (chunks: number) =>
+          fetch(server.url, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: (async function* () {
+              yield '{"a":"'
+              for (let index = 0; index < chunks; index++) yield 'x'.repeat(16 * 1024)
+              yield '"}'
+            })() as never,
+          }).then((response) => response.status, () => 'closed')
+        expect(await chunked(2)).toBe(200)
+        expect([413, 'closed']).toContain(await chunked(64))
+        expect(await chunked(2)).toBe(200)
+      } finally {
+        server.stop(true)
+      }
+    })
+  })
 })
 
 describe('policies', () => {

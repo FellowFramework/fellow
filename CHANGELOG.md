@@ -10,6 +10,8 @@ Security fix for applications that sign people in with `createOidcClient`: upgra
 ### Security
 
 - **`createOidcClient` binds each login to the browser that started it.** State, nonce and PKCE proved that the application had started the login, not that this browser had: a callback link prepared by someone else signed the person who opened it in to the other account (login CSRF). `authorizationUrl()` now sets a per-attempt `HttpOnly`, `SameSite=Lax` cookie (`__Host-` over HTTPS) holding a random secret, only its SHA-256 is stored with the attempt, and `callback()` / `exchange()` refuse any other browser with `400 auth.oidc_state_invalid` without spending the attempt. `createEdgeAuth` already did this and is unchanged.
+- **A form with many repeated fields no longer blocks the server.** The parts of a `multipart/form-data` body that share a name were copied into a new array for each part, so the time grew with the square of their number: a 10 MB body of empty parts held the process for over a minute, on every route with a body. They are now appended in place (11 ms for the same body), and a form with more than 1000 fields and files answers `413 request.too_many_parts` (`maxFormParts` on the route changes it).
+- **A body without a declared length stops at the limit.** A chunked upload past `maxBodyBytes` was read into memory in full before the 413. It is now counted while it arrives and refused at the limit.
 
 ### Fixed
 
