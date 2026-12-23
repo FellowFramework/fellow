@@ -5,7 +5,7 @@ import { getContext, hasPermission, runAsTenant, type Identity } from './context
 import { query as dbQuery, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { log, redact } from './logger'
-import { consumeQuota, defineQuota, type QuotaDefinition } from './quota'
+import { consumeQuota, defineQuota, recordQuotaUsage, type QuotaDefinition } from './quota'
 import { toJsonSchema, validate, type Schema } from './validation'
 
 export interface AiUsage {
@@ -138,6 +138,11 @@ export interface AiAgentConfig {
   timeoutMs?: number
   /** Automatically redact prompts, tool arguments and outputs in logs/audit. Default: true. */
   redact?: boolean
+  /**
+   * Keep the first 120 characters of the prompt (redacted) in the audit log. Default: false. The audit log cannot be
+   * edited or erased, and a prompt is often text of the person using the application.
+   */
+  auditPrompt?: boolean
   /** Fail over to the next provider when a model/endpoint returns HTTP 404 (e.g. unavailable model). Default: true. */
   failoverOnNotFound?: boolean
   /** TTL in seconds for the atomic replay lock preventing concurrent double-execution of approved tools. Default: 300. */
@@ -157,7 +162,7 @@ export interface AiRunOptions<TOutput = unknown> {
   claimApproval?: (key: string, ttlSeconds: number) => Promise<boolean>
   /** Optional schema to parse and validate the final text as structured JSON output. */
   output?: Schema<TOutput>
-  /** Optional custom quota check hook (used by tests without a database). */
+  /** Replaces the quota: called before the model with the estimated input. What the run really spent is in `result.usage`. */
   quotaCheck?: (input: { name: string; tenantId: string; limit: number; period: QuotaDefinition['period']; tokens: number }) => Promise<void> | void
   /** Optional audit hook override (used by tests without a database). */
   onAudit?: (entry: { action: string; outcome: AuditOutcome; data: Record<string, unknown> }) => Promise<void> | void
@@ -480,6 +485,26 @@ export function defineAgent(config: AiAgentConfig) {
     else await runAsTenant(tenantId, () => consumeQuota(quotaDef, tokens))
   }
 
+  /**
+   * Charges what the run spent beyond the reservation: answers, tool rounds and a longer input than estimated. It may
+   * pass the limit, and then the next run is refused. A paid answer is never lost because this failed.
+   */
+  const settleQuota = async (tenantId: string | null, reserved: number, usage: AiUsage, options: AiRunOptions) => {
+    const rest = usage.totalTokens - reserved
+    if (!quotaDef || !tenantId || options.quotaCheck || rest <= 0 || !process.env.DATABASE_URL) return
+    try {
+      if (getContext()?.tenantId === tenantId) await recordQuotaUsage(quotaDef, rest)
+      else await runAsTenant(tenantId, () => recordQuotaUsage(quotaDef, rest))
+    } catch (cause) {
+      log.warn('ai.quota_settle_failed', { agent: config.id, units: rest, error: cause instanceof Error ? cause.message : String(cause) })
+    }
+  }
+
+  const auditedPrompt = (prompt: string) => ({
+    promptChars: prompt.length,
+    ...(config.auditPrompt && { promptPreview: (shouldRedact ? String(redact(prompt)) : prompt).slice(0, 120) }),
+  })
+
   const callWithFailover = async (request: AiGenerateRequest): Promise<{ response: AiGenerateResponse; provider: AiProvider }> => {
     let lastError: unknown
     for (let i = 0; i < providers.length; i++) {
@@ -511,7 +536,7 @@ export function defineAgent(config: AiAgentConfig) {
       const ctx = getContext()
       const identity = options.identity ?? ctx?.identity ?? null
       const tenantId = options.tenantId ?? ctx?.tenantId ?? identity?.tenantId ?? null
-      const safePrompt = shouldRedact ? String(redact(prompt)) : prompt
+      const reserved = estimateTokens(`${config.system ?? ''}${prompt}`)
 
       const messages: AiMessage[] = [
         ...(config.system ? [{ role: 'system' as const, content: config.system }] : []),
@@ -525,12 +550,12 @@ export function defineAgent(config: AiAgentConfig) {
 
       try {
         // Reserve estimated input tokens up front so an exhausted tenant never triggers an LLM call.
-        await checkQuota(tenantId, estimateTokens(prompt), options)
+        await checkQuota(tenantId, reserved, options)
 
         for (steps = 1; steps <= maxSteps; steps++) {
           const { response, provider } = await callWithFailover({ messages, tools: toolSpecs })
           lastProvider = provider
-          const stepUsage = normalizeUsage(response.usage, estimateTokens(prompt), estimateTokens(response.text ?? ''))
+          const stepUsage = normalizeUsage(response.usage, reserved, estimateTokens(response.text ?? ''))
           usage.inputTokens += stepUsage.inputTokens
           usage.outputTokens += stepUsage.outputTokens
           usage.totalTokens += stepUsage.totalTokens
@@ -616,7 +641,7 @@ export function defineAgent(config: AiAgentConfig) {
         await emitAudit(
           'ai.run',
           'success',
-          { status: 'completed', promptPreview: safePrompt.slice(0, 120), provider: lastProvider.name, model: lastProvider.model, steps, toolCalls, usage, durationMs },
+          { status: 'completed', ...auditedPrompt(prompt), provider: lastProvider.name, model: lastProvider.model, steps, toolCalls, usage, durationMs },
           tenantId,
           options,
         )
@@ -652,6 +677,8 @@ export function defineAgent(config: AiAgentConfig) {
           model: lastProvider.model,
           details: cause instanceof FellowError ? cause.details : undefined,
         })
+      } finally {
+        await settleQuota(tenantId, reserved, usage, options)
       }
     },
     async *stream(prompt: string, options: AiRunOptions = {}): AsyncIterable<AiStreamEvent> {
@@ -659,7 +686,7 @@ export function defineAgent(config: AiAgentConfig) {
       const ctx = getContext()
       const identity = options.identity ?? ctx?.identity ?? null
       const tenantId = options.tenantId ?? ctx?.tenantId ?? identity?.tenantId ?? null
-      const safePrompt = shouldRedact ? String(redact(prompt)) : prompt
+      const reserved = estimateTokens(`${config.system ?? ''}${prompt}`)
       const messages: AiMessage[] = [
         ...(config.system ? [{ role: 'system' as const, content: config.system }] : []),
         { role: 'user', content: prompt },
@@ -675,7 +702,7 @@ export function defineAgent(config: AiAgentConfig) {
       options.signal?.addEventListener('abort', onAbort, { once: true })
 
       try {
-        await checkQuota(tenantId, estimateTokens(prompt), options)
+        await checkQuota(tenantId, reserved, options)
         let lastError: unknown
         for (let i = 0; i < providers.length; i++) {
           activeProvider = providers[i]!
@@ -704,7 +731,7 @@ export function defineAgent(config: AiAgentConfig) {
                 emittedText += response.text
                 yield { type: 'delta', text: response.text, provider: activeProvider.name, model: activeProvider.model }
               }
-              const stepUsage = normalizeUsage(response.usage, estimateTokens(prompt), estimateTokens(response.text ?? ''))
+              const stepUsage = normalizeUsage(response.usage, reserved, estimateTokens(response.text ?? ''))
               usage.inputTokens += stepUsage.inputTokens
               usage.outputTokens += stepUsage.outputTokens
               usage.totalTokens += stepUsage.totalTokens
@@ -728,7 +755,7 @@ export function defineAgent(config: AiAgentConfig) {
         }
         if (lastError) throw lastError
         if (usage.totalTokens === 0) {
-          const fallback = normalizeUsage(undefined, estimateTokens(prompt), estimateTokens(emittedText))
+          const fallback = normalizeUsage(undefined, reserved, estimateTokens(emittedText))
           usage.inputTokens = fallback.inputTokens
           usage.outputTokens = fallback.outputTokens
           usage.totalTokens = fallback.totalTokens
@@ -737,7 +764,7 @@ export function defineAgent(config: AiAgentConfig) {
         await emitAudit(
           'ai.run',
           'success',
-          { status: 'completed', stream: true, promptPreview: safePrompt.slice(0, 120), provider: activeProvider.name, model: activeProvider.model, usage, durationMs },
+          { status: 'completed', stream: true, ...auditedPrompt(prompt), provider: activeProvider.name, model: activeProvider.model, usage, durationMs },
           tenantId,
           options,
         )
@@ -759,6 +786,8 @@ export function defineAgent(config: AiAgentConfig) {
         }
       } finally {
         options.signal?.removeEventListener('abort', onAbort)
+        // A stream cut short never reports its usage, but what was emitted was paid for.
+        await settleQuota(tenantId, reserved, usage.totalTokens === 0 && emittedText ? normalizeUsage(undefined, reserved, estimateTokens(emittedText)) : usage, options)
       }
     },
   }

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, type Identity } from '../src'
+import { appendResponseHeader, configureLogger, defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, type Identity } from '../src'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -25,6 +25,32 @@ const route = defineRoute({
     if (input.body.text === 'missing') throw errors.notFound('notes.note.not_found')
     return { id: input.params.id, text: input.body.text, notify: input.query.notify, tenant: getContext()!.tenantId!, secret: 'never leaves' }
   },
+})
+
+test('a Response is sent by a route of another format and refused by a JSON route', async () => {
+  const lines: Record<string, unknown>[] = []
+  const get = (contract: Partial<Parameters<typeof defineRoute>[0]>) =>
+    executeRoute(defineRoute({ id: 'notes.files.show', method: 'GET', path: '/api/file', access: 'public', tenant: 'none', output: z.any(), handler: () => null, ...contract } as never).contract, new Request('http://x/api/file'), { identity: null })
+  const webp = () => new Response(new Uint8Array([1, 2, 3]), { status: 206, headers: { 'content-type': 'image/webp' } })
+
+  const image = await get({ contentType: 'image/png', output: z.instanceof(Response), handler: webp })
+  expect([image.status, image.headers.get('content-type'), image.headers.get('x-content-type-options'), [...new Uint8Array(await image.arrayBuffer())]]).toEqual([206, 'image/webp', 'nosniff', [1, 2, 3]])
+  const untyped = await get({ contentType: 'image/png', handler: () => new Response(new Uint8Array([1])) })
+  expect(untyped.headers.get('content-type')).toBe('image/png')
+
+  configureLogger({ write: (entry) => void lines.push(entry) })
+  try {
+    for (const contentType of [undefined, 'application/problem+json']) {
+      const refused = await get({ contentType, handler: webp })
+      expect([refused.status, ((await refused.json()) as { error: { code: string } }).error.code]).toEqual([500, 'contract.output_invalid'])
+    }
+    expect(JSON.stringify(lines)).toContain('declare `contentType`')
+  } finally {
+    configureLogger()
+  }
+
+  const csv = await get({ contentType: 'text/csv', output: z.string(), handler: () => (appendResponseHeader('content-disposition', 'attachment; filename="a.csv"'), 'a;b') })
+  expect([csv.headers.get('content-disposition'), await csv.text()]).toEqual(['attachment; filename="a.csv"', 'a;b'])
 })
 
 const call = (body: unknown, options: { identity?: Identity | null; headers?: Record<string, string>; url?: string } = {}) =>

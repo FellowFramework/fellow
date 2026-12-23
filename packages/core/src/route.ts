@@ -47,7 +47,8 @@ export interface RouteContract<
   /**
    * Custom response `Content-Type` for non-JSON routes (e.g. `'application/xml; charset=utf-8'` for `/sitemap.xml`
    * or `'text/plain; charset=utf-8'` for `/robots.txt`). Strings and `Uint8Array` outputs are written directly
-   * without JSON serialization, and `fellow openapi` emits this exact media type.
+   * without JSON serialization, and `fellow openapi` emits this exact media type. With a type that is not JSON the
+   * handler may also return a `Response` (`output: z.instanceof(Response)`), such as `toSseResponse()` of an AI agent.
    */
   contentType?: string
   /** Stable codes of the domain errors this route may return. */
@@ -111,6 +112,18 @@ export function executeRoute(contract: RouteContract, request: Request, options:
   return runPipeline(contract as BaseContract & RouteContract, request, options, {
     async run({ identity, input, rawBody, request: handlerRequest }) {
       const result = await contract.handler({ input: input as never, identity, request: handlerRequest, ...(rawBody !== undefined && { rawBody }) })
+      if ((result as unknown) instanceof Response) {
+        const ready = result as unknown as Response
+        // Only a route that declares another format may answer with a Response of its own (a stream, bytes): there is no
+        // schema to skip. Anywhere else its content would escape the contract, or be lost: `z.any()` turns it into `{}`.
+        if (contract.contentType && !contract.contentType.toLowerCase().includes('json')) {
+          if (!ready.headers.has('content-type')) ready.headers.set('content-type', contract.contentType)
+          return { response: ready }
+        }
+        throw new FellowError('contract.output_invalid', 'The operation returned a Response instead of its output.', {
+          cause: `Route "${contract.id}" returned a Response. Return the value of \`output\`; for another format (stream, image, CSV) declare \`contentType\` on the route; use redirect() for a redirect and appendResponseHeader() for headers.`,
+        })
+      }
       const output = validate(contract.output, result)
       if (!output.ok) {
         throw new FellowError('contract.output_invalid', 'The operation produced a response that violates its contract.', {

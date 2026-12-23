@@ -74,6 +74,17 @@ export async function consumeQuota(quota: QuotaDefinition, amount = 1): Promise<
   })
 }
 
+/**
+ * Records units that were already spent, even past the limit: what an operation really cost is known only after it ran.
+ * Nothing is refused here; the next `consumeQuota` is, once the count is over the limit.
+ */
+export async function recordQuotaUsage(quota: QuotaDefinition, amount: number): Promise<void> {
+  const tenantId = tenantOf()
+  await sql`
+    insert into fellow_quota_usage (tenant_id, quota, period, used) values (${tenantId}, ${quota.name}, ${periodKey(quota.period)}, ${amount})
+    on conflict (tenant_id, quota, period) do update set used = fellow_quota_usage.used + ${amount}, updated_at = now()`
+}
+
 /** Gives units back (e.g. a stored document was deleted, for `total` quotas). */
 export async function releaseQuota(quota: QuotaDefinition, amount = 1): Promise<void> {
   const tenantId = tenantOf()

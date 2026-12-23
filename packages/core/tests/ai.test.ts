@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { FellowError, configureCache, memoryStore, registerApp, resetApp, z } from '../src'
+import { FellowError, configureCache, defineQuota, defineRoute, executeRoute, memoryStore, quotaUsage, registerApp, resetApp, runAsTenant, z } from '../src'
+import { toJsonSchema } from '../src/validation'
 import { AiRunError, buildVectorSearchSql, createAiProvider, defineAgent, defineAiTool, openaiCompatibleProvider, toSseResponse, type AiStreamEvent } from '../src/ai'
 
 describe('@fellowframework/core/ai', () => {
@@ -351,6 +352,105 @@ describe('@fellowframework/core/ai', () => {
     } finally {
       streamServer.stop(true)
     }
+  })
+
+  test('a route streams an agent to the client while it answers, after the pipeline checks', async () => {
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const agent = defineAgent({
+      id: 'notes-assistant',
+      provider: createAiProvider({
+        name: 'p',
+        model: 'm',
+        generate: async () => ({ text: '' }),
+        async *stream() {
+          yield { type: 'delta', text: 'first' }
+          await gate
+          yield { type: 'delta', text: 'second' }
+        },
+      }),
+    })
+    const { contract } = defineRoute({
+      id: 'notes.assistant.stream',
+      method: 'POST',
+      path: '/api/assistant',
+      input: { body: z.object({ prompt: z.string().min(1) }) },
+      output: z.instanceof(Response),
+      contentType: 'text/event-stream',
+      access: 'public',
+      tenant: 'none',
+      handler: ({ input, request }) => {
+        const abortController = new AbortController()
+        return toSseResponse(agent.stream(input.body.prompt, { signal: abortController.signal }), request, { abortController })
+      },
+    })
+    const server = Bun.serve({ port: 0, fetch: (request) => executeRoute(contract, request, { identity: null }) })
+    try {
+      const post = (prompt: string) => fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ prompt }) })
+      expect((await post('')).status).toBe(422)
+      const response = await post('hi')
+      expect([response.status, response.headers.get('content-type')]).toEqual([200, expect.stringContaining('text/event-stream')])
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader()
+      let received = ''
+      while (!received.includes('first')) received += (await reader.read()).value
+      // The first piece arrived while the model was still answering.
+      expect(received).not.toContain('second')
+      release()
+      for (let part = await reader.read(); !part.done; part = await reader.read()) received += part.value
+      expect(received).toContain('second')
+      expect(received).toContain('"type":"done"')
+    } finally {
+      release()
+      server.stop(true)
+    }
+    expect(() => toJsonSchema(contract.output)).not.toThrow()
+  })
+
+  test('the audit entry has the length of the prompt, and its beginning only when asked', async () => {
+    const provider = createAiProvider({ name: 'p', model: 'm', generate: async () => ({ text: 'ok' }) })
+    const entries: Record<string, unknown>[] = []
+    const run = (auditPrompt?: boolean) => defineAgent({ id: 'a', provider, auditPrompt }).run('my neighbour is ill', { onAudit: ({ data }) => void entries.push(data) })
+    await run()
+    await run(true)
+    expect(entries[0]).toMatchObject({ promptChars: 19 })
+    expect(JSON.stringify(entries[0])).not.toContain('neighbour')
+    expect(entries[1]).toMatchObject({ promptChars: 19, promptPreview: 'my neighbour is ill' })
+  })
+
+  test.skipIf(!process.env.DATABASE_URL)('the quota is charged what the run spent: answers, tool rounds, failures and interrupted streams', async () => {
+    const tenantId = crypto.randomUUID()
+    const suffix = crypto.randomUUID().slice(0, 8)
+    const tool = defineAiTool({ name: 'notes.count', description: 'Counts', input: z.object({}), execute: async () => ({ count: 1 }) })
+    const answers = [
+      { text: '', toolCalls: [{ id: '1', name: 'notes.count', arguments: {} }], usage: { inputTokens: 40, outputTokens: 10, totalTokens: 50 } },
+      { text: 'done', usage: { inputTokens: 60, outputTokens: 20, totalTokens: 80 } },
+    ]
+    let step = 0
+    const agentWith = (id: string, provider: Parameters<typeof createAiProvider>[0], limit = 1000) => defineAgent({ id: `${id}-${suffix}`, provider, tools: [tool], quota: { limit, period: 'day' } })
+    const used = (id: string) => runAsTenant(tenantId, async () => (await quotaUsage(defineQuota({ name: `ai.tokens.${id}-${suffix}`, description: '', limit: 1000, period: 'day' }))).used)
+
+    const rounds = agentWith('rounds', { name: 'p', model: 'm', generate: async () => answers[step++]! }, 100)
+    await rounds.run('hello', { tenantId })
+    expect(await used('rounds')).toBe(130) // past the limit of 100: the answer was already paid for
+    await expect(rounds.run('hello', { tenantId })).rejects.toMatchObject({ code: 'quota.exceeded', status: 429 })
+    expect([step, await used('rounds')]).toEqual([2, 130])
+
+    step = 0
+    const failing = agentWith('failing', { name: 'p', model: 'm', generate: async () => (step++ === 0 ? answers[0]! : Promise.reject(new FellowError('ai.bad', 'bad', { status: 400 }))) })
+    await expect(failing.run('hello', { tenantId })).rejects.toMatchObject({ code: 'ai.bad' })
+    expect(await used('failing')).toBe(50)
+
+    const streaming = agentWith('streaming', {
+      name: 'p',
+      model: 'm',
+      generate: async () => ({ text: '' }),
+      async *stream() {
+        yield { type: 'delta', text: 'x'.repeat(400) }
+        yield { type: 'delta', text: 'never read' }
+      },
+    })
+    for await (const event of streaming.stream('hello', { tenantId })) if (event.type === 'delta') break
+    expect(await used('streaming')).toBe(102) // 2 estimated for "hello", 100 for what was emitted
   })
 
   test('buildVectorSearchSql validates identifiers and adds outer ORDER BY distance (pgvector#1089)', () => {

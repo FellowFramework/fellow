@@ -252,7 +252,7 @@ export {
 } from './tenants'
 export { audit, listAudit, pruneAudit, verifyAuditChain, type AuditEntry, type AuditInput, type AuditOutcome, type AuditVerification } from './audit'
 export { clearFlag, defineFlag, enabledFlags, isEnabled, listFlagDefinitions, listFlags, rolloutBucket, setFlag, type FlagDefinition } from './flags'
-export { consumeQuota, defineQuota, listQuotaDefinitions, quotaUsage, releaseQuota, type QuotaDefinition, type QuotaUsage } from './quota'
+export { consumeQuota, defineQuota, listQuotaDefinitions, quotaUsage, recordQuotaUsage, releaseQuota, type QuotaDefinition, type QuotaUsage } from './quota'
 export { isPrivateAddress, safeFetch, type SafeFetchOptions } from './net'
 export {
   activateModule,

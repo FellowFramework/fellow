@@ -3,10 +3,10 @@
 `@fellowframework/core/ai` provides a minimal, dependency-free runtime for running AI agents *inside* a multi-tenant Fellow application with security built in from the start:
 
 - **Provider failover:** pass an array of providers (`[primary, backup]`); transient `429`, `5xx`, timeout, network errors, and `404` unavailable-model responses (`failoverOnNotFound`, default `true`) fall through automatically while other `4xx` client errors fail fast.
-- **Per-tenant token budgets:** set `quota: { limit, period }` (`'day' | 'month' | 'total'`) to enforce limits through `fellow_quotas` *before* calling any LLM provider.
+- **Per-tenant token budgets:** set `quota: { limit, period }` (`'day' | 'month' | 'total'`) to enforce limits through `fellow_quotas`. The estimated input (system message and prompt) is reserved *before* calling any LLM provider, and what the run really spent beyond it (answers, tool rounds) is charged when it ends, also when it fails or is interrupted. The run that crosses the limit finishes; the next one answers `429 quota.exceeded`.
 - **Cost & partial usage tracking:** `usage` keeps provider-reported `cost` and `raw` payload (e.g. OpenRouter `usage.cost`); failed multi-step runs throw `AiRunError` carrying the partial `usage` and `steps` already spent.
 - **Automatic PII/secret redaction:** prompts, tool arguments and tool outputs pass through Fellow's `redact()` (respecting `redactKeys` in `app.ts`) before hitting logs or audit rows.
-- **Hash-chained audit trail:** every run (`ai.run`) and tool execution (`ai.tool`) records model, provider, token usage, latency and outcome in `fellow_audit_log` (numeric `inputTokens`/`outputTokens`/`totalTokens`/`cost` counters are preserved for `/__fellow/ops` aggregation while string secrets remain redacted).
+- **Hash-chained audit trail:** every run (`ai.run`) and tool execution (`ai.tool`) records model, provider, token usage, latency and outcome in `fellow_audit_log` (numeric `inputTokens`/`outputTokens`/`totalTokens`/`cost` counters are preserved for `/__fellow/ops` aggregation while string secrets remain redacted). The prompt itself is not recorded, only its length (`promptChars`): the audit log cannot be erased. `auditPrompt: true` on the agent keeps its first 120 characters, redacted.
 - **Permission, approval & replay-lock gates on tools:** tools declare `permission`, `requiresApproval`, or `destructive`. Every tool forwards its Zod/Standard Schema JSON Schema to the model. Missing permissions throw `403`; sensitive tools pause with `status: 'awaiting-approval'` and a SHA-256 `digest`; once approved, an atomic tenant-scoped lock (`cache.add`, configurable via `approvalLockTtlSeconds`) rejects concurrent replays with `409 ai.approval_already_used`.
 - **Structured output validation:** pass `output: z.object(...)` to `agent.run()` to parse JSON (stripping optional markdown fences), validate it with Fellow's schema validator, and return typed `result.data`.
 - **Streaming SSE (`agent.stream` + `toSseResponse`):** streams deltas with `stream_options: { include_usage: true }`, fails over before the first emitted token, aborts upstream `fetch()` when the client disconnects, disables Bun's 10 s idle timeout, and sends `: ping` heartbeats. Consume it in Vue or React with `useAiStream` from `@fellowframework/vue/ai` or `@fellowframework/react/ai` (supports POST, CSRF tokens, and `stop()`).
@@ -63,6 +63,34 @@ if (result.status === 'awaiting-approval') {
   // Show result.pendingApproval to a human, then rerun with approvedTools: [result.pendingApproval.tool]
 }
 ```
+
+## Streaming to the browser
+
+A route streams when it declares `contentType: 'text/event-stream'` and returns the `Response` of `toSseResponse()`. The
+request goes through authentication, tenant, CSRF and input validation like any other:
+
+```ts
+import { defineRoute, z } from '@fellowframework/core'
+import { toSseResponse } from '@fellowframework/core/ai'
+import { assistant } from '../services/assistant'
+
+export default defineRoute({
+  id: 'records.assistant.stream',
+  method: 'POST',
+  path: '/api/records/assistant',
+  input: { body: z.object({ prompt: z.string().min(1).max(4000) }) },
+  output: z.instanceof(Response),
+  contentType: 'text/event-stream',
+  access: { permission: 'records.document.read' },
+  tenant: 'required',
+  handler: ({ input, request }) => {
+    const abortController = new AbortController()
+    return toSseResponse(assistant.stream(input.body.prompt, { signal: abortController.signal }), request, { abortController })
+  },
+})
+```
+
+Read it with `useAiStream('/api/records/assistant')` (`fellow docs vue`, `fellow docs react`).
 
 ## FAQ
 

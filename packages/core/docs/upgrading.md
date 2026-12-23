@@ -58,6 +58,11 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
 - **Test apps have job queues of their own.** `runJobs()` in a test no longer runs jobs that another process queued. A
   test that dispatches for a separate `fellow work`, or reads `fellow_jobs.queue` with SQL, passes
   `createTestApp({ sharedQueues: true })`.
+- **AI agents:** quotas now charge the answer, the tool rounds and the system message, so the same limit lasts less:
+  review `quota.limit`. Remove code of your own that called `consumeQuota` with the rest after `agent.run()`, or it is
+  counted twice. The audit log keeps `promptChars` instead of `promptPreview`; set `auditPrompt: true` to keep both.
+- **A route handler that returns a `Response` answers 500** instead of `200 {}`, unless the route declares a
+  `contentType` that is not JSON, and then the `Response` is sent (`fellow docs routes`, "Streams and images").
 
 ## 1.0.0-alpha.58
 
