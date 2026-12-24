@@ -52,7 +52,16 @@ type Samples = Record<string, number[]>
 const pinned = (cpus: string | undefined, command: string[]) => (cpus ? ['taskset', '-c', cpus, ...command] : command)
 const median = (list: number[]) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)] ?? Number.NaN
 let nextPort = 3940
-const freePort = () => nextPort++
+/** The next port nobody listens on: another program of this computer may hold any of them. */
+function freePort(): number {
+  for (;;) {
+    const port = nextPort++
+    try {
+      Bun.listen({ hostname: '0.0.0.0', port, socket: { data() {} } }).stop(true)
+      return port
+    } catch {}
+  }
+}
 
 function version(root: string): Version {
   const { version: name } = JSON.parse(readFileSync(join(root, 'packages/core/package.json'), 'utf8')) as { version: string }
@@ -70,14 +79,30 @@ function fellow(target: Version, ...args: string[]): any {
   return result.data
 }
 
-async function answers(url: string, started: number, expected?: string): Promise<number> {
+interface Server { process: Bun.Subprocess; log: string }
+
+/** A server whose errors go to a file: when it does not answer, they say why. */
+function serve(command: string[], cwd: string, port: number, extra: Record<string, string> = {}): Server {
+  const log = join(logs, `${port}.log`)
+  return { log, process: Bun.spawn(command, { cwd, env: { ...env, ...extra, PORT: String(port) }, stdout: 'ignore', stderr: Bun.file(log) }) }
+}
+
+async function stop(server: Server): Promise<void> {
+  server.process.kill()
+  await server.process.exited
+}
+
+async function answers(server: Server, url: string, started: number, expected?: string): Promise<number> {
   for (;;) {
     try {
       const response = await fetch(url)
       const body = await response.text()
       if (response.ok && (!expected || body.includes(expected))) return performance.now() - started
     } catch {}
-    if (performance.now() - started > 30_000) throw new Error(`${url} did not answer${expected ? ` with ${expected}` : ''}`)
+    const ended = server.process.exitCode ?? server.process.signalCode
+    if (performance.now() - started > 30_000 || ended !== null) {
+      throw new Error(`${url} did not answer${expected ? ` with ${expected}` : ''}${ended === null ? '' : ` (the server ended: ${ended})`}: ${readFileSync(server.log, 'utf8').trim().slice(-600) || 'it wrote no error'}`)
+    }
     await Bun.sleep(2)
   }
 }
@@ -123,36 +148,40 @@ async function measureProfile(target: Version, profile: string, token: string, r
     cpSync(join(target.app, '.output', profile), outside, { recursive: true })
     command = [join(outside, built.executable!.split('/').pop()!)]
   }
-  const start = (port: number) => Bun.spawn(pinned(values['server-cpus'], command), { cwd: outside, env: { ...env, NODE_ENV: 'production', PORT: String(port) }, stdout: 'ignore', stderr: 'ignore' })
+  const start = (port: number) => serve(pinned(values['server-cpus'], command), outside, port, { NODE_ENV: 'production' })
   try {
     const starts: number[] = []
     for (let run = 0; run < STARTS; run++) {
       const port = freePort()
       const started = performance.now()
-      const child = start(port)
-      starts.push(await answers(`http://127.0.0.1:${port}/__fellow/health`, started))
-      child.kill()
-      await child.exited
+      const server = start(port)
+      try {
+        starts.push(await answers(server, `http://127.0.0.1:${port}/__fellow/health`, started))
+      } finally {
+        await stop(server)
+      }
     }
     record('startup, ms', median(starts))
 
     const port = freePort()
-    const child = start(port)
-    const base = `http://127.0.0.1:${port}`
-    await answers(`${base}/__fellow/health`, performance.now())
-    const page = await (await fetch(`${base}/login`)).text()
-    const asset = /\/_fellow\/[\w./-]+\.js/.exec(page)?.[0]
-    if (!asset) throw new Error('The login page has no script.')
-    await Bun.sleep(500)
-    record('memory idle, MB', memoryMb(child.pid))
-    for (const [name, path, auth] of [['health', '/__fellow/health'], ['listing with login and RLS', '/api/records/documents?limit=20', token], ['page', '/login'], ['static file', asset]] as const) {
-      const { perSecond, p99 } = await load(`${base}${path}`, auth)
-      record(`${name}, req/s`, perSecond)
-      record(`${name}, p99 ms`, p99)
+    const server = start(port)
+    try {
+      const base = `http://127.0.0.1:${port}`
+      await answers(server, `${base}/__fellow/health`, performance.now())
+      const page = await (await fetch(`${base}/login`)).text()
+      const asset = /\/_fellow\/[\w./-]+\.js/.exec(page)?.[0]
+      if (!asset) throw new Error('The login page has no script.')
+      await Bun.sleep(500)
+      record('memory idle, MB', memoryMb(server.process.pid))
+      for (const [name, path, auth] of [['health', '/__fellow/health'], ['listing with login and RLS', '/api/records/documents?limit=20', token], ['page', '/login'], ['static file', asset]] as const) {
+        const { perSecond, p99 } = await load(`${base}${path}`, auth)
+        record(`${name}, req/s`, perSecond)
+        record(`${name}, p99 ms`, p99)
+      }
+      record('memory after load, MB', memoryMb(server.process.pid))
+    } finally {
+      await stop(server)
     }
-    record('memory after load, MB', memoryMb(child.pid))
-    child.kill()
-    await child.exited
   } finally {
     rmSync(outside, { recursive: true, force: true })
   }
@@ -165,25 +194,24 @@ async function measureDev(target: Version, record: (measure: string, value: numb
   writeFileSync(file, route('round-0'))
   const port = freePort()
   const started = performance.now()
-  const child = Bun.spawn(pinned(values['server-cpus'], ['bun', join(target.root, 'packages/cli/src/bin.ts'), 'dev', '--port', String(port), '--cwd', target.app]), { cwd: target.app, env, stdout: 'ignore', stderr: 'ignore' })
+  const server = serve(pinned(values['server-cpus'], ['bun', join(target.root, 'packages/cli/src/bin.ts'), 'dev', '--port', String(port), '--cwd', target.app]), target.app, port)
   try {
-    record('start, ms', await answers(`http://localhost:${port}/login`, started))
+    record('start, ms', await answers(server, `http://localhost:${port}/login`, started))
     const url = `http://localhost:${port}/api/home/bench`
-    await answers(url, performance.now(), 'round-0')
+    await answers(server, url, performance.now(), 'round-0')
     const reloads: number[] = []
     for (let run = 1; run <= RELOADS; run++) {
       await Bun.sleep(300)
       const saved = performance.now()
       writeFileSync(file, route(`round-${run}`))
-      reloads.push(await answers(url, saved, `round-${run}`))
+      reloads.push(await answers(server, url, saved, `round-${run}`))
     }
     record('route reload, ms', median(reloads))
     // Right after a reload the previous code is still waiting for the garbage collector.
     await Bun.sleep(8000)
-    record('memory, MB', treeMemoryMb(child.pid))
+    record('memory, MB', treeMemoryMb(server.process.pid))
   } finally {
-    child.kill()
-    await child.exited
+    await stop(server)
     rmSync(file, { force: true })
   }
 }
@@ -199,14 +227,16 @@ async function seed(target: Version): Promise<string> {
     token = (fellow(target, 'token', '--tenant', id, '--expires', '12h', '--permission', 'records.document.create,records.document.read') as { token: string }).token
     fellow(target, 'build', '--profile', 'production')
     const port = freePort()
-    const child = Bun.spawn(['bun', join(target.app, '.output/server/index.mjs')], { cwd: target.app, env: { ...env, PORT: String(port) }, stdout: 'ignore', stderr: 'ignore' })
-    await answers(`http://127.0.0.1:${port}/__fellow/health`, performance.now())
-    for (let index = 0; index < DOCUMENTS; index++) {
-      const created = await fetch(`http://127.0.0.1:${port}/api/records/documents`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: `Document ${index}`, status: 'registered' }) })
-      if (created.status !== 201) throw new Error(`Seeding answered ${created.status}: ${await created.text()}`)
+    const server = serve(['bun', join(target.app, '.output/server/index.mjs')], target.app, port)
+    try {
+      await answers(server, `http://127.0.0.1:${port}/__fellow/health`, performance.now())
+      for (let index = 0; index < DOCUMENTS; index++) {
+        const created = await fetch(`http://127.0.0.1:${port}/api/records/documents`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: `Document ${index}`, status: 'registered' }) })
+        if (created.status !== 201) throw new Error(`Seeding answered ${created.status}: ${await created.text()}`)
+      }
+    } finally {
+      await stop(server)
     }
-    child.kill()
-    await child.exited
   }
   return token
 }
@@ -233,66 +263,92 @@ function chance(a: number[], b: number[]): number {
   return Math.min(1, (2 * orders.reduce((sum, count, u) => (u <= extreme ? sum + count : sum), 0)) / total)
 }
 
+const logs = mkdtempSync(join(tmpdir(), 'fellow-bench-logs-'))
 const versions = [...(values.against ? [version(resolve(values.against))] : []), version(resolve(import.meta.dir, '../..'))]
 const samples = new Map<Version, Samples>(versions.map((target) => [target, {}]))
+const at = new Date().toISOString()
+const directory = join(import.meta.dir, 'results')
+const file = join(directory, `${at.replace(/[:.]/g, '-')}.json`)
+
+/** The comparison of what was measured so far. */
+function compare() {
+  const [before, after] = versions.length === 2 ? [samples.get(versions[0]!)!, samples.get(versions[1]!)!] : [undefined, samples.get(versions[0]!)!]
+  return Object.entries(after).map(([measure, list]) => {
+    const value = median(list)
+    if (!before?.[measure]) return { measure, value, noise: noise(list) }
+    const reference = median(before[measure])
+    const change = (value - reference) / reference
+    const spread = Math.max(noise(list), noise(before[measure]))
+    const gain = HIGHER_IS_BETTER.test(measure) ? change : -change
+    const certain = chance(list, before[measure]) < 0.01
+    // One round says nothing about noise, so there is nothing to compare the difference with.
+    const verdict = list.length < 2 ? 'one round' : certain ? (gain > 0 ? 'better' : 'worse') : Math.abs(change) > spread ? `unclear, ${gain > 0 ? 'better' : 'worse'}` : 'same'
+    return { measure, before: reference, value, change, noise: spread, verdict }
+  })
+}
+
+/** Written after every round, so a run that stops halfway keeps what it measured. */
+function save(rounds: number) {
+  const rows = compare()
+  const report = {
+    at,
+    versions: versions.map((target) => target.name),
+    bun: Bun.version,
+    platform: `${process.platform}-${process.arch}`,
+    cpus: navigator.hardwareConcurrency,
+    pinned: { server: values['server-cpus'] ?? null, load: values['load-cpus'] ?? null },
+    rounds,
+    seconds: Number(values.seconds),
+    connections: Number(values.connections),
+    documentsPerTenant: DOCUMENTS,
+    rows,
+    samples: Object.fromEntries(versions.map((target) => [target.name, samples.get(target)])),
+  }
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(file, `${JSON.stringify(report, (_key, value) => (typeof value === 'number' ? Math.round(value * 1000) / 1000 : value), 2)}\n`)
+  return rows
+}
+
+let rows: ReturnType<typeof compare> = []
+let failure: unknown
 try {
   const token = await seed(versions[0]!)
   for (let round = 0; round < Number(values.rounds); round++) {
+    // Kept apart until every version went through the round: half a round would favour one of them.
+    const measured = new Map<Version, Record<string, number>>()
     // The order changes every round, so a machine that heats up or slows down does not favour one version.
     for (const target of round % 2 ? versions.toReversed() : versions) {
       console.error(`round ${round + 1}/${values.rounds}: ${target.name}`)
-      const record = (scope: string) => (measure: string, value: number) => {
-        const all = samples.get(target)!
-        ;(all[`${scope} · ${measure}`] ??= []).push(value)
-      }
+      const results: Record<string, number> = {}
+      measured.set(target, results)
+      const record = (scope: string) => (measure: string, value: number) => void (results[`${scope} · ${measure}`] = value)
       for (const profile of values.profiles.split(',')) await measureProfile(target, profile, token, record(profile))
       if (!values['no-dev']) await measureDev(target, record('dev'))
     }
+    for (const [target, all] of measured) for (const [measure, value] of Object.entries(all)) (samples.get(target)![measure] ??= []).push(value)
+    rows = save(round + 1)
   }
+} catch (cause) {
+  failure = cause
 } finally {
   for (const target of versions) rmSync(target.app, { recursive: true, force: true })
+  rmSync(logs, { recursive: true, force: true })
 }
-
-const [before, after] = versions.length === 2 ? [samples.get(versions[0]!)!, samples.get(versions[1]!)!] : [undefined, samples.get(versions[0]!)!]
-const rows = Object.entries(after).map(([measure, list]) => {
-  const value = median(list)
-  if (!before?.[measure]) return { measure, value, noise: noise(list) }
-  const reference = median(before[measure])
-  const change = (value - reference) / reference
-  const spread = Math.max(noise(list), noise(before[measure]))
-  const gain = HIGHER_IS_BETTER.test(measure) ? change : -change
-  const certain = chance(list, before[measure]) < 0.01
-  // One round says nothing about noise, so there is nothing to compare the difference with.
-  const verdict = list.length < 2 ? 'one round' : certain ? (gain > 0 ? 'better' : 'worse') : Math.abs(change) > spread ? `unclear, ${gain > 0 ? 'better' : 'worse'}` : 'same'
-  return { measure, before: reference, value, change, noise: spread, verdict }
-})
-const report = {
-  at: new Date().toISOString(),
-  versions: versions.map((target) => target.name),
-  bun: Bun.version,
-  platform: `${process.platform}-${process.arch}`,
-  cpus: navigator.hardwareConcurrency,
-  pinned: { server: values['server-cpus'] ?? null, load: values['load-cpus'] ?? null },
-  rounds: Number(values.rounds),
-  seconds: Number(values.seconds),
-  connections: Number(values.connections),
-  documentsPerTenant: DOCUMENTS,
-  rows,
-  samples: Object.fromEntries(versions.map((target) => [target.name, samples.get(target)])),
-}
-const directory = join(import.meta.dir, 'results')
-mkdirSync(directory, { recursive: true })
-const file = join(directory, `${report.at.replace(/[:.]/g, '-')}.json`)
-writeFileSync(file, `${JSON.stringify(report, (_key, value) => (typeof value === 'number' ? Math.round(value * 1000) / 1000 : value), 2)}\n`)
 
 const number = (value: number) => (value >= 1000 ? Math.round(value).toLocaleString('en-US') : value.toFixed(value >= 100 ? 0 : 1))
 const percent = (value: number) => `${value > 0 ? '+' : ''}${(value * 100).toFixed(1)}%`
-console.log(versions.length === 2 ? `| Measure | ${versions[0]!.name} | ${versions[1]!.name} | Change | Noise | |\n|---|---|---|---|---|---|` : `| Measure | ${versions[0]!.name} | Noise |\n|---|---|---|`)
-for (const row of rows) {
-  console.log(
-    row.verdict
-      ? `| ${row.measure} | ${number(row.before!)} | ${number(row.value)} | ${percent(row.change!)} | ${percent(row.noise).replace('+', '±')} | ${row.verdict} |`
-      : `| ${row.measure} | ${number(row.value)} | ${percent(row.noise).replace('+', '±')} |`,
-  )
+if (rows.length > 0) {
+  console.log(versions.length === 2 ? `| Measure | ${versions[0]!.name} | ${versions[1]!.name} | Change | Noise | |\n|---|---|---|---|---|---|` : `| Measure | ${versions[0]!.name} | Noise |\n|---|---|---|`)
+  for (const row of rows) {
+    console.log(
+      row.verdict
+        ? `| ${row.measure} | ${number(row.before!)} | ${number(row.value)} | ${percent(row.change!)} | ${percent(row.noise).replace('+', '±')} | ${row.verdict} |`
+        : `| ${row.measure} | ${number(row.value)} | ${percent(row.noise).replace('+', '±')} |`,
+    )
+  }
+  console.log(`\nResults: ${file}`)
 }
-console.log(`\nResults: ${file}`)
+if (failure) {
+  console.error(`Stopped before the end: ${failure instanceof Error ? failure.message : String(failure)}`)
+  process.exit(1)
+}
