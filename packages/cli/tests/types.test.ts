@@ -128,7 +128,7 @@ test('fellow inspect answers and exits (the compiler process is closed)', async 
   const result = JSON.parse(await new Response(child.stdout).text())
   expect(await child.exited).toBe(0)
   clearTimeout(timer)
-  expect(result.data.symbols[0]).toMatchObject({ name: 'listMovements', type: '(documentId: string) => Promise<Movement[]>' })
+  expect(result.data.symbols[0]).toMatchObject({ name: 'listMovements', type: '(documentId: string & $brand<"records.document">) => Promise<Movement[]>' })
   expect(result.data.symbols[0].references.length).toBeGreaterThan(0)
 
   const missing = Bun.spawn(['bun', bin, 'inspect', 'modules/nope.ts', '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe' })
