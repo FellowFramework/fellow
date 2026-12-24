@@ -4,8 +4,9 @@
  *
  *   DATABASE_URL=postgres://... bun benchmarks/profiles/run.ts [--profiles aot,production] [--rounds 5]
  *
- * With `--against <checkout>` it compares two versions of the framework, one round of each in turn, and says which
- * differences are larger than the noise between two rounds of the same version:
+ * With `--against <checkout>` it compares two versions of the framework, one round of each in turn. `better` and `worse`
+ * are differences that chance alone would give in less than 1% of the comparisons, which takes at least five rounds;
+ * `unclear` is larger than the noise between two rounds of the same version, but not that certain: run more rounds.
  *
  *   git worktree add ../fellow-before <tag> && (cd ../fellow-before && bun install && cd packages/ask && bun run build)
  *   DATABASE_URL=... bun benchmarks/profiles/run.ts --against ../fellow-before --server-cpus 0-3 --load-cpus 4-11
@@ -216,6 +217,21 @@ function noise(list: number[]): number {
   return pairs.length ? median(pairs) / median(list) : 0
 }
 
+/** The probability that rounds of one and the same version are ranked at least this far apart: exact Mann-Whitney test. */
+function chance(a: number[], b: number[]): number {
+  const wins = a.reduce((sum, x) => sum + b.filter((y) => x > y).length + b.filter((y) => x === y).length / 2, 0)
+  // orders[u]: in how many orders of all rounds `a` wins u of its comparisons with `b`.
+  let orders = [1]
+  for (let i = 1; i <= a.length; i++) {
+    const next = Array<number>(orders.length + b.length).fill(0)
+    for (let u = 0; u < next.length; u++) next[u] = (orders[u] ?? 0) - (orders[u - b.length - i] ?? 0) + (next[u - i] ?? 0)
+    orders = next
+  }
+  const extreme = Math.min(wins, a.length * b.length - wins)
+  const total = orders.reduce((sum, count) => sum + count, 0)
+  return Math.min(1, (2 * orders.reduce((sum, count, u) => (u <= extreme ? sum + count : sum), 0)) / total)
+}
+
 const versions = [...(values.against ? [version(resolve(values.against))] : []), version(resolve(import.meta.dir, '../..'))]
 const samples = new Map<Version, Samples>(versions.map((target) => [target, {}]))
 try {
@@ -244,8 +260,9 @@ const rows = Object.entries(after).map(([measure, list]) => {
   const change = (value - reference) / reference
   const spread = Math.max(noise(list), noise(before[measure]))
   const gain = HIGHER_IS_BETTER.test(measure) ? change : -change
+  const certain = chance(list, before[measure]) < 0.01
   // One round says nothing about noise, so there is nothing to compare the difference with.
-  const verdict = list.length < 2 ? 'one round' : Math.abs(change) <= spread ? 'same' : gain > 0 ? 'better' : 'worse'
+  const verdict = list.length < 2 ? 'one round' : certain ? (gain > 0 ? 'better' : 'worse') : Math.abs(change) > spread ? 'unclear' : 'same'
   return { measure, before: reference, value, change, noise: spread, verdict }
 })
 const report = {
