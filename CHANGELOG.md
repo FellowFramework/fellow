@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.2 (unreleased)
+## 1.0.0-beta.2 (2026-12-24)
 
 `fellow check` reads the whole system: the queries of the code against the database, and what each route reaches ([ADR 0050](packages/core/docs/adr/0050-check-reads-the-whole-system.md)). Everything here is *Preview*.
 
