@@ -55,7 +55,7 @@
     "zod": "^4.0.0"
   },
   "peerDependencies": {
-    "nitro": ">=3.0.0-0"
+    "nitro": ">=3.0.26122300"
   },
   "peerDependenciesMeta": {
     "nitro": {

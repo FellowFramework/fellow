@@ -21,7 +21,7 @@
     "@fellowframework/build": "workspace:*",
     "@fellowframework/cli": "workspace:*",
     "@types/bun": "latest",
-    "nitro": "3.0.261211-rc",
+    "nitro": "3.0.26122300",
     "typescript": "^7.1.2"
   },
   "engines": {

@@ -109,11 +109,12 @@ fellow stack [--answers <json-or-file>] [--kind ...] [--frontend ...] [--databas
 Start the development server: Nitro and the Fellow module server on Bun, with state-preserving HMR.
 
 ```bash
-fellow dev [--port 3000] [--host localhost] [--no-hmr]
+fellow dev [--port 3000] [--host localhost] [--allow app.test,192.168.1.0/24] [--no-hmr]
 ```
 
 - `--port <value>` — Port. Default: PORT or 3000.
 - `--host <value>` — Hostname. Default: localhost.
+- `--allow <value>` — Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a proxy, a phone).
 - `--no-hmr` — Reload the page on every change instead of hot updates.
 
 ### `fellow dev:status`

@@ -602,15 +602,19 @@ export const projectCommands: Command[] = [
   {
     name: 'dev',
     summary: 'Start the development server: Nitro and the Fellow module server on Bun, with state-preserving HMR.',
-    usage: 'fellow dev [--port 3000] [--host localhost] [--no-hmr]',
+    usage: 'fellow dev [--port 3000] [--host localhost] [--allow app.test,192.168.1.0/24] [--no-hmr]',
     options: [
       { name: 'port', type: 'string', description: 'Port. Default: PORT or 3000.' },
       { name: 'host', type: 'string', description: 'Hostname. Default: localhost.' },
+      { name: 'allow', type: 'string', description: 'Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a proxy, a phone).' },
       { name: 'no-hmr', type: 'boolean', description: 'Reload the page on every change instead of hot updates.' },
     ],
     async run(context) {
       const port = parsePort(context.flags.port ?? process.env.PORT, 3000, context.flags.port !== undefined ? '--port' : 'PORT')
       const hostname = String(context.flags.host ?? 'localhost')
+      const allow = String(context.flags.allow ?? '').split(',').map((entry) => entry.trim()).filter(Boolean)
+      const address = allow.find((entry) => entry.includes('://'))
+      if (address) throw new UsageError(`--allow takes host names and IP addresses, not addresses like "${address}".`)
       writeClientTypes(context, await loadProject(context.root))
       const refreshClientTypes = async () => {
         const project = await loadProject(context.root)
@@ -622,6 +626,7 @@ export const projectCommands: Command[] = [
         dev = await startDev(context.root, {
           port,
           hostname,
+          allow,
           hmr: !context.flags['no-hmr'],
           log: context.json ? (line) => console.error(`[fellow] ${line}`) : undefined,
           onRoutesChanged: refreshClientTypes,

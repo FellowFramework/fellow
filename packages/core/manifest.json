@@ -39,7 +39,7 @@
   "requirements": {
     "bun": ">=1.5.0",
     "postgresql": "19",
-    "nitro": "3.0.261211-rc",
+    "nitro": "3.0.26122300",
     "list": [
       "Bun >= 1.5",
       "PostgreSQL 19",

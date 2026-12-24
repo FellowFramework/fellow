@@ -1,8 +1,10 @@
+import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { fellowNitro, hasSsrEnabled, prerenderRoutes } from '@fellowframework/core/nitro'
 import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
 
-export const COMPATIBILITY_DATE = '2026-12-03'
+/** The Nitro preset behaviour this version was tested against. */
+export const COMPATIBILITY_DATE = '2026-12-24'
 
 export interface AppNitroOptions {
   dev: boolean
@@ -11,6 +13,14 @@ export interface AppNitroOptions {
   modulePort?: number
   /** Nitro log level (consola): 0 silent, 3 info. */
   logLevel?: number
+  /** Host names, IP addresses and CIDR ranges the dev server answers besides this computer (dev only). */
+  allow?: string[]
+}
+
+/** Nitro's dev server answers this computer and the clients it approved; `allow` adds names and addresses to that. */
+function devAccess(allow: string[]) {
+  const address = (entry: string) => isIP(entry.split('/')[0]!) !== 0
+  return { trustedHosts: allow.filter((entry) => !address(entry)), trustedIPs: allow.filter(address) }
 }
 
 /**
@@ -30,9 +40,9 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
       : {}
   const ssrEnabled = hasSsrEnabled(root)
   const bunConfig: Record<string, unknown> = {
-    // The dev worker and the prerenderer of a static build run inside Bun too. With Nitro's default `node` target
-    // for those presets, Bun.build emits `import ... from "node:bun"` for `bun` (nitrojs/nitro#4999, fixed on main
-    // by #5043, unreleased).
+    // The dev worker and the prerenderer of a static build run inside Bun too, but Nitro's Bun builder targets Bun
+    // only for the `bun` preset, and any other target cannot import `bun` (still so in Nitro 3.0.26122300, after
+    // nitrojs/nitro#5043).
     ...(options.dev || options.preset === 'static' ? { target: 'bun' as const } : {}),
     ...(ssrEnabled ? { plugins: [aliasPlugin(root), vuePlugin({ production: !options.dev, ssr: true }), cssStubPlugin()] } : {}),
   }
@@ -42,6 +52,8 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     preset: options.dev ? 'nitro-dev' : (options.preset ?? 'bun'),
     builder: 'bun' as const,
     compatibilityDate: COMPATIBILITY_DATE,
+    // Nitro installs optional packages it misses during a local build. A Fellow build uses what the project committed.
+    deps: { install: false },
     logLevel: options.logLevel ?? 3,
     alias: { '~': root },
     // Disable Nitro's catch-all HTML renderer: every Fellow page is served by its own `definePage` route handler
@@ -54,6 +66,7 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     // for public/ otherwise). Misses there stay 404 with `no-store`.
     ...(!options.dev ? { publicAssets: [{ dir: join(root, 'public', '_fellow'), baseURL: '/_fellow', maxAge: 31_536_000 }] } : {}),
     ...(Object.keys(bunConfig).length ? { bunConfig } : {}),
+    ...(options.dev && options.allow?.length ? { devServer: { accessControl: devAccess(options.allow) } } : {}),
     ...(options.dev && options.modulePort ? { devProxy: { '/_fellow/dev/**': { target: `http://127.0.0.1:${options.modulePort}` } } } : {}),
   }
 }

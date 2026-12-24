@@ -30,8 +30,8 @@ every package: after two releases in a row npm may apply the `latest` moves out 
 - Enable the versioned git hooks on local clones with `git config core.hooksPath .githooks`.
 
 ## Traps
-- Nitro with `builder: 'bun'` targets `node` outside the `bun` preset: dev and the `static` preset need
-  `bunConfig.target = 'bun'` (`packages/build/src/nitro.ts`), or the build fails on `node:bun`.
+- Nitro with `builder: 'bun'` targets Bun only for the `bun` preset, in the stable release too: dev and the `static`
+  preset need `bunConfig.target = 'bun'` (`packages/build/src/nitro.ts`), or the build cannot import `bun`.
 - In `definePage`, `document.head` and `document.body` are trusted HTML: every value goes through `escapeHtml`.
 - `@fellowframework/ask` is the one package used outside Bun: it ships compiled `dist/` (not in git), built by
   the publish script. Its tests read `examples/records`, so a change there can break them.

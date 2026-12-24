@@ -397,6 +397,44 @@ test('built Nitro server returns 404 on unknown paths and missing /_fellow/* ass
   }
 }, 45_000)
 
+test('fellow dev answers other devices only when allowed, and shows the access code of a new one', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-access-${process.pid}`)
+  mkdirSync(join(root, 'modules/home/routes'), { recursive: true })
+  let dev: Awaited<ReturnType<typeof startDev>> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dev-access-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'modules/home/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`)
+    writeFileSync(
+      join(root, 'modules/home/routes/ping.get.ts'),
+      `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'home.ping.get', method: 'GET', path: '/api/home/ping', access: 'public', tenant: 'none', output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true }) })\n`,
+    )
+    const lines: string[] = []
+    const port = freePort()
+    dev = await startDev(root, { port, hostname: '127.0.0.1', allow: ['app.test'], log: (line) => lines.push(line) })
+    // Everything here comes from this computer: the Host header is what makes a request look like another device.
+    const ask = (path: string, host: string, init: RequestInit = {}) =>
+      fetch(`http://127.0.0.1:${port}${path}`, { redirect: 'manual', ...init, headers: { host: `${host}:${port}`, accept: 'text/html', ...(init.headers as Record<string, string>) } })
+    expect((await ask('/api/home/ping', 'localhost')).status).toBe(200)
+    expect((await ask('/api/home/ping', 'app.test')).status).toBe(200)
+    expect((await ask('/api/home/ping', 'phone.test')).status).toBe(403)
+
+    // The refused browser gets a page that asks for a code: it has to be in this terminal.
+    const form = (fields: Record<string, string>) =>
+      ask('/_nitro/access', 'phone.test', { method: 'POST', headers: { origin: `http://phone.test:${port}` }, body: new URLSearchParams(fields) })
+    const page = await (await form({ action: 'request', return: '/api/home/ping' })).text()
+    const notice = lines.find((line) => line.startsWith('Access code for ')) ?? ''
+    const code = /│\s*([A-Z0-9]{4})\s*│/.exec(notice)?.[1] ?? ''
+    expect(code).toHaveLength(4)
+    const approved = await form({ action: 'verify', secret: /name="secret" value="([^"]+)"/.exec(page)?.[1] ?? '', code, return: '/api/home/ping' })
+    expect({ status: approved.status, location: approved.headers.get('location') }).toEqual({ status: 303, location: '/api/home/ping' })
+    const cookie = approved.headers.getSetCookie().map((value) => value.split(';')[0]).join('; ')
+    expect((await ask('/api/home/ping', 'phone.test', { headers: { cookie } })).status).toBe(200)
+  } finally {
+    await dev?.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
 test('fellow dev regenerates the page index when a page component is added or removed, and stops with an open event stream', async () => {
   const root = join(import.meta.dir, `.tmp-dev-pages-${process.pid}`)
   mkdirSync(join(root, 'src'), { recursive: true })

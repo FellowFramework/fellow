@@ -72,6 +72,8 @@ export function isWatchedAppPath(rel: string): boolean {
 export interface DevOptions {
   port?: number
   hostname?: string
+  /** Host names, IP addresses and CIDR ranges the server answers besides this computer. */
+  allow?: string[]
   /** Called when route files (or other files the server lists: module manifests, listeners, jobs, workflows, schedules, channels) are added or removed (regenerate src/fellow.gen.ts); Nitro then restarts. */
   onRoutesChanged?: () => Promise<void> | void
   /** Called when page components (`.vue` / `.tsx` under a module's `pages/`) are added or removed (regenerate src/fellow.gen.ts); the browser then reloads. */
@@ -97,6 +99,19 @@ export function devIdleTimeout(root: string): number | undefined {
   return value === undefined ? undefined : /^\d+$/.test(value) ? Math.min(Number(value), 255) : 0
 }
 
+/**
+ * Nitro answers only this computer and the devices it approved, and writes the access code of a new device (and which
+ * devices it refused) at the `info` level, which Fellow leaves off to keep one line per change in the terminal. Only
+ * these lines go through: without them the page that asks for the code has no answer.
+ */
+function showAccessNotices(logger: { info: (...args: never[]) => void }, log: (line: string) => void): void {
+  const info = logger.info as (...args: unknown[]) => void
+  logger.info = ((message: unknown, ...rest: unknown[]) => {
+    if (typeof message !== 'string' || !/^(?:Access codes? |Blocked |Cannot approve )/.test(message)) return info(message, ...rest)
+    log(message.replace(/`nitro approve/g, '`bunx --bun nitro approve'))
+  }) as typeof logger.info
+}
+
 export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
   root = resolve(root)
   const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
@@ -120,7 +135,8 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   let serverStartedAt = 0
   let serverBuiltAt = 0
   const startNitro = async () => {
-    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules?.port, logLevel: 2 }) as never)
+    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules?.port, logLevel: 2, allow: options.allow }) as never)
+    showAccessNotices(nitro.logger, log)
     nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
     nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
     server = createDevServer(nitro)
