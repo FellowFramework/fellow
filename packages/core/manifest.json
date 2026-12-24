@@ -151,7 +151,7 @@
     "logFile": ".fellow/logs/mcp.jsonl"
   },
   "validator": {
-    "rules": 57
+    "rules": 64
   },
   "approvals": {
     "actions": [

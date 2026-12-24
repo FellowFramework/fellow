@@ -1,0 +1,399 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { closeDb, getPool, type Diagnostic } from '@fellowframework/core'
+import { checkSystem, loadProject, migrate, systemMap, waitingWork, type Project, type SystemCode, type SystemReport } from '@fellowframework/core/project'
+import { systemCode } from '../src/agent/system'
+
+const bin = join(import.meta.dir, '../src/bin.ts')
+const DATABASE_URL = process.env.DATABASE_URL
+const TENANT = '00000000-0000-4000-8000-0000000000aa'
+
+/**
+ * Every way of calling a function that this suite knows. Each route declares `tenant: 'none'`; the ones on the left
+ * reach `fwsys_notes`, which belongs to a tenant, without opening one.
+ */
+const FORGOTTEN: Record<string, [imports: string, body: string]> = {
+  inline: ['', 'return sql`select id from fwsys_notes`'],
+  text: ['', "return query('select id from fwsys_notes')"],
+  named: [`import { listNotes } from '../services/notes'`, 'return listNotes()'],
+  renamed: [`import { listNotes as all } from '../services/notes'`, 'return all()'],
+  default: [`import listNotes from '../services/notes'`, 'return listNotes()'],
+  namespace: [`import * as service from '../services/notes'`, 'return service.listNotes()'],
+  object: [`import { notes } from '../services/notes'`, 'return notes.list()'],
+  shorthand: [`import { notes } from '../services/notes'`, 'return notes.listNotes()'],
+  reexport: [`import { listNotes } from '../services'`, 'return listNotes()'],
+  alias: [`import { listNotes } from '../services/notes'`, 'const load = listNotes; return load()'],
+  destructured: [`import { notes } from '../services/notes'`, 'const { list } = notes; return list()'],
+  dynamic: ['', `const { listNotes } = await import('../services/notes'); return listNotes()`],
+  'dynamic-renamed': ['', `const { listNotes: all } = await import('../services/notes'); return all()`],
+  class: [`import { NoteStore } from '../services/notes'`, 'return new NoteStore().all()'],
+  factory: [`import { service } from '../services/notes'`, 'return service().read()'],
+  callback: [`import { notes } from '../services/notes'`, `return Promise.all(['a', 'b'].map(notes.archive))`],
+  job: [`import count from '../jobs/count'`, 'return dispatch(count, {})'],
+  workflow: [`import review from '../workflows/review'`, 'return startWorkflow(review, {})'],
+  event: [`import happened from '../events/happened'`, 'await emitEvent(happened, {}); return null'],
+  // A route that sends a test, and is none.
+  'sending.test': ['', 'return sql`select id from fwsys_notes`'],
+  // The tenant is found by reading a table of a tenant, before any is open.
+  'before-the-tenant': [`import { tenantOfNote, listNotes } from '../services/notes'`, 'return runAsServedTenant(await tenantOfNote(), () => listNotes())'],
+}
+const OPENED: typeof FORGOTTEN = {
+  opened: [`import { listNotes } from '../services/notes'`, `return runAsServedTenant('${TENANT}', () => listNotes())`],
+  'by-reference': [`import { listNotes } from '../services/notes'`, `return runAsTenant('${TENANT}', listNotes)`],
+  wrapper: [`import { inTenant, listNotes } from '../services/notes'`, `return inTenant('${TENANT}', async () => ({ rows: await listNotes() }))`],
+  transaction: [`import { listNotes } from '../services/notes'`, `return runAsTenant('${TENANT}', () => transaction(async () => listNotes()))`],
+  'alias-inside': [`import { listNotes } from '../services/notes'`, `const load = listNotes; return runAsTenant('${TENANT}', load)`],
+  'dynamic-inside': ['', `const { listNotes } = await import('../services/notes'); return runAsTenant('${TENANT}', () => listNotes())`],
+  'local-inside': ['', `const load = async () => sql\`select id from fwsys_notes\`; return runAsTenant('${TENANT}', () => load())`],
+  'job-with-envelope': [`import count from '../jobs/count'`, `return dispatch(count, {}, { envelope: { tenantId: '${TENANT}', subject: null, roles: [], requestId: 'x' } })`],
+  binds: [`import { bindAndList } from '../services/notes'`, `return bindAndList('${TENANT}')`],
+  shared: ['', 'return sql`select id from fwsys_plans`'],
+  'only-its-type': [`import { listNotes } from '../services/notes'`, 'return [] as Awaited<ReturnType<typeof listNotes>>'],
+  'looks-alike': ['', `return { text: 'select id from fwsys_notes', weight: 1 }`],
+}
+
+const route = (name: string, [imports, body]: [string, string], tenant = 'none') => `
+import { defineRoute, dispatch, emitEvent, query, runAsServedTenant, runAsTenant, sql, startWorkflow, transaction, z } from '@fellowframework/core'
+${imports}
+export default defineRoute({
+  id: 'fwsys.${name}', method: 'GET', path: '/api/fwsys/${name}', summary: 'Fixture', access: 'public', tenant: '${tenant}', output: z.any(),
+  async handler() { ${body} },
+})
+`
+
+const RLS = (table: string) => `
+alter table ${table} enable row level security;
+alter table ${table} force row level security;
+create policy tenant_isolation on ${table} using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+`
+
+const FILES: Record<string, string> = {
+  'package.json': JSON.stringify({ name: 'fwsys-app', private: true, type: 'module' }),
+  'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ESNext', module: 'Preserve', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, skipLibCheck: true, noEmit: true, types: ['bun'] }, include: ['modules', 'src'] }),
+  'src/prices.ts': `export const prices = { price: 1 }\n`,
+  'modules/fwsys/module.ts': `import { defineModule } from '@fellowframework/core'
+export default defineModule({ id: 'fwsys', version: '0.1.0', name: 'System fixture', description: 'Fixture', fellow: '*', dependencies: {}, events: { publishes: ['fwsys.happened'], consumes: [] }, requires: ['database'], permissions: {} })
+`,
+  'modules/fwsys/migrations/0001_create.sql': `
+create table fwsys_notes (
+  id uuid primary key default gen_random_uuid(),
+  tenant_id uuid not null,
+  title text not null,
+  done boolean not null default false,
+  created_at timestamptz not null default now(),
+  during tstzrange, place point,
+  exclude using gist (during with &&)
+);
+create index fwsys_notes_words_idx on fwsys_notes using gin (to_tsvector('simple', title));
+create index fwsys_notes_created_idx on fwsys_notes using brin (created_at);
+create index fwsys_notes_place_idx on fwsys_notes using gist (place);
+${RLS('fwsys_notes')}
+-- fellow:global fwsys_plans
+create table fwsys_plans (id text primary key, tenant_id uuid, words text not null);
+create index fwsys_plans_words_idx on fwsys_plans using gin (to_tsvector('simple', words));
+create table fwsys_drafts (id uuid primary key, tenant_id uuid not null);
+do $$
+declare t text;
+begin
+  foreach t in array array['fwsys_drafts'] loop
+    execute format('alter table %I enable row level security', t);
+    execute format('alter table %I force row level security', t);
+    execute format('create policy tenant_isolation on %I using (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', t);
+  end loop;
+end $$;
+`,
+  'modules/fwsys/services/notes.ts': `
+import { runAsServedTenant, sql, transaction } from '@fellowframework/core'
+export async function listNotes() { return sql<{ id: string }>\`select id from fwsys_notes\` }
+export default listNotes
+export async function tenantOfNote() { const [row] = await sql<{ tenant_id: string }>\`select tenant_id from fwsys_notes limit 1\`; return row!.tenant_id }
+export const notes = {
+  list: () => listNotes(),
+  listNotes,
+  archive(id: string) { return sql\`update fwsys_notes set done = true where id = \${id}\` },
+}
+export class NoteStore {
+  async all() { return listNotes() }
+}
+export function service() {
+  return { read: async () => listNotes() }
+}
+/** A function of the application that opens the tenant for the one it receives. */
+export function inTenant<T>(tenantId: string, work: () => Promise<T>) { return runAsServedTenant(tenantId, work) }
+export const bindAndList = (tenantId: string) => transaction(async () => {
+  await sql\`select set_config('app.tenant_id', \${tenantId}, true)\`
+  return listNotes()
+})
+`,
+  'modules/fwsys/services/index.ts': `export { listNotes } from './notes'\n`,
+  // A test may query wrong on purpose.
+  'modules/fwsys/tests/wrong.test.ts': `import { sql } from '@fellowframework/core'\nexport const wrong = () => sql\`select nothing from nowhere\`\n`,
+  'modules/fwsys/jobs/count.ts': `import { defineJob, z } from '@fellowframework/core'
+import { listNotes } from '../services/notes'
+export default defineJob({ name: 'fwsys.count', payload: z.object({ since: z.number().optional() }), async handler() { await listNotes() } })
+`,
+  'modules/fwsys/workflows/review.ts': `import { defineWorkflow, z } from '@fellowframework/core'
+import { listNotes } from '../services/notes'
+export default defineWorkflow({ name: 'fwsys.review', version: 2, input: z.object({}), async run(ctx) { return ctx.step('read', () => listNotes()) } })
+`,
+  'modules/fwsys/events/happened.ts': `import { defineEvent, z } from '@fellowframework/core'
+export default defineEvent({ name: 'fwsys.happened', version: 1, payload: z.object({}) })
+`,
+  'modules/fwsys/listeners/happened.ts': `import { onEvent } from '@fellowframework/core'
+import happened from '../events/happened'
+import { listNotes } from '../services/notes'
+onEvent(happened, async () => { await listNotes() })
+onEvent(happened, () => undefined, { durable: 'fwsys.index' })
+`,
+  'modules/fwsys/schedules/each.ts': `import { defineSchedule } from '@fellowframework/core'
+import count from '../jobs/count'
+export default defineSchedule({ name: 'fwsys.each', cron: '@daily', job: count, payload: {} })
+`,
+  'modules/fwsys/schedules/once.ts': `import { defineSchedule } from '@fellowframework/core'
+import count from '../jobs/count'
+export default defineSchedule({ name: 'fwsys.once', cron: '@daily', job: count, payload: {}, tenants: 'none' })
+`,
+  'modules/fwsys/routes/tenant-required.ts': route('tenant-required', [`import { listNotes } from '../services/notes'`, 'return listNotes()'], 'required'),
+  'modules/fwsys/routes/reads-drafts.ts': route('reads-drafts', ['', 'return sql`select id from fwsys_drafts`']),
+}
+for (const [name, source] of Object.entries({ ...FORGOTTEN, ...OPENED })) FILES[`modules/fwsys/routes/${name}.ts`] = route(name, source)
+
+function write(files: Record<string, string>): string {
+  // Inside the repository, so `@fellowframework/core` and TypeScript are found like in an application.
+  const root = mkdtempSync(join(import.meta.dir, '.tmp-app-system-'))
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, file)), { recursive: true })
+    writeFileSync(join(root, file), text)
+  }
+  return root
+}
+
+async function withoutDatabase<T>(work: () => Promise<T>): Promise<T> {
+  delete process.env.DATABASE_URL
+  try {
+    return await work()
+  } finally {
+    if (DATABASE_URL !== undefined) process.env.DATABASE_URL = DATABASE_URL
+  }
+}
+
+const roots: string[] = []
+afterAll(() => roots.forEach((root) => rmSync(root, { recursive: true, force: true })))
+
+describe('routes that reach a tenant table', () => {
+  let project: Project
+  let code: SystemCode
+  beforeAll(async () => {
+    const root = write(FILES)
+    roots.push(root)
+    project = await loadProject(root)
+    const read = await systemCode(project)
+    expect(read.reason).toBe('')
+    code = read.code!
+    expect(code.unread).toEqual([])
+  })
+  const accused = (diagnostics: Diagnostic[], dir: string) =>
+    diagnostics.filter((item) => item.id === 'FW-ROUTE-013' && item.file!.includes(`/${dir}/`)).map((item) => basename(item.file!, '.ts')).sort()
+
+  test('are followed through every way of calling a function, and only the ones that forgot the tenant are accused', async () => {
+    expect(project.diagnostics).toEqual([])
+    const report = await withoutDatabase(() => checkSystem(project, code))
+    expect(accused(report.diagnostics, 'routes')).toEqual(Object.keys(FORGOTTEN).sort())
+    expect(accused(report.diagnostics, 'schedules')).toEqual(['once'])
+    // Without a database the migrations say which tables belong to a tenant, and the rest is said to be unverified.
+    expect(report.notVerified.map((item) => item.reason)).toEqual(['DATABASE_URL is not set'])
+    expect(report.isolated).toBeNull()
+    expect(report.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)
+  })
+
+  test('the message names the table, the query and the way to it', async () => {
+    const { diagnostics } = await withoutDatabase(() => checkSystem(project, code))
+    const of = (name: string) => diagnostics.find((item) => item.file === `modules/fwsys/routes/${name}.ts`)!
+    expect(of('job').message).toBe("GET /api/fwsys/job declares `tenant: 'none'` and reaches `fwsys_notes` without opening a tenant: under row-level security the query finds no rows. First at modules/fwsys/services/notes.ts:3, through fwsys.count → listNotes.")
+    expect(of('callback').message).toContain('the write is refused')
+    expect(of('inline').data).toEqual({ tables: ['fwsys_notes'], query: 'modules/fwsys/routes/inline.ts:6', path: [] })
+  })
+
+  test('the map says what each entry reads, writes and starts', () => {
+    const map = new Map(systemMap(project, code).map((entry) => [entry.name, entry]))
+    expect(map.get('GET /api/fwsys/callback')).toMatchObject({ kind: 'route', tenant: false, reads: [], writes: ['fwsys_notes'], through: ['archive'], starts: [] })
+    expect(map.get('GET /api/fwsys/job')).toMatchObject({ reads: ['fwsys_notes'], starts: [{ kind: 'job', name: 'fwsys.count' }] })
+    expect(map.get('GET /api/fwsys/workflow')).toMatchObject({ starts: [{ kind: 'workflow', name: 'fwsys.review' }] })
+    expect(map.get('GET /api/fwsys/event')).toMatchObject({ reads: ['fwsys_notes'], starts: [{ kind: 'event', name: 'fwsys.happened' }] })
+    expect(map.get('fwsys.each')).toMatchObject({ kind: 'schedule', tenant: true, reads: ['fwsys_notes'] })
+    expect(map.get('GET /api/fwsys/shared')).toMatchObject({ reads: ['fwsys_plans'] })
+  })
+
+  test('a file the compiler does not have is said to be unverified', async () => {
+    const root = write({ ...FILES, 'tsconfig.json': FILES['tsconfig.json']!.replace('"include"', '"exclude":["modules/fwsys/routes/inline.ts","modules/fwsys/listeners"],"include"') })
+    roots.push(root)
+    const partial = await loadProject(root)
+    const { code: read } = await systemCode(partial)
+    expect(read!.unread.toSorted()).toEqual(['modules/fwsys/listeners/happened.ts', 'modules/fwsys/routes/inline.ts'])
+    const report = await withoutDatabase(() => checkSystem(partial, read))
+    expect(report.notVerified[0]).toMatchObject({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: expect.stringContaining('2 file(s) of the modules were not read (modules/fwsys/listeners/happened.ts)') })
+  })
+
+  test('a project the compiler cannot open is not verified, and nobody is accused', async () => {
+    const report = await withoutDatabase(async () => checkSystem(project, null, 'TypeScript is not installed'))
+    expect(report.diagnostics).toEqual([])
+    expect(report.notVerified).toContainEqual({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: 'TypeScript is not installed' })
+  })
+})
+
+const QUERIES = `
+import { getPool, query, sql, z } from '@fellowframework/core'
+type Note = { id: string; title: string; done: boolean; created_at: Date }
+export const accepted = (days: number, ids: string[], when: Date | null) => sql<Note & { total: number; words: string[]; extra?: string }>\`
+  select id, title, done, created_at, count(*)::int as total, array[title] as words from fwsys_notes
+  where created_at > now() - make_interval(days => \${days}) and id = any(\${ids}) and created_at < coalesce(\${when}, now()) group by id\`
+export const locked = (id: string) => sql<{ id: string; title: string }>\`select id, title from fwsys_notes where id = \${id} for no key update skip locked\`
+export const missingColumn = (title: string) => sql\`
+  select id
+  from fwsys_notes
+  where titulo = \${title}\`
+export const noUniqueIndex = (title: string) => sql\`insert into fwsys_notes (tenant_id, title) values (gen_random_uuid(), \${title}) on conflict (title) do nothing\`
+export const numberForBoolean = (value: number) => sql\`select id from fwsys_notes where done = \${value}\`
+export const nobodyKnows = (value: any) => sql\`select \${value} + \${value} as sum\`
+export const putTogether = (column: string) => query(\`select \${column} from fwsys_notes\`)
+export const withPiece = (done: boolean) => sql\`select id from fwsys_notes where \${getPool()\`done = \${done}\`}\`
+export const command = () => sql\`set constraints all immediate\`
+export const twoStatements = () => sql\`select 1; select 2\`
+export const temporary = () => sql\`create temporary table fwsys_batch (id uuid) on commit drop\`
+export const fromTemporary = () => sql\`select id from fwsys_batch\`
+export const nullIsRefused = (sizes: number[]) => sql\`select array_fill(0, \${sizes}::int[]) as zeros\`
+export const nearest = () => sql\`select id from fwsys_notes order by place <-> point(0, 0) limit 5\`
+export const otherRow = () => sql<{ id: string; author: string; total: number }>\`select id, count(*) as total from fwsys_notes group by id\`
+export const otherReturning = (title: string) => sql<{ id: string; created_at: string }>\`insert into fwsys_notes (tenant_id, title) values (gen_random_uuid(), \${title}) returning id, created_at\`
+export const named = () => sql\`select id, words as headline from fwsys_plans\`
+export const filledIn = (rows: { words: string }[]) => rows.map(({ words, ...plan }) => ({ ...plan, size: words.length }))
+export const body = z.object({ price: z.number() })
+`
+const ENTITY = `import { defineEntity, z } from '@fellowframework/core/contracts'
+export default defineEntity({ name: 'fwsys.plan', table: 'fwsys_plans', schema: z.object({ id: z.string(), headline: z.string(), size: z.number(), weight: z.number(), price: z.number(), path: z.string() }) })
+`
+
+describe.skipIf(!DATABASE_URL)('the code against the database', () => {
+  let root: string
+  let project: Project
+  let code: SystemCode
+  let report: SystemReport
+  const sql = (strings: TemplateStringsArray, ...values: unknown[]) => getPool()(strings, ...values) as unknown as Promise<Record<string, unknown>[]>
+  const clean = async () => {
+    await getPool().unsafe(`drop table if exists fwsys_notes, fwsys_plans, fwsys_drafts; delete from fellow_jobs where name like 'fwsys.%' or payload->>'consumer' like 'fwsys.%'; delete from fellow_workflows where name like 'fwsys.%'; delete from fellow_migrations where module = 'fwsys'; delete from fellow_modules where id = 'fwsys'`).simple()
+  }
+  const of = (id: string) => report.diagnostics.filter((item) => item.id === id)
+  const lineOf = (text: string) => QUERIES.slice(0, QUERIES.indexOf(text)).split('\n').length
+
+  beforeAll(async () => {
+    root = write({ ...FILES, 'modules/fwsys/services/queries.ts': QUERIES, 'modules/fwsys/entities/plan.ts': ENTITY })
+    roots.push(root)
+    project = await loadProject(root)
+    expect(project.diagnostics).toEqual([])
+    code = (await systemCode(project)).code!
+    // The tables of the framework, and nothing a run that was interrupted left behind.
+    await migrate(project)
+    await clean()
+  })
+  afterAll(async () => {
+    await clean()
+    await closeDb()
+  })
+
+  test('is left for later while a migration is pending', async () => {
+    const before = await checkSystem(project, code)
+    expect(before.notVerified.map((item) => item.reason)).toEqual(['1 migration(s) are not applied to this database as written: run `fellow migrate`'])
+    expect(before.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)
+    await migrate(project)
+    report = await checkSystem(project, code)
+    expect(report.notVerified).toEqual([])
+  })
+
+  test('PostgreSQL refuses a query, and the line is the one with the mistake', () => {
+    expect(of('FW-SQL-001').map((item) => [item.line, item.data!.code])).toEqual([
+      [lineOf('where titulo'), '42703'],
+      [lineOf('insert into fwsys_notes (tenant_id, title) values (gen_random_uuid(), ${title}) on conflict'), '42P10'],
+      [lineOf('select id from fwsys_notes where done = ${value}'), '42883'],
+    ])
+    expect(of('FW-SQL-001').every((item) => item.severity === 'error' && item.module === 'fwsys' && item.file === 'modules/fwsys/services/queries.ts')).toBe(true)
+    // A value of type `any` may be anything, a temporary table does not exist yet, a command or two statements have no
+    // plan, and a text put together at run time was not read.
+    expect(report.queries).toMatchObject({ refused: 3, undecided: 2, commands: 3, dynamic: 2 })
+  })
+
+  test('a row type that promises other columns is pointed out, once per query', () => {
+    const found = of('FW-SQL-002')
+    expect(found.map((item) => item.line)).toEqual([lineOf('select id, count(*) as total'), lineOf('returning id, created_at')])
+    expect(found[0]!.message).toBe('The row type promises `author`, which the query does not return; it says `total` is `number`, and the column is bigint, which arrives as a string.')
+    expect(found[1]!.message).toContain('`created_at` is `string`, and the column is timestamp with time zone, which arrives as a Date')
+    expect(found.every((item) => item.severity === 'warning')).toBe(true)
+  })
+
+  test('an index that row-level security leaves unused is pointed out', () => {
+    // Not the BRIN index, whose operators are LEAKPROOF, the exclusion constraint, the one that orders by distance, or the
+    // index of a shared table.
+    expect(of('FW-SQL-003').map((item) => item.data!.index)).toEqual(['fwsys_notes_words_idx'])
+    expect(of('FW-SQL-003')[0]).toMatchObject({ severity: 'warning', module: 'fwsys', file: 'modules/fwsys/migrations/0001_create.sql', line: 11 })
+  })
+
+  test('an entity field without a column is pointed out, unless a query or the code fills it in', () => {
+    expect(of('FW-ENTITY-002').map((item) => item.data)).toEqual([{ table: 'fwsys_plans', fields: ['price', 'path'] }])
+  })
+
+  test('the catalog knows the tables whose row-level security was enabled in a loop', () => {
+    expect(report.isolated).toEqual(expect.arrayContaining(['fwsys_notes', 'fwsys_drafts']))
+    expect(report.isolated).not.toContain('fwsys_plans')
+    expect(of('FW-ROUTE-013').map((item) => basename(item.file!, '.ts')).sort()).toEqual([...Object.keys(FORGOTTEN), 'once', 'reads-drafts'].sort())
+  })
+
+  test('nothing was written, and the connection goes back as it was', async () => {
+    expect(await sql`select count(*)::int as rows from fwsys_notes`).toEqual([{ rows: 0 }])
+    const settings = await Promise.all(Array.from({ length: 10 }, () => sql`select current_setting('default_transaction_read_only') as read_only, current_setting('plan_cache_mode') as plans, (select count(*)::int from pg_prepared_statements where name like 'fellow_check%') as prepared`))
+    expect(settings.flat()).toEqual(Array(10).fill({ read_only: 'off', plans: 'auto', prepared: 0 }))
+  })
+
+  test('work left in the queue is compared with the code of this release', async () => {
+    const job = (name: string, payload: object, queue = 'fwsys') => sql`insert into fellow_jobs (queue, name, payload, envelope, run_at) values (${queue}, ${name}, ${payload}, '{}', now() + interval '1 day')`
+    const workflow = (name: string, version: number, input: object) => sql`insert into fellow_workflows (id, name, version, status, input, envelope) values (${crypto.randomUUID()}, ${name}, ${version}, 'waiting', ${input}, '{}')`
+    await job('fwsys.count', {})
+    await job('fwsys.count', { since: 'yesterday' })
+    await job('fwsys.gone', {})
+    await job('fwsys.gone', {}, 'test:1:0a1b2c3d:fwsys')
+    await job('fellow.event.deliver', { eventId: 'x', consumer: 'fwsys.index' })
+    await job('fellow.event.deliver', { eventId: 'x', consumer: 'fwsys.renamed' })
+    await workflow('fwsys.review', 2, {})
+    await workflow('fwsys.review', 1, {})
+    const { diagnostics } = await waitingWork(project)
+    expect(diagnostics.filter((item) => item.message.includes('fwsys')).map((item) => [item.id, item.message])).toEqual([
+      ['FW-JOB-002', expect.stringMatching(/^1 of the 2 "fwsys\.count" job\(s\) waiting in the queue have a payload this contract refuses \(since: /)],
+      ['FW-JOB-002', '1 "fwsys.gone" job(s) are waiting in the queue, and no file defines that job: the worker retries each one until it gives up.'],
+      ['FW-JOB-002', '1 event(s) are waiting for the consumer "fwsys.renamed", and no listener registers it: the worker retries each delivery until it gives up.'],
+      ['FW-JOB-003', '1 "fwsys.review" workflow(s) in progress are at version 1, and no file defines it: they fail when they resume.'],
+    ])
+    // `fellow check` says the same.
+    const again = await checkSystem(project, code)
+    expect(again.diagnostics.filter((item) => item.id.startsWith('FW-JOB-')).length).toBe(diagnostics.length)
+  })
+
+  test('fellow check, migrate and intel show it', async () => {
+    const run = async (...args: string[]) => {
+      const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, FELLOW_NO_LOG: '1' } })
+      return JSON.parse(await new Response(child.stdout).text()) as { exitCode: number; data: Record<string, any>; diagnostics: Diagnostic[] }
+    }
+    const ids = (diagnostics: Diagnostic[]) => new Set(diagnostics.map((item) => item.id))
+    const check = await run('check')
+    expect(check.exitCode).toBe(1)
+    expect(check.data.system).toMatchObject({ queries: { refused: 3 }, notVerified: [] })
+    for (const id of ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ROUTE-013', 'FW-ENTITY-002', 'FW-JOB-002', 'FW-JOB-003']) expect(ids(check.diagnostics)).toContain(id)
+    // The fixture has no type errors, and `fwsys_drafts` is protected in the catalog.
+    expect([...ids(check.diagnostics)].filter((id) => id.startsWith('TS') || id === 'FW-MIG-003')).toEqual([])
+    const untyped = await run('check', '--no-types')
+    expect(untyped.data.system.notVerified).toEqual([{ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: 'the compiler was skipped (--no-types)' }])
+    const migrated = await run('migrate')
+    expect(migrated.exitCode).toBe(0)
+    expect(ids(migrated.diagnostics)).toEqual(new Set(['FW-JOB-002', 'FW-JOB-003']))
+    const intel = await run('intel', '--module', 'fwsys')
+    expect(intel.data.system.find((entry: { name: string }) => entry.name === 'fwsys.count')).toMatchObject({ kind: 'job', reads: ['fwsys_notes'] })
+  }, 60_000)
+})

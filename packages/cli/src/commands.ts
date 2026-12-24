@@ -3,10 +3,11 @@ import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, checkSystem, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
+import { systemCode } from './agent/system'
 import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
 import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
@@ -44,6 +45,30 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
     exitCode: EXIT.ENVIRONMENT,
     diagnostics: [{ id, severity: 'error', rule: 'environment-ready', message, suggestion }],
   }
+}
+
+/** The code against the database it runs on (ADR 0050). */
+async function systemReport(context: CommandContext, project: Project): Promise<SystemReport> {
+  const { code, reason } = context.flags['no-types'] ? { code: null, reason: 'the compiler was skipped (--no-types)' } : await systemCode(project)
+  try {
+    return await checkSystem(project, code, reason)
+  } finally {
+    await closeDb()
+  }
+}
+
+/** What the crossing covered, and what it did not: a clean result must not be taken for more than it is. */
+function systemSummary({ queries, rows, withoutTenant, waiting, isolated, notVerified }: SystemReport): string[] {
+  const covered = [
+    ...(isolated ? [`${queries.checked + queries.refused} queries and ${rows.compared} row types`, ...(waiting > 0 ? [`${waiting} waiting job(s) and workflow(s)`] : [])] : []),
+    ...(withoutTenant > 0 ? [`${withoutTenant} entries without a tenant`] : []),
+  ]
+  const left = [
+    ...(queries.undecided > 0 ? [`${queries.undecided} queries whose values have no known type`] : []),
+    ...(queries.dynamic > 0 ? [`${queries.dynamic} queries put together at run time`] : []),
+    ...notVerified.map(({ rules, reason }) => `${rules.join(', ')}, because ${reason}`),
+  ]
+  return [...(covered.length ? [`Checked as a system: ${covered.join(', ')}.`] : []), ...left.map((item) => `Not verified: ${item}.`)]
 }
 
 export type TypeChecker = 'tsc' | 'bun'
@@ -136,14 +161,14 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'check',
-    summary: 'Run the Architecture Validator and the type checker (and tests with --tests).',
+    summary: 'Run the Architecture Validator, the type checker and the comparison of the code with the database (and tests with --tests).',
     usage: 'fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
       { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
-      { name: 'no-types', type: 'boolean', description: 'Skip the type checker.' },
+      { name: 'no-types', type: 'boolean', description: 'Skip the type checker, and the rules that read the code through the compiler.' },
     ],
     async run(context) {
       const project = await loadProject(context.root)
@@ -162,8 +187,12 @@ export const projectCommands: Command[] = [
         // yet, and every page would fail for a reason that is not in the code.
         const astro = isAstro && !existsSync(join(context.root, '.astro', 'types.d.ts')) ? localBin(context, 'astro') : null
         if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
-        diagnostics.push(...(await typecheck(context)))
       }
+      const [types, system] = await Promise.all([context.flags['no-types'] ? [] : typecheck(context), systemReport(context, project)])
+      // Row-level security enabled in a loop is not written out in the migration, and the catalog shows it.
+      const isolated = new Set(system.isolated)
+      const rules = diagnostics.splice(0).filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
+      diagnostics.push(...rules, ...types, ...system.diagnostics)
       let tests: TestSummary | undefined
       let environment = false
       if (context.flags.tests) {
@@ -190,9 +219,20 @@ export const projectCommands: Command[] = [
       const vueFiles = context.flags['no-types'] ? 0 : await uncheckedVueFiles(context.root)
       return {
         exitCode: failed ? (environment && !diagnostics.some((d) => d.severity === 'error' && !environmentIds.has(d.id)) ? EXIT.ENVIRONMENT : EXIT.FAILED) : EXIT.OK,
-        data: { modules: project.modules.length, routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0), tests, ...(vueFiles > 0 && { notTypeChecked: { vue: vueFiles } }) },
+        data: {
+          modules: project.modules.length,
+          routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0),
+          tests,
+          ...(vueFiles > 0 && { notTypeChecked: { vue: vueFiles } }),
+          system: { queries: system.queries, rows: system.rows, withoutTenant: system.withoutTenant, waiting: system.waiting, notVerified: system.notVerified, ms: system.ms },
+        },
         diagnostics,
-        text: `${renderDiagnostics(diagnostics) || paint.green('No problems found.')}${vueFiles > 0 ? `\n${paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s) (fellow docs vue).`)}` : ''}${tests ? `\n\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})` : ''}`,
+        text: [
+          renderDiagnostics(diagnostics) || paint.green('No problems found.'),
+          ...(vueFiles > 0 ? [paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s) (fellow docs vue).`)] : []),
+          ...systemSummary(system).map((line) => paint.dim(line)),
+          ...(tests ? [`\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})`] : []),
+        ].join('\n'),
       }
     },
   },
@@ -404,7 +444,7 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'migrate',
-    summary: 'Apply pending migrations in dependency order.',
+    summary: 'Apply pending migrations in dependency order, and say which waiting jobs and workflows this release does not understand.',
     usage: 'fellow migrate [--dry-run] [--allow-destructive]',
     options: [
       { name: 'dry-run', type: 'boolean', description: 'Show what would run.' },
@@ -428,11 +468,16 @@ export const projectCommands: Command[] = [
         }
         const result = await migrate(project, { dryRun: !!context.flags['dry-run'], allowDestructive: !!context.flags['allow-destructive'] })
         const list = context.flags['dry-run'] ? result.planned : result.applied
+        // What the running release left in the queue is about to be this one's. The migration already ran, so a failure
+        // here is said and does not undo it.
+        const waiting = await waitingWork(project).catch((cause: Error) => ({ waiting: null, diagnostics: [] as Diagnostic[], notVerified: cause.message }))
         return {
-          data: result,
+          data: { ...result, waiting: waiting.waiting },
+          diagnostics: waiting.diagnostics,
           text: [
             list.length === 0 ? 'Nothing to migrate.' : `${context.flags['dry-run'] ? 'Would apply' : 'Applied'}:\n${list.map((state) => `  ${state.file}${state.destructive ? paint.red(' (destructive)') : ''}`).join('\n')}`,
             ...result.modules.filter((change) => change.action !== 'unchanged').map((change) => `  module ${change.module}: ${change.from ?? 'new'} → ${change.to} (${change.action})`),
+            ...('notVerified' in waiting ? [paint.dim(`Not verified: the waiting jobs and workflows, because ${waiting.notVerified}.`)] : waiting.diagnostics.length > 0 ? [`\n${renderDiagnostics(waiting.diagnostics)}`] : []),
           ].join('\n'),
         }
       } finally {
@@ -487,7 +532,7 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'intel',
-    summary: 'Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.',
+    summary: 'Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests, and of what each route, page, schedule, job and workflow reads, writes and starts.',
     usage: 'fellow intel [--module <id>] [--write]',
     options: [
       { name: 'module', type: 'string', description: 'Only this module (the map of a large application can be long).' },
@@ -495,17 +540,23 @@ export const projectCommands: Command[] = [
     ],
     async run(context) {
       const project = await loadProject(context.root)
-      const intel = buildIntelligence(project)
+      const only = context.flags.module === undefined ? null : String(context.flags.module)
+      if (only !== null && !project.modules.some((module) => module.id === only)) {
+        throw new UsageError(`Unknown module "${only}". Modules: ${project.modules.map((module) => module.id).join(', ') || 'none'}.`)
+      }
+      const { code, reason } = await systemCode(project)
+      const intel = { ...buildIntelligence(project), system: code && systemMap(project, code), ...(!code && { systemNotRead: reason }) }
       if (context.flags.write) {
         mkdirSync(join(context.root, '.fellow'), { recursive: true })
         writeFileSync(join(context.root, '.fellow', 'intelligence.json'), `${JSON.stringify(intel, null, 2)}\n`)
       }
-      const only = context.flags.module === undefined ? null : String(context.flags.module)
-      if (only !== null && !intel.modules.some((module) => module.id === only)) {
-        throw new UsageError(`Unknown module "${only}". Modules: ${intel.modules.map((module) => module.id).join(', ') || 'none'}.`)
+      if (only !== null) {
+        intel.modules = intel.modules.filter((module) => module.id === only)
+        intel.system = intel.system?.filter((entry) => entry.module === only) ?? null
       }
-      if (only !== null) intel.modules = intel.modules.filter((module) => module.id === only)
       const { diagnostics, ...data } = intel
+      const entries = (module: string) => (intel.system ?? []).filter((entry) => entry.module === module && entry.reads.length + entry.writes.length + entry.starts.length > 0)
+      const does = (verb: string, names: string[]) => (names.length > 0 ? [`${verb} ${names.join(', ')}`] : [])
       const stackSummary = `${paint.bold('stack')}  ${intel.stack.blueprint.template} (${intel.stack.source}) · frontend:${intel.stack.blueprint.answers.frontend} · db:${intel.stack.blueprint.answers.database} · tenancy:${intel.stack.blueprint.answers.tenancy} · deploy:${intel.stack.blueprint.deploy.target}`
       const modulesText = intel.modules
         .map((module) =>
@@ -517,13 +568,14 @@ export const projectCommands: Command[] = [
             ...module.policies.map((policy) => `  policy ${policy.name}: ${policy.abilities.join(', ')}`),
             ...Object.keys(module.roles).map((role) => `  role   ${role}`),
             ...module.events.map((event) => `  event  ${event.name}@${event.version}`),
+            ...entries(module.id).map((entry) => `  ${entry.name}: ${[...does('reads', entry.reads), ...does('writes', entry.writes), ...does('starts', entry.starts.map((item) => item.name))].join('; ')}`),
           ].join('\n'),
         )
         .join('\n\n')
       return {
         data,
         diagnostics,
-        text: modulesText ? `${stackSummary}\n\n${modulesText}` : `${stackSummary}\n\nNo modules.`,
+        text: [stackSummary, modulesText || 'No modules.', ...(code ? [] : [paint.dim(`Not read: what each route reaches, because ${reason}.`)])].join('\n\n'),
       }
     },
   },

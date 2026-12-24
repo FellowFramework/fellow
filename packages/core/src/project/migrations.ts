@@ -48,9 +48,11 @@ export function orderedMigrations(project: Project): DiscoveredMigration[] {
   )]
 }
 
-export async function migrationStatus(project: Project): Promise<MigrationState[]> {
-  await ensureTable()
-  const applied = (await getPool()`select module, name, checksum from fellow_migrations`) as {
+/** `readOnly` creates nothing: in a database `fellow migrate` never touched, every migration is pending. */
+export async function migrationStatus(project: Project, options: { readOnly?: boolean } = {}): Promise<MigrationState[]> {
+  if (!options.readOnly) await ensureTable()
+  const [found] = (await getPool()`select to_regclass('fellow_migrations') is not null as ok`) as { ok: boolean }[]
+  const applied = (found?.ok ? await getPool()`select module, name, checksum from fellow_migrations` : []) as {
     module: string
     name: string
     checksum: string

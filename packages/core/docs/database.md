@@ -107,6 +107,22 @@ agents inspect live tables, columns, indexes, foreign keys and RLS policies read
 
 Outside a request (scripts, jobs, tests) use `runAsTenant(tenantId, fn)`.
 
+### Indexes under row-level security
+
+PostgreSQL filters by the policy before any condition that could reveal a hidden row. So on a table with a policy it only
+uses an index for operators marked `LEAKPROOF`, and the others are applied afterwards, row by row:
+
+- **Used:** btree indexes, on equality, ranges and `order by`. Start them with `tenant_id`, which is what the policy
+  compares: `(tenant_id, created_at desc)`.
+- **Not used to filter:** GIN and GiST indexes for text search (`@@`), trigrams (`like '%x%'`), arrays (`&&`, `@>`), `jsonb`
+  and shapes. No operator of theirs is `LEAKPROOF`, and only a superuser can mark one. The query still returns the right
+  rows: it reads the tenant's and tests each. Every write pays for the index all the same.
+- **Used to order:** an index that sorts by distance, as in `order by embedding <=> $1`.
+- **Always enforced:** unique and exclusion constraints, whatever the policy says.
+
+`fellow check` points out the indexes of the second kind (FW-SQL-003). In a table with few rows per tenant the search is fast
+without them; drop them in a new migration.
+
 ## Migrations
 
 Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one with `fellow make:migration <module> <name> [--global]`).
@@ -125,7 +141,8 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one wi
   Destructive statements (`FW-MIG-004`) are looked for everywhere, function bodies included, because a migration can
   call the function it creates. `truncate` as a trigger event or as a privilege is not one. Only statements
   written out are seen: RLS enabled through `execute format(...)` in a loop is not, so `FW-MIG-003` asks for the
-  literal `alter table ... enable/force row level security`.
+  literal `alter table ... enable/force row level security`, unless `fellow check` finds the table protected in a
+  database with the migrations applied.
 - **A separate role for the application:** `fellow migrate` creates `fellow_migrations` only when it is missing, so a
   role with data privileges only (no `CREATE` on the schema) can run the application, the tests and `fellow doctor`
   on a database that another role migrated.

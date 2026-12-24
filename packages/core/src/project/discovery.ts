@@ -9,7 +9,10 @@ import type { ModuleConfig } from '../module-config'
 import type { NotificationDefinition } from '../notification'
 import type { PageContract } from '../page'
 import type { PolicyDefinition } from '../policy'
+import type { JobDefinition } from '../queue'
 import type { RouteContract } from '../route'
+import type { ScheduleDefinition } from '../schedule'
+import type { WorkflowDefinition } from '../workflow'
 import { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 
 export interface SourceFile {
@@ -59,9 +62,9 @@ export interface DiscoveredModule {
   componentFiles: Record<string, string>
   listeners: string[]
   /** Background work declared by the module (`jobs/`, `workflows/`, `schedules/`). */
-  jobs: { file: string; name: string; queue: string }[]
-  workflows: { file: string; name: string; version: number }[]
-  schedules: { file: string; name: string; cron: string; job: string }[]
+  jobs: { file: string; name: string; queue: string; definition: JobDefinition }[]
+  workflows: { file: string; name: string; version: number; definition: WorkflowDefinition }[]
+  schedules: { file: string; name: string; cron: string; job: string; definition: ScheduleDefinition }[]
   /** Real-time channels (`channels/`). */
   channels: { file: string; name: string; permission: string | null }[]
   /** Files imported at boot with the module recorded (listeners, jobs, workflows, schedules). */
@@ -254,16 +257,16 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
     module.components = Object.keys(componentFiles).sort()
     module.listeners = await glob(root, `${dir}/listeners/**/*.ts`)
     for (const file of await glob(root, `${dir}/jobs/**/*.ts`)) {
-      const definition = await load<{ name: string; queue?: string; handler: unknown }>(file, id, 'defineJob({...})', (v) => !!v && typeof (v as { handler?: unknown }).handler === 'function')
-      if (definition) module.jobs.push({ file, name: definition.name, queue: definition.queue ?? 'default' })
+      const definition = await load<JobDefinition>(file, id, 'defineJob({...})', (v) => !!v && typeof (v as { handler?: unknown }).handler === 'function')
+      if (definition) module.jobs.push({ file, name: definition.name, queue: definition.queue ?? 'default', definition })
     }
     for (const file of await glob(root, `${dir}/workflows/**/*.ts`)) {
-      const definition = await load<{ name: string; version: number; run: unknown }>(file, id, 'defineWorkflow({...})', (v) => !!v && typeof (v as { run?: unknown }).run === 'function')
-      if (definition) module.workflows.push({ file, name: definition.name, version: definition.version })
+      const definition = await load<WorkflowDefinition>(file, id, 'defineWorkflow({...})', (v) => !!v && typeof (v as { run?: unknown }).run === 'function')
+      if (definition) module.workflows.push({ file, name: definition.name, version: definition.version, definition })
     }
     for (const file of await glob(root, `${dir}/schedules/**/*.ts`)) {
-      const definition = await load<{ name: string; cron: string; job: { name: string } }>(file, id, 'defineSchedule({...})', (v) => !!v && typeof (v as { cron?: unknown }).cron === 'string')
-      if (definition) module.schedules.push({ file, name: definition.name, cron: definition.cron, job: definition.job.name })
+      const definition = await load<ScheduleDefinition>(file, id, 'defineSchedule({...})', (v) => !!v && typeof (v as { cron?: unknown }).cron === 'string')
+      if (definition) module.schedules.push({ file, name: definition.name, cron: definition.cron, job: definition.job.name, definition })
     }
     for (const file of await glob(root, `${dir}/channels/**/*.ts`)) {
       const definition = await load<{ name: string; permission?: string }>(file, id, 'defineChannel({...})', (v) => !!v && typeof (v as { name?: unknown }).name === 'string' && !('handler' in (v as object)))

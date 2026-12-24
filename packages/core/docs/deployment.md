@@ -149,11 +149,15 @@ Pages get no long-lived cache header, so a deploy shows at once.
 
 ## Checklist
 
-1. `fellow check --tests` and `fellow build` in CI; `fellow upgrade:check` when the framework changes.
+1. `fellow migrate`, `fellow check --tests` and `fellow build` in CI, with PostgreSQL 19 as a service: with the migrations
+   applied, the check also compares the code with the database (`fellow docs diagnostics`). `fellow upgrade:check` when the
+   framework changes.
 2. `fellow doctor` against the production database once (RLS role, migrations, isolation).
 3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`. Fellow automatically retries
    PostgreSQL `0A000` (`cached plan must not change result type`) if a running instance holds a cached `SELECT *` plan
    during a live `ADD COLUMN` migration, though listing explicit columns in queries remains best practice for zero-downtime rollouts.
+   Read its warnings: FW-JOB-002 and FW-JOB-003 are jobs and workflows that wait in this database and that the new release
+   does not understand (`fellow docs operations`).
 4. HSTS and a Content-Security-Policy (`fellow docs routes`, "HSTS and Content-Security-Policy"): Fellow does not send them by default.
 5. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
 6. At least one `fellow work` process; `fellow queue:status` shows live workers.

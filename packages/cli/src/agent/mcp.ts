@@ -200,7 +200,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       'fellow_intel',
       {
         title: 'Project map',
-        description: 'Active stack, modules, routes, pages, schemas, permissions, roles, entities, events, tables and tests of the application. In a large application, pass module to get one module at a time.',
+        description: 'Active stack, modules, routes, pages, schemas, permissions, roles, entities, events, tables and tests of the application, and in `system` what each route, page, schedule, job and workflow reads, writes and starts. In a large application, pass module to get one module at a time.',
         inputSchema: z.object({ module: z.string().regex(/^[a-z][a-z0-9_-]*$/).optional() }),
         annotations: readOnly,
         ...tool,
@@ -256,7 +256,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: z.object({}), annotations: readOnly, ...tool }, (_args, ctx) => run('fellow_doctor', ['doctor'], { signal: ctx.mcpReq.signal }))
     server.registerTool(
       'fellow_check',
-      { title: 'Check', description: 'Architecture Validator, type checker (TypeScript 7.1+ of the application, else `bun check`) and optionally tests (which use the test database). Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
+      { title: 'Check', description: 'Architecture Validator, type checker, the code against the database (queries PostgreSQL refuses, row types that promise other columns, routes that reach a tenant table without a tenant, waiting jobs without code) and optionally tests (which use the test database). `data.system.notVerified` says what was left out and why. Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
       ({ tests, affected, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(tests && affected ? ['--affected'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
     )
     server.registerTool(

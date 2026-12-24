@@ -101,6 +101,19 @@ Rules that keep replay correct:
 
 The example application routes documents this way: `examples/records/modules/records/workflows/document-routing.ts`.
 
+## Changing work that is already queued
+
+A job, an event or a workflow written by one release may run in the next one. Before removing or renaming one:
+
+- **A job:** keep its file until the queue is empty. When the payload changes, accept both shapes meanwhile (an optional
+  field, a default). A payload the contract refuses is retried until it dies.
+- **A durable consumer:** keep the name in `{ durable }` until its deliveries finish.
+- **A workflow:** keep the file of the old version next to the new one until its instances finish. An instance whose
+  version is gone fails as soon as it resumes.
+
+`fellow migrate` compares what is waiting in the database with the code of the new release and warns (FW-JOB-002,
+FW-JOB-003): it is the last command that runs before the switch. `fellow check` does the same in the development database.
+
 ## Schedules
 
 ```ts

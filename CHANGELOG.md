@@ -3,6 +3,24 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.2 (unreleased)
+
+`fellow check` reads the whole system: the queries of the code against the database, and what each route reaches ([ADR 0050](packages/core/docs/adr/0050-check-reads-the-whole-system.md)). Everything here is *Preview*.
+
+### Added
+
+- **Queries that PostgreSQL refuses (FW-SQL-001, error).** Each query written with `sql` is prepared and planned in a read-only session, with the types the driver sends. A renamed column, a wrong type or an `on conflict` without a unique index fails `fellow check`, not the first request.
+- **Row types that promise something else (FW-SQL-002, warning).** `sql<Row>` is compared with the columns the query returns and with how they arrive: `count(*)` is a `bigint`, and a `bigint` is a string.
+- **Routes that forget the tenant (FW-ROUTE-013, warning).** Calls are followed from each route, page and schedule without a tenant, through services, jobs, workflows and listeners, to the tables under forced row-level security. The message shows the way.
+- **Indexes that row-level security leaves unused (FW-SQL-003, warning)** and **entity fields without a column (FW-ENTITY-002, warning).**
+- **Work already in the queue (FW-JOB-002 and FW-JOB-003, warnings).** `fellow migrate` compares the jobs, events and workflows waiting in the database with the code of the new release, before it takes over. `fellow check` does the same in development.
+- **`fellow intel` says what each entry does:** the tables a route, page, schedule, job or workflow reads and writes, and the work it starts.
+- **What was not verified is said.** Without a database, with a pending migration or without TypeScript 7.1, `fellow check` passes as before and names what it left out, in the text and in `data.system.notVerified`.
+
+### Changed
+
+- **FW-MIG-003 believes the catalog.** A table whose row-level security is turned on in a loop is no longer accused when the database shows it is protected.
+
 ## 1.0.0-beta.1 (2026-12-24)
 
 The first beta. Fellow runs on Nitro 3 stable and the public contract is frozen: nothing that exists breaks, and what is new from here on is marked *Preview* until the release candidate ([ADR 0049](packages/core/docs/adr/0049-beta-with-validations-to-do.md)). Three validations have not been done yet, and the release candidate waits for them: a measurement with real agents, a module built and published by an external author, and a security review.

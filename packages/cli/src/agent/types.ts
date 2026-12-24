@@ -127,9 +127,63 @@ export interface InspectResult {
   ms: number
 }
 
+/** A node of the syntax tree. Which of the optional parts it has depends on its kind. */
+export interface AstNode {
+  readonly kind: number
+  readonly pos: number
+  readonly end: number
+  readonly parent?: AstNode
+  readonly text?: string
+  readonly name?: AstNode
+  readonly propertyName?: AstNode
+  readonly expression?: AstNode
+  readonly initializer?: AstNode
+  readonly tag?: AstNode
+  readonly template?: AstNode
+  readonly head?: AstNode
+  readonly literal?: AstNode
+  readonly templateSpans?: readonly AstNode[]
+  readonly arguments?: readonly AstNode[]
+  readonly typeArguments?: readonly AstNode[]
+  readonly parameters?: readonly AstNode[]
+  readonly properties?: readonly AstNode[]
+  readonly members?: readonly AstNode[]
+  readonly elements?: readonly AstNode[]
+  readonly statements?: readonly AstNode[]
+  forEachChild(visit: (child: AstNode) => void): void
+}
+export interface TsType {
+  readonly id: number
+  readonly flags: number
+}
+export interface TsSymbol {
+  readonly id: number
+  readonly name: string
+  readonly flags: number
+  readonly declarations: readonly NodeHandle[]
+  getDocumentationComment(checker: Checker): Promise<string>
+}
+interface NodeHandle {
+  readonly path: string
+  readonly kind: number
+  resolve(): Promise<AstNode | undefined>
+}
+
+/** The application's TypeScript project, open in the compiler. */
+export interface ProjectView {
+  root: string
+  program: Program
+  checker: Checker
+  SyntaxKind: Record<string, number>
+  SymbolFlags: Record<string, number>
+  TypeFlags: Record<string, number>
+}
+
 export interface TypeService {
   check(options?: { files?: string[]; proposed?: ProposedFile[] }): Promise<TypeCheckResult>
   inspect(file: string, options?: { symbol?: string; references?: boolean; full?: boolean }): Promise<InspectResult>
+  /** Runs `work` on the project as it is on disk now. What it is given is valid only until it finishes. */
+  read<T>(work: (project: ProjectView) => Promise<T>): Promise<T>
   close(): Promise<void>
 }
 
@@ -167,30 +221,36 @@ interface ApiDiagnostic {
 }
 interface Program {
   getSourceFileNames(): Promise<readonly string[]>
+  getSourceFile(file: string): Promise<AstNode | undefined>
   getConfigFileParsingDiagnostics(): Promise<readonly ApiDiagnostic[]>
   getGlobalDiagnostics(): Promise<readonly ApiDiagnostic[]>
   getProgramDiagnostics(): Promise<readonly ApiDiagnostic[]>
   getSyntacticDiagnostics(files?: readonly string[]): Promise<readonly ApiDiagnostic[]>
   getSemanticDiagnostics(files?: readonly string[]): Promise<readonly ApiDiagnostic[]>
 }
-interface NodeHandle {
-  path: string
-  resolve(): Promise<{ pos: number; end: number; name?: { pos: number; end: number } } | undefined>
-}
-interface TsSymbol {
-  name: string
-  flags: number
-  declarations: readonly NodeHandle[]
-  getDocumentationComment(checker: Checker): Promise<string>
-}
 interface Checker {
   getSymbolOfSourceFile(file: string): Promise<TsSymbol | undefined>
   getExportsOfModule(symbol: TsSymbol): Promise<readonly TsSymbol[]>
-  getTypeOfSymbol(symbol: TsSymbol): Promise<unknown>
-  getDeclaredTypeOfSymbol(symbol: TsSymbol): Promise<unknown>
-  getPropertiesOfType(type: unknown): Promise<readonly TsSymbol[]>
-  getNonNullableType?(type: unknown): Promise<unknown>
-  typeToString(type: unknown, enclosing?: unknown, flags?: number): Promise<string>
+  getMemberInModuleExports(symbol: TsSymbol, name: string): Promise<TsSymbol | undefined>
+  getSymbolAtLocation(nodes: readonly AstNode[]): Promise<readonly (TsSymbol | undefined)[]>
+  getShorthandAssignmentValueSymbol(node: AstNode): Promise<TsSymbol | undefined>
+  getAliasedSymbol(symbol: TsSymbol): Promise<TsSymbol>
+  resolveName(name: string, meaning: number): Promise<TsSymbol | undefined>
+  getTypeOfSymbol(symbol: TsSymbol): Promise<TsType>
+  getTypeOfSymbol(symbols: readonly TsSymbol[]): Promise<readonly TsType[]>
+  getTypeAtLocation(nodes: readonly AstNode[]): Promise<readonly TsType[]>
+  getTypeFromTypeNode(node: AstNode): Promise<TsType>
+  getDeclaredTypeOfSymbol(symbol: TsSymbol): Promise<TsType>
+  getSignaturesOfType(type: TsType, kind: number): Promise<readonly { declaration?: NodeHandle }[]>
+  getPropertiesOfType(type: TsType): Promise<readonly TsSymbol[]>
+  getNonNullableType(type: TsType): Promise<TsType>
+  isTypeAssignableTo(source: TsType, target: TsType): Promise<boolean>
+  isArrayLikeType(type: TsType): Promise<boolean>
+  getBooleanType(): Promise<TsType>
+  getNumberType(): Promise<TsType>
+  getBigIntType(): Promise<TsType>
+  getStringType(): Promise<TsType>
+  typeToString(type: TsType, enclosing?: AstNode, flags?: number): Promise<string>
 }
 
 const TYPE_LIMIT = 600
@@ -227,8 +287,11 @@ export async function openTypes(root: string): Promise<TypeService> {
   let layer: (files: [string, string][]) => unknown
   let FLAG: Flags
   let NO_TRUNCATION: number
+  let kinds: Pick<ProjectView, 'SyntaxKind' | 'SymbolFlags' | 'TypeFlags'>
   try {
-    const asyncApi = (await import(Bun.resolveSync('typescript/async', root))) as { API: new (options?: { runExternalCode?: boolean }) => Api; SymbolFlags: Flags; TypeFormatFlags: { NoTruncation: number } }
+    const asyncApi = (await import(Bun.resolveSync('typescript/async', root))) as { API: new (options?: { runExternalCode?: boolean }) => Api; SymbolFlags: Flags & Record<string, number>; TypeFlags: Record<string, number>; TypeFormatFlags: { NoTruncation: number } }
+    const { SyntaxKind } = (await import(Bun.resolveSync('typescript/ast', root))) as { SyntaxKind: Record<string, number> }
+    kinds = { SyntaxKind, SymbolFlags: asyncApi.SymbolFlags, TypeFlags: asyncApi.TypeFlags }
     FLAG = asyncApi.SymbolFlags
     NO_TRUNCATION = asyncApi.TypeFormatFlags.NoTruncation
     layer = ((await import(Bun.resolveSync('typescript/fs', root))) as { createFileSystemLayer: typeof layer }).createFileSystemLayer
@@ -369,7 +432,7 @@ export async function openTypes(root: string): Promise<TypeService> {
           if (carrier) {
             const shapes: Record<string, string> = {}
             const carried = await checker.getTypeOfSymbol(carrier)
-            const present = checker.getNonNullableType ? await checker.getNonNullableType(carried) : carried
+            const present = await checker.getNonNullableType(carried)
             for (const property of await checker.getPropertiesOfType(present)) {
               const shape = await checker.typeToString(await checker.getTypeOfSymbol(property), undefined, NO_TRUNCATION)
               if (shape !== 'undefined') shapes[property.name] = cut(shape, full)
@@ -402,6 +465,11 @@ export async function openTypes(root: string): Promise<TypeService> {
       return { file: rel(target), symbols, warm, ms: Math.round(performance.now() - started) }
     },
 
+    async read(work) {
+      const { program, checker } = projectOf((await current()).snapshot)
+      return work({ root, program, checker, ...kinds })
+    },
+
     async close() {
       await base?.dispose().catch(() => undefined)
       base = undefined
@@ -411,6 +479,7 @@ export async function openTypes(root: string): Promise<TypeService> {
   return {
     check: (options) => inTurn(() => service.check(options)),
     inspect: (file, options) => inTurn(() => service.inspect(file, options)),
+    read: (work) => inTurn(() => service.read(work)),
     close: () => inTurn(() => service.close()),
   }
 }

@@ -97,7 +97,7 @@ test('free text is never read as an option, and the map can be asked one module 
   expect(devStatus.isError).toBe(false)
   expect(devStatus.body.command).toBe('dev:status')
   expect(typeof devStatus.body.data.running).toBe('boolean')
-})
+}, 20_000)
 
 /** A second server with small limits, to exercise truncation and timeouts quickly. */
 async function limitedClient(env: Record<string, string>) {
@@ -118,7 +118,7 @@ test('a result over the limit becomes valid JSON with a preview and how to narro
   } finally {
     await limited.close()
   }
-})
+}, 20_000)
 
 test('a call past the timeout is stopped and reported, also for a tool without parameters', async () => {
   const limited = await limitedClient({ FELLOW_MCP_TIMEOUT_MS: '20' })

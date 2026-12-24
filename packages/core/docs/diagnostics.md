@@ -38,6 +38,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ROUTE-010 | error | Public route that requires a tenant |
 | FW-ROUTE-011 | warning | Route runs SQL directly instead of calling a service |
 | FW-ROUTE-012 | error | External signature route (`signature: 'external'`) must declare `access: 'public'` and `tenant: 'none'` |
+| FW-ROUTE-013 | warning | Route, page or schedule without a tenant that reaches, through the functions it calls, a table under forced row-level security without opening one (*Preview*) |
 | FW-DEPR-001 | warning | Use of a deprecated API |
 | FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
@@ -52,6 +53,10 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-EVENT-001 | error | Event without a valid version |
 | FW-EVENT-002 | error | Event name not prefixed with the module id |
 | FW-ENTITY-001 | error | Entity table not created by a migration of its module |
+| FW-ENTITY-002 | warning | Entity field that nothing fills in: no column of that name in its table, and no query or object in the module that uses the name (*Preview*) |
+| FW-SQL-001 | error | PostgreSQL refuses a query: missing table or column, wrong type, syntax, `on conflict` without a unique index (*Preview*) |
+| FW-SQL-002 | warning | The row type of a query (`sql<Row>`) promises a column the query does not return, or a type other than the one that arrives (*Preview*) |
+| FW-SQL-003 | warning | Index that row-level security leaves unused to filter: none of its operators is `LEAKPROOF` (*Preview*) |
 | FW-MIG-001 | error | Migration file name is not `NNNN_description.sql` |
 | FW-MIG-002 | error | Table not prefixed with the module id |
 | FW-MIG-003 | error | Table with `tenant_id` without enabled and forced row-level security |
@@ -97,6 +102,8 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-AGENT-006 | error | `.agents/hooks.json` is invalid JSON, declares an unknown lifecycle event, or uses the wrong handler shape |
 | FW-AUDIT-001 | error | Audit hash chain broken: entries were altered or removed outside the framework |
 | FW-JOB-001 | error | Job, workflow, schedule or channel not named `<module>.<...>` |
+| FW-JOB-002 | warning | Job or event waiting in the queue whose code is gone, or whose payload the contract now refuses (*Preview*) |
+| FW-JOB-003 | warning | Workflow in progress at a version no file defines, or whose input the contract now refuses (*Preview*) |
 | FW-DIAG-001 | error | `fellow diagnose` found nothing for the id given |
 | FW-BACKUP-001 | error | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure) |
 | FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read |
@@ -124,3 +131,34 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 FW-ARCH-003 and the FW-MIG rules read SQL and source text; they do not execute it. Table ownership comes
 from `create table` statements in migrations. They catch the common cases and can miss SQL built
 dynamically, so row-level security remains the enforcement of last resort.
+
+## How the system rules work
+
+**Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003,
+FW-ROUTE-013, FW-ENTITY-002, FW-JOB-002 and FW-JOB-003 compare files with each other and with the database, in a
+read-only session. Queries are prepared and planned, never run; the ones with a row type are asked for their columns with
+`limit 0`. The only rows read are the jobs, events and workflows that wait.
+
+They need three things: TypeScript 7.1 in the application, `DATABASE_URL`, and a database with the migrations applied. When
+one is missing `fellow check` still passes, and says what it left out:
+
+```text
+No problems found.
+Checked as a system: 12 entries without a tenant.
+Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-ENTITY-002, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
+```
+
+With `--json` the same is in `data.system`, with the counts and `notVerified`, which also names a route, job or listener
+that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate` before `fellow check`.
+
+- **FW-SQL-001** reads the queries written with `sql` and the ones passed to `query()` as literal text. A text put together
+  at run time is counted, not checked. If a value has type `any`, a refusal about types is counted as not verified,
+  because it may be about the value.
+- **FW-SQL-002** knows what the driver returns: `bigint` and `numeric` arrive as strings, `date` and `timestamptz` as a
+  `Date`. Cast in SQL (`count(*)::int`) or fix the type. It does not compare nullability.
+- **FW-ROUTE-013** follows calls by the names the compiler resolves, through services, jobs, workflows and listeners, until
+  a query. Handing a function to `runAsTenant`, `runAsServedTenant`, `runWithEnvelope` or `runWithContext` opens the
+  tenant for it, and so does handing it to a function of yours that does that. A table that a policy also opens to other
+  readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
+- **FW-SQL-003** is explained in `fellow docs database`.
+- **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.

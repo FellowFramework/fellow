@@ -152,7 +152,7 @@ fellow types
 
 ### `fellow check`
 
-Run the Architecture Validator and the type checker (and tests with --tests).
+Run the Architecture Validator, the type checker and the comparison of the code with the database (and tests with --tests).
 
 ```bash
 fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
@@ -162,7 +162,7 @@ fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
 - `--affected` — With --tests, run only tests affected by git changes.
 - `--parallel` — With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.
 - `--strict` — Treat warnings as failures.
-- `--no-types` — Skip the type checker.
+- `--no-types` — Skip the type checker, and the rules that read the code through the compiler.
 
 ### `fellow doctor`
 
@@ -174,7 +174,7 @@ fellow doctor
 
 ### `fellow migrate`
 
-Apply pending migrations in dependency order.
+Apply pending migrations in dependency order, and say which waiting jobs and workflows this release does not understand.
 
 ```bash
 fellow migrate [--dry-run] [--allow-destructive]
@@ -224,7 +224,7 @@ fellow db:query "<SELECT ...>" [--tenant <uuid>] [--limit 50]
 
 ### `fellow intel`
 
-Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests.
+Project Intelligence: a machine-readable map of modules, routes, schemas, permissions, tables and tests, and of what each route, page, schedule, job and workflow reads, writes and starts.
 
 ```bash
 fellow intel [--module <id>] [--write]

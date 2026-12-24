@@ -35,6 +35,19 @@ export {
   type RlsPolicySchema,
   type TableSchema,
 } from './schema'
+export {
+  checkSystem,
+  systemMap,
+  waitingWork,
+  type CodeEntry,
+  type CodeQuery,
+  type RowField,
+  type SentAs,
+  type SystemCode,
+  type SystemMapEntry,
+  type SystemReport,
+  type ValueKind,
+} from './system-check'
 export { exportTenant, runRetention, type ExportManifest } from './tenant-data'
 export type { RetentionOptions, RetentionResult } from '../retention'
 export { bootProject } from './boot'

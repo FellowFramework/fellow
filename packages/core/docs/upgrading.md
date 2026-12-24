@@ -31,6 +31,19 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.2
+
+Nothing to change in the code. `fellow check` finds more, so read what it says the first time:
+
+- **FW-SQL-001 is an error:** PostgreSQL refuses the query, so that code already fails when it runs. Fix it before upgrading
+  if `fellow check` guards your deploy.
+- **The other new rules are warnings** (FW-SQL-002, FW-SQL-003, FW-ROUTE-013, FW-ENTITY-002, FW-JOB-002, FW-JOB-003). They fail
+  only `fellow check --strict`. All of them are *Preview*: `fellow docs diagnostics` says how each one decides.
+- **In CI, run `fellow migrate` before `fellow check`,** with PostgreSQL as a service, to include the rules that need a
+  database. Without one, the check passes as before and says what it did not verify.
+- **`fellow migrate` may end with warnings,** about jobs and workflows that wait in that database and that this release
+  does not understand. The exit code does not change.
+
 ## 1.0.0-beta.1
 
 The first beta. An application on `1.0.0-alpha.60` needs no change in its code; coming from an older version, read the
