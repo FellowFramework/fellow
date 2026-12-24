@@ -448,6 +448,11 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
             await pool`delete from fellow_sessions where tenant_id = ${id}`.catch(() => undefined)
             await pool`delete from fellow_api_keys where tenant_id = ${id}`.catch(() => undefined)
             await pool`delete from fellow_feature_flags where tenant_id = ${id}`.catch(() => undefined)
+            // Their jobs are gone with the queues of the test, so these would wait forever.
+            await pool`delete from fellow_workflows where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_events where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_notifications where tenant_id = ${id}`.catch(() => undefined)
+            await pool`delete from fellow_quota_usage where tenant_id = ${id}`.catch(() => undefined)
             await pool`delete from fellow_tenants where id = ${id}`.catch(() => undefined)
           }
         } catch {

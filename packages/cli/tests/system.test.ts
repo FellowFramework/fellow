@@ -373,7 +373,8 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     ])
     // `fellow check` says the same.
     const again = await checkSystem(project, code)
-    expect(again.diagnostics.filter((item) => item.id.startsWith('FW-JOB-')).length).toBe(diagnostics.length)
+    const ours = (list: typeof diagnostics) => list.filter((item) => item.id.startsWith('FW-JOB-') && item.message.includes('fwsys')).map((item) => item.message)
+    expect(ours(again.diagnostics)).toEqual(ours(diagnostics))
   })
 
   test('fellow check, migrate and intel show it', async () => {

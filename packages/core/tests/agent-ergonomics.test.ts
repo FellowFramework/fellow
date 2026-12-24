@@ -428,11 +428,22 @@ describe.skipIf(!hasDb)('PostgreSQL 19: cached-plan retry (0A000), global module
     )
     const auditTenants = scopedAudit.filter((r) => r.table === 'fellow_audit_log').map((r) => r.tenant)
     expect(auditTenants).toEqual([t1.slug])
+    const other = crypto.randomUUID()
+    for (const tenant of [t1.id, other]) {
+      await getPool()`insert into fellow_workflows (id, tenant_id, name, version, status, input) values (${crypto.randomUUID()}, ${tenant}, 'ergo.waiting', 1, 'running', '{}')`
+      await getPool()`insert into fellow_events (id, tenant_id, name, version, payload) values (${crypto.randomUUID()}, ${tenant}, 'ergo.thing.done', 1, '{}')`
+    }
 
     await app.close()
 
-    // Both tracked tenants were removed automatically by app.close().
+    // Both tracked tenants were removed automatically by app.close(), with the work they left, and nobody else's was.
     const remaining = await getPool()`select id from fellow_tenants where id in (${t1.id}, ${t2.id})`
     expect(remaining).toHaveLength(0)
+    const work = (await getPool()`
+      select tenant_id from fellow_workflows where tenant_id in (${t1.id}, ${other})
+      union all select tenant_id from fellow_events where tenant_id in (${t1.id}, ${other})`) as { tenant_id: string }[]
+    expect(work.map((row) => row.tenant_id)).toEqual([other, other])
+    await getPool()`delete from fellow_workflows where tenant_id = ${other}`
+    await getPool()`delete from fellow_events where tenant_id = ${other}`
   })
 })

@@ -26,8 +26,8 @@ test('records.documents.get never crosses tenants', async () => {
   routes that show `identity.name`.
 - That random tenant id is not a row of `fellow_tenants`. When a test needs a real tenant row (for retention, schedules
   or `tenancy.requireRegistered`), prefer `const tenant = await app.createTenant({ activate?: true | ['records'] })`:
-  `app.close()` automatically removes every tenant created through `app.createTenant()` (and its `fellow_*` metadata) so
-  test tenants never pile up in the local database. In retention tests you can also scope to specific tenants with
+  `app.close()` automatically removes every tenant created through `app.createTenant()` (with its `fellow_*` metadata,
+  events and workflows) so test tenants never pile up in the local database. In retention tests you can also scope to specific tenants with
   `runRetention(project, { tenantIds: [tenant.id] })` (or `applyRetention(modules, { tenantIds })`).
 - Omit `identity` for an anonymous call. When `identity` is omitted and `headers` includes `Authorization` or `Cookie`, `app.call()` runs `resolveAuth` (including any `bearer` authenticators configured in `app.ts`); pass `identity: null` explicitly to bypass header authentication.
 
