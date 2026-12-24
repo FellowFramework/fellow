@@ -1,124 +1,280 @@
 /**
- * Distribution profiles benchmark: production (`bun .output/server/index.mjs`, JIT) versus compiled
- * (`fellow build --profile compiled`, single executable). Uses the reference application (examples/records)
- * and real routes through the whole pipeline: authentication, tenant, module activation, RLS-scoped SQL.
+ * Measures the delivery profiles (`aot`, the default, `production` and `compiled`) and `fellow dev` on the reference
+ * application, through real routes: authentication, tenant, module activation and SQL under row-level security.
  *
- *   DATABASE_URL=postgres://... bun benchmarks/profiles/run.ts [--seconds 5] [--concurrency 32]
+ *   DATABASE_URL=postgres://... bun benchmarks/profiles/run.ts [--profiles aot,production] [--rounds 5]
  *
- * The compiled executable runs from a copy outside the project, to prove it needs nothing but its directory.
+ * With `--against <checkout>` it compares two versions of the framework, one round of each in turn, and says which
+ * differences are larger than the noise between two rounds of the same version:
+ *
+ *   git worktree add ../fellow-before <tag> && (cd ../fellow-before && bun install && cd packages/ask && bun run build)
+ *   DATABASE_URL=... bun benchmarks/profiles/run.ts --against ../fellow-before --server-cpus 0-3 --load-cpus 4-11
+ *
+ * Each version runs from a copy of its own `examples/records`, and an executable from a copy outside the project, to
+ * prove it needs nothing but its directory. Close other programs first: a busy machine shows up as noise.
  */
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 
-const { values } = parseArgs({ options: { seconds: { type: 'string', default: '5' }, concurrency: { type: 'string', default: '32' }, runs: { type: 'string', default: '5' } } })
-const app = join(import.meta.dir, '../../examples/records')
-const fellow = (...args: string[]) => Bun.spawnSync(['bun', join(import.meta.dir, '../../packages/cli/src/bin.ts'), ...args, '--json', '--cwd', app], { env: { ...process.env, FELLOW_NO_LOG: '1' } })
-const json = (result: ReturnType<typeof fellow>) => JSON.parse(result.stdout.toString()) as { exitCode: number; data: any }
-
-if (!process.env.DATABASE_URL) throw new Error('Set DATABASE_URL.')
-// Both servers get the same environment: the application's .env plus the current one (the copy has no .env).
-const env: Record<string, string> = { ...(process.env as Record<string, string>), FELLOW_LOG_LEVEL: 'error' }
-for (const line of (await Bun.file(join(app, '.env')).text().catch(() => '')).split('\n')) {
-  const match = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim())
-  if (match && !(match[1]! in process.env)) env[match[1]!] = match[2]!.replace(/^(['"])(.*)\1$/, '$2')
+const { values } = parseArgs({
+  options: {
+    against: { type: 'string' },
+    profiles: { type: 'string', default: 'aot,production,compiled' },
+    rounds: { type: 'string', default: '5' },
+    seconds: { type: 'string', default: '4' },
+    connections: { type: 'string', default: '32' },
+    'load-processes': { type: 'string', default: '4' },
+    'server-cpus': { type: 'string' },
+    'load-cpus': { type: 'string' },
+    'no-dev': { type: 'boolean', default: false },
+  },
+})
+const databaseUrl = process.env.DATABASE_URL
+if (!databaseUrl) throw new Error('Set DATABASE_URL.')
+const env: Record<string, string> = {
+  ...(process.env as Record<string, string>),
+  FELLOW_SECRET: process.env.FELLOW_SECRET ?? 'benchmark-secret-with-at-least-32-characters',
+  FELLOW_LOG_LEVEL: 'error',
+  FELLOW_NO_LOG: '1',
 }
-const built = json(fellow('build', '--profile', 'compiled'))
-if (built.exitCode !== 0) throw new Error('compiled build failed')
-const portable = mkdtempSync(join(tmpdir(), 'fellow-compiled-'))
-cpSync(join(app, '.output/compiled'), portable, { recursive: true })
-const executable = join(portable, built.data.executable.split('/').pop())
+const DOCUMENTS = 200
+const STARTS = 3
+const RELOADS = 5
 
-// A tenant with the module active, a token, and one document to read.
-const slug = `bench-${Date.now()}`
-const tenant = json(fellow('tenant:create', slug, '--name', 'Benchmark')).data.id as string
-fellow('module:activate', 'records', '--tenant', slug)
-const token = json(fellow('token', '--tenant', tenant, '--permission', 'records.document.create,records.document.read')).data.token as string
+interface Version { name: string; root: string; app: string }
+/** Every measure of one version, one value per round. */
+type Samples = Record<string, number[]>
 
-async function waitHealthy(port: number, started: number): Promise<number> {
+const pinned = (cpus: string | undefined, command: string[]) => (cpus ? ['taskset', '-c', cpus, ...command] : command)
+const median = (list: number[]) => list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)] ?? Number.NaN
+let nextPort = 3940
+const freePort = () => nextPort++
+
+function version(root: string): Version {
+  const { version: name } = JSON.parse(readFileSync(join(root, 'packages/core/package.json'), 'utf8')) as { version: string }
+  // Next to the original, so the links in node_modules still lead to this checkout's packages.
+  const app = join(root, 'examples', `.bench-${process.pid}`)
+  rmSync(app, { recursive: true, force: true })
+  cpSync(join(root, 'examples/records'), app, { recursive: true, verbatimSymlinks: true, filter: (path) => !/\/(?:\.output|\.fellow|\.env)$/.test(path) })
+  return { name, root, app }
+}
+
+function fellow(target: Version, ...args: string[]): any {
+  const child = Bun.spawnSync(['bun', join(target.root, 'packages/cli/src/bin.ts'), ...args, '--json', '--cwd', target.app], { env })
+  const result = JSON.parse(child.stdout.toString()) as { exitCode: number; data: unknown; diagnostics: unknown }
+  if (result.exitCode !== 0) throw new Error(`${target.name}: fellow ${args.join(' ')} failed: ${JSON.stringify(result.diagnostics)}`)
+  return result.data
+}
+
+async function answers(url: string, started: number, expected?: string): Promise<number> {
   for (;;) {
     try {
-      if ((await fetch(`http://127.0.0.1:${port}/__fellow/health`)).ok) return performance.now() - started
+      const response = await fetch(url)
+      const body = await response.text()
+      if (response.ok && (!expected || body.includes(expected))) return performance.now() - started
     } catch {}
-    await Bun.sleep(5)
-    if (performance.now() - started > 20_000) throw new Error('server did not start')
+    if (performance.now() - started > 30_000) throw new Error(`${url} did not answer${expected ? ` with ${expected}` : ''}`)
+    await Bun.sleep(2)
   }
 }
 
-const rss = (pid: number) => Number(/VmRSS:\s+(\d+)/.exec(Bun.spawnSync(['cat', `/proc/${pid}/status`]).stdout.toString())?.[1] ?? 0) / 1024
+/** Resident memory of a server, which is one process. */
+const memoryMb = (pid: number) => Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${pid}/status`, 'utf8'))?.[1] ?? 0) / 1024
 
-async function load(url: string, seconds: number, concurrency: number): Promise<{ rps: number; p50: number; p99: number; errors: number }> {
-  const latencies: number[] = []
-  let errors = 0
-  const end = performance.now() + seconds * 1000
-  await Promise.all(
-    Array.from({ length: concurrency }, async () => {
-      while (performance.now() < end) {
-        const started = performance.now()
-        const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } }).catch(() => null)
-        if (!response?.ok) errors++
-        await response?.arrayBuffer()
-        latencies.push(performance.now() - started)
-      }
-    }),
-  )
-  latencies.sort((a, b) => a - b)
-  return { rps: Math.round(latencies.length / seconds), p50: +latencies[Math.floor(latencies.length * 0.5)]!.toFixed(2), p99: +latencies[Math.floor(latencies.length * 0.99)]!.toFixed(2), errors }
+/** Memory of a process and its children, counting once the pages they share: `fellow dev` may run the application apart. */
+function treeMemoryMb(pid: number): number {
+  const own = Number(/^Pss:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))?.[1] ?? 0) / 1024
+  const children = Bun.spawnSync(['pgrep', '-P', String(pid)]).stdout.toString().split('\n').filter(Boolean)
+  return children.reduce((sum, child) => sum + treeMemoryMb(Number(child)), own)
 }
 
-const profiles = {
-  production: { cmd: ['bun', join(app, '.output/server/index.mjs')], cwd: app },
-  compiled: { cmd: [executable], cwd: portable },
+async function load(url: string, token?: string): Promise<{ perSecond: number; p99: number }> {
+  const run = async (seconds: number) => {
+    const processes = Number(values['load-processes'])
+    const each = Math.ceil(Number(values.connections) / processes)
+    const buffers = await Promise.all(
+      Array.from({ length: processes }, async () => {
+        const child = Bun.spawn(pinned(values['load-cpus'], ['bun', join(import.meta.dir, 'load.ts'), url, String(seconds), String(each), ...(token ? [token] : [])]), { stdout: 'pipe', stderr: 'inherit' })
+        return new Float32Array(await new Response(child.stdout).arrayBuffer())
+      }),
+    )
+    return Float32Array.from(buffers.flatMap((buffer) => [...buffer])).sort()
+  }
+  await run(1)
+  const seconds = Number(values.seconds)
+  const latencies = await run(seconds)
+  if (latencies[0]! < 0) throw new Error(`${url}: ${latencies.filter((value) => value < 0).length} request(s) failed`)
+  return { perSecond: latencies.length / seconds, p99: latencies[Math.floor(latencies.length * 0.99)]! }
 }
-const results: Record<string, unknown> = {}
-let port = 3940
-for (const [name, profile] of Object.entries(profiles)) {
-  const startups: number[] = []
-  for (let run = 0; run < Number(values.runs); run++) {
-    const current = port++
-    const started = performance.now()
-    const child = Bun.spawn(profile.cmd, { cwd: profile.cwd, env: { ...env, PORT: String(current) }, stdout: 'ignore', stderr: 'ignore' })
-    startups.push(await waitHealthy(current, started))
+
+async function measureProfile(target: Version, profile: string, token: string, record: (measure: string, value: number) => void): Promise<void> {
+  const building = performance.now()
+  const built = fellow(target, 'build', '--profile', profile) as { bytes?: number; executable?: string }
+  record('build, ms', performance.now() - building)
+  if (built.bytes) record('executable, MB', built.bytes / 1024 / 1024)
+
+  const outside = mkdtempSync(join(tmpdir(), 'fellow-bench-'))
+  let command = ['bun', join(target.app, '.output/server/index.mjs')]
+  if (profile !== 'production') {
+    cpSync(join(target.app, '.output', profile), outside, { recursive: true })
+    command = [join(outside, built.executable!.split('/').pop()!)]
+  }
+  const start = (port: number) => Bun.spawn(pinned(values['server-cpus'], command), { cwd: outside, env: { ...env, NODE_ENV: 'production', PORT: String(port) }, stdout: 'ignore', stderr: 'ignore' })
+  try {
+    const starts: number[] = []
+    for (let run = 0; run < STARTS; run++) {
+      const port = freePort()
+      const started = performance.now()
+      const child = start(port)
+      starts.push(await answers(`http://127.0.0.1:${port}/__fellow/health`, started))
+      child.kill()
+      await child.exited
+    }
+    record('startup, ms', median(starts))
+
+    const port = freePort()
+    const child = start(port)
+    const base = `http://127.0.0.1:${port}`
+    await answers(`${base}/__fellow/health`, performance.now())
+    const page = await (await fetch(`${base}/login`)).text()
+    const asset = /\/_fellow\/[\w./-]+\.js/.exec(page)?.[0]
+    if (!asset) throw new Error('The login page has no script.')
+    await Bun.sleep(500)
+    record('memory idle, MB', memoryMb(child.pid))
+    for (const [name, path, auth] of [['health', '/__fellow/health'], ['listing with login and RLS', '/api/records/documents?limit=20', token], ['page', '/login'], ['static file', asset]] as const) {
+      const { perSecond, p99 } = await load(`${base}${path}`, auth)
+      record(`${name}, req/s`, perSecond)
+      record(`${name}, p99 ms`, p99)
+    }
+    record('memory after load, MB', memoryMb(child.pid))
+    child.kill()
+    await child.exited
+  } finally {
+    rmSync(outside, { recursive: true, force: true })
+  }
+}
+
+/** `fellow dev`: from the command to the first page, and from saving a route to the first answer of the new code. */
+async function measureDev(target: Version, record: (measure: string, value: number) => void): Promise<void> {
+  const file = join(target.app, 'modules/home/routes/bench.get.ts')
+  const route = (answer: string) => `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'home.bench.get', method: 'GET', path: '/api/home/bench', access: 'public', tenant: 'none', output: z.object({ answer: z.string() }), handler: () => ({ answer: '${answer}' }) })\n`
+  writeFileSync(file, route('round-0'))
+  const port = freePort()
+  const started = performance.now()
+  const child = Bun.spawn(pinned(values['server-cpus'], ['bun', join(target.root, 'packages/cli/src/bin.ts'), 'dev', '--port', String(port), '--cwd', target.app]), { cwd: target.app, env, stdout: 'ignore', stderr: 'ignore' })
+  try {
+    record('start, ms', await answers(`http://localhost:${port}/login`, started))
+    const url = `http://localhost:${port}/api/home/bench`
+    await answers(url, performance.now(), 'round-0')
+    const reloads: number[] = []
+    for (let run = 1; run <= RELOADS; run++) {
+      await Bun.sleep(300)
+      const saved = performance.now()
+      writeFileSync(file, route(`round-${run}`))
+      reloads.push(await answers(url, saved, `round-${run}`))
+    }
+    record('route reload, ms', median(reloads))
+    // Right after a reload the previous code is still waiting for the garbage collector.
+    await Bun.sleep(8000)
+    record('memory, MB', treeMemoryMb(child.pid))
+  } finally {
+    child.kill()
+    await child.exited
+    rmSync(file, { force: true })
+  }
+}
+
+/** A tenant with the module active and documents to list; the other tenants' rows are what row-level security hides. */
+async function seed(target: Version): Promise<string> {
+  fellow(target, 'migrate')
+  let token = ''
+  for (const tenant of ['neighbour', 'bench']) {
+    const slug = `${tenant}-${Date.now()}`
+    const { id } = fellow(target, 'tenant:create', slug, '--name', 'Benchmark') as { id: string }
+    fellow(target, 'module:activate', 'records', '--tenant', slug)
+    token = (fellow(target, 'token', '--tenant', id, '--expires', '12h', '--permission', 'records.document.create,records.document.read') as { token: string }).token
+    fellow(target, 'build', '--profile', 'production')
+    const port = freePort()
+    const child = Bun.spawn(['bun', join(target.app, '.output/server/index.mjs')], { cwd: target.app, env: { ...env, PORT: String(port) }, stdout: 'ignore', stderr: 'ignore' })
+    await answers(`http://127.0.0.1:${port}/__fellow/health`, performance.now())
+    for (let index = 0; index < DOCUMENTS; index++) {
+      const created = await fetch(`http://127.0.0.1:${port}/api/records/documents`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: `Document ${index}`, status: 'registered' }) })
+      if (created.status !== 201) throw new Error(`Seeding answered ${created.status}: ${await created.text()}`)
+    }
     child.kill()
     await child.exited
   }
-  const current = port++
-  const child = Bun.spawn(profile.cmd, { cwd: profile.cwd, env: { ...env, PORT: String(current) }, stdout: 'ignore', stderr: 'ignore' })
-  await waitHealthy(current, performance.now())
-  const created = await fetch(`http://127.0.0.1:${current}/api/records/documents`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ title: 'Benchmark', status: 'registered' }) })
-  const asset = (await (await fetch(`http://127.0.0.1:${current}/login`)).text()).match(/\/assets\/[\w.-]+\.js/)?.[0]
-  const assetStatus = asset ? (await fetch(`http://127.0.0.1:${current}${asset}`)).status : null
-  await Bun.sleep(500)
-  const idle = rss(child.pid)
-  const health = await load(`http://127.0.0.1:${current}/__fellow/health`, Number(values.seconds), Number(values.concurrency))
-  const list = await load(`http://127.0.0.1:${current}/api/records/documents?limit=20`, Number(values.seconds), Number(values.concurrency))
-  const peak = rss(child.pid)
-  child.kill()
-  await child.exited
-  startups.sort((a, b) => a - b)
-  results[name] = {
-    startupMs: { median: +startups[Math.floor(startups.length / 2)]!.toFixed(1), min: +startups[0]!.toFixed(1) },
-    rssMb: { idle: +idle.toFixed(1), afterLoad: +peak.toFixed(1) },
-    createStatus: created.status,
-    assetStatus,
-    health,
-    documentsList: list,
-  }
+  return token
 }
+
+const HIGHER_IS_BETTER = /req\/s$/
+/** Noise: half of the pairs of rounds of the same version differ by more than this, relative to their median. */
+function noise(list: number[]): number {
+  const pairs = list.flatMap((a, i) => list.slice(i + 1).map((b) => Math.abs(a - b)))
+  return pairs.length ? median(pairs) / median(list) : 0
+}
+
+const versions = [...(values.against ? [version(resolve(values.against))] : []), version(resolve(import.meta.dir, '../..'))]
+const samples = new Map<Version, Samples>(versions.map((target) => [target, {}]))
+try {
+  const token = await seed(versions[0]!)
+  for (let round = 0; round < Number(values.rounds); round++) {
+    // The order changes every round, so a machine that heats up or slows down does not favour one version.
+    for (const target of round % 2 ? versions.toReversed() : versions) {
+      console.error(`round ${round + 1}/${values.rounds}: ${target.name}`)
+      const record = (scope: string) => (measure: string, value: number) => {
+        const all = samples.get(target)!
+        ;(all[`${scope} · ${measure}`] ??= []).push(value)
+      }
+      for (const profile of values.profiles.split(',')) await measureProfile(target, profile, token, record(profile))
+      if (!values['no-dev']) await measureDev(target, record('dev'))
+    }
+  }
+} finally {
+  for (const target of versions) rmSync(target.app, { recursive: true, force: true })
+}
+
+const [before, after] = versions.length === 2 ? [samples.get(versions[0]!)!, samples.get(versions[1]!)!] : [undefined, samples.get(versions[0]!)!]
+const rows = Object.entries(after).map(([measure, list]) => {
+  const value = median(list)
+  if (!before?.[measure]) return { measure, value, noise: noise(list) }
+  const reference = median(before[measure])
+  const change = (value - reference) / reference
+  const spread = Math.max(noise(list), noise(before[measure]))
+  const gain = HIGHER_IS_BETTER.test(measure) ? change : -change
+  // One round says nothing about noise, so there is nothing to compare the difference with.
+  const verdict = list.length < 2 ? 'one round' : Math.abs(change) <= spread ? 'same' : gain > 0 ? 'better' : 'worse'
+  return { measure, before: reference, value, change, noise: spread, verdict }
+})
 const report = {
   at: new Date().toISOString(),
+  versions: versions.map((target) => target.name),
   bun: Bun.version,
   platform: `${process.platform}-${process.arch}`,
   cpus: navigator.hardwareConcurrency,
+  pinned: { server: values['server-cpus'] ?? null, load: values['load-cpus'] ?? null },
+  rounds: Number(values.rounds),
   seconds: Number(values.seconds),
-  concurrency: Number(values.concurrency),
-  executableMb: +(built.data.bytes / 1024 / 1024).toFixed(1),
-  results,
+  connections: Number(values.connections),
+  documentsPerTenant: DOCUMENTS,
+  rows,
+  samples: Object.fromEntries(versions.map((target) => [target.name, samples.get(target)])),
 }
-mkdirSync(join(import.meta.dir, 'results'), { recursive: true })
-const file = join(import.meta.dir, 'results', `${report.at.replace(/[:.]/g, '-')}.json`)
-writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`)
-rmSync(portable, { recursive: true, force: true })
-console.log(JSON.stringify(report, null, 2))
+const directory = join(import.meta.dir, 'results')
+mkdirSync(directory, { recursive: true })
+const file = join(directory, `${report.at.replace(/[:.]/g, '-')}.json`)
+writeFileSync(file, `${JSON.stringify(report, (_key, value) => (typeof value === 'number' ? Math.round(value * 1000) / 1000 : value), 2)}\n`)
+
+const number = (value: number) => (value >= 1000 ? Math.round(value).toLocaleString('en-US') : value.toFixed(value >= 100 ? 0 : 1))
+const percent = (value: number) => `${value > 0 ? '+' : ''}${(value * 100).toFixed(1)}%`
+console.log(versions.length === 2 ? `| Measure | ${versions[0]!.name} | ${versions[1]!.name} | Change | Noise | |\n|---|---|---|---|---|---|` : `| Measure | ${versions[0]!.name} | Noise |\n|---|---|---|`)
+for (const row of rows) {
+  console.log(
+    row.verdict
+      ? `| ${row.measure} | ${number(row.before!)} | ${number(row.value)} | ${percent(row.change!)} | ${percent(row.noise).replace('+', '±')} | ${row.verdict} |`
+      : `| ${row.measure} | ${number(row.value)} | ${percent(row.noise).replace('+', '±')} |`,
+  )
+}
 console.log(`\nResults: ${file}`)

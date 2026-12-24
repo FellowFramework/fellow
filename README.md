@@ -145,7 +145,7 @@ curl -X POST localhost:3000/api/records/documents \
 | `examples/records` | Reference application |
 | `packages/core/docs/adr` | Architecture decisions (shipped with the package; `fellow docs adr/0001-...`) |
 | `benchmarks/agent` | Agent task benchmark (hidden acceptance tests, metrics from the CLI logs) |
-| `benchmarks/profiles` | Production vs compiled profile comparison |
+| `benchmarks/profiles` | Delivery profiles and `fellow dev` on the reference application, alone or against another version |
 | `benchmarks/schemas` | Zod, compiled Zod, ArkType and Valibot, alone and through Fellow's pipeline |
 
 ## Roadmap to 1.0.0 Stable — March 13, 2027
