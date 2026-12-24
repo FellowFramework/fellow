@@ -37,7 +37,7 @@ export default async function solve(ctx: SolverContext, request: string) {
   ctx.edit(
     'modules/records/services/documents.ts',
     'export async function getDocument',
-    `export async function assignDocument(id: string, assigneeId: string | null): Promise<Document> {
+    `export async function assignDocument(id: DocumentId, assigneeId: string | null): Promise<Document> {
   const [row] = await sql<Document>\`
     update records_documents set assignee_id = \${assigneeId}, updated_at = now()
     where tenant_id = \${useTenant()} and id = \${id}
@@ -52,7 +52,7 @@ export async function getDocument`,
   ctx.write(
     'modules/records/routes/document.assign.ts',
     `import { defineRoute, z } from '@fellowframework/core'
-import { documentSchema } from '../entities/document'
+import { documentId, documentSchema } from '../entities/document'
 import { assignDocument } from '../services/documents'
 
 export default defineRoute({
@@ -60,7 +60,7 @@ export default defineRoute({
   method: 'PATCH',
   path: '/api/records/documents/:id/assignee',
   summary: 'Assign a document',
-  input: { params: z.object({ id: z.uuid() }), body: z.object({ assignee_id: z.uuid().nullable() }) },
+  input: { params: z.object({ id: documentId }), body: z.object({ assignee_id: z.uuid().nullable() }) },
   output: documentSchema,
   access: { permission: 'records.document.assign' },
   tenant: 'required',

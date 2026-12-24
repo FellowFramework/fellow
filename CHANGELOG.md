@@ -13,7 +13,7 @@ release, created by the `release` workflow when the version reaches `main`.
 - **`fellow make:contracts <module>`** writes the test. On the reference application it sends 183 accepted inputs to six routes in under two seconds.
 - **The report says what it did not verify, and why:** a route that only answered 404 because no row was in the state it needs, one that calls an outside service (no `fetch` leaves the computer while the check runs), one whose input cannot be drawn.
 - **The Evidence Report counts both checks.** It has what `fellow check` read from the system and the contracts, and lists each changed route whose contract no test verified.
-- **Ids with a type of their own.** `make:entity` and `make:resource` write `documentId = z.uuid().brand<'records.document'>()`: the id of one entity does not compile in the place of another's.
+- **Ids with a type of their own.** `make:entity` and `make:resource` write `documentId = z.uuid().brand<'records.document'>()`: the id of one entity does not compile in the place of another's. `make:route` uses it for the entity its path names.
 
 ### Changed
 
@@ -24,6 +24,7 @@ release, created by the `release` workflow when the version reaches `main`.
 
 - **Text PostgreSQL cannot keep answers 422, not 500.** A NUL character, or half of a surrogate pair in a `jsonb`, is named with its field.
 - **`app.checkIsolation()` works with modules that ask for an entitlement.** Its two tenants now have what the modules ask for.
+- **`app.close()` removes the workflows, events, notifications and quota usage of the tenants a test created.** They stayed in the local database, where `fellow check` counted them as waiting work.
 
 ## 1.0.0-beta.2 (2026-12-24)
 

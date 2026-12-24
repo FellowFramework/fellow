@@ -319,6 +319,11 @@ test('module template: an external developer builds, checks, signs and publishes
   const swap = join(dir, 'modules/demo_module/services/swap.ts')
   const swapped = (id: string) => `import type { BoxId } from '../entities/box'\nimport type { ItemId } from '../entities/item'\nimport { getItem } from './items'\n\nexport const read = (item: ItemId, box: BoxId) => [getItem(${id}), box, item]\n`
   writeFileSync(swap, swapped('item'))
+  // What `make:route` writes for `:id` goes straight to the service.
+  expect((await fellow(dir, 'make:route', 'demo_module.item.archive', '--method', 'POST', '--path', '/api/demo-module/items/:id/archive')).exitCode).toBe(0)
+  const archive = join(dir, 'modules/demo_module/routes/item.archive.ts')
+  writeFileSync(archive, readFileSync(archive, 'utf8').replace('handler: async () => {', 'handler: async ({ input }) => {\n    await getItem(input.params.id)').replace("import { itemId }", "import { getItem } from '../services/items'\nimport { itemId }"))
+  expect((await fellow(dir, 'fix')).exitCode).toBe(0)
   expect((await fellow(dir, 'check')).result.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
   writeFileSync(swap, swapped('box'))
   const refused = (await fellow(dir, 'check')).result.diagnostics.filter((d) => d.severity === 'error')

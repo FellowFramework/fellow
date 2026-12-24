@@ -53,8 +53,8 @@ export const documentId = z.uuid().brand<'records.document'>()
 export type DocumentId = z.infer<typeof documentId>
 ```
 
-Use `documentId` in the contracts that take the id (`params: z.object({ id: documentId })`) and `DocumentId` in the
-services. The contract gives the type once it has validated the value, `sql<Document>` returns rows that already have it,
+Use `documentId` in the contracts that take the id (`params: z.object({ id: documentId })`, which `make:route` writes for
+the entity its path names) and `DocumentId` in the services. The contract gives the type once it has validated the value, `sql<Document>` returns rows that already have it,
 and `documentId.parse(text)` is for everything else. Nothing changes at run time, in the JSON or for the typed client,
 which still sends text.
 

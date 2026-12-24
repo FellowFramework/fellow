@@ -28,7 +28,7 @@ export default async function solve(ctx: SolverContext, request: string) {
   ctx.edit(
     'modules/records/services/documents.ts',
     'export async function getDocument',
-    `export async function archiveDocument(id: string): Promise<Document> {
+    `export async function archiveDocument(id: DocumentId): Promise<Document> {
   const document = await getDocument(id)
   if (document.status === 'archived') throw errors.conflict('records.document.already_archived', 'Document is already archived.')
   const [row] = await sql<Document>\`
@@ -43,7 +43,7 @@ export async function getDocument`,
   ctx.write(
     'modules/records/routes/document.archive.ts',
     `import { defineRoute, z } from '@fellowframework/core'
-import { documentSchema } from '../entities/document'
+import { documentId, documentSchema } from '../entities/document'
 import { archiveDocument } from '../services/documents'
 
 export default defineRoute({
@@ -51,7 +51,7 @@ export default defineRoute({
   method: 'POST',
   path: '/api/records/documents/:id/archive',
   summary: 'Archive a document',
-  input: { params: z.object({ id: z.uuid() }), body: z.object({}).optional() },
+  input: { params: z.object({ id: documentId }), body: z.object({}).optional() },
   output: documentSchema,
   access: { permission: 'records.document.archive' },
   tenant: 'required',

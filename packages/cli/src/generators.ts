@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { isPage, loadProject } from '@fellowframework/core/project'
-import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
+import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, plural, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
 
@@ -402,6 +402,24 @@ function tableFlag(context: { flags: Record<string, unknown> }): string | undefi
   return value
 }
 
+/**
+ * The entities whose ids a path carries, by parameter: `:id` is the one of the route's resource (`document` or
+ * `documents`), `:documentId` the one of `document`. An entity written before ids had a type of their own is left out.
+ */
+function pathIds(root: string, module: string, resource: string, params: string[]): Map<string, string> {
+  const dir = join(root, 'modules', module, 'entities')
+  const entities = (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((file) => file.endsWith('.ts'))
+    .map((file) => file.replace(/\.ts$/, ''))
+    .filter((entity) => new RegExp(`^export const ${camel(entity)}Id\\b`, 'm').test(readFileSync(join(dir, `${entity}.ts`), 'utf8')))
+  return new Map(
+    params.flatMap((name) => {
+      const entity = entities.find((known) => (name === 'id' ? resource === known || resource === plural(known) : name === `${camel(known)}Id` || name === `${known}_id`))
+      return entity ? [[name, entity] as const] : []
+    }),
+  )
+}
+
 /** Factories of a module, by file name. */
 function factoriesOf(root: string, module: string): string[] {
   const dir = join(root, 'modules', module, 'factories')
@@ -504,17 +522,20 @@ export const generatorCommands: Command[] = [
       const permission = existingPermission ?? id
       const limit = Number(context.flags.limit ?? 30)
       if (!Number.isInteger(limit) || limit < 1 || limit > 10_000) throw new UsageError(`--limit must be a whole number of requests per minute from 1 to 10000, got "${context.flags.limit}".`)
+      const ids = pathIds(context.root, module, resource, params)
+      const schemaOf = (name: string) => (ids.has(name) ? `${camel(ids.get(name)!)}Id` : 'z.string().min(1)')
       const input = [
-        params.length > 0 ? `params: z.object({ ${params.map((name) => `${name}: z.string().min(1)`).join(', ')} })` : '',
+        params.length > 0 ? `params: z.object({ ${params.map((name) => (schemaOf(name) === name ? name : `${name}: ${schemaOf(name)}`)).join(', ')} })` : '',
         hasBody ? 'body: z.object({})' : '',
       ].filter(Boolean)
       const notes: Diagnostic[] = []
       const manifest = isPublic || existingPermission ? null : addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
-      const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: 'sample'`).join(', ')} }` : '', hasBody ? 'body: {}' : ''].filter(Boolean)
+      const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: ${ids.has(name) ? 'crypto.randomUUID()' : "'sample'"}`).join(', ')} }` : '', hasBody ? 'body: {}' : ''].filter(Boolean)
+      const imports = [...new Set(ids.values())].sort().map((entity) => `import { ${camel(entity)}Id } from '../entities/${entity}'\n`).join('')
       const call = [`identity: testIdentity({ permissions: ['${permission}'] })`, ...sample]
       const route = isPublic
         ? `import { defineRoute, rateLimit, z } from '@fellowframework/core'
-
+${imports}
 /**
  * Public: anyone can call it, without login or tenant. Every request counts against the caller's IP: more than
  * ${limit} in a minute answers 429 \`rate_limit.exceeded\` with Retry-After. Behind a reverse proxy, set FELLOW_TRUST_PROXY
@@ -537,7 +558,7 @@ ${input.length > 0 ? `  input: { ${input.join(', ')} },\n` : ''}  output: z.obje
 })
 `
         : `import { defineRoute, z } from '@fellowframework/core'
-
+${imports}
 export default defineRoute({
   id: '${id}',
   method: '${method}',

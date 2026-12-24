@@ -6,6 +6,7 @@ import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 
 // The scratch app lives inside the workspace so that `@fellowframework/core` resolves.
 const root = join(import.meta.dir, `.tmp-app-${process.pid}`)
+const withIds = join(import.meta.dir, `.tmp-ids-${process.pid}`)
 const bin = join(import.meta.dir, '../src/bin.ts')
 
 async function fellow(...args: string[]) {
@@ -19,7 +20,9 @@ beforeAll(() => {
   mkdirSync(join(root, 'modules'), { recursive: true })
   writeFileSync(join(root, 'package.json'), '{"name":"scratch","type":"module"}')
 })
-afterAll(() => rmSync(root, { recursive: true, force: true }))
+afterAll(() => {
+  for (const dir of [root, withIds]) rmSync(dir, { recursive: true, force: true })
+})
 
 test('help describes every command in machine-readable form (compact by default, indented with --pretty)', async () => {
   const { exitCode, stdout, result } = await fellow('help')
@@ -68,6 +71,11 @@ test('generators plan first, are idempotent and never overwrite silently', async
 test('generated code passes the architecture validator; violations fail check with exit 1', async () => {
   await fellow('make:route', 'tasks.task.archive', '--method', 'POST', '--path', '/api/tasks/:id/archive')
   await fellow('make:event', 'tasks.task.archived')
+  // The route takes the id of its own entity, and the test sends one.
+  const read = (file: string) => readFileSync(join(root, 'modules/tasks', file), 'utf8')
+  expect(read('routes/task.archive.ts')).toContain("import { taskId } from '../entities/task'\n\nexport default")
+  expect(read('routes/task.archive.ts')).toContain('params: z.object({ id: taskId })')
+  expect(read('tests/task.archive.test.ts')).toContain('params: { id: crypto.randomUUID() }')
   const clean = await fellow('check', '--no-types')
   expect(clean.result.diagnostics).toEqual([])
   expect(clean.exitCode).toBe(0)
@@ -239,6 +247,25 @@ test('make:route --public writes a public route rate limited by IP, adds no perm
   expect(test).not.toContain('testIdentity')
   const { result } = await fellow('check', '--no-types')
   expect(result.diagnostics).toEqual([])
+})
+
+test('make:route finds the entity each path parameter names, and leaves the others as text', async () => {
+  cpSync(root, withIds, { recursive: true })
+  const input = async (id: string, ...args: string[]) => {
+    const child = Bun.spawn(['bun', bin, 'make:route', id, ...args, '--json', '--cwd', withIds], { stdout: 'ignore', stderr: 'ignore' })
+    expect(await child.exited).toBe(0)
+    const route = readFileSync(join(withIds, 'modules/tasks/routes', `${id.split('.').slice(1).join('.')}.ts`), 'utf8')
+    return { params: /params: z\.object\(\{ (.*?) \}\)/.exec(route)?.[1], imports: route.match(/^import \{ \w+Id \} from '[^']+'$/gm) ?? [] }
+  }
+  const own = "import { taskId } from '../entities/task'"
+  // The resource may be written in the plural; a parameter may name the entity.
+  expect(await input('tasks.tasks.close', '--path', '/api/tasks/tasks/:id/close')).toEqual({ params: 'id: taskId', imports: [own] })
+  expect(await input('tasks.remark.add', '--path', '/api/tasks/:taskId/remarks/:id')).toEqual({ params: 'taskId, id: z.string().min(1)', imports: [own] })
+  expect(await input('tasks.remark.list', '--path', '/api/tasks/:task_id/remarks', '--public')).toEqual({ params: 'task_id: taskId', imports: [own] })
+  // Not the id of a task, and an entity written before ids had a type of their own.
+  expect(await input('tasks.remark.read', '--path', '/api/tasks/remarks/:id')).toEqual({ params: 'id: z.string().min(1)', imports: [] })
+  writeFileSync(join(withIds, 'modules/tasks/entities/label.ts'), "import { defineEntity, z } from '@fellowframework/core'\n\nexport const labelSchema = z.object({ id: z.uuid() })\n\nexport default defineEntity({ name: 'label', schema: labelSchema })\n")
+  expect(await input('tasks.label.read', '--path', '/api/tasks/labels/:id')).toEqual({ params: 'id: z.string().min(1)', imports: [] })
 })
 
 test('make:route --permission reuses a permission the module declares and leaves module.ts alone', async () => {
