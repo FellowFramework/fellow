@@ -69,7 +69,10 @@ export function postgresStore(url = requireEnv('DATABASE_URL')): CacheStore {
   const prune = () => {
     if (Date.now() - pruned < POSTGRES_PRUNE_MS) return
     pruned = Date.now()
-    db`delete from fellow_cache where key in (select key from fellow_cache where expires_at <= now() limit 10000 for update skip locked)`.catch((cause: unknown) =>
+    // A materialized CTE runs once; inside `where key in (...)` the search could run again for every row of the table.
+    db`
+      with expired as materialized (select key from fellow_cache where expires_at <= now() limit 10000 for update skip locked)
+      delete from fellow_cache using expired where fellow_cache.key = expired.key`.catch((cause: unknown) =>
       log.warn('cache.prune_failed', { error: cause }),
     )
   }

@@ -358,6 +358,17 @@ describe.skipIf(!enabled)('worker', () => {
     }
   }, 15_000)
 
+  test('claims no more jobs than it asked for, even when PostgreSQL believes the queue is small', async () => {
+    const job = defineJob({ name: 'ops.claim.run', queue: 'ops-claim', payload: z.object({}), handler: () => undefined })
+    // Statistics of a small table bring the plan that runs the search for ready jobs once per row of the table.
+    await getPool()`analyze fellow_jobs`
+    for (let i = 0; i < 20; i++) await dispatch(job, {})
+    expect(await runJobs({ queues: ['ops-claim'], max: 1 })).toMatchObject({ processed: 1, completed: 1 })
+    const left = (await getPool()`select status, count(*)::int as jobs from fellow_jobs where name = 'ops.claim.run' group by status order by status`) as { status: string; jobs: number }[]
+    expect([...left]).toEqual([{ status: 'completed', jobs: 1 }, { status: 'pending', jobs: 19 }])
+    expect(await runJobs({ queues: ['ops-claim'] })).toMatchObject({ processed: 19, completed: 19 })
+  })
+
   test('polls without signals, and runs onTick once per interval', async () => {
     let ran = 0
     let ticks = 0

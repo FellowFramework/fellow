@@ -15,6 +15,10 @@ The first beta. Fellow runs on Nitro 3 stable and the public contract is frozen:
 - **New modules and applications declare `^1.0.0-beta.0`.** `^1.0.0-alpha.0` accepts the beta and needs no change.
 - **npm tags.** Pre-releases are published as `beta`. `latest` and `alpha` follow them until 1.0.0.
 
+### Fixed
+
+- **A worker claims no more jobs than it has free slots.** While PostgreSQL believed `fellow_jobs` was small, as in a new application, its plan could repeat the search for ready jobs for every row, and one claim took them all. `fellow work` then ran more jobs at a time than `--concurrency`; `fellow work --once`, and `runJobs()` in tests, ran one and left the others marked as running for five and a half minutes, with one attempt spent. The search now runs once. Expired cache entries are pruned the same way.
+
 ### Documentation
 
 - `versioning.md` says what the beta promises and what it does not. The entry criteria it used to list for the beta are now those of the release candidate, as in the roadmap; ADR 0013 and ADR 0014 are amended.

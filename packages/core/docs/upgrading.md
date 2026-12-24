@@ -49,6 +49,8 @@ notes in between too. What the beta promises, and what has not been validated ye
 - **Ranges.** New modules and applications declare `^1.0.0-beta.0`. The `^1.0.0-alpha.0` of older ones accepts the beta:
   change it only when the module starts to depend on something new.
 - **npm tags.** The channel is now `@beta`. `latest` and `alpha` point at the same version until 1.0.0.
+- **Queue.** `fellow work` keeps to `--concurrency`, and `fellow work --once` runs every ready job. In a database with few
+  jobs, one claim could take them all and leave some waiting for minutes. Nothing to change.
 
 ## 1.0.0-alpha.60
 

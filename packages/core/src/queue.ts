@@ -161,12 +161,14 @@ function leaseSeconds(): number {
   return Math.max(300, ...[...jobs.values()].map((job) => job.timeout ?? 300)) + 30
 }
 
-/** Claims ready jobs (and jobs whose worker died), skipping rows other workers hold. */
+/**
+ * Claims ready jobs (and jobs whose worker died), skipping rows other workers hold. The search is a materialized CTE
+ * because it must run once: as `where id in (select ...)`, PostgreSQL runs it again for every row of a table it believes
+ * is small, and each run skips the rows already locked and claims others, past the limit.
+ */
 async function claim(workerId: string, queues: string[], limit: number): Promise<JobRow[]> {
   return (await getPool()`
-    update fellow_jobs set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
-      locked_until = now() + make_interval(secs => ${leaseSeconds()})
-    where id in (
+    with ready as materialized (
       select id from fellow_jobs
       where queue = any(${queues}) and (
         (status = 'pending' and run_at <= now()) or (status = 'running' and locked_until < now())
@@ -174,7 +176,10 @@ async function claim(workerId: string, queues: string[], limit: number): Promise
       order by run_at limit ${limit}
       for update skip locked
     )
-    returning *`) as JobRow[]
+    update fellow_jobs set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
+      locked_until = now() + make_interval(secs => ${leaseSeconds()})
+    from ready where fellow_jobs.id = ready.id
+    returning fellow_jobs.*`) as JobRow[]
 }
 
 async function finish(row: JobRow, error: unknown): Promise<'completed' | 'retry' | 'dead'> {
