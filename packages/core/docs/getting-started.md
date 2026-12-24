@@ -14,7 +14,9 @@ fellow migrate && fellow dev
 
 `fellow dev` answers only this computer. To open it on a phone or on another computer, start it with `--host 0.0.0.0` and
 type, on that device, the code shown in the terminal. `--allow` lists what needs no code: a name of your hosts file, an
-address or a range (`fellow dev --host 0.0.0.0 --allow app.test,192.168.1.0/24`).
+address or a range (`fellow dev --host 0.0.0.0 --allow app.test,192.168.1.0/24`). Whoever comes through a proxy or a
+tunnel types the code too. To let in everyone who reaches a proxy that runs on this computer, list its public name and
+its address: `--allow dev.example.com,127.0.0.1`.
 
 Unsure which template, database or services fit your project? Run the Stack Advisor (interactive in a terminal, or `--json` for coding agents):
 

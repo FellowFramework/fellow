@@ -41,8 +41,9 @@ notes in between too. What the beta promises, and what has not been validated ye
 - **`fellow dev` answers only this computer.** Look at this if you open the development server from a phone, from another
   computer, through a name of your hosts file or behind a proxy or tunnel: it now answers `403`. A browser
   gets a page that asks for the code shown in the terminal of `fellow dev`, and is then approved for 24 hours. Or list the
-  names and addresses that need no code: `fellow dev --allow app.test,192.168.1.0/24`. `localhost`, `127.0.0.1` and any
-  `*.localhost` name work as before.
+  names and addresses that need no code: `fellow dev --allow app.test,192.168.1.0/24`. For a proxy or tunnel on this
+  computer that means its public name and `127.0.0.1`, which lets in everyone who reaches it. `localhost`, `127.0.0.1`
+  and any `*.localhost` name work as before.
 - **Builds use only what the project installed.** Nitro now downloads optional packages it misses during a local build.
   Fellow turns that off, so a build still fails when a dependency is missing from `package.json`.
 - **Ranges.** New modules and applications declare `^1.0.0-beta.0`. The `^1.0.0-alpha.0` of older ones accepts the beta:

@@ -114,7 +114,7 @@ fellow dev [--port 3000] [--host localhost] [--allow app.test,192.168.1.0/24] [-
 
 - `--port <value>` — Port. Default: PORT or 3000.
 - `--host <value>` — Hostname. Default: localhost.
-- `--allow <value>` — Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a proxy, a phone).
+- `--allow <value>` — Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a phone; for a proxy on this computer, its public name and 127.0.0.1).
 - `--no-hmr` — Reload the page on every change instead of hot updates.
 
 ### `fellow dev:status`

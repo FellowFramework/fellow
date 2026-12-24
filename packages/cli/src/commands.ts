@@ -612,7 +612,7 @@ export const projectCommands: Command[] = [
     options: [
       { name: 'port', type: 'string', description: 'Port. Default: PORT or 3000.' },
       { name: 'host', type: 'string', description: 'Hostname. Default: localhost.' },
-      { name: 'allow', type: 'string', description: 'Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a proxy, a phone).' },
+      { name: 'allow', type: 'string', description: 'Host names, IP addresses or CIDR ranges the server answers besides this computer, separated by commas (a name in the hosts file, a phone; for a proxy on this computer, its public name and 127.0.0.1).' },
       { name: 'no-hmr', type: 'boolean', description: 'Reload the page on every change instead of hot updates.' },
     ],
     async run(context) {
