@@ -10,6 +10,7 @@ The first beta. Fellow runs on Nitro 3 stable and the public contract is frozen:
 ### Changed
 
 - **Nitro 3 stable.** Pinned to `3.0.26122300` (it was `3.0.261211-rc`). `fellow upgrade` raises `nitro` in the application's `package.json`, and `fellow doctor` warns when the installed version is not the tested one. The `nitro` peer of `@fellowframework/core` no longer accepts the old `3.0.0` on npm.
+- **`fellow dev` shows a changed route sooner.** From saving the file to the first answer of the new code: 229 ms instead of 365, for about 6 MB more memory. In production nothing changed beyond the noise of the measurement. Medians of ten alternated rounds against 1.0.0-alpha.60 on the reference application (`benchmarks/profiles`).
 - **`fellow dev` answers only this computer,** Nitro's new default. Another device gets a page that asks for the code shown in the terminal. The new `--allow app.test,192.168.1.0/24` lists the names and addresses that need no code.
 - **Builds use only what the project installed.** Nitro stable downloads optional packages it misses during a local build; Fellow turns that off.
 - **New modules and applications declare `^1.0.0-beta.0`.** `^1.0.0-alpha.0` accepts the beta and needs no change.
