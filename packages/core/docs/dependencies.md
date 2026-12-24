@@ -31,5 +31,6 @@ Optional, installed by the application only when used: the OpenTelemetry SDK and
   evaluated in a Fellow minor release and noted in `fellow docs upgrading`. Ranges are caret ranges; the
   repository lockfile pins what was tested.
 - **Security:** advisories for any dependency trigger a patch release.
-- **Pre-releases:** Nitro 3 is a release candidate; Fellow pins a tested range and isolates it behind
-  `@fellowframework/core/nitro` so a breaking change touches one file.
+- **Nitro:** stable since `3.0.26122300`, versioned by date, with its Bun builder still experimental. Fellow pins the exact
+  version it was tested with and isolates it behind `@fellowframework/core/nitro`, so a breaking change touches one file.
+  `fellow upgrade` moves an application to that version, and `fellow doctor` warns when another one is installed.

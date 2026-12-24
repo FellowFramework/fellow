@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 
 // The scratch app lives inside the workspace so that `@fellowframework/core` resolves.
 const root = join(import.meta.dir, `.tmp-app-${process.pid}`)
@@ -388,6 +389,26 @@ test('fellow doctor validates every module config.ts, not only the framework var
     expect(missing.check).toMatchObject({ status: 'fail', message: expect.stringContaining('BILLING_API_URL') })
     const valid = await doctor({ BILLING_API_URL: 'https://billing.example.com' })
     expect(valid.check).toMatchObject({ status: 'ok' })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fellow doctor warns when the installed Nitro is not the one this Fellow is tested with', async () => {
+  const dir = join(import.meta.dir, `.tmp-doctor-nitro-${process.pid}`)
+  const nitro = join(dir, 'node_modules/nitro')
+  mkdirSync(nitro, { recursive: true })
+  try {
+    writeFileSync(join(dir, 'package.json'), '{"name":"scratch-doctor-nitro","type":"module"}')
+    writeFileSync(join(nitro, 'builder.js'), 'export {}\n')
+    const doctor = async (version: string) => {
+      writeFileSync(join(nitro, 'package.json'), JSON.stringify({ name: 'nitro', version, exports: { './builder': './builder.js', './package.json': './package.json' } }))
+      const child = Bun.spawn(['bun', bin, 'doctor', '--json', '--cwd', dir], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, DATABASE_URL: '' } })
+      const result = JSON.parse(await new Response(child.stdout).text()) as { data: { checks: { name: string; status: string; message: string }[] } }
+      return result.data.checks.find((check) => check.name === 'nitro version')
+    }
+    expect(await doctor('3.0.261211-rc')).toMatchObject({ status: 'warn', message: expect.stringContaining(FELLOW_MANIFEST.requirements.nitro) })
+    expect(await doctor(FELLOW_MANIFEST.requirements.nitro)).toBeUndefined()
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

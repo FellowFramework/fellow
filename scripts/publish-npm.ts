@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // Publishes the packages to npm in dependency order. Usage: bun run publish:npm [--dry-run]
 // `bun publish` replaces `workspace:*` with the released version; `npm publish` would ship it verbatim.
-// Until 1.0.0, `latest` follows the newest pre-release so `bunx @fellowframework/cli new` resolves.
+// Until 1.0.0, `latest` and the tags of the earlier channels follow the newest pre-release: `bunx @fellowframework/cli
+// new` resolves, and whoever installs `@alpha` does not stay on the last alpha (ADR 0049).
 import { $ } from 'bun'
 import { join } from 'node:path'
 
@@ -35,16 +36,21 @@ for (const name of order) {
   await $`bun publish --access public ${dryRun ? ['--dry-run'] : []}`.cwd(cwd)
 }
 
-// After every package is out (so a 2FA prompt here cannot interrupt the publishes): `latest` follows pre-releases.
+// After every package is out, so a 2FA prompt here cannot interrupt the publishes.
+const channels = ['alpha', 'beta', 'rc']
+const channel = channels.findIndex((name) => version.includes(`-${name}.`))
 if (!dryRun && version.includes('-')) {
   const pending: string[] = []
   for (const name of order) {
-    const tags = (await $`npm view @fellowframework/${name} dist-tags --json`.quiet().nothrow()).stdout.toString()
-    if (tags.includes(`"latest": "${version}"`) || tags.includes(`"latest":"${version}"`)) continue
-    // npm asks for 2FA here and, without a terminal, only prints a link and fails. The packages are already out,
-    // so report what is left instead of failing the release.
-    const moved = await $`npm dist-tag add @fellowframework/${name}@${version} latest`.nothrow()
-    if (moved.exitCode !== 0) pending.push(`npm dist-tag add @fellowframework/${name}@${version} latest`)
+    const shown = await $`npm view @fellowframework/${name} dist-tags --json`.quiet().nothrow()
+    const tags = (shown.exitCode === 0 ? JSON.parse(shown.stdout.toString()) : {}) as Record<string, string>
+    for (const tag of ['latest', ...channels.slice(0, Math.max(channel, 0))]) {
+      if (tags[tag] === version) continue
+      // npm asks for 2FA here and, without a terminal, only prints a link and fails. The packages are already out,
+      // so report what is left instead of failing the release.
+      const moved = await $`npm dist-tag add @fellowframework/${name}@${version} ${tag}`.nothrow()
+      if (moved.exitCode !== 0) pending.push(`npm dist-tag add @fellowframework/${name}@${version} ${tag}`)
+    }
   }
-  if (pending.length) console.log(`\nPublished. \`latest\` still has to move; run these in a terminal (npm asks for your 2FA code):\n${pending.join('\n')}`)
+  if (pending.length) console.log(`\nPublished. These tags still have to move; run them in a terminal (npm asks for your 2FA code):\n${pending.join('\n')}`)
 }

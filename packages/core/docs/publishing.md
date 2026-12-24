@@ -30,7 +30,7 @@ A module that fails validation cannot be packed.
 Modules follow semantic versioning measured on their contracts (routes, pages, events, permissions, schemas):
 removing or breaking a contract is a major change (minor before 1.0), adding one is minor, anything else is a patch.
 `module:pack` compares the contract surface with the previous package and refuses a smaller bump (FW-MOD-015).
-Set the `fellow` range to the framework versions you test against (`^1.0.0-alpha.0`). Read `fellow docs versioning`.
+Set the `fellow` range to the framework versions you test against (`^1.0.0-beta.0`). Read `fellow docs versioning`.
 
 ## 4. Sign and pack
 

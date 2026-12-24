@@ -5,7 +5,7 @@ export default defineModule({
   version: '0.2.0',
   name: 'Records',
   description: 'Electronic protocol: registration and tracking of official documents.',
-  fellow: '^1.0.0-alpha.0',
+  fellow: '^1.0.0-beta.0',
   dependencies: {},
   events: { publishes: ['records.document.created'], consumes: [] },
   requires: ['database', 'queue', 'scheduler'],

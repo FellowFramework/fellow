@@ -11,7 +11,7 @@ export default defineModule({
   version: '1.4.0',
   name: 'Records',
   description: 'Registration and tracking of official documents.',
-  fellow: '^1.0.0-alpha.0',                                 // compatible framework versions
+  fellow: '^1.0.0-beta.0',                                  // compatible framework versions
   dependencies: { organizations: '^1.0.0' },
   events: { publishes: ['records.document.created'], consumes: ['organizations.unit.renamed'] },
   permissions: { 'records.document.create': 'Create documents' },

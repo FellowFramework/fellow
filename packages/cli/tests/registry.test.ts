@@ -2,7 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createPublicKey } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { recordApproval, fileDigest } from '../src/agent/approvals'
+import { FELLOW_RANGE } from '../src/generators'
 import { keyFingerprint } from '../src/packages'
 import { readIndex, resolveVersion, serveRegistry } from '../src/registry'
 
@@ -209,22 +211,22 @@ describe('upgrade tools', () => {
   test('upgrade:check finds stale ranges and skills, upgrade rewrites them, vendored modules are left alone', async () => {
     const old = join(base, 'old')
     app(old, { notes: "{ id: 'notes', version: '1.0.0', fellow: '^0.5.0' }" })
-    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellowframework/core': '^0.5.0', '@fellowframework/vue': 'workspace:*' }, devDependencies: { typescript: '^5.9.0' }, engines: { bun: '>=1.4.4' } }, null, 2))
+    writeFileSync(join(old, 'package.json'), JSON.stringify({ name: 'scratch-old', type: 'module', dependencies: { '@fellowframework/core': '^0.5.0', '@fellowframework/vue': 'workspace:*' }, devDependencies: { nitro: '3.0.261211-rc', typescript: '^5.9.0' }, engines: { bun: '>=1.4.4' } }, null, 2))
     mkdirSync(join(old, '.agents/skills/fellow-fix'), { recursive: true })
     writeFileSync(join(old, '.agents/skills/fellow-fix/SKILL.md'), '---\nname: fellow-fix\nfellow: ^0.5.0\n---\nold\n')
 
     const check = await fellow(old, 'upgrade:check')
     expect(check.exitCode).toBe(1)
     expect(check.result.data.from).toBe('0.5.0')
-    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
+    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-beta.1', '1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
     expect(check.result.data.codemods.map((c: { path: string }) => c.path).sort()).toEqual(['.agents/skills/fellow-fix/SKILL.md', '.mcp.json', 'modules/notes/module.ts', 'package.json'])
 
     expect((await fellow(old, 'upgrade')).exitCode).toBe(0)
-    expect(readFileSync(join(old, 'modules/notes/module.ts'), 'utf8')).toContain("fellow: '^1.0.0-alpha.0'")
+    expect(readFileSync(join(old, 'modules/notes/module.ts'), 'utf8')).toContain(`fellow: '${FELLOW_RANGE}'`)
     const pkg = JSON.parse(readFileSync(join(old, 'package.json'), 'utf8'))
-    expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.0', '@fellowframework/vue': 'workspace:*' })
-    // An older TypeScript is raised to the native compiler; 7.1 or newer is left as it is.
-    expect(pkg.devDependencies).toEqual({ typescript: '^7.1.2' })
+    expect(pkg.dependencies).toEqual({ '@fellowframework/core': FELLOW_RANGE, '@fellowframework/vue': 'workspace:*' })
+    // An older TypeScript is raised to the native compiler; 7.1 or newer is left as it is. Nitro goes to the tested version.
+    expect(pkg.devDependencies).toEqual({ nitro: FELLOW_MANIFEST.requirements.nitro, typescript: '^7.1.2' })
     // The minimum Bun of the application follows the framework's.
     expect(pkg.engines).toEqual({ bun: '>=1.5.0' })
     expect((await fellow(old, 'upgrade:check')).exitCode).toBe(0)
@@ -241,14 +243,14 @@ describe('upgrade tools', () => {
   test('upgrade never lowers a dependency range newer than the CLI', async () => {
     const ahead = join(base, 'ahead')
     app(ahead, {})
-    const deps = { '@fellowframework/core': '^1.0.0-alpha.999', '@fellowframework/build': '1.0.0-alpha.999', '@fellowframework/vue': '^0.5.0' }
+    const deps = { '@fellowframework/core': '^1.0.999', '@fellowframework/build': '1.0.999', '@fellowframework/vue': '^0.5.0', nitro: '3.0.99123100' }
     writeFileSync(join(ahead, 'package.json'), JSON.stringify({ name: 'scratch-ahead', type: 'module', dependencies: deps }, null, 2))
     const check = await fellow(ahead, 'upgrade:check')
     expect(check.result.diagnostics.filter((d: { id: string }) => d.id === 'FW-UPG-003').length).toBe(2)
     expect((await fellow(ahead, 'upgrade')).exitCode).toBe(0)
     const pkg = JSON.parse(readFileSync(join(ahead, 'package.json'), 'utf8'))
-    // The older range is still upgraded; the two newer ones are left as they were.
-    expect(pkg.dependencies).toEqual({ '@fellowframework/core': '^1.0.0-alpha.999', '@fellowframework/build': '1.0.0-alpha.999', '@fellowframework/vue': '^1.0.0-alpha.0' })
+    // The older range is still upgraded; the newer ones, Nitro included, are left as they were.
+    expect(pkg.dependencies).toEqual({ ...deps, '@fellowframework/vue': FELLOW_RANGE })
   })
 
   test('upgrade updates .fellow/stack.json recorded fellow version to the installed CLI version', async () => {

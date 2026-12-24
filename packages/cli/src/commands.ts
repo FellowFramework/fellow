@@ -2,11 +2,12 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
+import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, tenantIsolationReport, validateProject } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
-import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
+import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
 import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
@@ -234,6 +235,11 @@ export const projectCommands: Command[] = [
           found = true
         } catch {}
         checks.push(found ? { name: pkg, status: 'ok', message: 'installed' } : { name: pkg, status: 'fail', message: 'not installed', suggestion: 'Run `bun install`.', environment: true })
+      }
+      const nitro = isAstro ? null : installedVersion('nitro', context.root)
+      const testedNitro = FELLOW_MANIFEST.requirements.nitro
+      if (nitro && nitro !== testedNitro) {
+        checks.push({ name: 'nitro version', status: 'warn', message: `Nitro ${nitro} is installed; this Fellow is tested with ${testedNitro}.`, suggestion: `Set "nitro" to "${testedNitro}" in package.json (\`fellow upgrade\` raises an older one) and run \`bun install\`.` })
       }
       const typescript = installedTypeScript(context.root)
       checks.push(

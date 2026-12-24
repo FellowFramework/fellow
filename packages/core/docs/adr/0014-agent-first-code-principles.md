@@ -1,6 +1,7 @@
 # ADR 0014 — Agent-first code principles
 
-**Status:** accepted, with conditions for reassessment. **Date:** 2026-12-03.
+**Status:** accepted, with conditions for reassessment; the measurement below is now due before the release candidate
+([ADR 0049](0049-beta-with-validations-to-do.md)). **Date:** 2026-12-03.
 
 ## Context
 Fellow is AI-first: most changes to Fellow applications will be made by coding agents. The question was whether
@@ -40,4 +41,5 @@ pass-through, services reached only through other services count as reached.
 
 ## Conditions for reassessment
 Real-agent runs of the benchmark, with and without the rules, measuring tokens, tool calls and correction cycles.
-If a rule does not reduce cost or increases correction cycles, it is relaxed or removed before 1.0.0-beta.
+If a rule does not reduce cost or increases correction cycles, it is relaxed or removed before 1.0.0-rc (it was
+1.0.0-beta until [ADR 0049](0049-beta-with-validations-to-do.md): the beta started without this measurement).

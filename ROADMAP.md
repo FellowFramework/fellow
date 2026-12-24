@@ -8,9 +8,9 @@
 
 **The countdown is officially on.** On **March 13, 2027 (`2027-03-13`)**, **Fellow Framework 1.0.0 Stable** launches to the world — the first production-hardened, AI-agent-first TypeScript framework built from day one so coding agents and human engineers ship secure, multi-tenant software together without guesswork.
 
-Every alpha we ship right now is forged against real multi-tenant production workloads, real PostgreSQL 19 row-level security, and real AI coding agents operating the full engineering loop (`understand → plan → change → verify → report → approve`). By **March 13, 2027**, every contract, diagnostic ID, CLI JSON schema, and MCP tool locks in under strict semantic versioning.
+**Fellow has been in beta since December 24, 2026.** Nitro 3 is stable, applications run in production on Fellow, and the public contract is frozen: every contract, diagnostic ID, CLI JSON schema and MCP tool that exists today keeps working. On **March 13, 2027** it locks in under strict semantic versioning.
 
-> **Why jump in early?** Early builders get the full Bun + Nitro 3 + PostgreSQL 19 + Vue 3 / React 19 / Astro stack today — and directly shape the final 1.0.0 contracts before the freeze.
+> **What the beta does not say.** Three validations are still to do, and none has been done: a measurement with real agents, a module built and published by an external author, and a security review. They are the condition to enter the release candidate ([ADR 0049](packages/core/docs/adr/0049-beta-with-validations-to-do.md)).
 
 ---
 
@@ -18,14 +18,25 @@ Every alpha we ship right now is forged against real multi-tenant production wor
 
 | Phase | Channel | Focus | Stability |
 |---|---|---|---|
-| **1. Alpha (Now)** | `1.0.0-alpha.N` | Real-world pilot apps, agent-first contract completions, zero-Vite Bun + Nitro 3 SSR, multi-tenant security hardening, 5-layer agent architecture (`.agents/` + `.claude/`), 24 MCP tools | Rapid iteration; breaking changes documented with automatic `fellow upgrade` codemods |
-| **2. Beta** | `1.0.0-beta.N` | Real-agent benchmark measurements (`benchmarks/agent`), independent third-party module publishing end-to-end, external security review, public contract freeze | Public contracts frozen; fixes and validation feedback only |
-| **3. Release Candidate** | `1.0.0-rc.N` | Final pinning on stable Nitro 3 and Bun releases, production soak testing, zero-downtime migration and upgrade verification | Release-blocking fixes only |
+| **1. Alpha (done)** | `1.0.0-alpha.1` to `alpha.60` | Real-world pilot apps, agent-first contract completions, zero-Vite Bun + Nitro 3 SSR, multi-tenant security hardening, 5-layer agent architecture (`.agents/` + `.claude/`), 24 MCP tools | Ended on December 24, 2026 |
+| **2. Beta (now)** | `1.0.0-beta.N` | Stable Nitro 3 and Bun pinned, public contract frozen, the additions below as previews, and the three validations: real-agent measurements (`benchmarks/agent`), a third-party module published end-to-end, an external security review | Nothing that exists breaks; what is new is marked preview |
+| **3. Release Candidate** | `1.0.0-rc.N` | Starts when the three validations are done: production soak testing, zero-downtime migration and upgrade verification | Release-blocking fixes only |
 | **4. Stable Launch — March 13, 2027** | **`1.0.0`** | **Public 1.0.0 Stable launch** — locked contracts, semver guarantee, full docs and agent ecosystem | Strict semantic versioning |
 
 ---
 
-## What is already shipped in Alpha
+## Planned for the beta
+
+One release each, as previews. What does not fit before the release candidate moves to 1.1; the date does not move for it.
+
+- **`fellow check` reads the whole system:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
+- **Contracts proven by generated cases:** property-based tests derived from the contracts each route already declares.
+- **Declared intent:** a module says that an entity is searchable, how fresh an answer must be or what kind of work a job does, and Fellow chooses the index, the cache and the retries.
+- **Operations next to the application:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
+
+---
+
+## What is already shipped
 
 Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowframework/cli new my-app --template saas`):
 
@@ -41,7 +52,8 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 
 - **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)). A first small run (Claude Code headless, Sonnet and Haiku, the `fellow mcp` server on and off, one run per cell) is in `benchmarks/agent/results/*-mini-*.json` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md): Claude Code defers MCP tool definitions and agents used the CLI almost exclusively. Still to come: repeated runs, other harnesses and model tiers, and Fellow's rules on and off.
 - **Hosted public module registry & key revocation:** moving beyond self-hosted static/HTTP registries to an official public registry with publisher key revocation ([ADR 0011](packages/core/docs/adr/0011-registry-distribution.md)).
-- **Stable upstream foundation pinning:** pinning final stable Nitro 3 and Bun releases ahead of the `1.0.0-rc` window ([ADR 0013](packages/core/docs/adr/0013-versioning-strategy.md)).
+- **A module from an external author:** someone outside the project builds, signs and publishes a module following only the documentation (`fellow docs publishing`).
+- **Security review:** by someone who did not write the framework.
 
 ---
 

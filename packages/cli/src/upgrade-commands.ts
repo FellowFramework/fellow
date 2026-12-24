@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUN_MINIMUM, FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
+import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
 import { renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
@@ -16,6 +17,15 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-beta.1',
+    changes: [
+      'First beta: the public contract is frozen and what is new is marked preview (ADR 0049). `^1.0.0-alpha.0` ranges accept it.',
+      'Nitro 3 stable: `fellow upgrade` raises `nitro` in package.json to the version Fellow is tested with.',
+      '`fellow dev` answers only this computer. Another device types the code shown in the terminal, or is listed in `--allow`.',
+    ],
+    actions: ['bun fellow upgrade', 'bun install'],
+  },
   {
     version: '1.0.0-alpha.8',
     changes: [
@@ -126,6 +136,15 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
       if (!range || !floor || hasTypeApi(floor)) continue
       changed = changed.replace(`"typescript": "${range}"`, `"typescript": "${TYPESCRIPT_RANGE}"`)
       reasons.push(`typescript ${range} → ${TYPESCRIPT_RANGE}`)
+    }
+    // Nitro is versioned by date and its Bun builder is experimental: the application pins the version Fellow is tested with.
+    const nitro = FELLOW_MANIFEST.requirements.nitro
+    for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
+      const range = group.nitro
+      const floor = range ? rangeFloor(range) : null
+      if (!range || !floor || Bun.semver.order(floor, nitro) >= 0) continue
+      changed = changed.replace(`"nitro": "${range}"`, `"nitro": "${nitro}"`)
+      reasons.push(`nitro ${range} → ${nitro}`)
     }
     // The minimum Bun of the application follows the framework's.
     const engine = json.engines?.bun

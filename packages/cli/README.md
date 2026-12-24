@@ -50,7 +50,7 @@ https://fellow.run/docs/cli
 
 ## Version and source
 
-**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in pre-release (`1.0.0-alpha.N`) on the road
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027!** Currently in beta (`1.0.0-beta.N`) on the road
 through beta and release candidates — APIs may still evolve before 1.0.0. All `@fellowframework/*` packages share one
 version, tracked in the [Roadmap](https://github.com/FellowFramework/fellow/blob/main/ROADMAP.md) and
 [CHANGELOG](https://github.com/FellowFramework/fellow/blob/main/CHANGELOG.md). Source:

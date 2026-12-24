@@ -3,6 +3,23 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.1 (2026-12-24)
+
+The first beta. Fellow runs on Nitro 3 stable and the public contract is frozen: nothing that exists breaks, and what is new from here on is marked *Preview* until the release candidate ([ADR 0049](packages/core/docs/adr/0049-beta-with-validations-to-do.md)). Three validations have not been done yet, and the release candidate waits for them: a measurement with real agents, a module built and published by an external author, and a security review.
+
+### Changed
+
+- **Nitro 3 stable.** Pinned to `3.0.26122300` (it was `3.0.261211-rc`). `fellow upgrade` raises `nitro` in the application's `package.json`, and `fellow doctor` warns when the installed version is not the tested one. The `nitro` peer of `@fellowframework/core` no longer accepts the old `3.0.0` on npm.
+- **`fellow dev` answers only this computer,** Nitro's new default. Another device gets a page that asks for the code shown in the terminal. The new `--allow app.test,192.168.1.0/24` lists the names and addresses that need no code.
+- **Builds use only what the project installed.** Nitro stable downloads optional packages it misses during a local build; Fellow turns that off.
+- **New modules and applications declare `^1.0.0-beta.0`.** `^1.0.0-alpha.0` accepts the beta and needs no change.
+- **npm tags.** Pre-releases are published as `beta`. `latest` and `alpha` follow them until 1.0.0.
+
+### Documentation
+
+- `versioning.md` says what the beta promises and what it does not. The entry criteria it used to list for the beta are now those of the release candidate, as in the roadmap; ADR 0013 and ADR 0014 are amended.
+- `getting-started.md` explains how to open `fellow dev` on another device.
+
 ## 1.0.0-alpha.60 (2026-12-23)
 
 ### Fixed

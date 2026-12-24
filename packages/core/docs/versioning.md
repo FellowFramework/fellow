@@ -10,19 +10,27 @@ reported by `fellow check` before they are removed.
 
 ## Road to 1.0 — Launching March 13, 2027
 
-**Mark your calendar: Fellow Framework 1.0.0 Stable launches on March 13, 2027 (`2027-03-13`)!**
-Until launch day, Fellow ships as pre-releases of 1.0.0 as we move through `alpha` → `beta` → `rc` and pin stable
-Nitro 3 and Bun releases (see `fellow docs adr/0013-versioning-strategy`):
+**Fellow Framework 1.0.0 Stable launches on March 13, 2027 (`2027-03-13`).** Until then Fellow ships as pre-releases of
+1.0.0, in three channels:
 
-| Channel | Version | Target / Entry criteria | What may change |
+| Channel | Version | Entry criteria | What may change |
 |---|---|---|---|
-| alpha | `1.0.0-alpha.N` | Active now — battle-testing against real multi-tenant apps | Anything, including breaking changes (with `fellow upgrade` codemods) |
-| beta | `1.0.0-beta.N` | Validation done: real-agent benchmark, an external developer builds and publishes a module from scratch, security review, a pilot deployment | Fixes and what validation demands; the public contract below is frozen |
-| rc | `1.0.0-rc.N` | Nitro 3.0.0 and the next Bun release are stable and pinned | Fixes only |
+| alpha | `1.0.0-alpha.N` | Ended with `1.0.0-alpha.60` | Anything, including breaking changes (with `fellow upgrade` codemods) |
+| **beta** | `1.0.0-beta.N` | **Active now.** Nitro 3 and Bun 1.5 are stable and pinned, and applications run in production | Fixes and additions. Nothing in the public contract below breaks |
+| rc | `1.0.0-rc.N` | Three validations, **none done yet**: a measurement with real agents, a module built and published by an external developer, a security review | Fixes only |
 | **stable** | **`1.0.0`** | **March 13, 2027** — zero blocking issues during the rc period | **Semantic versioning, strictly** |
 
-Applications and modules declare `fellow: ^1.0.0-alpha.0`: a caret range without a pre-release tag (`^1.0.0`) does
-not accept pre-releases.
+What the beta promises ([ADR 0049](adr/0049-beta-with-validations-to-do.md)):
+
+- **Nothing that exists breaks.** The surfaces in the table below keep their names, meaning and defaults. The one
+  exception is a security fix with no compatible form, which ships with a note in `fellow docs upgrading`.
+- **What is new is marked *Preview*** in the documentation and in the changelog. A preview may still change; at the
+  release candidate it joins the contract or leaves the release.
+- **New `fellow check` rules start as warnings,** except a rule about code that cannot work at all. `fellow check --strict`
+  turns warnings into failures, so with it a new version may report something it did not report before.
+
+Applications and modules declare `fellow: ^1.0.0-beta.0`; the `^1.0.0-alpha.0` of older ones accepts the beta, the release
+candidate and 1.x, and needs no change. A caret range without a pre-release tag (`^1.0.0`) does not accept pre-releases.
 
 ## Releases and commits
 
@@ -32,13 +40,14 @@ pre-release number). All `@fellowframework/*` packages share one version, set in
 releases are never made by hand: on every push to `main`, the `release` workflow (`.github/workflows/release.yml`)
 runs the type check and the tests on the pinned Bun and, when `v<version>` does not exist yet, creates the tag and
 the release with the notes of that version from `CHANGELOG.md` (a pre-release when the version has a label such as
-`-alpha.1`). To release, bump the version in every package (and `FELLOW_VERSION` in `packages/core/src/version.ts`) and add its
+`-beta.1`). To release, bump the version in every package (and `FELLOW_VERSION` in `packages/core/src/version.ts`) and add its
 `CHANGELOG.md` section in the same commit.
 
 The packages are on npm under the `@fellowframework` scope. `bun run publish:npm` publishes them in
 dependency order with `bun publish`, which replaces `workspace:*` with the released version (`npm publish` does
-not). Each pre-release goes to its channel dist-tag (`alpha`, `beta`, `rc`, from `publishConfig.tag`); until 1.0.0
-`latest` points at the newest pre-release so that `bunx @fellowframework/cli new` works. The documentation at
+not). Each pre-release goes to its channel dist-tag (`alpha`, `beta`, `rc`, from `publishConfig.tag`). Until 1.0.0,
+`latest` and the tags of the earlier channels also point at the newest pre-release: `bunx @fellowframework/cli new` works,
+and whoever installs `@alpha` does not stay on the last alpha. The documentation at
 https://fellow.run/docs is built from the `docs/` directory of the published `@fellowframework/core`
 (`fellow docs astro`).
 

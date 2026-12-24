@@ -1,6 +1,7 @@
 # ADR 0013 — Versioning strategy until launch
 
-**Status:** accepted. **Date:** 2026-12-03.
+**Status:** accepted; what the beta promises and the entry criteria of the release candidate are in [ADR 0049](0049-beta-with-validations-to-do.md).
+**Date:** 2026-12-03.
 
 ## Context
 Nothing has been validated outside the project's own tests yet, and the public launch depends on stable releases of

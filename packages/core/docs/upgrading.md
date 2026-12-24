@@ -1,12 +1,13 @@
 # Upgrading Fellow
 
-Read the notes of every version you cross. Pre-releases (alpha, beta, rc) may break between any two versions;
+Read the notes of every version you cross. An alpha may break between any two versions. From `1.0.0-beta.1` on nothing in
+the public contract breaks, and what is new is marked *Preview* until the release candidate (`fellow docs versioning`);
 from 1.0.0 on only major versions break. The CLI does the mechanical part:
 
 ```bash
 # Vue projects (replace @fellowframework/vue with @fellowframework/react for React projects; omit both for API-only):
-bun add @fellowframework/core@alpha @fellowframework/vue@alpha
-bun add -d @fellowframework/build@alpha @fellowframework/cli@alpha
+bun add @fellowframework/core@beta @fellowframework/vue@beta
+bun add -d @fellowframework/build@beta @fellowframework/cli@beta
 fellow upgrade:check            # what is compatible, what can be rewritten, which notes apply
 fellow upgrade --dry-run        # review the plan
 fellow upgrade                  # rewrite module `fellow` ranges, @fellowframework/* dependencies, installed agent skills, add .mcp.json
@@ -20,6 +21,7 @@ fellow check --tests
 - the `fellow` range of local modules (for example `^1.0.0-alpha.0` → `^1.0.0-beta.0`) — review the module against the notes below first;
 - `@fellowframework/*` ranges in `package.json` older than the CLI (never `workspace:` ones; a range newer than the CLI,
   or one it cannot compare, is left as it is with FW-UPG-003);
+- `nitro` in `package.json`, raised to the version Fellow is tested with (a newer one is left alone);
 - skills installed with `fellow skills:install`, so agents do not learn outdated commands;
 - `.fellow/stack.json`'s recorded `fellow` version so stack metadata stays aligned with the installed framework;
 - `.mcp.json`, created when the project has none, so MCP clients find `fellow mcp` (an existing one is left alone).
@@ -28,6 +30,24 @@ Modules installed from a registry (listed in `fellow.lock.json`) are never rewri
 compatibility. If one does not support the new version, `upgrade:check` reports FW-UPG-001; install a compatible
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
+
+## 1.0.0-beta.1
+
+The first beta. An application on `1.0.0-alpha.60` needs no change in its code; coming from an older version, read the
+notes in between too. What the beta promises, and what has not been validated yet, is in `fellow docs versioning`.
+
+- **Nitro 3 stable (`3.0.26122300`).** `fellow upgrade` raises `nitro` in `package.json`; run `bun install` after it. Until
+  then the application keeps building with the release candidate, and `fellow doctor` warns (`nitro version`).
+- **`fellow dev` answers only this computer.** Look at this if you open the development server from a phone, from another
+  computer, through a name of your hosts file or behind a proxy or tunnel: it now answers `403`. A browser
+  gets a page that asks for the code shown in the terminal of `fellow dev`, and is then approved for 24 hours. Or list the
+  names and addresses that need no code: `fellow dev --allow app.test,192.168.1.0/24`. `localhost`, `127.0.0.1` and any
+  `*.localhost` name work as before.
+- **Builds use only what the project installed.** Nitro now downloads optional packages it misses during a local build.
+  Fellow turns that off, so a build still fails when a dependency is missing from `package.json`.
+- **Ranges.** New modules and applications declare `^1.0.0-beta.0`. The `^1.0.0-alpha.0` of older ones accepts the beta:
+  change it only when the module starts to depend on something new.
+- **npm tags.** The channel is now `@beta`. `latest` and `alpha` point at the same version until 1.0.0.
 
 ## 1.0.0-alpha.60
 

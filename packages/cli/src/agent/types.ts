@@ -14,8 +14,13 @@ export const TYPESCRIPT_RANGE = '^7.1.2'
 
 /** The version of the TypeScript installed in the application, or null. */
 export function installedTypeScript(root: string): string | null {
+  return installedVersion('typescript', root)
+}
+
+/** Version of a package as the application resolves it, or null when it is not installed. */
+export function installedVersion(name: string, root: string): string | null {
   try {
-    return (JSON.parse(readFileSync(Bun.resolveSync('typescript/package.json', root), 'utf8')) as { version?: string }).version ?? null
+    return (JSON.parse(readFileSync(Bun.resolveSync(`${name}/package.json`, root), 'utf8')) as { version?: string }).version ?? null
   } catch {
     return null
   }

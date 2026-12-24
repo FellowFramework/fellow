@@ -6,7 +6,7 @@ export default defineModule({
   core: true,
   name: 'Home',
   description: 'Public landing page.',
-  fellow: '^1.0.0-alpha.0',
+  fellow: '^1.0.0-beta.0',
   dependencies: {},
   permissions: {},
 })

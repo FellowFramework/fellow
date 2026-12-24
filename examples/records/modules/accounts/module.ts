@@ -6,7 +6,7 @@ export default defineModule({
   core: true,
   name: 'Accounts',
   description: 'Users, tenant memberships and session authentication.',
-  fellow: '^1.0.0-alpha.0',
+  fellow: '^1.0.0-beta.0',
   dependencies: {},
   permissions: {},
 })
