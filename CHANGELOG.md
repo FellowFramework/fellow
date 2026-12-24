@@ -20,6 +20,7 @@ release, created by the `release` workflow when the version reaches `main`.
 ### Changed
 
 - **FW-MIG-003 believes the catalog.** A table whose row-level security is turned on in a loop is no longer accused when the database shows it is protected.
+- **`fellow check` takes longer, because it reads more.** On the reference application, 449 ms instead of 302, or 414 without a database, and the difference grows with the application. In production nothing changed: the 41 measures of `benchmarks/profiles` against 1.0.0-beta.1 stayed within the noise (medians of five alternated rounds).
 
 ## 1.0.0-beta.1 (2026-12-24)
 
