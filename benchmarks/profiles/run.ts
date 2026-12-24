@@ -6,7 +6,8 @@
  *
  * With `--against <checkout>` it compares two versions of the framework, one round of each in turn. `better` and `worse`
  * are differences that chance alone would give in less than 1% of the comparisons, which takes at least five rounds;
- * `unclear` is larger than the noise between two rounds of the same version, but not that certain: run more rounds.
+ * `unclear` is larger than the noise between two rounds of the same version, but not that certain. An unclear loss is
+ * not a pass: run more rounds until it is `worse` or `same`.
  *
  *   git worktree add ../fellow-before <tag> && (cd ../fellow-before && bun install && cd packages/ask && bun run build)
  *   DATABASE_URL=... bun benchmarks/profiles/run.ts --against ../fellow-before --server-cpus 0-3 --load-cpus 4-11
@@ -262,7 +263,7 @@ const rows = Object.entries(after).map(([measure, list]) => {
   const gain = HIGHER_IS_BETTER.test(measure) ? change : -change
   const certain = chance(list, before[measure]) < 0.01
   // One round says nothing about noise, so there is nothing to compare the difference with.
-  const verdict = list.length < 2 ? 'one round' : certain ? (gain > 0 ? 'better' : 'worse') : Math.abs(change) > spread ? 'unclear' : 'same'
+  const verdict = list.length < 2 ? 'one round' : certain ? (gain > 0 ? 'better' : 'worse') : Math.abs(change) > spread ? `unclear, ${gain > 0 ? 'better' : 'worse'}` : 'same'
   return { measure, before: reference, value, change, noise: spread, verdict }
 })
 const report = {
