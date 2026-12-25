@@ -220,7 +220,7 @@ export const opsCommands: Command[] = [
           }
           await workedOnce(queues)
           // After the queue was emptied: a job that waited for this run is not a queue that nobody serves.
-          if (scheduler) await watchOperations(applicationName(context.root))
+          if (scheduler) await watchOperations(applicationName(context.root), 'once')
           return { data: { queues, scheduled, retention, resumed, ...totals }, text: `Processed ${totals.processed} job(s): ${totals.completed} completed, ${totals.retried} retried, ${totals.dead} dead. Scheduled ${scheduled}${retention ? ' and the daily retention' : ''}, resumed ${resumed} workflow(s).` }
         }
         let lastMinute = -1
@@ -236,7 +236,7 @@ export const opsCommands: Command[] = [
               await runDueSchedules()
               await dispatchDailyRetention()
               // Not awaited: a mail server that does not answer must not hold the queue, nor the worker's sign of life.
-              watching ??= watchOperations(applicationName(context.root)).finally(() => (watching = null))
+              watching ??= watchOperations(applicationName(context.root), worker.id).finally(() => (watching = null))
             }
             await resumeOverdueWorkflows()
           },

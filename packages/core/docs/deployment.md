@@ -58,6 +58,8 @@ COPY --from=build /app/app.ts ./app.ts
 COPY --from=build /app/tsconfig.json ./tsconfig.json
 COPY --from=build /app/modules ./modules
 COPY --from=build /app/src ./src
+RUN mkdir .fellow && chown bun:bun .fellow
+COPY --from=build --chown=bun:bun /app/.fellow/approvals.json* ./.fellow/
 USER bun
 EXPOSE 3000
 CMD ["./.output/aot/my-app"]
@@ -67,6 +69,9 @@ CMD ["./.output/aot/my-app"]
 `tsconfig.json` defines the `~` alias (without it a module that imports `~/modules/...` stops with `FW-LOAD-001: Cannot find
 package '~'`), and `src/` holds what modules share. Leave out the `src` line if the application has no such directory, and
 add a line for any other directory your modules import from.
+
+`.fellow/` has what people approved: `fellow migrate` looks there before it runs a migration that destroys data, and
+`fellow approve` writes there before a [restore](operations.md#restoring).
 
 If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
@@ -146,7 +151,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes, in every process | Disables development tokens and verbose errors, and keeps undelivered messages out of the log. The ahead-of-time executable assumes it; `fellow work` runs from source and does not |
-| `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used to listen for notifications (real-time channels between processes, immediate start of jobs) and to hold the lock of `fellow backup --due` |
+| `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, to the same database as `DATABASE_URL`. Used to listen for notifications (real-time channels between processes, immediate start of jobs), to hold the lock of `fellow backup --due` and to restore |
 | `REDIS_URL` | with Redis, Valkey or KiviDB | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |
 | `FELLOW_CACHE=postgres` | several web instances | Cache, rate limits and single sign-on attempts shared through your database (the default, `memory`, is per process: a login that starts in one and returns to another fails). `redis` uses a server that speaks that protocol (Redis, Valkey, KiviDB) instead |

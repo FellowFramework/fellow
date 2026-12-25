@@ -76,7 +76,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-GEN-001 | error | Generator would overwrite a file with different content |
 | FW-GEN-002 | warning | Generator could not update a file on its own (the manifest, the entity), or left one as it is because somebody edited it; the message says what to do |
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |
-| FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript) |
+| FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript, a `.fellow/` that cannot be written) |
 | FW-ENV-005 | error | A service became unavailable while tests ran (infrastructure failure) |
 | FW-ENV-006 | error | The type checker exited with an error without reporting diagnostics, so types were not verified |
 | FW-ENV-007 | error | Cannot bind a local server port (`EADDRINUSE`, `EACCES` on listen, or `EADDRNOTAVAIL` in `fellow dev` or `fellow registry:serve`; exit 3) |
@@ -107,7 +107,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-JOB-002 | warning | Job or event waiting in the queue whose code is gone, or whose payload the contract now refuses (*Preview*) |
 | FW-JOB-003 | warning | Workflow in progress at a version no file defines, or whose input the contract now refuses (*Preview*) |
 | FW-DIAG-001 | error | `fellow diagnose` found nothing for the id given |
-| FW-BACKUP-001 | error | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure) |
+| FW-BACKUP-001 | error/warning | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure, `DATABASE_DIRECT_URL` of another database); as a warning, rows in tables of extensions that a restore left out |
 | FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read; or a copy `fellow backup --due` recorded is no longer where it was left |
 | FW-OPS-001 | error | `operations` in `app.ts` cannot be followed, and the application does not start with it (*Preview*) |
 | FW-OPS-002 | warning | `operations.alerts` is declared and nothing in the project configures notifications (*Preview*) |

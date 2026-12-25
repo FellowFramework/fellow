@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project, type SystemReport } from '@fellowframework/core/project'
+import { placeOf } from '../database-address'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
-import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
+import { APPROVAL_ACTIONS, approverName, cannotRecord, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
@@ -347,6 +348,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         if (context.json || !process.stdin.isTTY || !process.stdout.isTTY || process.env.FELLOW_INVOKER === 'mcp') {
           return { exitCode: EXIT.USAGE, diagnostics: [{ id: 'FW-APPROVAL-002', severity: 'error', rule: 'approvals-are-human', message: 'Approvals must be given interactively by a person, in a terminal.', suggestion: 'Ask a human to run this command.' }] }
         }
+        const readOnly = cannotRecord(context.root)
+        if (readOnly) {
+          return { exitCode: EXIT.ENVIRONMENT, diagnostics: [{ id: 'FW-ENV-001', severity: 'error', rule: 'environment-ready', message: `The approval could not be recorded in .fellow/approvals.json: ${readOnly}`, suggestion: 'Run it as a user who may write there. In an image, create the directory for the user who runs it (`fellow docs deployment`).' }] }
+        }
         const reason = context.flags.reason ? String(context.flags.reason) : undefined
         const approvePending = async (items: PendingApproval[]): Promise<CommandResult> => {
           const who = await approverName(context.root)
@@ -414,8 +419,17 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         let digest: string | null
         let why: string
         if (action === 'migration.destructive' || action === 'backup.restore' || action === 'module.publish') {
-          digest = fileDigest(context.root, target)
-          why = action === 'backup.restore' ? `restore backup ${target} over the current database (run \`fellow backup:verify\` first)` : action === 'module.publish' ? `publish package ${target} (check \`fellow module:verify ${target}\` first)` : `migration ${target}`
+          // As the commands that ask for the approval write it.
+          resolvedTarget = relative(context.root, resolve(context.root, target))
+          if (action === 'backup.restore') {
+            const database = process.env.DATABASE_URL
+            if (!database) throw new UsageError('DATABASE_URL is not set: an approval to restore is for one database.')
+            digest = restoreDigest(context.root, resolvedTarget, database)
+            why = `replace the data of the database ${placeOf(database)} with this copy (run \`fellow backup:verify\` first)`
+          } else {
+            digest = fileDigest(context.root, resolvedTarget)
+            why = action === 'module.publish' ? `publish package ${target} (check \`fellow module:verify ${target}\` first)` : `migration ${target}`
+          }
           if (!digest) throw new UsageError(`File "${target}" not found.`)
         } else if (action === 'module.uninstall') {
           digest = targetDigest(action, target)

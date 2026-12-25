@@ -418,7 +418,9 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
       .finally(() => (subscribing = undefined)))
   const inflight = new Set<Promise<unknown>>()
   const heartbeat = () =>
-    getPool()`insert into fellow_workers (id, host, queues) values (${id}, ${hostname()}, ${queues}) on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
+    getPool()`
+      insert into fellow_workers (id, host, queues, watched_at) values (${id}, ${hostname()}, ${queues}, (select max(watched_at) from fellow_workers))
+      on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
   const loop = async () => {
     await heartbeat()
     // The rows of workers that ended: this one has just given a newer sign of life.

@@ -39,9 +39,15 @@ Nothing to change in the code.
   app.ts"). Without it nothing changes.
 - **A cron that already calls `fellow backup`** can call `fellow backup --due`, which verifies each copy and deletes the old ones.
   It starts its own count: what was made before is neither counted nor deleted.
-- **`fellow restore` uses the role of `DATABASE_URL`,** which has to be the one that runs `fellow migrate` and
-  owns the tables. After a restore made by an earlier version they belong to the role of the copies:
-  `reassign owned by records_backup to records;` gives them back.
+- **`fellow restore` writes in the database of `DATABASE_URL`, with the role in it,** which has to be the one that runs
+  `fellow migrate` and owns the tables. Earlier versions wrote in the one of `FELLOW_BACKUP_DATABASE_URL` when it was set.
+  After a restore made by them the tables belong to the role of the copies: `reassign owned by records_backup to records;`
+  gives them back.
+- **Approve a restore again.** The approval is now for one copy, one database and one time, and the ones given before do not
+  count.
+- **`DATABASE_DIRECT_URL` has to lead to the database of `DATABASE_URL`.** `fellow doctor` now fails when it does not.
+- **An image that runs `fellow approve` or destructive migrations** needs `.fellow/`, which its user may write in: the
+  `Dockerfile` in `fellow docs deployment` has the two lines.
 - **`fellow_workers` keeps the worker that stopped,** until another one starts. A query of yours that counts live workers
   needs `stopped_at is null`.
 

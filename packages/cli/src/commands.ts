@@ -5,6 +5,7 @@ import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type Knowledg
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
+import { directProblem } from './database-address'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
 import { systemCode } from './agent/system'
@@ -101,12 +102,23 @@ async function operationsChecks(root: string): Promise<Check[]> {
   if (operations.alerts) {
     // The channel is set by the boot, which may depend on variables that only this environment has.
     const problem = await bootProject(root).then(() => (channelConfigured('mail') ? null : 'the mail channel is not configured'), (cause: Error) => `the application did not boot here (${cause.message})`)
+    // An episode is over after three hours without being seen: whoever looks less often than that tells it again each time.
+    const { watchedSeconds } = state.worker
+    const watched = !isProduction() || (watchedSeconds !== null && watchedSeconds < 3 * 3600)
+    const open = state.alerts.length > 0 ? `${state.alerts.length} open: ${state.alerts.map((alert) => `${alert.title} (last seen ${at(alert.seenAt)}${alert.notifiedAt ? '' : ', nobody was told yet'})`).join('; ')}.` : null
     checks.push(
       problem
         ? { name: 'alerts', status: failure, message: `Alerts for ${operations.alerts.to.join(', ')} would not be sent: ${problem}.`, suggestion: 'Call `configureNotifications({ mail: smtpChannel({ url, from }) })` in the boot of app.ts, with its variables set here.', environment: true }
-        : state.alerts.length > 0
-          ? { name: 'alerts', status: 'warn', message: `${state.alerts.length} open: ${state.alerts.map((alert) => `${alert.title} (last seen ${at(alert.seenAt)}${alert.notifiedAt ? '' : ', nobody was told yet'})`).join('; ')}.` }
-          : { name: 'alerts', status: 'ok', message: isProduction() ? `None open; sent to ${operations.alerts.to.join(', ')}.` : 'Off: they are sent in production only (NODE_ENV).' },
+        : !watched
+          ? {
+              name: 'alerts',
+              status: watchedSeconds === null ? 'warn' : 'fail',
+              message: [watchedSeconds === null ? 'No worker has looked at the conditions yet: nobody would be told.' : `No worker looks at the conditions since ${at(new Date(Date.now() - watchedSeconds * 1000))}: nobody would be told.`, ...(open ? [open] : [])].join(' '),
+              suggestion: 'Run `fellow work` with NODE_ENV=production and without --no-scheduler, or `fellow work --once` every hour.',
+            }
+          : open
+            ? { name: 'alerts', status: 'warn', message: open }
+            : { name: 'alerts', status: 'ok', message: isProduction() ? `None open; sent to ${operations.alerts.to.join(', ')}.` : 'Off: they are sent in production only (NODE_ENV).' },
     )
   }
   return checks
@@ -381,6 +393,14 @@ export const projectCommands: Command[] = [
                 ? { name: 'tenant isolation', status: 'fail', message: `Role "${health.role}" bypasses row-level security, so tenant isolation is NOT enforced by the database.`, suggestion: 'Connect with a role that is neither SUPERUSER nor BYPASSRLS.', environment: true }
                 : { name: 'tenant isolation', status: 'ok', message: `Role "${health.role}" is subject to row-level security.` },
             )
+            if (process.env.DATABASE_DIRECT_URL) {
+              const problem = await directProblem()
+              checks.push(
+                problem
+                  ? { name: 'direct connection', status: 'fail', message: problem, suggestion: 'Set DATABASE_DIRECT_URL to the database of DATABASE_URL without the pooler, or remove it: messages between processes arrive through it, and `fellow restore` writes through it.', environment: true }
+                  : { name: 'direct connection', status: 'ok', message: 'DATABASE_DIRECT_URL leads to the same database.' },
+              )
+            }
             try {
               const states = await migrationStatus(project)
               const pending = states.filter((state) => state.status === 'pending').length

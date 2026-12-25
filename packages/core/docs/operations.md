@@ -281,7 +281,8 @@ process that publishes get it directly. Each process with subscribers keeps one 
 - **A dropped connection** is reopened by itself. What was sent meanwhile is lost, so the open streams end, browsers
   reconnect and `onReconnect` runs.
 - **PgBouncer in transaction mode** (or any pooler that shares sessions) does not deliver notifications. Point
-  `DATABASE_DIRECT_URL` at PostgreSQL itself: only the listening connection uses it.
+  `DATABASE_DIRECT_URL` at PostgreSQL itself. The listening connection uses it, and so do `fellow restore` and the lock of
+  `fellow backup --due`. It has to lead to the same database: `fellow doctor` compares the two.
 - `FELLOW_BROADCAST=redis` (with `REDIS_URL`) uses the pub/sub of [Redis](https://redis.io), [Valkey](https://valkey.io) or [KiviDB](https://kividb.io) instead, and `memory` keeps broadcasts in the process.
   Set the same value in every process.
 
@@ -400,7 +401,7 @@ Each part and each condition is optional. A duration is a whole number of minute
 | `fellow check` | Refuses the same (FW-OPS-001). Warns about alerts that nothing sends (FW-OPS-002) and about a backup whose credential `.env.example` does not name (FW-OPS-003) |
 | `fellow backup --due` | Makes, verifies and deletes the copies (see [Backups](#backups)) |
 | `fellow work` | Looks at the conditions every minute and sends the alerts |
-| `fellow doctor` | Fails when the copy is late, or when the mail channel is not configured in that environment |
+| `fellow doctor` | Fails when the copy is late, when the mail channel is not configured in that environment, or when no worker looked at the conditions for three hours |
 | `/__fellow/ops` and `fellow intel` | Show it: the dashboard, beside what was seen |
 
 **It is about production** (`NODE_ENV=production`, in the worker too). Outside it `fellow work` sends nothing, and
@@ -417,16 +418,19 @@ In a task of an agent, a change to `operations` needs a human approval, like the
   failed. `0.02` is 2%. The web processes count, and add their counts to the database once a minute.
 
 Each address gets one e-mail per episode, which is over after three hours without the condition. An address whose message was
-refused is tried again after 2, 4, 8 minutes, up to one hour. The log always has it (`operations.alert`), for whoever
-watches the logs, and says when it could not be sent (`operations.alert_not_sent`).
+refused is tried again after 2, 4, 8 minutes, up to one hour, and once a day after the first day. The log always has it
+(`operations.alert`), for whoever watches the logs, and says when it could not be sent (`operations.alert_not_sent`).
 
-With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call.
+With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call. Call it at least
+every hour. A worker started with `--no-scheduler`, or without `NODE_ENV=production`, does not look at them: each time
+somebody does is recorded, and `fellow doctor` and the sheet say when the last one was.
 
 ### The ceiling on AI
 
 `budget.ai.perTenantMonthlyUsd` adds up what the providers report for each run of an agent (`usage.cost`), by tenant and
 calendar month (UTC). Past it, `run` and `stream` answer 429 `quota.exceeded` before calling the provider, and the addresses
-in `alerts` are told once. The run that passes it finishes. See `fellow docs ai`.
+in `alerts` are told once. The run that passes it finishes. Each cost is recorded at once, apart from the transaction of
+whoever asked: the provider charges for a run also when that transaction is undone. See `fellow docs ai`.
 
 It is a quota, `ai.cost.microusd`, counted in millionths of a dollar. One tenant can have its own:
 `fellow tenant:limits <tenant> --set ai.cost.microusd=50000000` is US$ 50.
@@ -462,7 +466,8 @@ create role records_backup login bypassrls password '...' in role pg_read_all_da
 Point-in-time recovery (WAL archiving) belongs to the database platform and complements these logical backups.
 
 `--due` follows `operations.backup` of `app.ts`. Let the cron of the server call it often, for instance every hour: it answers
-"not due" until the newest verified copy is older than `every`, less half an hour of slack.
+"not due" until the newest verified copy is older than `every`, less half an hour of slack. Do so for a daily copy too: one
+call per night has no second chance, and none happens on the night the clocks jump over its hour.
 
 ```bash
 # crontab of the server: another container of the same image, with the credential that only it has.
@@ -470,9 +475,9 @@ Point-in-time recovery (WAL archiving) belongs to the database platform and comp
 17 * * * *  docker run --rm --env-file /etc/records/backup.env -v /srv/backups:/app/backups records:latest bun fellow backup --due
 ```
 
-Each call looks for the copies recorded before. One that is no longer in the directory, or has another size, stops counting,
-and the addresses in `alerts` are told: the usual reason is a directory that is not a volume and ended with its container. To
-take copies to another machine, copy them and leave these; `keep` deletes them in time.
+Each call compares the copies recorded before with the directory. One that is no longer there, or has another size, stops
+counting, and the addresses in `alerts` are told: the usual reason is a directory that is not a volume and ended with its
+container. To take copies to another machine, copy them and leave these; `keep` deletes them in time.
 
 A run that is due, one at a time whatever calls it:
 
@@ -482,20 +487,43 @@ A run that is due, one at a time whatever calls it:
    database, or of a replica that is behind, fails here;
 3. deletes the copies it made more than `keep` ago. It never touches a file it did not make.
 
+The directory decides what is old, by the date in the name of each file and the manifest beside it. The table does not: the
+application can write in it, and a database that was restored has the table of another day. A copy that was verified and
+could not be recorded, because the database went away at that moment, stays, and the next call records it.
+
 It exits with 0 when the copy was made or was not due, 1 when it failed (the reason is recorded, and goes in the alert) or
 when an earlier copy disappeared or could not be deleted, and 3 when the environment is not ready. The files are readable
 only by the user who runs it.
 
 ### Restoring
 
-`fellow restore` works with the role of `DATABASE_URL`: the one that runs `fellow migrate`, for whoever restores owns the
-tables. It creates the extensions that are missing, when that role may, and leaves the others, with the tables that are
-theirs, as they are. If it may not create one, have the administrator of the database install it first.
+`fellow restore` replaces the data of the database in `DATABASE_URL`, with the role in it: the one that runs `fellow migrate`,
+for whoever restores owns the tables. `DATABASE_DIRECT_URL` is used when it leads to that same database, and the command
+refuses to begin when it leads to another one.
+
+A person approves it first. `fellow approve` shows the name of the database that will be replaced, and the approval is for
+that copy, that database and one time. It is written in `.fellow/`, so give all the commands in one shell of one container:
+
+```bash
+docker run --rm -it --env-file /etc/records/app.env -v /srv/backups:/app/backups records:latest sh
+bun fellow backup:verify backups/fellow-2026-12-03T02-00-00-000Z.dump
+bun fellow approve backup.restore backups/fellow-2026-12-03T02-00-00-000Z.dump
+bun fellow restore backups/fellow-2026-12-03T02-00-00-000Z.dump
+```
+
+It creates the extensions that are missing, when that role may, and leaves the others, with the tables that are theirs, as
+they are. If it may not create one, have the administrator of the database install it first. Rows that somebody added to a
+table of an extension, such as a coordinate system in PostGIS, are not put back, and it says which tables have them.
 
 Restore into an empty database, and point the application to it. Over the one in use the data is replaced too, but a table
-that a later migration created stays there, and the next `fellow migrate` stops on it.
+that a later migration created stays there, and the next `fellow migrate` stops on it. When that table refers to one in the
+copy, the restore is refused whole and nothing changes.
 
-Restore a copy from time to time in a separate database: it is the only complete proof.
+The copies made after the one that was restored are not in its table. `--due` leaves them where they are and does not delete
+them: they have what the restored one does not. Delete them by hand when nobody needs them.
+
+Restore a copy from time to time in a separate database: it is the only complete proof. Say both addresses, for `.env` may
+have the ones in use: `DATABASE_URL=postgres://... DATABASE_DIRECT_URL= bun fellow restore ...`.
 
 ## Retention
 

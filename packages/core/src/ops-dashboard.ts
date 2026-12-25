@@ -260,7 +260,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
     }
     if (declared) {
       try {
-        operations = { declared, state: await operationsState(declared) }
+        operations = { declared, state: await operationsState(declared, identity.tenantId) }
       } catch {}
     }
     try {

@@ -21,6 +21,7 @@ import {
   resetNotifications,
   runAsTenant,
   startWorker,
+  transaction,
   z,
   type Delivery,
   type Operations,
@@ -140,6 +141,16 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       await copy(5, { verified: false, error: 'pg_dump failed: no space' })
       expect(await backupState(operations)).toMatchObject({ last: { file: 'c-40.dump' }, kept: 1, attempt: { file: 'c-5.dump', error: 'pg_dump failed: no space' } })
     })
+
+    test('one made while the clock was ahead does not put off the next', async () => {
+      await copy(30)
+      await copy(-48)
+      const state = await backupState(operations)
+      expect(state).toMatchObject({ last: { file: 'c-30.dump' }, kept: 2 })
+      expect(hoursFromNow(state.dueAt)).toBeLessThan(0)
+      await copy(-0.05) // three minutes: two machines are never at the same instant
+      expect((await backupState(operations)).last!.file).toBe('c--0.05.dump')
+    })
   })
 
   describe('alerts', () => {
@@ -203,11 +214,80 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       }
       expect(waits).toEqual([2, 4, 8, 16, 32, 60, 60])
       expect(tried).toEqual(['a@x.test', ...Array(7).fill('b@x.test')])
+      // From the second day on, once a day.
+      const [{ total }] = (await getPool()`select sum(least(60, power(2, least(n, 6) + 1)))::int as total from generate_series(0, 27) as n`) as [{ total: number }]
+      expect(total / 60).toBeWithin(23, 25)
+      const wait = async (attempts: number) => {
+        await getPool()`update fellow_alerts set attempts = ${attempts}, next_attempt_at = now()`
+        await watchOperations('records')
+        return Math.round((await getPool()`select extract(epoch from next_attempt_at - now())::float8 / 60 as wait from fellow_alerts`)[0].wait)
+      }
+      expect([await wait(27), await wait(28)]).toEqual([60, 1440])
+      await getPool()`update fellow_alerts set next_attempt_at = now()`
       down = false
       await watchOperations('records')
       await getPool()`update fellow_alerts set next_attempt_at = now()`
       await watchOperations('records')
       expect(messages().map((message) => message.to)).toEqual(['a@x.test', 'b@x.test'])
+    })
+
+    test('a mail server slower than the wait gets the message once, and it counts when it is accepted', async () => {
+      const accepted: (() => void)[] = []
+      configureNotifications({ mail: { send: (delivery) => new Promise<void>((resolve) => void (sent.push(delivery), accepted.push(resolve))) } })
+      registerApp({ operations: alerts({ backupOlderThan: '26h' }) })
+      await copy(27)
+      const real = globalThis.setTimeout
+      const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((work: () => void, ms: number) => real(work, ms === 30_000 ? 5 : ms)) as typeof setTimeout)
+      const row = async () => (await getPool()`select pending, notified_at is not null as told from fellow_alerts`)[0]
+      try {
+        await watchOperations('records')
+        await getPool()`update fellow_alerts set next_attempt_at = now()`
+        await watchOperations('records') // it is still on its way
+        expect(await row()).toEqual({ pending: ['ops@x.test'], told: false })
+        expect(sent).toHaveLength(1)
+        accepted[0]!()
+        while (!(await row()).told) await Bun.sleep(5)
+        expect(await row()).toEqual({ pending: [], told: true })
+
+        // The next episode is another message.
+        await getPool()`update fellow_alerts set seen_at = now() - interval '4 hours'`
+        await watchOperations('records')
+        expect(sent).toHaveLength(2)
+        accepted[1]!()
+        while ((await row()).pending.length > 0) await Bun.sleep(5)
+      } finally {
+        timers.mockRestore()
+      }
+    })
+
+    test('that somebody looks at the conditions is recorded, and stays when the worker is another', async () => {
+      const seconds = async () => (await operationsState(alerts({}))).worker.watchedSeconds
+      await getPool()`delete from fellow_workers`
+      const first = startWorker({ queues: [`none-${suffix}`] })
+      const second = `next-${suffix}`
+      try {
+        while ((await getPool()`select 1 from fellow_workers where id = ${first.id}`).length === 0) await Bun.sleep(20)
+        expect(await seconds()).toBeNull()
+        registerApp({ operations: alerts({ backupOlderThan: '26h' }) })
+        await copy(27)
+        // It counts when the conditions were looked at, whether or not the message could leave.
+        configureNotifications({ mail: { send: () => Promise.reject(new Error('down')) } })
+        await watchOperations('records', first.id)
+        expect(await seconds()).toBeLessThan(5)
+        // And does not when they could not be.
+        await getPool()`update fellow_workers set watched_at = now() - interval '2 hours'`
+        await getPool().unsafe('alter table fellow_backups rename to fellow_backups_away')
+        await watchOperations('records', first.id)
+        await getPool().unsafe('alter table fellow_backups_away rename to fellow_backups')
+        await first.stop()
+        // One that does not look at them, as with --no-scheduler, says when the last one did.
+        const another = startWorker({ queues: [second] })
+        while ((await getPool()`select 1 from fellow_workers where id = ${first.id}`).length > 0) await Bun.sleep(20)
+        expect(await seconds()).toBeWithin(7190, 7210)
+        await another.stop()
+      } finally {
+        await getPool()`delete from fellow_workers`
+      }
     })
 
     test('outside production nothing is looked at, counted or sent', async () => {
@@ -370,6 +450,14 @@ describe.skipIf(!enabled)('operations that are declared', () => {
     const ready = await readinessHandler()
     expect(ready.status).toBe(200) // the web process answers all the same
     expect((await ready.json()).worker.silentSeconds).toBeWithin(299, 310)
+    // It does not wait for a table that somebody locked.
+    await getPool().begin(async (tx) => {
+      await tx`lock table fellow_workers in access exclusive mode`
+      const asked = performance.now()
+      const answer = await readinessHandler()
+      expect([answer.status, (await answer.json()).worker.silentSeconds]).toEqual([200, null])
+      expect(performance.now() - asked).toBeWithin(900, 3000)
+    })
     await getPool()`delete from fellow_workers where id = ${worker.id}`
   })
 
@@ -393,6 +481,17 @@ describe.skipIf(!enabled)('operations that are declared', () => {
     expect(html).toContain('backup older than 26h, job waiting for 15m, 2% of requests failing → ops@x.test')
     expect(html).toMatch(/No verified backup for 30 h<\/span> since \S+ \S+ UTC, last seen \S+ \S+ UTC · nobody was told yet/)
     expect(html).toContain('US$ 200 per tenant and month')
+  })
+
+  test('what a tenant spent is shown to its own people, and to who sees every tenant', async () => {
+    registerApp({ operations: { ...alerts({ queueWaiting: '15m' }), budget: { ai: { perTenantMonthlyUsd: 200 } } } })
+    const [one, two] = [crypto.randomUUID(), crypto.randomUUID()]
+    await getPool()`
+      insert into fellow_alerts (name, title, detail, action, pending) select 'budget:' || id || ':' || to_char(now() at time zone 'utc', 'YYYY-MM'), 'Tenant ' || id, '', '', '{}'::text[] from unnest(${[one, two]}::uuid[]) as id
+      union all select 'queue:mail', 'Queue "mail" is waiting', '', '', '{}'`
+    const shown = async (tenantId: string | null) => (await collectOpsSnapshot({ subject: 'ops', tenantId, permissions: ['fellow.ops.view'] })).operations!.state!.alerts.map((alert) => alert.title).sort()
+    expect(await shown(one)).toEqual(['Queue "mail" is waiting', `Tenant ${one}`])
+    expect(await shown(null)).toEqual(['Queue "mail" is waiting', ...[one, two].map((id) => `Tenant ${id}`).sort()])
   })
 
   describe('the ceiling on AI', () => {
@@ -453,6 +552,36 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       // It is open until its month ends, although nobody sees it again.
       await getPool()`update fellow_alerts set seen_at = now() - interval '5 hours'`
       expect((await operationsState(alerts({}))).alerts).toHaveLength(1)
+    })
+
+    test('is charged also when the transaction of whoever asked is undone, and holds nobody until it ends', async () => {
+      const tenant = await tenantWith()
+      const agent = defineAgent({ id: `undone-${suffix}`, provider: provider(0.004).provider })
+      await declare(100)
+      const within = (work: () => Promise<unknown>) => runAsTenant(tenant.id, () => transaction(work))
+      await expect(
+        within(async () => {
+          await agent.run('hello')
+          await agent.run('hello')
+          // Another run of the tenant, while this transaction goes on.
+          await agent.run('hello', { tenantId: tenant.id })
+          throw new Error('undone')
+        }),
+      ).rejects.toThrow('undone')
+      expect(await spent(tenant.id)).toBe(12_000)
+
+      // Nobody waits for it: with the first still open, the charge of the second is already there.
+      const [charged, end] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+      const open = within(async () => {
+        await agent.run('hello')
+        charged.resolve()
+        await end.promise
+      })
+      await charged.promise
+      await within(() => agent.run('hello'))
+      expect(await spent(tenant.id)).toBe(20_000)
+      end.resolve()
+      await open
     })
 
     test('a tenant may have its own, in the same unit', async () => {

@@ -13,10 +13,10 @@ type Executor = (strings: TemplateStringsArray, ...values: unknown[]) => Cancela
 const DEFAULT_HEALTH_TIMEOUT_MS = 3_000
 
 /**
- * Races a Bun.SQL query against a timeout. When the timer fires, it calls `query.cancel()` so PostgreSQL cancels
+ * @internal Races a Bun.SQL query against a timeout. When the timer fires, it calls `query.cancel()` so PostgreSQL cancels
  * the running statement cleanly without dropping the connection, and rejects with 503 `db.timeout`.
  */
-function withQueryTimeout<T>(
+export function withQueryTimeout<T>(
   promise: CancelablePromise<T>,
   timeoutMs: number,
   cancelTarget: () => { cancel?(): void } | undefined = () => promise,

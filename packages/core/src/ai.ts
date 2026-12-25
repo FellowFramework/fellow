@@ -501,13 +501,11 @@ export function defineAgent(config: AiAgentConfig) {
     }
   }
 
-  const inTenant = <T>(tenantId: string, work: () => Promise<T>) => (getContext()?.tenantId === tenantId ? work() : runAsTenant(tenantId, work))
-
   /** `operations.budget.ai` is read in each run: agents are defined before app.ts is loaded. */
   const checkBudget = async (tenantId: string | null) => {
     const budget = aiBudget()
     if (!budget || !tenantId || !process.env.DATABASE_URL) return
-    const { used, limit, period } = await inTenant(tenantId, () => quotaUsage(budget))
+    const { used, limit, period } = await runAsTenant(tenantId, () => quotaUsage(budget))
     if (used >= limit) throw new FellowError('quota.exceeded', `The AI budget of this tenant for ${period} is spent.`, { status: 429, details: { quota: budget.name, limit, period } })
   }
 
@@ -522,7 +520,9 @@ export function defineAgent(config: AiAgentConfig) {
       return
     }
     try {
-      await inTenant(tenantId, () => spend(budget, tenantId, Math.ceil(usage.cost! * 1_000_000)))
+      // Apart from the transaction of whoever calls: the provider charges for a run also when that one is undone, and until
+      // it ended every other run of the tenant would wait here.
+      await runAsTenant(tenantId, () => spend(budget, tenantId, Math.ceil(usage.cost! * 1_000_000)))
     } catch (cause) {
       log.warn('ai.budget_charge_failed', { agent: config.id, cost: usage.cost, error: cause instanceof Error ? cause.message : String(cause) })
     }

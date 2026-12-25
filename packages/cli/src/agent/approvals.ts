@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { analyzeMigration } from '@fellowframework/core/project'
+import { placeOf } from '../database-address'
 import type { ContractChange, Contracts, FileChanges, FileHashes } from './snapshot'
-import { contractsOf, diffContracts, diffFiles, hashContent, hashFiles, withoutIgnored } from './snapshot'
+import { contractsOf, diffContracts, diffFiles, hashContent, hashFile, hashFiles, withoutIgnored } from './snapshot'
 
 /** Actions that need a human decision. */
 export const APPROVAL_ACTIONS = {
@@ -57,11 +58,29 @@ export function readApprovals(root: string): Approval[] {
   return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Approval[]) : []
 }
 
+const others = (root: string, { action, target }: { action: ApprovalAction; target: string }) => readApprovals(root).filter((entry) => !(entry.action === action && entry.target === target))
+const write = (root: string, approvals: Approval[]) => writeFileSync(FILE(root), `${JSON.stringify(approvals, null, 2)}\n`)
+
 export function recordApproval(root: string, approval: Approval): void {
-  const all = readApprovals(root).filter((entry) => !(entry.action === approval.action && entry.target === approval.target))
-  all.push(approval)
   mkdirSync(dirname(FILE(root)), { recursive: true })
-  writeFileSync(FILE(root), `${JSON.stringify(all, null, 2)}\n`)
+  write(root, [...others(root, approval), approval])
+}
+
+/** Takes back an approval that was for one time only. */
+export function useUpApproval(root: string, action: ApprovalAction, target: string): void {
+  write(root, others(root, { action, target }))
+}
+
+/** Why approvals cannot be recorded here, or null. It is asked before the person is: an image is often read-only. */
+export function cannotRecord(root: string): string | null {
+  const file = FILE(root)
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    accessSync(existsSync(file) ? file : dirname(file), constants.W_OK)
+    return null
+  } catch (cause) {
+    return (cause as Error).message
+  }
 }
 
 export function findApproval(root: string, action: ApprovalAction, target: string, digest: string): Approval | undefined {
@@ -81,7 +100,13 @@ export function tenantDigest(tenantId: string): string {
 /** Digest of a file in the project, used to bind approvals of migrations to their exact content. */
 export function fileDigest(root: string, path: string): string | null {
   const file = join(root, path)
-  return existsSync(file) ? hashContent(readFileSync(file)) : null
+  return existsSync(file) ? hashFile(file) : null
+}
+
+/** An approval to restore is for one copy over one database: the one whoever approves reads the name of. */
+export function restoreDigest(root: string, path: string, databaseUrl: string): string | null {
+  const digest = fileDigest(root, path)
+  return digest && hashContent(`${digest} over ${placeOf(databaseUrl)}`)
 }
 
 const AUTH_FILE_PATTERN = /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/

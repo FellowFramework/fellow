@@ -17,8 +17,8 @@ whoever reads the code, person or agent, cannot see any of it.
 1. **`operations` in `defineApp` has three parts: `backup`, `alerts` and `budget`.** Each is optional, and nothing changes
    for an application that declares none.
 2. **What is declared is compared with what is seen.** The boot and `fellow check` refuse a declaration that cannot be
-   followed. `fellow doctor` fails when the copy is late or the alerts would reach nobody. The dashboard and
-   `fellow ops:sheet` show both sides.
+   followed. `fellow doctor` fails when the copy is late, when the alerts would reach nobody or when nobody looks at their
+   conditions. The dashboard and `fellow ops:sheet` show both sides.
 3. **Only production is judged.** Nobody copies the database of a developer, and an `.env` may have the real mail server:
    outside production `fellow work` sends nothing, and `fellow doctor` only warns.
 4. **Changing it is up to a person.** In a task of an agent, a change to `operations` asks for an approval, like the rest of
@@ -35,9 +35,21 @@ whoever reads the code, person or agent, cannot see any of it.
   useless; this is how it is noticed.
 - **Only what `--due` made is deleted, and only after a newer copy was verified.** When copies start to fail, the old ones
   stay.
+- **The directory decides what is old, and not the table.** The application can write in the table, and a database that was
+  restored has the one of another day. With the date in the name of the file and the manifest beside it, neither a defect of
+  the application nor whoever took it over makes the cron delete a good copy.
+- **A copy that was verified is never deleted because something failed after it.** The database may go away at that moment, which
+  is when the copy is needed. The next call finds the file and records it.
 - **Each call looks for the copies it recorded.** One that is no longer there, or has another size, stops counting: another is
   made at once, and people are told. A copy written inside a container that ends is perfect for a few seconds, and the record
   alone would say every day that all is well.
+
+### Restoring
+
+- **The target is `DATABASE_URL`, and nothing else is taken in its place.** A rehearsal sets that variable by hand while `.env`
+  still has the others, and replacing the database in use is the worst that can come of it. `DATABASE_DIRECT_URL` is for
+  the same database without the pooler, so it is used after both are asked which database they are.
+- **Who approves sees the name of the database,** and approves one copy, over that database, one time.
 
 ### Alerts
 
@@ -47,7 +59,10 @@ whoever reads the code, person or agent, cannot see any of it.
 - **One e-mail per episode.** It is over after three hours without the condition. Whoever gets sixty messages an hour
   creates a filter for them.
 - **"Sent" is what the mail server accepted, address by address.** The others are tried again, at longer and longer waits, up
-  to one hour. Sending never holds the queue: a mail server that does not answer is one of the reasons for an alert.
+  to one hour, and once a day after the first day. Sending never holds the queue: a mail server that does not answer is one
+  of the reasons for an alert.
+- **Whoever looks at the conditions leaves a record of it.** A worker without `NODE_ENV=production`, or with `--no-scheduler`,
+  looks at nothing. An alert that never comes and an alert that nobody would send are the same silence.
 - **The web process counts its answers in memory and adds them to a row per minute.** Counting in the database at each
   request would cost more than most requests. A process that dies takes at most a minute of counts with it.
 - **`/__fellow/ready` says how long the worker has been silent, and does not fail for it.** The worker is who sends the
@@ -58,6 +73,8 @@ whoever reads the code, person or agent, cannot see any of it.
 - **It is a ceiling on what Fellow already measures:** what the providers report for each run, added up by tenant and month.
   Past it, new runs answer 429, and those who are in `alerts` are told once.
 - **The run that passes the ceiling finishes.** Its cost is only known at the end, and the answer was already paid for.
+- **The cost is recorded apart from the transaction of whoever asked.** The provider charges for the run also when that
+  transaction is undone. Inside it, the row of the tenant's month would be held until the end, and its other runs would wait.
 - **The price of servers is not in it.** Fellow cannot measure it, and a number typed by hand is not control.
 
 ### The sheet

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { closeSync, openSync, readSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { buildIntelligence, loadProject } from '@fellowframework/core/project'
 
@@ -7,6 +7,19 @@ const SKIP = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'd
 export type FileHashes = Record<string, string>
 
 export const hashContent = (content: string | Uint8Array) => new Bun.CryptoHasher('sha256').update(content).digest('hex').slice(0, 16)
+
+/** `hashContent` of a file, read in pieces: a copy of a database may not fit in memory. */
+export function hashFile(path: string): string {
+  const hasher = new Bun.CryptoHasher('sha256')
+  const piece = Buffer.allocUnsafe(4 * 1024 * 1024)
+  const file = openSync(path, 'r')
+  try {
+    for (let read = readSync(file, piece); read > 0; read = readSync(file, piece)) hasher.update(piece.subarray(0, read))
+  } finally {
+    closeSync(file)
+  }
+  return hasher.digest('hex').slice(0, 16)
+}
 
 /**
  * Content hashes of every source file in the project: dependency and generated folders are skipped, and inside a git

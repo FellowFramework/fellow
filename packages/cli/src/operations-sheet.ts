@@ -43,7 +43,7 @@ export async function operationsSheet(root: string): Promise<OperationsSheet> {
     else {
       try {
         const isolation = await tenantIsolationReport(project)
-        seen = { ...(await operationsState(declared)), postgresql: health.serverVersion ?? '', isolation: { tables: isolation.tables.filter((table) => !table.global).length, unprotected: isolation.unprotected } }
+        seen = { ...(await operationsState(declared)), postgresql: health.serverVersion ?? '', isolation: { tables: isolation.tables.filter((table) => table.ok && !table.global).length, unprotected: isolation.unprotected } }
       } catch (cause) {
         notRead = (cause as Error).message
       }
@@ -107,6 +107,8 @@ const TEXTS = {
     failing: (percent: string) => `more than ${percent} of the requests of the last 15 minutes failed on the server`,
     noChannel: '**The application has no mail channel configured here: the alerts go only to the log.**',
     notProduction: '**This installation is not in production (`NODE_ENV`): it sends no alerts.**',
+    watched: (seconds: number) => `A worker last looked at these conditions ${ago(seconds, ['seconds', 'minutes', 'hours'])} before this sheet.`,
+    notWatched: '**No worker has looked at these conditions yet: nobody would be told.**',
     open: 'Open now',
     none: 'none',
     alertsNote: 'The worker sends them. When the whole machine stops, only a monitor outside it can tell: point one at `/__fellow/ready`.',
@@ -160,6 +162,8 @@ const TEXTS = {
     failing: (percent: string) => `mais de ${percent} das requisições dos últimos 15 minutos falharem no servidor`,
     noChannel: '**A aplicação não tem canal de e-mail configurado aqui: os alertas vão só para o log.**',
     notProduction: '**Esta instalação não está em produção (`NODE_ENV`): ela não envia alertas.**',
+    watched: (seconds: number) => `Um trabalhador conferiu essas condições pela última vez ${ago(seconds, ['segundos', 'minutos', 'horas'])} antes desta ficha.`,
+    notWatched: '**Nenhum trabalhador conferiu essas condições ainda: ninguém seria avisado.**',
     open: 'Abertos agora',
     none: 'nenhum',
     alertsNote: 'Quem envia é o trabalhador. Quando a máquina inteira para, só um monitor de fora percebe: aponte um para `/__fellow/ready`.',
@@ -231,7 +235,7 @@ export function renderSheet(sheet: OperationsSheet, language: SheetLanguage): st
               ...(alerts.when.queueWaiting ? [`- ${t.waiting(span(alerts.when.queueWaiting))};`] : []),
               ...(alerts.when.errorRate ? [`- ${t.failing(`${number(alerts.when.errorRate * 100, 1)}%`)};`] : []),
             ].join('\n').replace(/;$/, '.'),
-            ...(sheet.production ? [] : [t.notProduction]),
+            ...(!sheet.production ? [t.notProduction] : !seen ? [] : [seen.worker.watchedSeconds === null ? t.notWatched : t.watched(seen.worker.watchedSeconds)]),
             ...(sheet.mailChannel ? [] : [t.noChannel]),
             ...(seen ? [`${t.open}: ${seen.alerts.map((alert) => `${alert.title} (${t.since} ${at(alert.startedAt)}, ${t.lastSeen} ${at(alert.seenAt)})`).join('; ') || t.none}.`] : []),
             t.alertsNote,

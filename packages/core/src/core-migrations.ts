@@ -368,7 +368,7 @@ $do$;
 -- requests per minute that the web processes count, which are other processes than the one that reads the sum.
 create table fellow_backups (
   id bigserial primary key,
-  file text not null,
+  file text not null unique,
   bytes bigint,
   sha256 text,
   started_at timestamptz not null default now(),
@@ -395,8 +395,9 @@ create table fellow_requests (
   requests integer not null,
   failures integer not null
 );
--- A worker that stopped is not alive, and its last sign of life still counts for \`/__fellow/ready\`.
-alter table fellow_workers add column stopped_at timestamptz;
+-- A worker that stopped is not alive, and its last sign of life still counts for \`/__fellow/ready\`. watched_at is when it,
+-- or one before it, last looked at the conditions of the alerts.
+alter table fellow_workers add column stopped_at timestamptz, add column watched_at timestamptz;
 `,
   },
 ]
