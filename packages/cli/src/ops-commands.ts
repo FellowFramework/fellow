@@ -30,7 +30,8 @@ import {
   type WorkflowStatus,
 } from '@fellowframework/core'
 import { bootProject, buildIntelligence, loadProject, watchOperations, workedOnce } from '@fellowframework/core/project'
-import { buildItems, search } from './agent/search'
+import { search } from './agent/rank'
+import { buildItems } from './agent/search'
 import { SHEET_LANGUAGES, operationsSheet, renderSheet, type SheetLanguage } from './operations-sheet'
 import { EXIT, UsageError, applicationName, paint, requireArg, type Command, type CommandResult } from './runtime'
 

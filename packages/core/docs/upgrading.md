@@ -31,6 +31,15 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.7
+
+Nothing to change in the code.
+
+- **`fellow context` finds other files, and more of the right ones** ([ADR 0055](adr/0055-context-from-the-content.md)). A script that reads `--pack --json` has the same fields. A file now
+  comes once, with the places that matter: `source.ranges` has the lines of each, `source.lines` goes from the first to the last, and each place in `content` begins with
+  `@@ <line>`. Tests, documentation and the instructions of the project are no longer among the `entries`: the first two are named in `omitted`.
+- **Ask for the pack without `--json`** when an agent reads it: the same tokens carry about 17% more code.
+
 ## 1.0.0-beta.6
 
 Nothing to change in the code.

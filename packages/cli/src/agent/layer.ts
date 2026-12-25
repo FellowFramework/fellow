@@ -187,7 +187,7 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
       '# Fellow Core Invariants',
       '',
       '- Runtime is **Bun only** (`bun`, `bunx`, `bun fellow`). Never use Node.js, `npm`, `npx`, `yarn`, `pnpm`, or Vite.',
-      '- Follow the Fellow engineering cycle: `bun fellow intel --json` / `bun fellow context "<terms>" --pack --json` -> `bun fellow make:* --dry-run` -> edit -> `bun fellow check --tests`.',
+      '- Follow the Fellow engineering cycle: `bun fellow intel --json` / `bun fellow context "<terms>" --pack` -> `bun fellow make:* --dry-run` -> edit -> `bun fellow check --tests`.',
       '- Never run `fellow approve`, edit `.fellow/approvals.json`, or pass `--allow-destructive` without explicit human approval.',
       '- Never hardcode secrets, tokens, or private keys in source, tests, or documentation.',
       '- Prefer Fellow CLI/MCP outputs with `--json` (compact by default) to preserve context budget.',

@@ -14,11 +14,11 @@ Do not edit files before step 3. A task is done when the Evidence Report says `c
 ```bash
 bun fellow intel --module <id> --json
 bun fellow task:new "<the request, verbatim>" --json
-bun fellow context "<key terms>" --pack --json
+bun fellow context "<key terms>" --pack
 ```
 
 `task:new` records a baseline and writes `.fellow/tasks/<id>/plan.json` with the most relevant elements under `$context`.
-Read the pack: it contains the conventions, the matching contracts and code, with file and line origins.
+Read the pack: it has the files the request is about and the places in them that matter. Then open the ones you will change.
 Do not read `baseline.json`: it is hashes for the CLI.
 
 **Small change** (one module, no new contracts, nothing ambiguous): give the module and the test that will prove it,

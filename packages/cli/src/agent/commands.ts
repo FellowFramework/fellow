@@ -27,7 +27,9 @@ import {
 import { renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
 import { hybridSearch } from './embeddings'
-import { DOCS_DIR, buildItems, buildPack, search } from './search'
+import { buildPack, headOf } from './pack'
+import { search } from './rank'
+import { DOCS_DIR, buildItems } from './search'
 import { listSkills, readSkill } from './skills'
 import { simulateChanges, type SimulatedFile } from './simulate'
 import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
@@ -126,13 +128,13 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         const project = await loadProject(context.root)
         const items = buildItems(context.root, buildIntelligence(project, []))
         if (context.flags.pack) {
-          const pack = buildPack(items, query, Number(context.flags.budget ?? 6000))
+          const pack = buildPack(items, query, Number(context.flags.budget ?? 6000), context.json ? 'json' : 'text')
           return {
             data: pack,
             text: [
               paint.bold(`Context pack · ${pack.usedTokens}/${pack.budgetTokens} tokens`),
-              ...pack.entries.map((entry) => `\n${paint.cyan(`── ${entry.kind} ${entry.name} · ${entry.source.file}:${entry.source.lines.join('-')}`)}\n${entry.content}`),
-              ...(pack.omitted.length ? [`\n${paint.dim(`Omitted (budget): ${pack.omitted.map((item) => item.name).join(', ')}`)}`] : []),
+              ...pack.entries.map((entry) => `\n${paint.cyan(`── ${headOf(entry)}`)}\n${entry.content}`),
+              ...(pack.omitted.length ? ['', paint.dim('Not shown:'), ...pack.omitted.map((item) => paint.dim(`  ${item.kind.padEnd(12)} ${item.name === item.file ? item.file : `${item.name} · ${item.file}`}`))] : []),
             ].join('\n'),
           }
         }

@@ -3,6 +3,18 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.7 (2026-12-25)
+
+`fellow context` finds the files a request is about ([ADR 0055](packages/core/docs/adr/0055-context-from-the-content.md)).
+
+### Changed
+
+- **The context of a request is read from the content of the project,** and not from the names alone. On 115 real changes that were kept apart for the test, 6,000 tokens show 74% of the files the change touched. They showed 12% before, and a plain search for the words shows 37%. In the exact lines it ties with the search: an agent still opens the files it will change.
+- **Every file of code takes part,** also the components and helpers that no contract names.
+- **From each file come the places that have the words,** and not its first lines. A file comes once, with the lines of each place in `source.ranges`.
+- **Tests and documentation are named, and not shown.** The instructions of the project are left out: an agent already has them.
+- **`usedTokens` counts what is sent,** names and escapes included.
+
 ## 1.0.0-beta.6 (2026-12-25)
 
 Who gets in, what goes to production and what a tenant has wait for a person ([ADR 0054](packages/core/docs/adr/0054-what-waits-for-a-person.md)). Everything new here is *Preview*.

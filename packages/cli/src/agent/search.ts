@@ -1,8 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { RouteAccess } from '@fellowframework/core'
 import type { Intelligence } from '@fellowframework/core/project'
-import { hashContent } from './snapshot'
 
 export const DOCS_DIR = join(dirname(Bun.resolveSync('@fellowframework/core/package.json', import.meta.dir)), 'docs')
 
@@ -209,22 +208,26 @@ export function tokenize(text: string): string[] {
   return tokens
 }
 
+/** The code vocabulary for a word of a request: `arquivar` is `archive`. */
+export const synonymsOf = (term: string): string[] => (Object.hasOwn(SYNONYMS, term) ? SYNONYMS[term]!.map(stem) : [])
+
 export function expandQuery(query: string): string[] {
   const terms = tokenize(query)
-  const expanded = new Set(terms)
-  for (const term of terms) for (const synonym of SYNONYMS[term] ?? []) expanded.add(stem(synonym))
-  return [...expanded]
+  return [...new Set([...terms, ...terms.flatMap(synonymsOf)])]
 }
 
 const tsScanner = new Bun.Transpiler({ loader: 'ts' })
 const tsxScanner = new Bun.Transpiler({ loader: 'tsx' })
 
-/** Extracts exported symbol names and resolved project-relative local imports from a TypeScript/TSX file. */
+/** The script of a `.vue` file, which is where it imports from. */
+const scriptOf = (code: string) => [...code.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/g)].map((match) => match[1]!).join('\n')
+
+/** Extracts exported symbol names and resolved project-relative local imports from a TypeScript, TSX or Vue file. */
 export function scanFileSymbols(root: string, file: string, code: string): { symbols: string[]; imports: string[] } {
-  if (!/\.(ts|tsx)$/.test(file)) return { symbols: [], imports: [] }
+  if (!/\.(ts|tsx|vue)$/.test(file)) return { symbols: [], imports: [] }
   try {
-    const scanner = file.endsWith('.tsx') ? tsxScanner : tsScanner
-    const scanned = scanner.scan(code)
+    const scanner = file.endsWith('.tsx') || /<script\b[^>]*lang="tsx"/.test(code) ? tsxScanner : tsScanner
+    const scanned = scanner.scan(file.endsWith('.vue') ? scriptOf(code) : code)
     const dir = dirname(join(root, file))
     const imports: string[] = []
     for (const entry of scanned.imports) {
@@ -317,6 +320,13 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
       items.push({ kind: 'test', name: file, file, source: abs(file), summary: `${names.length} test(s)`, text: `${file} test ${names.join(' ')}` })
     }
   }
+  // What no contract names: components, helpers, styles and the inside of a module.
+  const named = new Set(items.map((item) => item.file))
+  for (const file of ['app.ts', ...new Bun.Glob('{modules,src}/**/*.{ts,tsx,vue,sql,css}').scanSync(root)].map((path) => path.split('\\').join('/')).sort()) {
+    if (named.has(file) || /\/tests\/|(?:^|\/)fellow\.gen\.ts$/.test(file) || !existsSync(abs(file))) continue
+    const ast = scan(file)
+    items.push({ kind: /\.(vue|tsx)$/.test(file) ? 'component' : 'source', name: basename(file).replace(/\.\w+$/, ''), file, source: abs(file), symbols: ast.symbols, imports: ast.imports, summary: ast.symbols.length ? `exports ${ast.symbols.slice(0, 12).join(', ')}` : '', text: `${file} ${ast.symbols.join(' ')}` })
+  }
   const docs = (dir: string, label: (file: string) => string, kind: string, display: (file: string) => string) => {
     if (!existsSync(dir)) return
     for (const file of readdirSync(dir).filter((name) => name.endsWith('.md')).sort()) {
@@ -345,133 +355,4 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
   })
   if (instructionFile) docs(root, () => 'conventions', 'conventions', (file) => file)
   return items.filter((item) => item.kind !== 'conventions' || item.file === instructionFile)
-}
-
-/** BM25 ranking. Names weigh more than descriptions. */
-export function search(items: SearchItem[], query: string, limit = 10): SearchResult[] {
-  const terms = expandQuery(query)
-  if (terms.length === 0) return []
-  const documents = items.map((item) => {
-    const name = tokenize(item.name)
-    const body = tokenize(`${item.summary} ${item.text}`)
-    return [...name, ...name, ...name, ...body]
-  })
-  const average = documents.reduce((sum, document) => sum + document.length, 0) / Math.max(documents.length, 1)
-  const frequency = new Map<string, number>()
-  for (const document of documents) for (const term of new Set(document)) frequency.set(term, (frequency.get(term) ?? 0) + 1)
-  const k1 = 1.2
-  const b = 0.75
-  return items
-    .map((item, index) => {
-      const document = documents[index]!
-      let score = 0
-      for (const term of terms) {
-        const tf = document.filter((token) => token === term).length
-        if (tf === 0) continue
-        const df = frequency.get(term) ?? 0
-        const idf = Math.log(1 + (items.length - df + 0.5) / (df + 0.5))
-        score += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + (b * document.length) / average)))
-      }
-      return { item, score }
-    })
-    .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name))
-    .slice(0, limit)
-    .map(({ item: { text, source, ...item }, score }) => ({ ...item, score: Math.round(score * 100) / 100 }))
-}
-
-export interface PackEntry {
-  kind: string
-  name: string
-  /** Traceable origin: file and line range, plus the hash of the excerpt. */
-  source: { file: string; lines: [number, number]; sha: string }
-  /** Present when an entry was pulled in through 1-hop import-graph expansion. */
-  reason?: string
-  /** Exported AST symbols of this file, when scanned. */
-  symbols?: string[]
-  content: string
-}
-
-export interface ContextPack {
-  query: string
-  budgetTokens: number
-  usedTokens: number
-  entries: PackEntry[]
-  omitted: { kind: string; name: string; file: string }[]
-}
-
-const estimateTokens = (text: string) => Math.ceil(text.length / 4)
-
-function excerpt(item: SearchItem): { content: string; lines: [number, number] } | null {
-  if (!item.source || !existsSync(item.source)) return null
-  const lines = readFileSync(item.source, 'utf8').split('\n')
-  if (item.kind === 'docs' || item.kind === 'decision' || item.kind === 'project-docs' || item.kind === 'conventions') {
-    const start = (item.line ?? 1) - 1
-    let end = lines.findIndex((line, index) => index > start && line.startsWith('## '))
-    if (end === -1) end = lines.length
-    return { content: lines.slice(start, end).join('\n').trim(), lines: [start + 1, end] }
-  }
-  if (lines.length <= 90) return { content: lines.join('\n').trimEnd(), lines: [1, lines.length] }
-  const start = Math.max(0, (item.line ?? 1) - 6)
-  const end = Math.min(lines.length, start + 70)
-  return { content: lines.slice(start, end).join('\n'), lines: [start + 1, end] }
-}
-
-/**
- * Minimal sufficient context for a task: the best matching contracts, code and docs, expanded by
- * 1-hop AST local imports with excerpts and their origin, cut to a token budget. Conventions come first.
- */
-export function buildPack(items: SearchItem[], query: string, budgetTokens = 6000): ContextPack {
-  const ranked = search(items, query, 25)
-  const byKey = new Map(items.map((item) => [`${item.kind}:${item.name}:${item.file}`, item]))
-  const byFile = new Map<string, SearchItem>()
-  for (const item of items) if (!byFile.has(item.file)) byFile.set(item.file, item)
-  const conventions = items.filter((item) => item.kind === 'conventions' && /rules|workflow|commands|boundaries/i.test(item.name))
-
-  const chosen: { item: SearchItem; reason?: string }[] = [
-    ...conventions.map((item) => ({ item })),
-  ]
-  const topItems = ranked.map((result) => byKey.get(`${result.kind}:${result.name}:${result.file}`)!).filter(Boolean)
-  for (let i = 0; i < topItems.length; i++) {
-    const item = topItems[i]!
-    chosen.push({ item })
-    // Expand 1-hop local imports and contract-graph links for the top 5 ranked items.
-    if (i < 5) {
-      for (const target of item.imports ?? []) {
-        const dep = byFile.get(target)
-        if (dep) chosen.push({ item: dep, reason: `imported-by ${item.name}` })
-      }
-      for (const target of item.links ?? []) {
-        const linked = byFile.get(target)
-        if (linked) chosen.push({ item: linked, reason: `contract-link ${item.name}` })
-      }
-    }
-  }
-
-  const seen = new Set<string>()
-  const entries: PackEntry[] = []
-  const omitted: ContextPack['omitted'] = []
-  let used = 0
-  for (const { item, reason } of chosen) {
-    const piece = excerpt(item)
-    if (!piece) continue
-    const key = `${item.source}:${piece.lines.join('-')}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    const cost = estimateTokens(piece.content) + 20
-    if (used + cost > budgetTokens) {
-      omitted.push({ kind: item.kind, name: item.name, file: item.file })
-      continue
-    }
-    used += cost
-    entries.push({
-      kind: item.kind,
-      name: item.name,
-      source: { file: item.file, lines: piece.lines, sha: hashContent(piece.content) },
-      ...(reason ? { reason } : {}),
-      ...(item.symbols?.length ? { symbols: item.symbols } : {}),
-      content: piece.content,
-    })
-  }
-  return { query, budgetTokens, usedTokens: used, entries, omitted }
 }

@@ -3,7 +3,9 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSyn
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { readApprovals, recordApproval, requiredApprovals } from '../src/agent/approvals'
-import { CONTEXT_LANGUAGES, buildPack, expandQuery, scanFileSymbols, search, tokenize, type SearchItem } from '../src/agent/search'
+import { buildPack } from '../src/agent/pack'
+import { search } from '../src/agent/rank'
+import { CONTEXT_LANGUAGES, expandQuery, scanFileSymbols, tokenize, type SearchItem } from '../src/agent/search'
 import { nextTaskNumber, resolveTask } from '../src/agent/tasks'
 import { parallelPlan, parseJunit, resolveTestEnv, runTests } from '../src/agent/tests'
 import { UsageError, confirmInteractive, isAffirmative } from '../src/runtime'
@@ -43,14 +45,49 @@ describe('context engine', () => {
     ]
     expect(search(items, 'arquivar tarefa')[0]!.name).toBe('tasks.task.archive')
     expect(search(items, 'nothing-matches-this')).toEqual([])
+  })
+
+  test('a pack shows the places of each file that have the words, wherever they are, within the budget', () => {
     const file = join(root, 'pack-source.ts')
-    writeFileSync(file, 'export const x = 1\n'.repeat(50))
-    const pack = buildPack([{ kind: 'service', name: 'x', file: 'pack-source.ts', source: file, summary: '', text: 'invoice x' }], 'invoice', 100)
-    expect(pack.entries).toHaveLength(0)
-    expect(pack.omitted).toHaveLength(1)
-    const roomy = buildPack([{ kind: 'service', name: 'x', file: 'pack-source.ts', source: file, summary: '', text: 'invoice x' }], 'invoice', 5000)
-    expect(roomy.entries[0]!.source).toMatchObject({ file: 'pack-source.ts', lines: [1, 51] })
-    expect(roomy.entries[0]!.source.sha).toHaveLength(16)
+    const lines = Array.from({ length: 200 }, (_, index) => `export const line${index} = '${'x'.repeat(40)}'`)
+    lines[60] = '// The invoice is sent once a month.'
+    lines[150] = "export const invoiceTotal = 'invoice'"
+    writeFileSync(file, lines.join('\n'))
+    const items: SearchItem[] = [{ kind: 'service', name: 'line0', file: 'pack-source.ts', source: file, summary: '', text: '', symbols: ['line0'] }]
+    const pack = buildPack(items, 'invoice', 4000)
+    expect(pack.entries).toHaveLength(1)
+    expect(pack.entries[0]!.source).toMatchObject({ file: 'pack-source.ts', lines: [58, 154], ranges: [[58, 64], [148, 154]] })
+    expect(pack.entries[0]!.content).toStartWith('@@ 58\nexport const line57')
+    expect(pack.entries[0]!.content).toContain('\n@@ 148\n')
+    expect(pack.entries[0]!.source.sha).toHaveLength(16)
+    // What is counted is what is sent, in each of the two formats.
+    expect(pack.usedTokens).toBeGreaterThanOrEqual(Math.floor(JSON.stringify(pack.entries).length / 4))
+    expect(buildPack(items, 'invoice', 4000, 'text').usedTokens).toBeLessThan(pack.usedTokens)
+    expect(buildPack(items, 'invoice', 60)).toMatchObject({ entries: [], omitted: [{ kind: 'service', file: 'pack-source.ts' }] })
+    // A file that fits is shown whole.
+    writeFileSync(file, lines.slice(58, 64).join('\n'))
+    expect(buildPack(items, 'invoice', 4000).entries[0]!.source).toEqual({ file: 'pack-source.ts', lines: [1, 6], sha: expect.any(String) })
+  })
+
+  test('a component that no contract names is found by what is in it, and tests and docs are only named', async () => {
+    mkdirSync(join(root, 'src/components'), { recursive: true })
+    writeFileSync(join(root, 'src/components/Badge.vue'), '<script setup lang="ts">\nimport { tone } from \'./tone\'\n</script>\n<template><i title="Overdue parcel">{{ tone }}</i></template>\n')
+    writeFileSync(join(root, 'src/components/tone.ts'), "export const tone = 'red'\n")
+    const run = async (...args: string[]) => (await fellow('context', ...args)).result.data
+    try {
+      const [list, pack, task] = await Promise.all([run('overdue parcel'), run('overdue parcel', '--pack'), run('archive a task', '--pack')])
+      expect(list.results[0]).toMatchObject({ kind: 'component', name: 'Badge', file: 'src/components/Badge.vue' })
+      expect(pack.entries.map((entry: { source: { file: string }; reason?: string }) => [entry.source.file, entry.reason])).toEqual([
+        ['src/components/Badge.vue', undefined],
+        ['src/components/tone.ts', 'imported-by Badge'],
+      ])
+      const kinds = new Set(task.entries.map((entry: { kind: string }) => entry.kind))
+      expect(['test', 'docs', 'conventions'].some((kind) => kinds.has(kind))).toBe(false)
+      expect(task.entries.map((entry: { source: { file: string } }) => entry.source.file)).toContain('modules/tasks/routes/task.archive.ts')
+      expect(task.omitted.map((entry: { kind: string }) => entry.kind)).toEqual(expect.arrayContaining(['test', 'docs']))
+    } finally {
+      rmSync(join(root, 'src/components'), { recursive: true, force: true })
+    }
   })
 
   test('supports all 11 major-economy languages and expands 1-hop AST local imports in context packs', () => {
@@ -68,24 +105,23 @@ describe('context engine', () => {
 
     const svcFile = join(root, 'svc.ts')
     const routeFile = join(root, 'route.ts')
-    writeFileSync(svcFile, 'export function archiveTask(id: string) { return id }\n')
-    writeFileSync(routeFile, "import { archiveTask } from './svc'\nexport const run = () => archiveTask('1')\n")
+    writeFileSync(svcFile, 'export function moveAway(id: string) { return id }\n')
+    writeFileSync(routeFile, "import { moveAway } from './svc'\nexport const run = () => moveAway('1')\n")
     const scannedRoute = scanFileSymbols(root, 'route.ts', readFileSync(routeFile, 'utf8'))
     const scannedSvc = scanFileSymbols(root, 'svc.ts', readFileSync(svcFile, 'utf8'))
     expect(scannedRoute.imports).toEqual(['svc.ts'])
-    expect(scannedSvc.symbols).toEqual(['archiveTask'])
+    expect(scannedSvc.symbols).toEqual(['moveAway'])
 
     const pack = buildPack(
       [
         { kind: 'route', name: 'tasks.task.archive', file: 'route.ts', source: routeFile, imports: scannedRoute.imports, symbols: scannedRoute.symbols, summary: 'POST /archive', text: 'archive task route' },
-        { kind: 'service', name: 'archiveTask', file: 'svc.ts', source: svcFile, symbols: scannedSvc.symbols, summary: 'helper', text: 'unrelated helper' },
+        { kind: 'service', name: 'moveAway', file: 'svc.ts', source: svcFile, symbols: scannedSvc.symbols, summary: 'helper', text: 'unrelated helper' },
       ],
       '归档任务',
       4000,
     )
     expect(pack.entries.map((entry) => entry.source.file)).toEqual(['route.ts', 'svc.ts'])
     expect(pack.entries[1]!.reason).toBe('imported-by tasks.task.archive')
-    expect(pack.entries[1]!.symbols).toEqual(['archiveTask'])
   })
 })
 

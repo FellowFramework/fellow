@@ -8,7 +8,7 @@ No AI provider is required or assumed.
 
 | Step | Command | What it guarantees |
 |---|---|---|
-| Understand | `fellow context <terms> --pack [--semantic]` | Minimal context with traceable origin (file, line range, hash) expanded across contract links and optional `bun:sqlite` RRF embeddings |
+| Understand | `fellow context <terms> --pack` | The files a request is about, and the places in them that matter, within a number of tokens ([ADR 0055](adr/0055-context-from-the-content.md)) |
 | Simulate | `fellow simulate --patch <json>` | Validate proposed file edits in an isolated sandbox before touching disk (`FW-*` diagnostics, approvals, affected tests) |
 | Plan | `fellow task:new "<request>"` then `fellow task:check <id>`; for a small change, `fellow task:new "<request>" --module <id> --test "<test>"` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
 | Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
@@ -192,7 +192,7 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 |---|---|---|
 | `fellow_intel` | Active stack and project map; `module` limits it to one module | read |
 | `fellow_plan_stack` | Interactive Stack Advisor: plain-language questions, `FW-STACK-*` validation, blueprint and evolution diff | read |
-| `fellow_context` | Multilingual ranked search (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`); `pack` returns excerpts with 1-hop AST import expansion and origin within `budget` | read |
+| `fellow_context` | Multilingual ranked search (`en`, `zh`, `de`, `ja`, `hi`, `fr`, `ru`, `it`, `pt`, `ko`, `es`); `pack` returns the places of each file that matter, with file and lines, within `budget` | read |
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
 | `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |

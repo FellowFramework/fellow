@@ -5,7 +5,8 @@ import { buildIntelligence, isPage, loadProject, validateProject, type Intellige
 import { UsageError } from '../runtime'
 import { accessRequired, accessState } from './access'
 import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
-import { buildItems, search, type SearchResult } from './search'
+import { search } from './rank'
+import { buildItems, type SearchResult } from './search'
 import { compactContracts, contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
 import { fullName, runTests, type TestCase, type TestSummary } from './tests'
 

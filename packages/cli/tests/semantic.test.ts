@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { cosineSimilarity, hybridSearch, rankWithRrf } from '../src/agent/embeddings'
-import { buildPack, type SearchItem, type SearchResult } from '../src/agent/search'
+import { buildPack } from '../src/agent/pack'
+import type { SearchItem, SearchResult } from '../src/agent/search'
 
 describe('Phase 2: contract-graph expansion and optional bun:sqlite hybrid search', () => {
   test('cosineSimilarity and rankWithRrf fuse lexical and semantic rankings cleanly', () => {
@@ -68,16 +69,16 @@ describe('Phase 2: contract-graph expansion and optional bun:sqlite hybrid searc
   test('buildPack expands 1-hop contract-graph links within budget', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'fellow-graph-'))
     const routeFile = join(dir, 'route.ts')
-    const migFile = join(dir, '0001_create_items.sql')
+    const migFile = join(dir, '0001_stock.sql')
     await Bun.write(routeFile, 'export const route = "items.create"')
-    await Bun.write(migFile, 'create table items (id uuid primary key);')
+    await Bun.write(migFile, 'create table stock (id uuid primary key);')
     try {
       const items: SearchItem[] = [
-        { kind: 'route', name: 'items.create', file: 'route.ts', source: routeFile, links: ['0001_create_items.sql'], summary: 'create item', text: 'items create' },
-        { kind: 'migration', name: '0001_create_items', file: '0001_create_items.sql', source: migFile, summary: 'creates items', text: 'items table' },
+        { kind: 'route', name: 'items.create', file: 'route.ts', source: routeFile, links: ['0001_stock.sql'], summary: 'create item', text: 'items create' },
+        { kind: 'migration', name: '0001_stock', file: '0001_stock.sql', source: migFile, summary: '', text: '' },
       ]
       const pack = buildPack(items, 'items create', 2000)
-      expect(pack.entries.some((e) => e.source.file === '0001_create_items.sql' && e.reason === 'contract-link items.create')).toBe(true)
+      expect(pack.entries.some((e) => e.source.file === '0001_stock.sql' && e.reason === 'contract-link items.create')).toBe(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
