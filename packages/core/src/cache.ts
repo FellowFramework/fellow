@@ -3,6 +3,7 @@ import { requireEnv } from './config'
 import { getContext } from './context'
 import { FellowError } from './errors'
 import { log } from './logger'
+import { openRedis } from './redis'
 
 /** Minimal store contract. Values are JSON-serialized by the facade. */
 export interface CacheStore {
@@ -138,42 +139,40 @@ const REDIS_INCREMENT_LUA = "local v = redis.call('INCR', KEYS[1]) if v == 1 the
 
 /** Store on a server that speaks the Redis protocol (Redis, Valkey, KiviDB), through Bun's native client. */
 export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): CacheStore {
-  const client = new Bun.RedisClient(url)
+  const { use, close } = openRedis(url)
   const missing = new Set<string>()
   /** A command that older servers do not have, and from the first refusal on, a Lua script that does the same. */
-  const orScript = async <T>(command: string, native: () => Promise<T>, script: string, ...args: string[]): Promise<T> => {
-    if (!missing.has(command)) {
-      try {
-        return await native()
-      } catch (cause) {
-        if (!new RegExp(`unknown command.*${command}`, 'i').test(cause instanceof Error ? cause.message : String(cause))) throw cause
-        missing.add(command)
+  const orScript = <T>(command: string, native: (client: Bun.RedisClient) => Promise<T>, script: string, ...args: string[]): Promise<T> =>
+    use(async (client) => {
+      if (!missing.has(command)) {
+        try {
+          return await native(client)
+        } catch (cause) {
+          if (!new RegExp(`unknown command.*${command}`, 'i').test(cause instanceof Error ? cause.message : String(cause))) throw cause
+          missing.add(command)
+        }
       }
-    }
-    return client.send('EVAL', [script, '1', ...args]) as Promise<T>
-  }
+      return client.send('EVAL', [script, '1', ...args]) as Promise<T>
+    })
   return {
-    get: (key) => client.get(key),
+    get: (key) => use((client) => client.get(key)),
     async set(key, value, ttl) {
-      if (ttl) await client.send('SET', [key, value, 'EX', String(ttl)])
-      else await client.set(key, value)
+      await use((client) => (ttl ? client.send('SET', [key, value, 'EX', String(ttl)]) : client.set(key, value)))
     },
     async delete(key) {
-      await client.del(key)
+      await use((client) => client.del(key))
     },
     async increment(key, ttl) {
       const seconds = String(Math.max(1, Math.ceil(ttl)))
       // Redis 8.8 and Valkey 9.2.
-      const increx = async () => (await (client as unknown as { increx(...args: (string | number)[]): Promise<[number | string, number | string]> }).increx(key, 'BYINT', 1, 'EX', seconds, 'ENX'))[0]
+      const increx = async (client: Bun.RedisClient) => (await (client as unknown as { increx(...args: (string | number)[]): Promise<[number | string, number | string]> }).increx(key, 'BYINT', 1, 'EX', seconds, 'ENX'))[0]
       return Number(await orScript('INCREX', increx, REDIS_INCREMENT_LUA, key, seconds))
     },
-    async add(key, value, ttl) {
-      return (await client.send('SET', [key, value, 'NX', 'EX', String(ttl)])) === 'OK'
-    },
+    add: (key, value, ttl) => use(async (client) => (await client.send('SET', [key, value, 'NX', 'EX', String(ttl)])) === 'OK'),
     // Redis 6.2: distributions still install 6.0.
-    take: (key) => orScript('GETDEL', () => client.getdel(key), REDIS_TAKE_LUA, key),
+    take: (key) => orScript('GETDEL', (client) => client.getdel(key), REDIS_TAKE_LUA, key),
     async close() {
-      client.close()
+      close()
     },
   }
 }

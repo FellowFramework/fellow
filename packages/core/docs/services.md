@@ -14,7 +14,8 @@
 `redis` is the name of the protocol, not a preference: Fellow uses it through `Bun.RedisClient`, and the same tests pass
 against Redis 6 and 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
 version. For atomic rate-limit counters, the Redis store uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`)
-on Redis 8.8+ / Valkey 9.2+, and falls back once to an atomic single-round-trip Lua `EVAL` on older servers.
+on Redis 8.8+ / Valkey 9.2+, and falls back once to an atomic single-round-trip Lua `EVAL` on older servers. When the server
+goes away, commands wait for it for two seconds, fail at once after that, and work again as soon as it answers.
 
 **For what is used once,** `cache.take(key)` (*Preview*) returns the value and deletes it in one step. Of all who ask at the
 same time, in any process, one gets it and the others get `null`: a login ticket, the `state` of a sign-on, a download link.

@@ -6,6 +6,7 @@ import { FellowError, errors, toErrorBody } from './errors'
 import { isModuleActive } from './lifecycle'
 import { log } from './logger'
 import { NOTIFY_MAX_BYTES, listen, notify } from './notify'
+import { openRedis, type RedisConnection } from './redis'
 import { getApp } from './registry'
 import { verifyTenant } from './tenants'
 
@@ -204,31 +205,33 @@ export function postgresTransport(): BroadcastTransport {
 
 /** Pub/sub of a server that speaks the Redis protocol (Redis, Valkey, KiviDB), on Bun's native client (one publisher and one subscriber connection per process). */
 export function redisTransport(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): BroadcastTransport {
-  const publisher = new Bun.RedisClient(url)
-  let subscriber: Bun.RedisClient | undefined
-  const listeners = new Map<string, Set<(message: string) => void>>()
+  const publisher = openRedis(url)
+  let subscriber: RedisConnection | undefined
+  const topics = new Map<string, { listeners: Set<(message: string) => void>; subscribed: Promise<unknown> }>()
   const dispatch = (message: string, topic: string) => {
-    for (const listener of listeners.get(topic) ?? []) listener(message)
+    for (const listener of topics.get(topic)?.listeners ?? []) listener(message)
   }
   return {
     async publish(topic, message) {
-      await publisher.publish(topic, message)
+      await publisher.use((client) => client.publish(topic, message))
     },
     async subscribe(topic, listener) {
-      subscriber ??= await publisher.duplicate()
-      let set = listeners.get(topic)
-      if (!set) {
-        set = new Set()
-        listeners.set(topic, set)
-        await subscriber.subscribe(topic, dispatch)
+      const { use } = (subscriber ??= openRedis(url))
+      let entry = topics.get(topic)
+      if (!entry) topics.set(topic, (entry = { listeners: new Set(), subscribed: use((client) => client.subscribe(topic, dispatch)) }))
+      const { listeners, subscribed } = entry
+      listeners.add(listener)
+      try {
+        await subscribed
+      } catch (cause) {
+        if (topics.get(topic) === entry) topics.delete(topic) // the next one tries again
+        throw cause
       }
-      set.add(listener)
       return async () => {
-        set.delete(listener)
-        if (set.size === 0) {
-          listeners.delete(topic)
-          await subscriber?.unsubscribe(topic).catch(() => undefined)
-        }
+        listeners.delete(listener)
+        if (listeners.size > 0 || topics.get(topic) !== entry) return
+        topics.delete(topic)
+        await use((client) => client.unsubscribe(topic)).catch(() => undefined)
       }
     },
     async close() {
