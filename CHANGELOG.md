@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.3 (unreleased)
+## 1.0.0-beta.3 (2026-12-25)
 
 `app.checkContracts()` calls every route of a module with values nobody chose and compares each answer with the contract ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)). Everything new here is *Preview*.
 
