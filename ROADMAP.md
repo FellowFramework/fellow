@@ -31,7 +31,7 @@ One release each, as previews. What does not fit before the release candidate mo
 
 - **`fellow check` reads the whole system** (in `beta.2`)**:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
 - **Contracts proven by generated cases** (in `beta.3`)**:** property-based tests derived from the contracts each route already declares.
-- **Declared intent:** a module says that an entity is searchable, how fresh an answer must be or what kind of work a job does, and Fellow chooses the index, the cache and the retries.
+- **Declared intent** (in `beta.4`)**:** a module says that an entity is searchable, how fresh an answer must be or what kind of work a job does, and Fellow chooses the index, the cache and the retries.
 - **Operations next to the application:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
 
 ---
