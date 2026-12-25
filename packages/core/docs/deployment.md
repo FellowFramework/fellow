@@ -23,7 +23,8 @@ run with `bun .output/server/index.mjs`. Use it when you rely on dynamic optiona
 you want JIT throughput on Bun.
 
 The `compiled` profile (`fellow build --profile compiled`) builds the production output and runs `bun build --compile`
-with JIT. Copy the executable and the `public/` directory next to it together; static assets are served from there.
+with JIT. Copy the executable and the `public/` directory next to it together; static assets are served from there. A
+library imported on demand (`await import(...)`) is read when it is asked for, so it costs no memory until then.
 Cross-compile with `--target bun-linux-arm64` (any Bun target). Measured on the example application with Bun 1.5.0
 (linux-x64): startup 148 ms vs 155 ms, memory after load 97 MB vs 98 MB, the same throughput (≈7.7k req/s on an
 authenticated tenant-scoped list) and a 155 MB executable. See `fellow docs adr/0012-compiled-profile`.

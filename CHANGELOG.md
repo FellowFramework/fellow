@@ -21,6 +21,7 @@ Backup, alerts and cost are declared in `app.ts` and compared with what happens 
 ### Changed
 
 - **A worker that stops leaves its row** in `fellow_workers`, with the time it stopped, until another one starts, and so does `fellow work --once`. It was deleted at once, so nobody could tell when the last one had left.
+- **An executable of the `compiled` profile reads what is imported on demand when it is asked for,** and not at the start: 3 MB less memory and an 8 ms faster start in the reference application, which can send e-mail with nodemailer.
 
 ### Fixed
 

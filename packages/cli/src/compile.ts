@@ -50,7 +50,8 @@ export async function compileOutput(root: string, name: string, options: Compile
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const executable = join(out, name)
-  const flags = [...(aot ? ['--aot', '--compile-autoload-dotenv'] : []), ...(trim ? ['--trim'] : []), ...(target ? [`--target=${target}`] : [])]
+  // With `--splitting`, what is imported on demand stays apart and is read when it is asked for, not at the start.
+  const flags = [...(aot ? ['--aot', '--compile-autoload-dotenv'] : ['--splitting']), ...(trim ? ['--trim'] : []), ...(target ? [`--target=${target}`] : [])]
   const child = Bun.spawn([process.execPath, 'build', '--compile', '--minify-syntax', ...flags, anchored, '--outfile', executable], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
   const [stderr, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
   rmSync(anchored, { force: true })

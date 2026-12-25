@@ -23,6 +23,17 @@ describe('compiled profile', () => {
     expect((await new Response(child.stdout).text()).trim()).toEndWith('/compiled/server/index.mjs')
   }, 60_000)
 
+  test('what is imported on demand stays apart in the executable, and loads when it is asked for', async () => {
+    const dir = join(base, 'on-demand')
+    mkdirSync(join(dir, '.output/server/_chunks'), { recursive: true })
+    writeFileSync(join(dir, '.output/server/_chunks/mail.mjs'), 'export const where = import.meta.url\nexport const send = () => "sent"\n')
+    writeFileSync(join(dir, '.output/server/index.mjs'), 'globalThis.__nitro_main__ = import.meta.url; const { where, send } = await import("./_chunks/mail.mjs"); console.log(send(), where === import.meta.url ? "together" : "apart")\n')
+    const { executable } = await compileOutput(dir, 'app')
+    rmSync(join(dir, '.output/server'), { recursive: true })
+    const child = Bun.spawn([executable], { stdout: 'pipe' })
+    expect((await new Response(child.stdout).text()).trim()).toBe('sent apart')
+  }, 60_000)
+
   test('the ahead-of-time profile writes .output/aot, still reads .env, takes --trim and refuses a target', async () => {
     const dir = join(base, 'aot')
     mkdirSync(join(dir, '.output/server'), { recursive: true })
