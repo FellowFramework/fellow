@@ -247,6 +247,9 @@ test('make:route --public writes a public route rate limited by IP, adds no perm
   expect(test).not.toContain('testIdentity')
   const { result } = await fellow('check', '--no-types')
   expect(result.diagnostics).toEqual([])
+  // Its body has no field yet, so the generated test sends none, as a caller would.
+  const run = Bun.spawnSync(['bun', 'test', 'modules/tasks/tests/contact.send.test.ts'], { cwd: root, stderr: 'pipe' })
+  expect({ exitCode: run.exitCode, said: run.exitCode && run.stderr.toString() }).toEqual({ exitCode: 0, said: 0 })
 })
 
 test('make:route finds the entity each path parameter names, and leaves the others as text', async () => {

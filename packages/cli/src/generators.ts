@@ -526,11 +526,11 @@ export const generatorCommands: Command[] = [
       const schemaOf = (name: string) => (ids.has(name) ? `${camel(ids.get(name)!)}Id` : 'z.string().min(1)')
       const input = [
         params.length > 0 ? `params: z.object({ ${params.map((name) => (schemaOf(name) === name ? name : `${name}: ${schemaOf(name)}`)).join(', ')} })` : '',
-        hasBody ? 'body: z.object({})' : '',
+        hasBody ? 'body: z.object({}).optional()' : '', // it has no field yet: a caller may send nothing
       ].filter(Boolean)
       const notes: Diagnostic[] = []
       const manifest = isPublic || existingPermission ? null : addPermissions(context, module, { [id]: `${pascal(action)} ${words(resource)}` }, notes)
-      const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: ${ids.has(name) ? 'crypto.randomUUID()' : "'sample'"}`).join(', ')} }` : '', hasBody ? 'body: {}' : ''].filter(Boolean)
+      const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: ${ids.has(name) ? 'crypto.randomUUID()' : "'sample'"}`).join(', ')} }` : ''].filter(Boolean)
       const imports = [...new Set(ids.values())].sort().map((entity) => `import { ${camel(entity)}Id } from '../entities/${entity}'\n`).join('')
       const call = [`identity: testIdentity({ permissions: ['${permission}'] })`, ...sample]
       const route = isPublic

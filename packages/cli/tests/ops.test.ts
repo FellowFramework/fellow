@@ -49,7 +49,7 @@ describe.skipIf(!enabled)('operations commands', () => {
     }
   })
 
-  test('queue:retry --dead leaves the jobs declared `once` to a person, and says which', async () => {
+  test('queue:retry --dead leaves to a person the jobs declared `once` and the ones it does not know, and says which', async () => {
     const { closeDb, getPool } = await import('@fellowframework/core')
     const app = join(scratch, 'retry')
     mkdirSync(join(app, 'modules/billing/jobs'), { recursive: true })
@@ -64,11 +64,17 @@ describe.skipIf(!enabled)('operations commands', () => {
       const [charge, receipt] = [await dead('charge'), await dead('receipt')]
       const retry = async (...args: string[]) => (await fellow(app, 'queue:retry', ...args)).result.data
       expect(await retry('--dead', '--name', 'billing.retrytest.receipt')).toEqual({ retried: 1, skipped: [] })
-      expect(await retry('--dead', '--name', 'billing.retrytest.charge')).toEqual({ retried: 0, skipped: [{ id: charge, name: 'billing.retrytest.charge', lastError: 'Error: refused' }] })
+      expect(await retry('--dead', '--name', 'billing.retrytest.charge')).toEqual({ retried: 0, skipped: [{ id: charge, name: 'billing.retrytest.charge', reason: 'once', lastError: 'Error: refused' }] })
       expect([await statusOf(charge), await statusOf(receipt)]).toEqual(['dead', 'pending'])
       expect(await retry(charge)).toEqual({ retried: 1, skipped: [] })
       expect(await statusOf(charge)).toBe('pending')
       expect((await fellow(app, 'queue:retry', charge)).exitCode).toBe(2) // not dead any more
+
+      // In a shell without its key the file does not load, and nobody knows that the job is declared `once`.
+      const refund = await dead('refund')
+      writeFileSync(join(app, 'modules/billing/jobs/refund.ts'), "throw new Error('BANK_KEY is not set')\n")
+      expect(await retry('--dead', '--name', 'billing.retrytest.refund')).toEqual({ retried: 0, skipped: [{ id: refund, name: 'billing.retrytest.refund', reason: 'unknown', lastError: 'Error: refused' }] })
+      expect(await statusOf(refund)).toBe('dead')
     } finally {
       await getPool()`delete from fellow_jobs where name like 'billing.retrytest.%'`
       await closeDb()

@@ -836,7 +836,7 @@ Put a dead or cancelled job back in the queue, or every dead job with --dead.
 fellow queue:retry <id> | --dead [--name <job>]
 ```
 
-- `--dead` — Retry every dead job (optionally filtered by --name).
+- `--dead` — Retry every dead job (optionally filtered by --name), except the ones declared `once` and the ones this code does not have: those only by id.
 - `--name <value>` — Only jobs with this name (with --dead).
 
 ### `fellow queue:cancel`

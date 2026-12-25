@@ -306,7 +306,7 @@ export const opsCommands: Command[] = [
     summary: 'Put a dead or cancelled job back in the queue, or every dead job with --dead.',
     usage: 'fellow queue:retry <id> | --dead [--name <job>]',
     options: [
-      { name: 'dead', type: 'boolean', description: 'Retry every dead job (optionally filtered by --name), except the ones declared `once`: those only by id.' },
+      { name: 'dead', type: 'boolean', description: 'Retry every dead job (optionally filtered by --name), except the ones declared `once` and the ones this code does not have: those only by id.' },
       { name: 'name', type: 'string', description: 'Only jobs with this name (with --dead).' },
     ],
     mutates: true,
@@ -318,17 +318,20 @@ export const opsCommands: Command[] = [
           return { data: { retried: 1, skipped: [] }, text: '1 job(s) queued again.' }
         }
         const { modules } = await loadProject(context.root)
-        const once = new Set(modules.flatMap(({ jobs }) => jobs.filter(({ definition }) => definition.work === 'once').map(({ name }) => name)))
+        const works = new Map(modules.flatMap(({ jobs }) => jobs.map(({ name, definition }) => [name, definition.work] as const)))
+        // A file that does not load here, as without its key, may be the one that says `once`.
+        const reason = (name: string): 'once' | 'unknown' | null => (works.get(name) === 'once' ? 'once' : works.has(name) || name.startsWith('fellow.') ? null : 'unknown')
         const dead = await listJobs({ status: 'dead', name: context.flags.name ? String(context.flags.name) : undefined, limit: 1000 })
         let retried = 0
-        for (const job of dead) if (!once.has(job.name) && (await retryJob(job.id))) retried++
-        const skipped = dead.filter(({ name }) => once.has(name)).map(({ id, name, last_error }) => ({ id, name, lastError: last_error }))
+        for (const job of dead) if (!reason(job.name) && (await retryJob(job.id))) retried++
+        const skipped = dead.filter(({ name }) => reason(name)).map(({ id, name, last_error }) => ({ id, name, reason: reason(name), lastError: last_error }))
+        const why = { once: 'declared `once`: part of the work may be done already', unknown: 'no such job in this code, or its file did not load (`fellow check`)' }
         return {
           data: { retried, skipped },
           text: [
             `${retried} job(s) queued again.`,
-            ...(skipped.length > 0 ? [`${skipped.length} declared \`once\` left as they are, as part of the work may be done already. After checking, run each with \`fellow queue:retry <id>\`:`] : []),
-            ...skipped.map(({ id, name }) => `  ${id} ${name}`),
+            ...(skipped.length > 0 ? [`${skipped.length} left as they are. After checking, run each with \`fellow queue:retry <id>\`:`] : []),
+            ...skipped.map(({ id, name, reason }) => `  ${id} ${name} (${why[reason!]})`),
           ].join('\n'),
         }
       }),
