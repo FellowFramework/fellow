@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { planStack } from '@fellowframework/core'
 import {
@@ -9,7 +9,7 @@ import {
   formatPreToolHookOutput,
   formatStopHookOutput,
 } from '../src/agent/hooks'
-import { renderAgentLayer, validateAgentLayer } from '../src/agent/layer'
+import { mergeHooks, renderAgentLayer, validateAgentLayer } from '../src/agent/layer'
 import { listSkills } from '../src/agent/skills'
 
 const base = join(import.meta.dir, `.tmp-agent-layer-${process.pid}`)
@@ -189,7 +189,11 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'grep -r "npm install" docs',
       'git commit -m "drop table legacy_x via migration"',
       'grep -rn "DROP TABLE" modules',
-      'cat .env',
+      // Whether a variable is there, or only the names: no value reaches the conversation.
+      'grep -c DATABASE_URL .env',
+      'cut -d= -f1 .env',
+      'cat .env.example',
+      'source .env',
       'git diff .env.example',
       'rm -rf /tmp/build',
       'rm -rf node_modules',
@@ -205,7 +209,48 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       "jq 'select(.n > 1)' .fellow/approvals.json",
       'bun --env-file=.env test > out.txt',
       'cp modules/orders/migrations/0001_init.sql /tmp/',
+    ])
+    // Putting something in production, changing or showing a secret: another tool does it, and a person confirms first.
+    writeFileSync(join(dir, 'app.ts'), "export default defineApp({ operations: { deploy: { run: 'bun run build && bun infra/production.ts ship' } } })")
+    expectAll('force_ask', [
+      'bun fellow deploy',
+      'fellow deploy --json',
+      'bun infra/production.ts ship',
+      'cd infra && bun production.ts ship',
+      'cd modules && bun --bun ../infra/production.ts ship site',
+      'bunx wrangler deploy',
+      'bunx --bun wrangler@4 deploy --minify',
+      'FOO=1 vercel --prod',
+      'docker push registry.example.org/app',
+      'sh -c "docker stack deploy -c stack.yml app"',
+      'kubectl apply -f app.yml',
+      'terraform apply',
+      'git add . && flyctl deploy',
+      'bun run deploy',
+      'bun publish',
       'bun install && cat .env',
+      'grep KEY .env.production',
+      'head -3 apps/api/.env.local',
+      'gh secret set TOKEN',
+      'bunx wrangler secret put TOKEN',
+      'vault kv get secret/app',
+      'aws secretsmanager get-secret-value --secret-id app',
+      'fly secrets set A=b',
+    ])
+    expectAll('allow', [
+      'bun fellow deploy --check',
+      'bun run build',
+      'bun infra/production.ts status',
+      'cat infra/production.ts',
+      'bunx wrangler dev',
+      'docker build -t app .',
+      'docker compose up -d',
+      'kubectl get pods',
+      'terraform plan',
+      'gh secret list',
+      'git commit -m "deploy: docker push app"',
+      'grep -rn "wrangler deploy" docs',
+      'echo "run vercel --prod"',
     ])
     // Known limit: a script file, an encoded command, a glob or a variable is invisible to a command-text guard. The hook is
     // defense in depth, not a boundary; isolation and reviewing .fellow/approvals.json are (ADR 0038).
@@ -268,6 +313,24 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
     expect(existsSync(join(dir, '.claude/agents/fellow-verifier.md'))).toBe(true)
     expect(existsSync(join(dir, '.claude/skills/fellow-security/SKILL.md'))).toBe(true)
     expect(validateAgentLayer(dir).diagnostics).toEqual([])
+
+    // The hook runs in the folder the agent is in: it goes to the root first, or `bun fellow` is not found and nothing is guarded.
+    const settings = join(dir, '.claude/settings.json')
+    const generated = readFileSync(settings, 'utf8')
+    expect(JSON.parse(generated).hooks.PreToolUse[0].hooks[0].command).toBe('cd "$CLAUDE_PROJECT_DIR" && bun fellow hook pre-tool --format claude')
+    const old = { permissions: { allow: ['Bash(bun test:*)'], deny: ['Read(./keys/**)'] }, hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'bun fellow hook pre-tool --format claude' }, { type: 'command', command: 'sh own.sh' }] }] } }
+    writeFileSync(settings, JSON.stringify(old))
+    expect(validateAgentLayer(dir).diagnostics.map((d) => d.id)).toEqual(['FW-AGENT-007'])
+    // An upgrade changes what Fellow wrote, and keeps what the owner of the file did.
+    const merged = JSON.parse(mergeHooks('.claude/settings.json', JSON.stringify(old), generated)!)
+    expect(merged.permissions).toEqual({ allow: ['Bash(bun test:*)'], deny: ['Read(./keys/**)', 'Read(./.env)', 'Read(./.env.local)', 'Read(./.env.production)', 'Read(./.env.staging)'] })
+    expect(merged.hooks.PreToolUse).toEqual([JSON.parse(generated).hooks.PreToolUse[0], { matcher: 'Bash', hooks: [{ type: 'command', command: 'sh own.sh' }] }])
+    expect(mergeHooks('.claude/settings.json', JSON.stringify(merged, null, 2) + '\n', generated)).toBe(JSON.stringify(merged, null, 2) + '\n')
+    expect(mergeHooks('.claude/settings.json', '{ not json', generated)).toBeNull()
+
+    // What waits for the person goes to the person, and the agent gets no extra turn for it.
+    expect(formatStopHookOutput({ notice: 'Waiting for you' }, true)).toEqual({ systemMessage: 'Waiting for you' })
+    expect(formatStopHookOutput({ notice: 'Waiting for you' }, false)).toEqual({})
 
     // Claude Code PreToolUse output format: deny -> hookSpecificOutput.permissionDecision="deny", allow -> {}
     const denied = formatPreToolHookOutput(evaluatePreToolHook({ cwd: dir, tool_name: 'Bash', tool_input: { command: 'npm install foo' } }, dir), true)

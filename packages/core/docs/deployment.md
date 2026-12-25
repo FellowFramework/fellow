@@ -70,8 +70,20 @@ CMD ["./.output/aot/my-app"]
 package '~'`), and `src/` holds what modules share. Leave out the `src` line if the application has no such directory, and
 add a line for any other directory your modules import from.
 
-`.fellow/` has what people approved: `fellow migrate` looks there before it runs a migration that destroys data, and
-`fellow approve` writes there before a [restore](operations.md#restoring).
+`.fellow/` has what people approved. `fellow build` looks there for the [access](auth.md#access-a-person-approved) somebody approved, `fellow migrate`
+before it runs a migration that destroys data, and `fellow approve` writes there before a [restore](operations.md#restoring).
+A `.dockerignore` that leaves the folder out has to keep these:
+
+```
+node_modules
+.output
+.env*
+!.env.example
+.fellow/*
+!.fellow/stack.json
+!.fellow/approvals.json
+!.fellow/access.json
+```
 
 If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
@@ -89,6 +101,36 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-comm
 Run migrations once per release before switching traffic (for example `bun fellow migrate` in a pre-deploy hook or one-off container) and start `bun fellow work` as a separate container from the same image when using background jobs, workflows or schedules.
 
 Because the same release image runs both web (`./.output/aot/my-app`) and worker (`bun fellow work`, which does not listen on port 3000), configure HTTP health checks (`/__fellow/health` and `/__fellow/ready`) on the **web** service in your orchestrator (Docker Compose, Swarm, CapRover or Kubernetes) instead of baking an HTTP `HEALTHCHECK` into the shared `Dockerfile`—otherwise worker containers will be marked `unhealthy` and restarted in a loop (if you bake a `HEALTHCHECK` into a web-only image, pass `--no-healthcheck` when running `bun fellow work`).
+
+## A person approves the deploy
+
+*Preview.* Say in `app.ts` how the application goes to production, with the command you use today:
+
+```ts
+import { defineApp } from '@fellowframework/core'
+
+export default defineApp({ operations: { deploy: { run: 'bun infra/production.ts' } } })
+```
+
+```bash
+bun fellow deploy           # shows what would go, asks, and runs the command
+bun fellow deploy --check   # only says whether this commit is approved: exit 0 or 1
+```
+
+What goes is a commit. `fellow deploy` refuses when there are files outside it (FW-DEPLOY-001), an error of `fellow check`, or access or a
+destructive migration nobody approved. Whoever approves reads the commits and the migrations that came after the last one.
+The approval is for every file of the commit and for the command: running it again asks nothing, and a new commit asks
+again. Committing `.fellow/approvals.json` does not change what was approved. The command finds the commit in `FELLOW_DEPLOY_COMMIT`.
+
+An agent cannot answer the question. A person runs `fellow deploy`, or `fellow approve deploy.production` for the agent to run it afterwards.
+Two more places hold the same rule:
+
+- **The script itself.** With `bun fellow deploy --check || exit 1` in its first line, it stops whoever calls it directly.
+- **CI.** A job that deploys runs `bun fellow deploy --check` before. The approval goes in the repository with the code.
+
+`operations.deploy.run` may be any command: `bunx wrangler deploy`, `git push production main`, a script that calls an API. Before running
+that command, or the ones of common tools (`docker push`, `kubectl apply`, `vercel --prod`), the hook of an agent asks the person
+(`fellow docs agents`).
 
 ## Processes
 

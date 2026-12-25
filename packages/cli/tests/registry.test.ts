@@ -218,7 +218,7 @@ describe('upgrade tools', () => {
     const check = await fellow(old, 'upgrade:check')
     expect(check.exitCode).toBe(1)
     expect(check.result.data.from).toBe('0.5.0')
-    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-beta.1', '1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
+    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-beta.6', '1.0.0-beta.1', '1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
     expect(check.result.data.codemods.map((c: { path: string }) => c.path).sort()).toEqual(['.agents/skills/fellow-fix/SKILL.md', '.mcp.json', 'modules/notes/module.ts', 'package.json'])
 
     expect((await fellow(old, 'upgrade')).exitCode).toBe(0)
@@ -269,5 +269,25 @@ describe('upgrade tools', () => {
     expect(updated.fellow).toBe(FELLOW_VERSION)
     expect(updated.template).toBe('saas')
     expect((await fellow(withStack, 'upgrade:check')).exitCode).toBe(0)
+  })
+
+  test('upgrade fixes the hooks Fellow wrote and keeps what the project has around them', async () => {
+    const guarded = join(base, 'guarded')
+    app(guarded, {})
+    mkdirSync(join(guarded, '.claude'), { recursive: true })
+    const mine = { permissions: { allow: ['Bash(bun test:*)'] }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'bun fellow hook stop --format claude' }] }], Notification: [{ hooks: [{ type: 'command', command: 'sh ring.sh' }] }] } }
+    writeFileSync(join(guarded, '.claude/settings.json'), JSON.stringify(mine, null, 2))
+    writeFileSync(join(guarded, '.gitignore'), 'node_modules\n.fellow/*\n!.fellow/approvals.json\n!.fellow/stack.json\nmine.txt\n')
+    mkdirSync(join(guarded, '.fellow'), { recursive: true })
+    writeFileSync(join(guarded, '.fellow/stack.json'), `${JSON.stringify({ fellow: '1.0.0-beta.5', template: 'saas', assistants: ['claude'] }, null, 2)}\n`)
+
+    expect((await fellow(guarded, 'upgrade')).exitCode).toBe(0)
+    const settings = JSON.parse(readFileSync(join(guarded, '.claude/settings.json'), 'utf8'))
+    expect(settings.permissions.allow).toEqual(['Bash(bun test:*)'])
+    expect(settings.hooks.Notification).toEqual(mine.hooks.Notification)
+    expect(settings.hooks.Stop).toEqual([{ hooks: [expect.objectContaining({ command: 'cd "$CLAUDE_PROJECT_DIR" && bun fellow hook stop --format claude' })] }])
+    // git keeps the access a person approved, beside the approvals that vouch for it.
+    expect(readFileSync(join(guarded, '.gitignore'), 'utf8')).toBe('node_modules\n.fellow/*\n!.fellow/approvals.json\n!.fellow/access.json\n!.fellow/stack.json\nmine.txt\n')
+    expect((await fellow(guarded, 'upgrade:check')).exitCode).toBe(0)
   })
 })

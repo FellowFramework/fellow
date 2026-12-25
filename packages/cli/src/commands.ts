@@ -713,7 +713,7 @@ export const projectCommands: Command[] = [
     ],
     mutates: true,
     async run(context) {
-      if (process.env.NODE_ENV === 'production') return environmentFailure('FW-ENV-003', '`fellow token` is disabled when NODE_ENV=production.', 'Issue tokens through your identity provider.')
+      if (isProduction()) return environmentFailure('FW-ENV-003', '`fellow token` is disabled in production.', 'Issue tokens through your identity provider.')
       const identity = {
         subject: String(context.flags.subject ?? 'dev'),
         tenantId: context.flags.tenant ? String(context.flags.tenant) : null,

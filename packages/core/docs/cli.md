@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 115 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 116 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -141,6 +141,16 @@ fellow build [--profile aot|production|compiled] [--trim] [--target bun-linux-x6
 - `--target <value>` — Executable target for --profile compiled, e.g. bun-linux-x64. Not available with --profile aot.
 - `--preset <value>` — Nitro preset. Default: bun. static: public pages as HTML files in .output/public, no server.
 - `--sourcemap <value>` — Client source maps in production: none (default), external, or linked.
+
+### `fellow deploy`
+
+Put the commit in production with the command app.ts declares (`operations.deploy.run`), after a person approves it.
+
+```bash
+fellow deploy [--check]
+```
+
+- `--check` — Only say whether this commit is approved (exit 0) or not (exit 1). For the first line of a deploy script or a CI job.
 
 ### `fellow types`
 

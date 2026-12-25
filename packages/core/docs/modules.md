@@ -48,6 +48,17 @@ Routes, pages, entities, migrations, events, listeners, policies and tests are d
 | Disabled | | `fellow module:disable <id>` (all tenants) |
 | Uninstalled | | `fellow module:uninstall <id>`: no tenant may use it; needs a human approval; tables are never dropped |
 
+With `approvals: ['entitlement.change']` in `app.ts` (*Preview*), the commands that change what a tenant has ask a person first: `module:activate`,
+`module:deactivate`, `module:suspend`, `module:enable`, `module:disable`, `entitlement:grant` and `entitlement:revoke`. They ask in the
+terminal. Without one, they need an approval for that command, on that database, for one time:
+
+```bash
+bun fellow approve entitlement.change "entitlement:grant records.signature --tenant town-hall"
+```
+
+Development on a database of the same computer is not asked. The functions (`activateModule`, `grantEntitlement`) are for the code of the application,
+which has its own permissions, and ask nobody.
+
 Activation is runtime only: code, migrations and contracts come from a controlled release. Turn it on in `app.ts`:
 
 ```ts

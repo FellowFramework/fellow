@@ -89,8 +89,11 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-TASK-005 | error/warning | Plan modifies or removes an element that did not exist when the task started (error), or adds one that already existed then (warning) |
 | FW-TASK-006 | error | Plan references a module that neither exists nor is planned |
 | FW-TASK-007 | warning | An acceptance criterion's `verifiedBy` names a file that `fellow test` does not run, so it can never prove the criterion |
-| FW-APPROVAL-001 | error | High-risk action without a matching human approval (destructive migration, tenant export, module uninstall, backup restore, module publish) |
+| FW-APPROVAL-001 | error | High-risk action without a matching human approval (destructive migration, access, production deploy, entitlements, tenant export, module uninstall, backup restore, module publish) |
 | FW-APPROVAL-002 | error | Approval attempted non-interactively |
+| FW-APPROVAL-003 | warning | The code gives access that nobody approved; `fellow build` refuses it (*Preview*) |
+| FW-DEPLOY-001 | error | `fellow deploy` with files that are not in the commit (*Preview*) |
+| FW-DEPLOY-002 | error | The command of `operations.deploy.run` ended with an error (*Preview*) |
 | FW-DOCS-001 | error | Documentation mentions a command that does not exist |
 | FW-DOCS-002 | error | Documentation mentions an option a command does not have |
 | FW-DOCS-003 | error | Documentation mentions an unknown diagnostic id |
@@ -102,6 +105,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-AGENT-004 | error | `.agents/skills/*/SKILL.md` is missing YAML frontmatter, `description`, or exceeds skill metadata limits |
 | FW-AGENT-005 | error | `.agents/agents/*.md` is missing required frontmatter or declares an unknown/misspelled tool name |
 | FW-AGENT-006 | error | `.agents/hooks.json` is invalid JSON, declares an unknown lifecycle event, or uses the wrong handler shape |
+| FW-AGENT-007 | warning | `.claude/settings.json` runs `fellow hook` without going to the root of the project: in another folder it fails and nothing is guarded |
 | FW-AUDIT-001 | error | Audit hash chain broken: entries were altered or removed outside the framework |
 | FW-JOB-001 | error | Job, workflow, schedule or channel not named `<module>.<...>` |
 | FW-JOB-002 | warning | Job or event waiting in the queue whose code is gone, or whose payload the contract now refuses (*Preview*) |

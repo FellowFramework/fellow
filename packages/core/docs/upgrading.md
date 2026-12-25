@@ -31,6 +31,21 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.6
+
+Nothing to change in the code.
+
+- **Run `fellow upgrade`** in a project with `.claude/`. The hooks failed when the agent was in another folder, and nothing was guarded:
+  they now go to the root first. It changes the lines Fellow wrote in `.claude/settings.json` and keeps yours. `fellow agent:check` says
+  when a project still has the old ones (FW-AGENT-007).
+- **To have a person approve who may do what,** run `fellow approve auth.change` in a terminal, commit `.fellow/access.json` and
+  `.fellow/approvals.json`, and add `approvals: ['auth.change']` to `app.ts`. `fellow build` then refuses more access than that
+  (`fellow docs auth`, "Access a person approved"). An image has to get the two files: see the `.dockerignore` in `fellow docs deployment`.
+- **To have a person approve each deploy,** say the command in `operations.deploy.run` and run `fellow deploy`.
+- **The hook asks more.** An agent that runs `docker push`, `wrangler deploy`, `gh secret set` or prints `.env` now needs a person to confirm, and
+  is refused in a session with nobody. A pipeline without hooks is not affected.
+- **`fellow token` does not run with `FELLOW_ENV=production`,** as it already did not with `NODE_ENV=production`.
+
 ## 1.0.0-beta.5
 
 Nothing to change in the code.

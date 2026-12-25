@@ -868,6 +868,11 @@ test('docs:check inspects explicit Markdown, text and HTML files for drifted com
   expect(broken.exitCode).toBe(1)
   expect(broken.result.diagnostics.map((d) => d.id)).toEqual(expect.arrayContaining(['FW-DOCS-001', 'FW-DOCS-002', 'FW-DOCS-003', 'FW-DOCS-004']))
 
+  // Prose is not a command, whatever else the line has as code; what is quoted belongs to the command in the quotes.
+  writeFileSync(join(root, 'prose.md'), 'O que muda no fellow nas rotas: a `rota` pede login, e `fellow checar` não existe.\n\n```bash\nbun fellow approve entitlement.change "entitlement:grant records.signature --tenant town-hall"\n```\n')
+  const prose = await fellow('docs:check', 'prose.md')
+  expect(prose.result.diagnostics.map((d) => [d.id, d.message])).toEqual([['FW-DOCS-001', 'Documentation mentions `fellow checar`, which does not exist.']])
+
   const missing = await fellow('docs:check', 'does-not-exist.md')
   expect(missing.exitCode).toBe(2)
 })

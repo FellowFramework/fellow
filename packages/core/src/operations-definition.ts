@@ -25,6 +25,11 @@ export interface Operations {
       errorRate?: number
     }
   }
+  /**
+   * The command that puts a commit in production, run from the root of the application. `fellow deploy` runs it after a
+   * person approves the commit; `fellow deploy --check` lets a script or a CI job ask whether somebody did.
+   */
+  deploy?: { run: string }
   /** Ceilings on what the application spends. */
   budget?: {
     /** What AI runs may cost each tenant in a calendar month (UTC), as the providers report it. Past it, they get 429. */
@@ -51,6 +56,7 @@ export function checkOperations(operations: unknown): string[] {
         }),
       })
       .optional(),
+    deploy: z.strictObject({ run: z.string().trim().min(1, 'needs the command') }).optional(),
     budget: z.strictObject({ ai: z.strictObject({ perTenantMonthlyUsd: z.number().positive('must be more than 0') }).optional() }).optional(),
   })
   const parsed = schema.safeParse(operations)

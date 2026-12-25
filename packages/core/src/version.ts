@@ -1,4 +1,4 @@
-export const FELLOW_VERSION = '1.0.0-beta.5'
+export const FELLOW_VERSION = '1.0.0-beta.6'
 
 /** The oldest Bun this release runs on. Older ones are refused by the CLI and at server boot (ADR 0043). */
 export const BUN_MINIMUM = '1.5.0'

@@ -11,7 +11,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun packages/cli/src/bin.ts hook pre-tool --format claude",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && bun packages/cli/src/bin.ts hook pre-tool --format claude",
             "timeout": 10
           }
         ]
@@ -21,7 +21,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .githooks/claude-pre-tool-no-attribution.sh",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && bash .githooks/claude-pre-tool-no-attribution.sh",
             "timeout": 10
           }
         ]
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bun packages/cli/src/bin.ts hook stop --format claude",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && bun packages/cli/src/bin.ts hook stop --format claude",
             "timeout": 60
           }
         ]

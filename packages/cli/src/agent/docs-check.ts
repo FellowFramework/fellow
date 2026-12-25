@@ -81,6 +81,13 @@ function htmlCodeSegments(line: string, inPre: boolean): string[] {
   return segments
 }
 
+/** The pieces of a Markdown line between backticks, and the line without them. */
+function inlineCode(line: string): [code: string[], prose: string] {
+  const code: string[] = []
+  const prose = line.replace(/(`+)(.+?)\1/g, (_, _ticks, inner: string) => (code.push(inner), '``'))
+  return [code, prose]
+}
+
 export function knownDiagnosticIds(): Set<string> {
   const table = existsSync(join(DOCS_DIR, 'diagnostics.md')) ? readFileSync(join(DOCS_DIR, 'diagnostics.md'), 'utf8') : ''
   const ids = new Set<string>()
@@ -150,7 +157,8 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
         continue
       }
       const allowed = new Set([...(command.options ?? []).map((option) => option.name), ...GLOBAL_OPTIONS])
-      const rest = match[2] ?? ''
+      // What is between quotes belongs to another command: `fellow approve entitlement.change "entitlement:grant k --tenant t"`.
+      const rest = (match[2] ?? '').replace(/"[^"]*"|'[^']*'/g, '""')
       if (['test', 'dev', 'build'].includes(name)) continue
       for (const option of rest.matchAll(/(?:^|[\s\[])--([a-z][a-z-]*)/g)) {
         if (!allowed.has(option[1]!)) diagnostics.push({ ...at, id: 'FW-DOCS-002', severity: 'error', rule: 'docs-options-exist', message: `\`fellow ${name}\` has no option --${option[1]}.`, suggestion: `Options: ${[...allowed].map((value) => `--${value}`).join(', ')}.` })
@@ -204,7 +212,13 @@ export function checkDocs(root: string, commands: Command[], scope: 'framework' 
         return
       }
       if (text.trim().startsWith('```')) inCode = !inCode
-      checkCommands(text, at, inCode || text.includes('`'))
+      if (inCode) checkCommands(text, at, true)
+      else {
+        // Only what is written as code names a command: "o que o Fellow faz, e a `rota`" does not.
+        const [code, prose] = inlineCode(text)
+        for (const segment of code) checkCommands(segment, at, true)
+        checkCommands(prose, at, false)
+      }
       for (const match of text.matchAll(/\b(FW-[A-Z]+-\d{3})\b/g)) {
         if (!ids.has(match[1]!) && !file.display.endsWith('diagnostics.md')) diagnostics.push({ ...at, id: 'FW-DOCS-003', severity: 'error', rule: 'docs-diagnostics-exist', message: `Diagnostic ${match[1]} is not in the diagnostics reference.`, suggestion: 'Fix the id or add it to packages/core/docs/diagnostics.md.' })
       }

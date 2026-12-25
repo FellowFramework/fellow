@@ -3,6 +3,30 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.6 (2026-12-25)
+
+Who gets in, what goes to production and what a tenant has wait for a person ([ADR 0054](packages/core/docs/adr/0054-what-waits-for-a-person.md)). Everything new here is *Preview*.
+
+### Added
+
+- **`fellow build` refuses more access than a person approved.** With `approvals: ['auth.change']` in `app.ts`, which new applications have, a role that gains a permission, a route that opens, a check that leaves and a login that changes wait for `fellow approve`. Less access never does. What was approved is in `.fellow/access.json`, to be read and reviewed.
+- **`fellow deploy`** puts a commit in production with the command `operations.deploy.run` declares, after a person reads what came after the last one. `fellow deploy --check` says whether a commit is approved, for a script or a job of CI.
+- **`approvals: ['entitlement.change']`:** turning a module on or off, or granting an entitlement, asks a person first.
+- **The hook of agents asks before a deploy or a secret:** the commands of 30 tools that publish or change a secret (`docker push`, `kubectl apply`, `wrangler deploy`, `gh secret set`, `vault kv get`), the deploy `app.ts` declares, whatever folder it is called from, and printing `.env`.
+- **Claude Code tells the person what waits for them** when the agent stops, without another turn of the agent.
+- **FW-APPROVAL-003, FW-DEPLOY-001, FW-DEPLOY-002 and FW-AGENT-007.**
+
+### Changed
+
+- **`fellow new` leaves the typed client written** before `bun install`, and the project type checks at once.
+- **In an application with the lock, a task no longer asks for `auth.change` by the files it touched.** A comment in `app.ts` asked for one.
+
+### Fixed
+
+- **The hooks of Claude Code run from any folder.** They ran `bun fellow` where the agent was, so after a `cd` they failed and nothing was guarded. `fellow upgrade` fixes a project that has them.
+- **`fellow upgrade` keeps what you wrote in `.claude/settings.json` and `.agents/hooks.json`.** It replaced the whole file, permissions included.
+- **`fellow token` is refused with `FELLOW_ENV=production` too.**
+
 ## 1.0.0-beta.5 (2026-12-25)
 
 Backup, alerts and cost are declared in `app.ts` and compared with what happens ([ADR 0053](packages/core/docs/adr/0053-operations-declared-beside-the-application.md)). Everything new here is *Preview*.

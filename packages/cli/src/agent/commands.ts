@@ -3,10 +3,11 @@ import { join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project, type SystemReport } from '@fellowframework/core/project'
 import { placeOf } from '../database-address'
+import { approveRelease, describeRelease, readRelease } from '../deploy-commands'
 import { executePlan } from '../plan'
-import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
+import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
-import { APPROVAL_ACTIONS, approverName, cannotRecord, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
+import { APPROVAL_ACTIONS, approverName, cannotRecord, entitlementDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
@@ -365,7 +366,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         if (context.args.length > 2) {
           throw new UsageError('Too many arguments. Run `fellow help approve`.')
         }
-        if (context.json || !process.stdin.isTTY || !process.stdout.isTTY || process.env.FELLOW_INVOKER === 'mcp') {
+        if (!personAtTerminal(context)) {
           return { exitCode: EXIT.USAGE, diagnostics: [{ id: 'FW-APPROVAL-002', severity: 'error', rule: 'approvals-are-human', message: 'Approvals must be given interactively by a person, in a terminal.', suggestion: 'Ask a human to run this command.' }] }
         }
         const readOnly = cannotRecord(context.root)
@@ -418,7 +419,17 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           return approvePending(pending, access)
         }
 
-        if (context.args.length === 1) {
+        if (first === 'deploy.production') {
+          const { release, stops } = await readRelease(context.root)
+          if (!release || stops.length > 0) return { exitCode: EXIT.FAILED, data: { release }, diagnostics: stops, text: renderDiagnostics(stops) }
+          if (release.approval) return { data: { release }, text: `${release.commit.slice(0, 10)} is approved already, by ${release.approval.approvedBy}.` }
+          console.log(`${paint.bold(APPROVAL_ACTIONS[first])}\n${describeRelease(release)}\n`)
+          if (!(await confirmInteractive('Approve? [y/N]: '))) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
+          const approval = await approveRelease(context.root, release, reason)
+          return { data: approval, text: paint.green(`Approved by ${approval.approvedBy}. \`fellow deploy\` runs it.`) }
+        }
+
+        if (context.args.length === 1 && first !== 'auth.change') {
           if (first in APPROVAL_ACTIONS) {
             throw new UsageError(`Missing argument <target> for "${first}". Run \`fellow approve\` to review pending approvals or \`fellow approve <task>\` to approve a task.`)
           }
@@ -436,7 +447,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         }
 
         const action = first as ApprovalAction
-        const target = requireArg(context, 1, 'target')
+        const target = context.args[1] ?? ACCESS_TARGET
         if (!(action in APPROVAL_ACTIONS)) throw new UsageError(`Unknown action "${action}". Actions: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
         if (isAccess({ action, target })) {
           const access = accessState(await loadProject(context.root))
@@ -460,6 +471,11 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             why = action === 'module.publish' ? `publish package ${target} (check \`fellow module:verify ${target}\` first)` : `migration ${target}`
           }
           if (!digest) throw new UsageError(`File "${target}" not found.`)
+        } else if (action === 'entitlement.change') {
+          const database = process.env.DATABASE_URL
+          if (!database) throw new UsageError('DATABASE_URL is not set: an approval to change what a tenant has is for one database.')
+          digest = entitlementDigest(target, database)
+          why = `run \`fellow ${target}\`, once, on the database ${placeOf(database)}`
         } else if (action === 'module.uninstall') {
           digest = targetDigest(action, target)
           why = `uninstall module ${target} (data is kept)`

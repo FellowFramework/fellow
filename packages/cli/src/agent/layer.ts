@@ -621,6 +621,8 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
         path: '.claude/settings.json',
         content: `${JSON.stringify(
           {
+            // The values of these files never help an agent: `fellow doctor` says which variables are missing.
+            permissions: { deny: ['.env', '.env.local', '.env.production', '.env.staging'].map((file) => `Read(./${file})`) },
             hooks: {
               PreToolUse: [
                 {
@@ -628,7 +630,7 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
                   hooks: [
                     {
                       type: 'command',
-                      command: `${cli} hook pre-tool --format claude`,
+                      command: `${CLAUDE_ROOT}${cli} hook pre-tool --format claude`,
                       timeout: 10,
                     },
                   ],
@@ -639,7 +641,7 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
                   hooks: [
                     {
                       type: 'command',
-                      command: `${cli} hook stop --format claude`,
+                      command: `${CLAUDE_ROOT}${cli} hook stop --format claude`,
                       timeout: 60,
                     },
                   ],
@@ -655,6 +657,34 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
   }
 
   return files
+}
+
+/** Claude Code runs a hook in the folder the agent is in: outside the project `bun fellow` is not found, and nothing is guarded. */
+const CLAUDE_ROOT = 'cd "$CLAUDE_PROJECT_DIR" && '
+const RUNS_FELLOW_HOOK = /\bhook (?:pre-tool|stop|session-start)\b/
+
+type Handler = { hooks?: { command?: string }[] }
+type ClaudeSettings = { permissions?: { deny?: string[] }; hooks?: Record<string, Handler[]> }
+
+/**
+ * The hook files of an application with the ones of this version in the place of the ones Fellow wrote before: the rest
+ * of the file is of whoever wrote it. Null when it cannot be read.
+ */
+export function mergeHooks(path: string, current: string, generated: string): string | null {
+  try {
+    const next = JSON.parse(generated) as ClaudeSettings
+    const own = JSON.parse(current) as ClaudeSettings
+    if (path !== '.claude/settings.json') return `${JSON.stringify({ ...own, ...next }, null, 2)}\n`
+    const hooks: Record<string, Handler[]> = { ...own.hooks }
+    for (const [event, entries] of Object.entries(next.hooks ?? {})) {
+      const others = (hooks[event] ?? []).map((entry) => ({ ...entry, hooks: (entry.hooks ?? []).filter(({ command }) => !RUNS_FELLOW_HOOK.test(command ?? '')) })).filter((entry) => entry.hooks.length > 0)
+      hooks[event] = [...entries, ...others]
+    }
+    const deny = [...new Set([...(own.permissions?.deny ?? []), ...(next.permissions?.deny ?? [])])]
+    return `${JSON.stringify({ ...own, permissions: { ...own.permissions, deny }, hooks }, null, 2)}\n`
+  } catch {
+    return null
+  }
 }
 
 function validateHookHandler(handler: unknown, file: string, label: string, diagnostics: Diagnostic[]): void {
@@ -1290,7 +1320,21 @@ export function validateAgentLayer(root: string): { checkedFiles: number; diagno
                 })
                 return
               }
-              ;(entry as { hooks: unknown[] }).hooks.forEach((h, hIdx) => validateHookHandler(h, rel, `.claude/settings.json hooks.${event}[${idx}].hooks[${hIdx}]`, diagnostics))
+              ;(entry as { hooks: unknown[] }).hooks.forEach((h, hIdx) => {
+                const label = `.claude/settings.json hooks.${event}[${idx}].hooks[${hIdx}]`
+                validateHookHandler(h, rel, label, diagnostics)
+                const command = String((h as { command?: unknown } | null)?.command ?? '')
+                if (RUNS_FELLOW_HOOK.test(command) && !command.includes('CLAUDE_PROJECT_DIR')) {
+                  diagnostics.push({
+                    id: 'FW-AGENT-007',
+                    severity: 'warning',
+                    rule: 'agent-hooks-run-anywhere',
+                    file: rel,
+                    message: `${label} runs only while the agent is in the root of the project: in another folder it fails, and nothing is guarded.`,
+                    suggestion: `Run \`bun fellow upgrade\`, or start the command with \`${CLAUDE_ROOT.trim()}\`.`,
+                  })
+                }
+              })
             })
           }
         }

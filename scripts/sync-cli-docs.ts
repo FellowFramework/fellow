@@ -48,6 +48,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'dev',
       'dev:status',
       'build',
+      'deploy',
       'types',
       'check',
       'doctor',

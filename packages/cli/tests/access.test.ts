@@ -1,39 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ACCESS_FILE, accessDigest, asksForLock, declarationsOf, readAccess, widenedAccess, writeAccess, type AccessSurface } from '../src/agent/access'
+import { ACCESS_FILE, accessDigest, declarationsOf, declaredApprovals, readAccess, widenedAccess, writeAccess, type AccessSurface } from '../src/agent/access'
 import { readApprovals, recordApproval, splitDefineApp, withoutComments } from '../src/agent/approvals'
+import { inTerminal, withoutTerminal } from './terminal'
 
 const bin = join(import.meta.dir, '../src/bin.ts')
 const root = join(import.meta.dir, `.tmp-access-${process.pid}`)
 const env = { ...process.env, DATABASE_URL: '', FELLOW_SECRET: 'a-secret-for-tests-only-0123456789' }
 
-async function fellow(...args: string[]) {
-  const child = Bun.spawn(['bun', bin, ...args, '--json', '--cwd', root], { stdout: 'pipe', stderr: 'pipe', env })
-  const stdout = await new Response(child.stdout).text()
-  return { exitCode: await child.exited, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; severity: string; file?: string; message: string; suggestion?: string }[] } }
-}
-
-/** What a person does: reads the question in a terminal and answers it. */
-async function inTerminal(answer: string, ...args: string[]) {
-  let screen = ''
-  const child = Bun.spawn(['bun', bin, ...args, '--cwd', root], {
-    env: { ...env, TERM: 'xterm' },
-    terminal: {
-      cols: 200,
-      rows: 60,
-      data(terminal, chunk) {
-        const text = new TextDecoder().decode(chunk)
-        screen += text
-        if (text.includes('[y/N]: ')) terminal.write(`${answer}\n`)
-      },
-    },
-  })
-  const exitCode = await child.exited
-  child.terminal?.close()
-  return { exitCode, screen: Bun.stripANSI(screen).replaceAll('\r', '') }
-}
-
+const fellow = (...args: string[]) => withoutTerminal(root, env, ...args)
+const person = (answer: 'y' | 'n', ...args: string[]) => inTerminal(root, env, answer, ...args)
 const waiting = async () => (await fellow('check', '--no-types')).result.diagnostics.filter((d) => d.id === 'FW-APPROVAL-003').map((d) => d.message)
 const edit = (file: string, from: string | RegExp, to: string) => {
   const path = join(root, file)
@@ -113,7 +90,7 @@ describe('in an application', () => {
   afterAll(() => rmSync(root, { recursive: true, force: true }))
 
   test('a new application asks for the lock and starts from what its template gives', async () => {
-    expect(asksForLock(root)).toBe(true)
+    expect(declaredApprovals(root).has('auth.change')).toBe(true)
     expect(readApprovals(root)).toMatchObject([{ action: 'auth.change', target: 'access', approvedBy: 'fellow new', digest: accessDigest(readAccess(root)!) }])
     expect(readAccess(root)).toMatchObject({ entries: { 'accounts.login.show': 'public', 'accounts.me.show': 'authenticated, without a tenant' } })
     expect(await waiting()).toEqual([])
@@ -132,17 +109,17 @@ describe('in an application', () => {
   })
 
   test('a person reads the access and approves it, in a terminal', async () => {
-    const refused = await inTerminal('n', 'approve')
+    const refused = await person('n', 'approve')
     expect(refused).toMatchObject({ exitCode: 1 })
     expect(refused.screen).toContain('routes answer without a login: accounts.login.show, accounts.session.create')
     expect(refused.screen).toContain('sign-in code: modules/accounts/routes/session.create.ts, authenticate in modules/accounts/services/accounts.ts')
     expect(existsSync(join(root, ACCESS_FILE))).toBe(false)
-    const approved = await inTerminal('y', 'approve')
+    const approved = await person('y', 'approve')
     expect(approved).toMatchObject({ exitCode: 0 })
     expect(approved.screen).toContain('Commit .fellow/approvals.json and .fellow/access.json')
     expect(readApprovals(root)).toMatchObject([{ action: 'auth.change', target: 'access', digest: accessDigest(readAccess(root)!) }])
     expect(await waiting()).toEqual([])
-    expect((await inTerminal('y', 'approve')).screen).toContain('No pending approvals.')
+    expect((await person('y', 'approve')).screen).toContain('No pending approvals.')
   }, 60_000)
 
   test('a login that stops checking the password waits, and going back clears it', async () => {
@@ -205,12 +182,12 @@ describe('in an application', () => {
   }, 60_000)
 
   test('an application that does not ask for the lock has it after the first approval, and none before', async () => {
-    const undo = edit('app.ts', /  approvals: \['auth\.change'\],\n/, '')
+    const undo = edit('app.ts', /  approvals: \[[^\]]+\],\n/, '')
     rmSync(join(root, '.fellow/approvals.json'))
     rmSync(join(root, ACCESS_FILE))
-    expect(asksForLock(root)).toBe(false)
+    expect(declaredApprovals(root).has('auth.change')).toBe(false)
     expect(await waiting()).toEqual([])
-    expect((await inTerminal('y', 'approve', 'auth.change', 'access')).exitCode).toBe(0)
+    expect((await person('y', 'approve', 'auth.change', 'access')).exitCode).toBe(0)
     const open = edit('modules/accounts/routes/me.ts', /access: 'authenticated'/, "access: 'public'")
     expect(await waiting()).toEqual([expect.stringContaining('accounts.me.show answered to authenticated')])
     open()
@@ -221,7 +198,7 @@ describe('in an application', () => {
 
   test('a task waits for the same approval, once', async () => {
     mkdirSync(join(root, '.fellow'), { recursive: true })
-    await inTerminal('y', 'approve')
+    await person('y', 'approve')
     const { result } = await fellow('task:new', 'open the profile', '--module', 'accounts', '--test', 'accounts.me.show')
     const id = result.data.id ?? result.data.task
     const undo = edit('modules/accounts/routes/me.ts', /access: 'authenticated'/, "access: 'public'")
@@ -229,7 +206,7 @@ describe('in an application', () => {
     expect(pending).toMatchObject([{ action: 'auth.change', target: 'access' }])
     const evidence = (await fellow('task:evidence', String(id), '--no-tests', '--no-types')).result.data
     expect(evidence.approvals).toMatchObject([{ action: 'auth.change', target: 'access', approved: false }])
-    await inTerminal('y', 'approve')
+    await person('y', 'approve')
     expect((await fellow('approvals', '--pending')).result.data.pending).toEqual([])
     const after = (await fellow('task:evidence', String(id), '--no-tests', '--no-types')).result.data
     expect(after.approvals).toMatchObject([{ action: 'auth.change', target: 'access', approved: true }])

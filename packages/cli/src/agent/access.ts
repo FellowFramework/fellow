@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Diagnostic, RouteAccess } from '@fellowframework/core'
 import type { Project } from '@fellowframework/core/project'
-import { type Approval, type PendingApproval, readApprovals, recordApproval, splitDefineApp, withoutComments } from './approvals'
+import { APPROVAL_ACTIONS, type Approval, type PendingApproval, readApprovals, recordApproval, splitDefineApp, withoutComments } from './approvals'
 import { hashContent } from './snapshot'
 
 /**
@@ -206,19 +206,24 @@ export interface AccessState {
   approval?: Approval
 }
 
-/** `approvals: ['auth.change']` in app.ts, read without running it: a build may have none of the variables it needs. */
-export function asksForLock(root: string): boolean {
+/**
+ * `approvals` of app.ts, read without running it: a build may have none of the variables it needs. A list that is not
+ * written out counts as asking for everything.
+ */
+export function declaredApprovals(root: string): Set<string> {
   const file = join(root, 'app.ts')
-  if (!existsSync(file)) return false
-  const code = withoutComments(readFileSync(file, 'utf8'))
-  const option = splitDefineApp(code.trim())?.options.find(({ key }) => key === 'approvals')?.text
-  return option === undefined ? /\bapprovals\s*:\s*\[\s*['"]auth\.change['"]/.test(code) : !/^['"]?approvals['"]?\s*:\s*\[\s*\]$/.test(option)
+  if (!existsSync(file)) return new Set()
+  const code = withoutComments(readFileSync(file, 'utf8')).trim()
+  const option = splitDefineApp(code)?.options.find(({ key }) => key === 'approvals')?.text ?? /\bapprovals\s*:\s*\[[^\]]*\]/.exec(code)?.[0]
+  if (option === undefined) return new Set()
+  const list = /^['"]?approvals['"]?\s*:\s*\[([^\]]*)\]$/.exec(option)?.[1]
+  return new Set(list === undefined ? Object.keys(APPROVAL_ACTIONS) : [...list.matchAll(/['"]([\w.]+)['"]/g)].map(([, action]) => action!))
 }
 
 export function accessState(project: Project): AccessState {
   const now = accessOf(project)
   const approval = readApprovals(project.root).find((entry) => entry.action === 'auth.change' && entry.target === ACCESS_TARGET)
-  if (!approval && !asksForLock(project.root)) return { locked: false, problem: null, changes: [], now }
+  if (!approval && !declaredApprovals(project.root).has('auth.change')) return { locked: false, problem: null, changes: [], now }
   // The code is what was approved, to the letter: whatever happened to the file changes nothing.
   if (approval?.digest === accessDigest(now)) return { locked: true, problem: null, changes: [], now, approval }
   const approved = readAccess(project.root)

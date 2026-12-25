@@ -27,7 +27,7 @@ A single `AGENTS.md` file loads unconditionally on every turn (`always_on`), dil
 |---|---|---|---|
 | 1. Lean root + scoped rules | `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `QWEN.md` + `.agents/rules/*.md` + `.claude/rules/*.md` | Project-wide facts in root (< 35 lines); domain invariants loaded conditionally via Antigravity `trigger: glob`/`model_decision` and Claude Code `paths:` | `fellow agent:check` (`FW-AGENT-001..003`) |
 | 2. Progressive skills | `.agents/skills/*/SKILL.md` + `.claude/skills/*/SKILL.md` | Multi-step workflows (`fellow-architect`, `fellow-feature`, `fellow-fix`, `fellow-migration`, `fellow-page`, `fellow-review`, `fellow-docs`, `fellow-security`) with negative triggers | `fellow agent:check` (`FW-AGENT-004`) |
-| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | `PreToolUse` gates, defense in depth (blocks `fellow approve`, `.fellow/approvals.json` writes, Node/`npm`, private keys, also behind `sh -c`, env prefixes and redirection; escalates destructive DDL/git, `.env` and existing-migration writes) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006` |
+| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | `PreToolUse` gates, defense in depth (blocks `fellow approve`, `.fellow/approvals.json` writes, Node/`npm`, private keys, also behind `sh -c`, env prefixes and redirection; asks before destructive DDL/git, deploys, secrets, `.env` and existing-migration writes) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006`, `FW-AGENT-007` |
 | 4. Custom subagents | `.agents/agents/*.md` + `.claude/agents/*.md` | Clean-context verification without confirmation bias (`fellow-verifier`, `fellow-security-auditor`, `fellow-docs-steward`) with least-privilege tool allowlists (`disallowedTools` in Claude Code) | `fellow agent:check` (`FW-AGENT-005`) |
 | 5. Continuous learning | `/learn` + `fellow agent:check` | Turn session corrections into scoped rules or skills instead of bloating root instruction files | `fellow check` + `fellow docs:check` |
 
@@ -134,11 +134,24 @@ Actions: `migration.destructive`, `auth.change`, `entitlement.change`, `module.p
 (commit it) with the approver, the time, the reason and a digest of what was approved: editing an approved migration
 invalidates the approval.
 
+| Action | What stops without it | Asked for |
+|---|---|---|
+| `migration.destructive` | `fellow migrate --allow-destructive` | always |
+| `auth.change` | `fellow build`, when the code gives more access than somebody approved ([auth](auth.md#access-a-person-approved)); the evidence of a task | `approvals` in `app.ts`, which new applications have; a task, always |
+| `deploy.production` | `fellow deploy` ([deployment](deployment.md#a-person-approves-the-deploy)) | `operations.deploy` in `app.ts` |
+| `entitlement.change` | `fellow module:activate`, `fellow entitlement:grant` and the like ([modules](modules.md#lifecycle)) | `approvals` in `app.ts` |
+| `module.publish`, `module.uninstall`, `tenant.cross`, `backup.restore` | `fellow module:publish`, `module:uninstall`, `tenant:export`, `restore` | always |
+| `secrets` | The hook asks before a tool changes or shows a secret. Fellow has no command that does | agents with hooks |
+
+When something waits, do not look for another way: tell the person what it is and which command approves it. Claude Code also
+shows it to the person when the agent stops.
+
 `fellow approve` records approvals interactively in a terminal and never through MCP or `--json`. It prints the
 resolved target and reason, then asks `Approve? [y/N]: ` (default No — Enter cancels, `y`/`yes` approves). You can
 invoke it in four ways:
 
-- `fellow approve` (no arguments): finds every pending approval across active tasks and prompts `[y/N]` for each one.
+- `fellow approve` (no arguments): finds every pending approval, of the access of the application and of active tasks, and
+  prompts `[y/N]` for each one.
 - `fellow approve <task>` (e.g. `fellow approve 53` or `fellow approve 0053`): resolves the unique task prefix, infers
   its pending approval(s) (such as `auth.change` or `migration.destructive`), and prompts `[y/N]`.
 - `fellow approve <action> <target> [--reason "..."]`: explicitly approves a specific action and target (accepts short
@@ -153,8 +166,8 @@ encoded command still gets through. Hooks are defense in depth, not a boundary, 
 or VM, and review `.fellow/approvals.json` in code review ([ADR 0038](adr/0038-harness-independent-guarantees-and-measured-agent-context.md)).
 `fellow migrate --allow-destructive` refuses destructive migrations without a matching approval (FW-APPROVAL-001).
 
-`auth.change` is required automatically whenever a task changes roles or policies, modifies or removes existing
-permissions or route/page access rules, edits `app.ts`, `modules/accounts/**`, `policies/**` or `*auth*`/`*session*`/`*policy*`
+In an application without `approvals: ['auth.change']`, a task asks for `auth.change` by its files: whenever it changes
+roles or policies, modifies or removes existing permissions or route/page access rules, edits `app.ts`, `modules/accounts/**`, `policies/**` or `*auth*`/`*session*`/`*policy*`
 files, introduces or modifies non-test code that issues credentials or touches authentication boundaries (`signToken`,
 `startSession`, `createApiKey`, `rotateApiKey`, `createOidcClient`, `createEdgeAuth`, `jwksBearer`, `userinfoBearer`,
 `apiKeyBearer`, `buildIdentity`, `definePolicy`, `signature: 'external'`), or adds/modifies a route that calls a

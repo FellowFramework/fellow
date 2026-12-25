@@ -25,6 +25,9 @@ import { renderAgentLayer } from './agent/layer'
 /** The first lines of `defineApp` in a new application. */
 const ACCESS_LOCK = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
   approvals: ['auth.change'],`
+const TENANT_LOCK = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`, and the commands
+  // that change what a tenant has ask first.
+  approvals: ['auth.change', 'entitlement.change'],`
 
 const GITIGNORE = `node_modules
 .output
@@ -885,7 +888,7 @@ function renderAppTs(blueprint: StackBlueprint): string {
     bootLines.push('    configureNotifications({', ...entries, '    })')
   }
 
-  const body: string[] = [ACCESS_LOCK]
+  const body: string[] = [answers.tenancy === 'multi' ? TENANT_LOCK : ACCESS_LOCK]
   if (hasPages && answers.auth === 'oidc') {
     body.push('  // Unauthenticated page visits are redirected here (see modules/oidc).', "  loginPath: '/api/oidc/login',")
   } else if (hasPages && answers.auth === 'sessions') {
@@ -1069,7 +1072,7 @@ export function templateFiles(
     add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
     if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
     const app = files.get('app.ts')!
-    files.set('app.ts', { path: 'app.ts', content: app.content.replace(/\n\}\)\n$/, "\n  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.\n  moduleActivation: true,\n})\n") })
+    files.set('app.ts', { path: 'app.ts', content: app.content.replace(ACCESS_LOCK, TENANT_LOCK).replace(/\n\}\)\n$/, "\n  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.\n  moduleActivation: true,\n})\n") })
   }
   if (template === 'module') {
     const id = options.module ?? name.replaceAll('-', '_')

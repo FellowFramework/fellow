@@ -97,6 +97,9 @@ export async function confirmInteractive(
   return isAffirmative(answer)
 }
 
+/** Whether a person can be asked. Not under `--json`, a pipe or the MCP server: nobody would read the question. */
+export const personAtTerminal = (context: CommandContext): boolean => !context.json && process.env.FELLOW_INVOKER !== 'mcp' && !!process.stdin.isTTY && !!process.stdout.isTTY
+
 export function parsePort(value: unknown, fallback: number, label = '--port'): number {
   if (value === undefined || value === null || value === '') return fallback
   const raw = String(value).trim()

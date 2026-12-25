@@ -165,8 +165,8 @@ await revokeApiKey(replacement!.key.id)
   `api_key.created` / `api_key.revoked` audit entries (never logging the secret), and `fellow_api_keys` is never
   included in `fellow tenant:export`. Daily retention (`fellow work`) prunes expired and revoked keys via
   `pruneApiKeys`.
-- Introducing `createApiKey`, `rotateApiKey` or `apiKeyBearer` in application source code automatically requires
-  `fellow approve auth.change`.
+- Code that starts to use `createApiKey`, `rotateApiKey` or `apiKeyBearer` waits for a person
+  ([Access a person approved](#access-a-person-approved)).
 
 ### Custom authenticators and chaining
 
@@ -219,3 +219,43 @@ export default definePolicy<Document, 'view' | 'update'>({
 `policy.authorize('update', document)` throws 403 `records.document.update`; `policy.can(...)` returns a
 boolean; `policy.abilitiesFor(document)` returns every ability, to send to the page for the UI.
 The UI only hides actions; the server always decides.
+
+## Access a person approved
+
+*Preview.* An application that says `approvals: ['auth.change']` in `app.ts` is not built with more access than a person
+approved. New applications say it:
+
+```ts
+import { defineApp } from '@fellowframework/core'
+
+export default defineApp({ approvals: ['auth.change'] })
+```
+
+What was approved is in `.fellow/access.json`, which anybody can read: what each role may do, whom each route, page and
+channel answers, the lines that refuse somebody, and digests of the code that signs people in, of the policies and of the
+options of `app.ts` that decide access.
+
+| It waits for a person | It does not |
+|---|---|
+| A new role, or one that gains a permission | A role that loses one |
+| A new public route | A new route that asks for a login or a permission |
+| A route that opens, asks for another permission or stops asking for the tenant | A route that starts to ask for a login |
+| A line with `hasPermission`, `errors.forbidden`, `policy.authorize` or a 401 or 403 that leaves its module | One that is added |
+| Code that opens a session, compares a password or issues a credential, when it changes, begins or leaves | The same code moved to another file, or a comment in it |
+| A policy that changes | A new module without any of these |
+| `bearer`, `middleware`, `tenancy`, `security` and the other options of `app.ts` that decide access | `loginPath`, `errorPage`, `ssr` |
+
+- **While the code is written,** `fellow check` says what waits, as a warning (FW-APPROVAL-003). It fails with `--strict`.
+- **`fellow approve`,** in a terminal, shows the same list and writes `.fellow/access.json` and `.fellow/approvals.json`. Commit both.
+- **`fellow build` refuses** what is still waiting (FW-APPROVAL-001). It builds to the end first, so whoever ran it knows that
+  the code compiles, and then removes `.output/`.
+
+`.fellow/access.json` is a ceiling. The application may give less at any time, and going back to what was approved asks
+nothing. Editing the file does not approve anything: it has to be the one the approval vouches for.
+
+`fellow new` records what the template gives as the starting point. In an application that exists, the first
+`fellow approve auth.change` turns the lock on, and the option in `app.ts` makes a build without the two files refuse too, as in an
+image whose `.dockerignore` leaves `.fellow/` out ([deployment](deployment.md#container-dockerfile)).
+
+It reads the code, and has the limits of that. The functions a login calls are not followed, and neither is SQL. It is a control of the
+process, and not a barrier against whoever has a shell ([ADR 0054](adr/0054-what-waits-for-a-person.md)).

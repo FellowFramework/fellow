@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { BUN_MINIMUM, FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
-import { renderAgentLayer } from './agent/layer'
+import { mergeHooks, renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
 import { TYPESCRIPT_RANGE, hasTypeApi } from './agent/types'
@@ -17,6 +17,15 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-beta.6',
+    changes: [
+      'The hooks of Claude Code run from any folder: `fellow upgrade` changes the lines Fellow wrote in .claude/settings.json and keeps yours (FW-AGENT-007).',
+      'The hook asks a person before an agent runs a deploy, changes a secret or prints `.env`. In a session with nobody, those commands are refused.',
+      'Optional: from the first `fellow approve auth.change` on, `fellow build` refuses code that gives more access than what a person approved (ADR 0054). Commit .fellow/access.json, and keep .fellow/ in the image.',
+    ],
+    actions: ['bun fellow upgrade'],
+  },
   {
     version: '1.0.0-beta.1',
     changes: [
@@ -173,10 +182,17 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
     for (const file of renderAgentLayer(blueprint, { includeSkills: false, includeClaude: existsSync(join(context.root, '.claude')) })) {
       const target = join(context.root, file.path)
       if (!existsSync(target)) continue
-      if (readFileSync(target, 'utf8') !== file.content) {
-        plan.push({ path: file.path, content: file.content, intent: 'update', reason: `agent layer ${file.path} → ${FELLOW_VERSION}` })
-      }
+      const current = readFileSync(target, 'utf8')
+      const content = file.path.endsWith('.json') ? mergeHooks(file.path, current, file.content) : file.content
+      if (content !== null && current !== content) plan.push({ path: file.path, content, intent: 'update', reason: `agent layer ${file.path} → ${FELLOW_VERSION}` })
     }
+  }
+
+  // `.gitignore` of `fellow new` before 1.0.0-beta.6 keeps the approvals and not the access they vouch for.
+  const ignoreFile = join(context.root, '.gitignore')
+  const ignored = existsSync(ignoreFile) ? readFileSync(ignoreFile, 'utf8') : ''
+  if (/^!\.fellow\/approvals\.json$/m.test(ignored) && !ignored.includes('.fellow/access.json')) {
+    plan.push({ path: '.gitignore', content: ignored.replace(/^!\.fellow\/approvals\.json$/m, '$&\n!.fellow/access.json'), intent: 'update', reason: 'git keeps .fellow/access.json, which `fellow approve` writes' })
   }
 
   // Keep .fellow/stack.json's recorded framework version aligned with the installed Fellow version.

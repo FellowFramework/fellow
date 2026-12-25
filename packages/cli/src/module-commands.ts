@@ -18,11 +18,13 @@ import {
   toJsonSchema,
   type Tenant,
 } from '@fellowframework/core'
-import { loadProject, migrate, validateProject } from '@fellowframework/core/project'
-import { findApproval, targetDigest } from './agent/approvals'
+import { isProduction, loadProject, migrate, validateProject } from '@fellowframework/core/project'
+import { declaredApprovals } from './agent/access'
+import { APPROVAL_ACTIONS, entitlementDigest, findApproval, targetDigest, useUpApproval } from './agent/approvals'
 import { contractsOf } from './agent/snapshot'
 import { bumpOf, bumpSatisfies, contractDelta, generateSigningKey, gitProvenance, installPackage, isDirectory, packModule, readPackageManifest, trustedKeys, verifyPackage } from './packages'
-import { EXIT, UsageError, paint, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
+import { placeOf } from './database-address'
+import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 async function withDb(fn: () => Promise<CommandResult>): Promise<CommandResult> {
   try {
@@ -53,6 +55,28 @@ function latestPackage(dir: string, id: string, version: string): string | null 
     .filter((match): match is RegExpExecArray => !!match && Bun.semver.order(match[1]!, version) < 0)
     .sort((a, b) => Bun.semver.order(b[1]!, a[1]!))
   return candidates[0] ? join(dir, candidates[0][0]) : null
+}
+
+/**
+ * `entitlement.change`, when `approvals` in app.ts names it: a person confirms what a tenant has. Null when it may go on.
+ * Development on a database of this computer goes on without asking.
+ */
+async function personConfirms(context: CommandContext, command: string): Promise<CommandResult | null> {
+  const database = process.env.DATABASE_URL
+  if (!database || !declaredApprovals(context.root).has('entitlement.change')) return null
+  if (!isProduction() && ['', 'localhost', '127.0.0.1', '[::1]'].includes(new URL(database).hostname)) return null
+  if (findApproval(context.root, 'entitlement.change', command, entitlementDigest(command, database))) {
+    useUpApproval(context.root, 'entitlement.change', command)
+    return null
+  }
+  if (!personAtTerminal(context)) {
+    return {
+      exitCode: EXIT.FAILED,
+      diagnostics: [{ id: 'FW-APPROVAL-001', severity: 'error', rule: 'approval-required', message: `\`fellow ${command}\` changes what a tenant has in the database ${placeOf(database)}, and needs a person.`, suggestion: `Ask a person to run it in a terminal, or \`fellow approve entitlement.change ${JSON.stringify(command)}\` for somebody else to run it once.` }],
+    }
+  }
+  console.log(`${paint.bold(APPROVAL_ACTIONS['entitlement.change'])}\n  command: fellow ${command}\n  database: ${placeOf(database)}\n`)
+  return (await confirmInteractive('Go on? [y/N]: ')) ? null : { exitCode: EXIT.FAILED, text: 'Nothing was changed.' }
 }
 
 const tenantFlag = { name: 'tenant', type: 'string' as const, description: 'Tenant slug or id.' }
@@ -128,6 +152,8 @@ export const moduleCommands: Command[] = [
       run: (context) =>
         withDb(async () => {
           const id = requireArg(context, 0, 'id')
+          const refused = await personConfirms(context, `module:${verb} ${id}`)
+          if (refused) return refused
           await setModuleStatus(id, verb === 'disable' ? 'disabled' : 'installed')
           return { data: { module: id, status: verb === 'disable' ? 'disabled' : 'installed' }, text: `${id} ${verb}d` }
         }),
@@ -143,6 +169,8 @@ export const moduleCommands: Command[] = [
       withDb(async () => {
         const id = requireArg(context, 0, 'id')
         const tenant = await tenantOption(context)
+        const refused = await personConfirms(context, `module:activate ${id} --tenant ${tenant.slug}`)
+        if (refused) return refused
         await activateModule(tenant.id, id, (await manifests(context)).manifests)
         return { data: { module: id, tenant: tenant.slug, status: 'active' }, text: paint.green(`${id} active for ${tenant.slug}`) }
       }),
@@ -157,6 +185,8 @@ export const moduleCommands: Command[] = [
       withDb(async () => {
         const id = requireArg(context, 0, 'id')
         const tenant = await tenantOption(context)
+        const refused = await personConfirms(context, `module:deactivate ${id} --tenant ${tenant.slug}`)
+        if (refused) return refused
         await deactivateModule(tenant.id, id, (await manifests(context)).manifests)
         return { data: { module: id, tenant: tenant.slug, status: 'inactive' }, text: `${id} deactivated for ${tenant.slug} (data kept)` }
       }),
@@ -171,6 +201,8 @@ export const moduleCommands: Command[] = [
       withDb(async () => {
         const id = requireArg(context, 0, 'id')
         const tenant = await tenantOption(context)
+        const refused = await personConfirms(context, `module:suspend ${id} --tenant ${tenant.slug}${context.flags.resume ? ' --resume' : ''}`)
+        if (refused) return refused
         await suspendModule(tenant.id, id, !context.flags.resume)
         return { data: { module: id, tenant: tenant.slug, status: context.flags.resume ? 'active' : 'suspended' }, text: `${id} ${context.flags.resume ? 'resumed' : 'suspended'} for ${tenant.slug}` }
       }),
@@ -210,6 +242,8 @@ export const moduleCommands: Command[] = [
         const tenant = await tenantOption(context)
         const expiresAt = context.flags.expires ? new Date(String(context.flags.expires)) : null
         if (expiresAt && Number.isNaN(expiresAt.getTime())) throw new UsageError('Invalid --expires date.')
+        const refused = await personConfirms(context, `entitlement:grant ${key} --tenant ${tenant.slug}${expiresAt ? ` --expires ${expiresAt.toISOString().slice(0, 10)}` : ''}`)
+        if (refused) return refused
         await grantEntitlement(tenant.id, key, { expiresAt, source: context.flags.source ? String(context.flags.source) : undefined })
         return { data: { tenant: tenant.slug, key, expiresAt }, text: `${key} granted to ${tenant.slug}${expiresAt ? ` until ${expiresAt.toISOString().slice(0, 10)}` : ''}` }
       }),
@@ -224,6 +258,8 @@ export const moduleCommands: Command[] = [
       withDb(async () => {
         const key = requireArg(context, 0, 'key')
         const tenant = await tenantOption(context)
+        const refused = await personConfirms(context, `entitlement:revoke ${key} --tenant ${tenant.slug}`)
+        if (refused) return refused
         await revokeEntitlement(tenant.id, key)
         return { data: { tenant: tenant.slug, key }, text: `${key} revoked from ${tenant.slug}` }
       }),

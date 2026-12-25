@@ -5,9 +5,12 @@ import { existsSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { loadProject, validateProject } from '@fellowframework/core/project'
+import { declaredDeploy } from '../deploy-commands'
 import type { Command } from '../runtime'
+import { accessState, waiting } from './access'
 import { checkDocs } from './docs-check'
 import { validateAgentLayer } from './layer'
+import { riskOf } from './risky'
 import { commandOf, parseShell, type ShellCommand } from './shell'
 
 export type HookFormat = 'auto' | 'antigravity' | 'claude'
@@ -39,6 +42,8 @@ export interface PreToolHookOutput {
 export interface StopHookOutput {
   decision?: 'continue'
   reason?: string
+  /** For the person, without giving the agent another turn. */
+  notice?: string
 }
 
 export interface SessionStartHookOutput {
@@ -60,7 +65,7 @@ const PRIVATE_KEY_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\
 
 /** What a person approved: the list, and the access it vouches for. */
 const isApprovalsPath = (path: string) => /(?:^|\/)approvals\.json$|(?:^|\/)\.fellow\/access\.json$/.test(path)
-const isSecretEnvPath = (path: string) => /^\.env(?:\.(?:local|prod|production|staging))?$/.test(path.split('/').pop() ?? '')
+const isSecretEnvPath = (path: string) => /^\.env(?:\.(?:local|prod|production|staging))?(?:\.local)?$/.test(path.split('/').pop() ?? '')
 const isMigrationPath = (path: string) => /(?:^|\/)migrations\/\d{4}_[^/]+\.sql$/.test(path)
 
 /** The arguments given to the Fellow CLI, when a command runs it (`fellow`, `bun fellow`, `bun run fellow`, `bunx @fellowframework/cli`, `bun .../bin.ts`). */
@@ -131,7 +136,7 @@ function shellCommands(source: string, depth = 0): ShellCommand[] {
   return out
 }
 
-function evaluateShellCommand(source: string, root: string): PreToolHookOutput {
+function evaluateShellCommand(source: string, root: string, declared: string | null): PreToolHookOutput {
   const commands = shellCommands(source)
   const asks: PreToolHookOutput[] = []
   for (const command of commands) {
@@ -148,6 +153,11 @@ function evaluateShellCommand(source: string, root: string): PreToolHookOutput {
     if (written.some(isApprovalsPath) || (inline && INLINE_WRITE.test(inline) && /approvals\.json|\.fellow\/access\.json/.test(inline))) {
       return { decision: 'deny', reason: 'Agents cannot write `.fellow/approvals.json` or `.fellow/access.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.' }
     }
+    if (fellow?.[0] === 'deploy' && !fellow.includes('--check')) {
+      asks.push({ decision: 'force_ask', reason: '`fellow deploy` puts the commit in production, and that needs a person to confirm it.' })
+    }
+    const risk = riskOf(command, isSecretEnvPath, declared)
+    if (risk) asks.push({ decision: 'force_ask', reason: risk })
     if (command.words.includes('migrate') && command.words.includes('--allow-destructive')) {
       asks.push({ decision: 'force_ask', reason: 'Destructive database migration (`--allow-destructive`) requires explicit human confirmation.' })
     }
@@ -229,7 +239,7 @@ function normalizeRelPath(rawPath: string, root: string): string {
 /**
  * Deterministic `PreToolUse` gate:
  * - Denies agent self-approval (`fellow approve`), `.fellow/approvals.json` edits, Node/npm/yarn/pnpm commands, and raw private keys.
- * - Escalates (`force_ask`) destructive migrations/git/SQL, `.env` edits, and edits to existing SQL migration files.
+ * - Escalates (`force_ask`) destructive migrations/git/SQL, deploys, secrets, `.env` edits, and edits to existing SQL migration files.
  */
 export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string): PreToolHookOutput {
   const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
@@ -237,7 +247,8 @@ export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string):
 
   if (name === 'run_command' || name === 'Bash') {
     const cmd = String(args.CommandLine ?? args.command ?? '').trim()
-    return cmd ? evaluateShellCommand(cmd, root) : { decision: 'allow' }
+    // The command may run in a folder below the application, and the hook starts at its root.
+    return cmd ? evaluateShellCommand(cmd, root, declaredDeploy(root) ?? declaredDeploy(fallbackRoot)) : { decision: 'allow' }
   }
 
   if (name === 'write_file' || name === 'edit_file' || name === 'Write' || name === 'Edit' || name === 'MultiEdit') {
@@ -325,12 +336,15 @@ export async function evaluateStopHook(payload: HookPayload, fallbackRoot: strin
   const agentCheck = validateAgentLayer(root)
   errors.push(...agentCheck.diagnostics.filter((d) => d.severity === 'error'))
 
+  let notice: string | undefined
   const isFrameworkRepo = existsSync(join(root, 'packages/core/package.json')) && existsSync(join(root, 'packages/cli/src/bin.ts'))
   const isFellowApp = existsSync(join(root, 'modules'))
 
   if (isFellowApp) {
     const project = await loadProject(root)
     errors.push(...validateProject(project).filter((d) => d.severity === 'error'))
+    const lines = project.diagnostics.some((d) => d.severity === 'error') ? [] : waiting(accessState(project))
+    if (lines.length > 0) notice = `Waiting for you, before this can be built for production:\n${lines.slice(0, 6).map((line) => `- ${line}`).join('\n')}${lines.length > 6 ? `\n- and ${lines.length - 6} more` : ''}\nRun \`bun fellow approve\` in a terminal.`
     const docs = checkDocs(root, commands, 'project')
     errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
   } else if (isFrameworkRepo) {
@@ -341,7 +355,7 @@ export async function evaluateStopHook(payload: HookPayload, fallbackRoot: strin
     errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
   }
 
-  if (errors.length === 0) return {}
+  if (errors.length === 0) return notice ? { notice } : {}
 
   const summary = errors
     .slice(0, 6)
@@ -356,7 +370,7 @@ export async function evaluateStopHook(payload: HookPayload, fallbackRoot: strin
 
 /** Formats a Stop decision into Antigravity (`decision: "continue"`) or Claude Code (`decision: "block"`) JSON. */
 export function formatStopHookOutput(result: StopHookOutput, claude: boolean): Record<string, unknown> {
-  if (!result.decision) return {}
+  if (!result.decision) return claude && result.notice ? { systemMessage: result.notice } : {}
   if (!claude) return result as unknown as Record<string, unknown>
   return { decision: 'block', ...(result.reason ? { reason: result.reason } : {}) }
 }

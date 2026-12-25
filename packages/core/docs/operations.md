@@ -407,6 +407,9 @@ Each part and each condition is optional. A duration is a whole number of minute
 **It is about production** (`NODE_ENV=production`, in the worker too). Outside it `fellow work` sends nothing, and
 `fellow doctor` only warns: the database of a developer has no copies, and its `.env` may have the real mail server.
 
+`deploy: { run }` says how the application goes to production, and `fellow deploy` runs it after a person approves the commit
+([deployment](deployment.md#a-person-approves-the-deploy)).
+
 In a task of an agent, a change to `operations` needs a human approval, like the rest of `app.ts` (`fellow docs agents`).
 
 ### Alerts

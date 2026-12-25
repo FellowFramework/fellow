@@ -29,6 +29,8 @@ export interface Approval {
   approvedBy: string
   approvedAt: string
   reason?: string
+  /** Of a deploy: the commit, to say what came after it. */
+  commit?: string
 }
 
 export interface RequiredApproval {
@@ -107,6 +109,11 @@ export function fileDigest(root: string, path: string): string | null {
 export function restoreDigest(root: string, path: string, databaseUrl: string): string | null {
   const digest = fileDigest(root, path)
   return digest && hashContent(`${digest} over ${withoutPassword(databaseUrl)}`)
+}
+
+/** An approval to change what a tenant has is for one command, on one database, one time. */
+export function entitlementDigest(command: string, databaseUrl: string): string {
+  return hashContent(`${command} on ${withoutPassword(databaseUrl)}`)
 }
 
 const AUTH_FILE_PATTERN = /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/
