@@ -33,14 +33,36 @@ await dispatch(indexDocument, { id }, { delay: 60, idempotencyKey: `index:${id}`
 ```
 
 - **Transactional.** `dispatch` writes in the current transaction: a rollback discards the job (outbox pattern).
-- **At least once.** A crashed worker's lease expires and the job runs again. Make handlers idempotent; `once(key, fn)`
-  runs a side effect at most once per key in the tenant.
+- **At least once.** When a worker is lost, another takes the job over after its `timeout` (five minutes at least), up to its
+  attempts and one more. Make handlers idempotent: `once(key, fn)` runs a side effect at most once per key in the tenant.
+  A job that must never repeat is `work: 'once'`, below.
 - **Idempotency keys.** A second `dispatch` with the same `idempotencyKey`, for the same job in the same tenant, is
   ignored (`duplicate: true`). Another tenant using the same key gets its own job.
 - **Retries.** Errors retry with exponential backoff. A `FellowError` with a 4xx status (except 409 and 429) is
   permanent: retrying cannot help, so the job dies at once. Unexpected failures join the error groups.
 - **Inactive modules.** Jobs of a module that is inactive for the tenant are skipped.
 - **Testing jobs.** Call `await runJobs({ queues, max })` from `@fellowframework/core` inside `bun test` to claim and run pending jobs synchronously without spawning `fellow work` (see `fellow docs testing`).
+
+### What a job is for
+
+**Preview** ([ADR 0052](adr/0052-intent-declared.md)). Say what the job does, and Fellow picks the numbers:
+
+```ts
+export default defineJob({ name: 'records.receipt.send', work: 'delivery', payload, handler })
+```
+
+| `work` | For | Attempts | Waits between them | Each attempt |
+|---|---|---|---|---|
+| (none) | Quick work in the database | 5 | 5 s, doubled: over in about a minute | 5 min |
+| `delivery` | E-mail, webhook, message: the other side may be out for a while | 8 | 30 s, doubled: goes on for about an hour | 1 min |
+| `collection` | Reading an outside source, which is slow or limits how often it is asked | 4 | 5 min, doubled: about half an hour | 15 min |
+| `once` | What is expensive or must not happen twice: a charge, a paid AI run | 1 | none | 15 min |
+
+- **A number the job sets wins:** `work: 'delivery', timeout: 180`.
+- **`once` runs at most once.** An error ends it, and so does a worker that is lost halfway, when nobody knows how much was
+  done. The job goes to the dead state with the reason, `fellow doctor` counts it, and only a person runs it again
+  (`fellow queue:retry <id>`). It takes no `maxAttempts` and no `backoff`.
+- `fellow make:job <module>.<name> --work delivery` writes it, and `fellow intel --json` lists every job with its numbers.
 
 ## Durable events
 

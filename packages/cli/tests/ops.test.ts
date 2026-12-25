@@ -93,6 +93,17 @@ test('make:job, make:workflow, make:schedule and make:channel generate code that
   writeFileSync(join(app, 'modules/reports/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'reports', version: '0.1.0', fellow: '^1.0.0-alpha.0', permissions: { 'reports.report.read': 'Read' } })\n")
   writeFileSync(join(app, 'modules/reports/public.ts'), 'export {}\n')
   expect((await fellow(app, 'make:job', 'reports.report.build')).exitCode).toBe(0)
+  expect((await fellow(app, 'make:job', 'reports.report.send', '--work', 'delivery')).exitCode).toBe(0)
+  expect((await fellow(app, 'make:job', 'reports.report.charge', '--work', 'once')).exitCode).toBe(0)
+  expect(readFileSync(join(app, 'modules/reports/jobs/report.charge.ts'), 'utf8')).toMatch(/it waits for a person[\s\S]*\n {2}work: 'once',\n/)
+  const unknown = await fellow(app, 'make:job', 'reports.report.other', '--work', 'fast')
+  expect([unknown.exitCode, unknown.result.diagnostics[0]!.message]).toEqual([2, '--work takes delivery, collection, once, and not "fast".'])
+  const { jobs } = (await fellow(app, 'intel')).result.data.modules.find((module: { id: string }) => module.id === 'reports')
+  expect(jobs.map((job: { name: string; work: string | null; maxAttempts: number; backoff: number; timeout: number }) => [job.name, job.work, job.maxAttempts, job.backoff, job.timeout])).toEqual([
+    ['reports.report.build', null, 5, 5, 300],
+    ['reports.report.charge', 'once', 1, 5, 900],
+    ['reports.report.send', 'delivery', 8, 30, 60],
+  ])
   expect((await fellow(app, 'make:workflow', 'reports.report.approval')).exitCode).toBe(0)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'reports.report.build', '--cron', 'bad')).exitCode).toBe(2)
   expect((await fellow(app, 'make:schedule', 'reports.nightly', '--job', 'billing.x')).exitCode).toBe(2)

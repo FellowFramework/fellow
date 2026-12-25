@@ -13,6 +13,14 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **`fellow_fold`, `fellow_search_text` and `fellow_words`** in the database, created by `fellow migrate`: text without accents, capital letters or the quotes of a word processor, to compare in any query.
 - **FW-ENTITY-003:** `fellow check` says when the database does not keep the search an entity declares.
 - **`-- fellow:vacuum <table>`** in a migration: `fellow migrate` vacuums the table after the commit, so that PostgreSQL reads its indexes without the table from the start.
+- **`work` in `defineJob`:** `delivery` (e-mail, webhook), `collection` (an outside source) or `once` (expensive, or that must not happen twice) decides the attempts, the waits and the timeout. A job declared `once` does not run again on its own, not even when its worker is lost. `fellow make:job --work` writes it.
+- **`fellow intel --json` lists the jobs of each module,** with the numbers they run with.
+
+### Fixed
+
+- **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason.
+- **A job whose worker was lost waits its own timeout to be taken over,** and not the longest one among all jobs.
+- **`fellow intel` and `fellow doctor` work in an application without migrations yet.** They stopped with an internal error when `app.ts` or a job already asked for PostgreSQL.
 
 ## 1.0.0-beta.3 (2026-12-25)
 

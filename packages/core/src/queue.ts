@@ -19,12 +19,38 @@ export interface JobContext {
   tenantId: string | null
 }
 
+/** The numbers a job runs with. */
+export interface JobNumbers {
+  maxAttempts: number
+  backoff: number
+  maxBackoff: number
+  timeout: number
+}
+
+const DEFAULTS: JobNumbers = { maxAttempts: 5, backoff: 5, maxBackoff: 3600, timeout: 300 }
+const WORK = {
+  /** The other side may be out for an hour: eight attempts reach it, and none of them holds the worker. */
+  delivery: { maxAttempts: 8, backoff: 30, timeout: 60 },
+  /** A source that is slow, or that limits how often it is asked: few attempts, far apart. */
+  collection: { maxAttempts: 4, backoff: 300, timeout: 900 },
+  /** Neither an error nor a lost worker runs it again. */
+  once: { maxAttempts: 1, timeout: 900 },
+} satisfies Record<string, Partial<JobNumbers>>
+
+/** What a job is for. */
+export type JobWork = keyof typeof WORK
+
 export interface JobDefinition<S extends z.ZodType = z.ZodType> {
   /** `<module>.<entity>.<action>`, e.g. `records.document.index`. */
   name: string
   payload: S
   /** Queue name. Workers choose the queues they serve. Default: `default`. */
   queue?: string
+  /**
+   * What the job is for, which decides the numbers below: `delivery` (e-mail, webhook, message), `collection` (reads an
+   * outside source) or `once` (expensive, or that must not happen twice). A number set here wins. *Preview.*
+   */
+  work?: JobWork
   /** Attempts before the job goes to the dead-letter state. Default: 5. */
   maxAttempts?: number
   /** Exponential backoff: base delay in seconds (doubled each attempt, with jitter), capped by `maxBackoff`. Default: 5 s, max 1 h. */
@@ -41,8 +67,17 @@ interface RegisteredJob extends JobDefinition {
 
 const jobs = new Map<string, RegisteredJob>()
 
+/** What the job sets, then what its `work` brings, then the defaults. */
+export function jobNumbers(job: Pick<JobDefinition, 'work' | keyof JobNumbers>): JobNumbers {
+  const numbers = { ...DEFAULTS, ...(job.work && WORK[job.work]) }
+  return { maxAttempts: job.maxAttempts ?? numbers.maxAttempts, backoff: job.backoff ?? numbers.backoff, maxBackoff: job.maxBackoff ?? numbers.maxBackoff, timeout: job.timeout ?? numbers.timeout }
+}
+
 /** Declares a job. Modules keep them in `jobs/*.ts`; they are loaded at boot and by workers. */
 export function defineJob<S extends z.ZodType>(definition: JobDefinition<S>): JobDefinition<S> {
+  if (definition.work === 'once' && (definition.maxAttempts ?? definition.backoff ?? definition.maxBackoff) !== undefined) {
+    throw new FellowError('job.invalid', `Job "${definition.name}" is declared \`once\`, which is a single attempt: remove \`maxAttempts\` and \`backoff\`, or remove \`work\`.`)
+  }
   jobs.set(definition.name, { ...(definition as unknown as JobDefinition), module: definition.name.startsWith('fellow.') ? null : currentRegisteringModule() ?? definition.name.split('.')[0]! })
   return definition
 }
@@ -125,7 +160,7 @@ export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payloa
   const runAt = options.runAt ?? new Date(Date.now() + (options.delay ?? 0) * 1000)
   const rows = await sql<{ id: string }>`
     insert into fellow_jobs (tenant_id, queue, name, payload, envelope, max_attempts, run_at, idempotency_key)
-    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.maxAttempts ?? 5}, ${runAt}, ${options.idempotencyKey ?? null})
+    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${jobNumbers(job).maxAttempts}, ${runAt}, ${options.idempotencyKey ?? null})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`
   if (!rows[0]) return { id: null, duplicate: true }
@@ -150,15 +185,22 @@ export interface JobRow {
 }
 
 function backoffSeconds(job: RegisteredJob | undefined, attempt: number): number {
-  const base = job?.backoff ?? 5
-  const max = job?.maxBackoff ?? 3600
-  const delay = Math.min(max, base * 2 ** (attempt - 1))
+  const { backoff, maxBackoff } = jobNumbers(job ?? {})
+  const delay = Math.min(maxBackoff, backoff * 2 ** (attempt - 1))
   return Math.round(delay * (0.8 + Math.random() * 0.4))
 }
 
-/** Lease long enough for the slowest job: a job is only taken over after its own timeout. */
-function leaseSeconds(): number {
-  return Math.max(300, ...[...jobs.values()].map((job) => job.timeout ?? 300)) + 30
+/** Seconds a worker may hold a job before another takes it over: its own timeout and a margin, five minutes at least. */
+const LEASE = DEFAULTS.timeout + 30
+function longerLeases(): Record<string, number> {
+  return Object.fromEntries([...jobs.values()].map((job) => [job.name, jobNumbers(job).timeout + 30] as const).filter(([, seconds]) => seconds > LEASE))
+}
+
+/** Why a job whose worker was lost does not run again, or null. */
+function interrupted(row: JobRow, job: RegisteredJob): string | null {
+  if (job.work === 'once') return row.attempts > 1 ? 'Its worker stopped before the end, and a job declared `once` does not run again on its own.' : null
+  // Only a lost worker goes past the attempts. One more is for the deploy that stopped the last of them.
+  return row.attempts > row.max_attempts + 1 ? `Its worker stopped before the end, and not only once: ${row.attempts - 1} attempts of ${row.max_attempts}. The job may be what stops it.` : null
 }
 
 /**
@@ -177,7 +219,7 @@ async function claim(workerId: string, queues: string[], limit: number): Promise
       for update skip locked
     )
     update fellow_jobs set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
-      locked_until = now() + make_interval(secs => ${leaseSeconds()})
+      locked_until = now() + make_interval(secs => coalesce((${longerLeases()}::jsonb ->> fellow_jobs.name)::float8, ${LEASE}))
     from ready where fellow_jobs.id = ready.id
     returning fellow_jobs.*`) as JobRow[]
 }
@@ -190,7 +232,7 @@ async function finish(row: JobRow, error: unknown): Promise<'completed' | 'retry
   }
   const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
   const permanent = error instanceof FellowError && error.status < 500 && error.status !== 409 && error.status !== 429
-  if (row.attempts >= row.max_attempts || permanent) {
+  if (row.attempts >= row.max_attempts || permanent || definition?.work === 'once') {
     await getPool()`update fellow_jobs set status = 'dead', finished_at = now(), locked_by = null, locked_until = null, last_error = ${message} where id = ${row.id}`
     // Unexpected failures join the error groups read by `fellow errors` and `fellow diagnose`.
     if (!permanent) await recordError(error, { route: `job:${row.name}`, requestId: row.envelope?.requestId, tenantId: row.tenant_id })
@@ -213,11 +255,13 @@ async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 's
       runWithEnvelope(envelope, async () => {
         try {
           if (!definition) throw new FellowError('job.unknown', `No job named "${row.name}" is registered in this worker.`, { status: 500 })
+          const stopped = interrupted(row, definition)
+          if (stopped) throw new FellowError('job.interrupted', stopped, { status: 500 })
           if (definition.module && row.tenant_id && getApp().moduleActivation && !(await isModuleActive(definition.module, row.tenant_id))) {
             throw new FellowError('module.inactive', `Module "${definition.module}" is not active for the tenant.`, { status: 409 })
           }
           const payload = definition.payload.parse(row.payload)
-          const timeout = (definition.timeout ?? 300) * 1000
+          const timeout = jobNumbers(definition).timeout * 1000
           await Promise.race([
             definition.handler(payload, { jobId: String(row.id), attempt: row.attempts, tenantId: row.tenant_id }),
             new Promise((_, reject) => setTimeout(() => reject(new FellowError('job.timeout', `Job exceeded ${timeout / 1000}s.`, { status: 504 })), timeout).unref?.()),

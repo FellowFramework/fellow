@@ -18,6 +18,7 @@ import {
   type StackOperation,
 } from '../stack'
 import { isPage, lineOf, sortModules, type Project } from './discovery'
+import { jobNumbers } from '../queue'
 import type { RouteContract } from '../route'
 import { validateProject } from './validator'
 
@@ -325,6 +326,7 @@ export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = 
         file,
         payload: schemaOf(definition.payload, 'output'),
       })),
+      jobs: module.jobs.map(({ file, name, queue, definition }) => ({ name, queue, work: definition.work ?? null, ...jobNumbers(definition), file, payload: schemaOf(definition.payload, 'input') })),
       services: module.services,
       migrations: module.migrations.map((migration) => ({
         name: migration.name,

@@ -1277,11 +1277,12 @@ fellow make:auth [--oidc] [--locale en|pt-BR|es]
 Create a background job (runs in a worker, in the tenant context of whoever dispatched it).
 
 ```bash
-fellow make:job <module>.<name> [--queue default]
+fellow make:job <module>.<name> [--work delivery|collection|once] [--queue default]
 ```
 
 - `--dry-run` — Show the plan without writing files.
 - `--force` — Overwrite files that differ from the generated content.
+- `--work <value>` — What the job is for, which decides its attempts, waits and timeout: `delivery` (e-mail, webhook, message), `collection` (reads an outside source) or `once` (expensive, or that must not happen twice). Default: 5 attempts, a few seconds apart.
 - `--queue <value>` — Queue name. Default: default.
 
 ### `fellow make:workflow`

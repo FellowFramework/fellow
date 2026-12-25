@@ -64,7 +64,7 @@ Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make
 People look for rows by a name or a title: run `make:search <module>.<entity> --fields <first>,<other>` instead of writing an
 `ilike`. It ignores accents and capital letters and uses an index under row-level security (`bun fellow docs database`).
 
-Slow or external work goes to a job (`dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
+Slow or external work goes to a job (`make:job --work delivery|collection|once`, `dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
 with every side effect inside `ctx.step`. Handlers run at least once: make them idempotent. Read `bun fellow docs operations`.
 
 Before changing something other code uses, ask the compiler instead of reading files: `bun fellow inspect <file> --refs --json`

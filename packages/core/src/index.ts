@@ -279,7 +279,7 @@ export {
   type ModuleStatus,
   type TenantModuleStatus,
 } from './lifecycle'
-export { cancelJob, defineJob, dispatch, getJob, listEvents, listJobs, once, pruneEvents, pruneJobs, queueStats, retryJob, runJobs, startWorker, type DispatchOptions, type Dispatched, type JobContext, type JobDefinition, type JobRow, type QueueStats, type Worker } from './queue'
+export { cancelJob, defineJob, dispatch, getJob, listEvents, listJobs, once, pruneEvents, pruneJobs, queueStats, retryJob, runJobs, startWorker, type DispatchOptions, type Dispatched, type JobContext, type JobDefinition, type JobRow, type JobWork, type QueueStats, type Worker } from './queue'
 export {
   cancelWorkflow,
   defineWorkflow,

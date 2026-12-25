@@ -15,6 +15,7 @@ import {
   executeRoute,
   getPool,
   getWorkflow,
+  listErrorGroups,
   listJobs,
   listSchedules,
   memoryStore,
@@ -128,6 +129,75 @@ describe.skipIf(!enabled)('jobs', () => {
     expect(await retryJob(dead!.id)).toBe(true)
     expect((await listJobs({ status: 'pending', name: 'ops.thing.process' })).length).toBe(1)
     await getPool()`update fellow_jobs set status = 'cancelled' where name = 'ops.thing.process' and status = 'pending'`
+  })
+
+  test('`work` decides the attempts, the wait and the time a worker holds the job; a number the job sets wins', async () => {
+    const seen: Record<string, number> = {}
+    const held = async (context: { jobId: string }) => {
+      const [row] = await getPool()`select name, extract(epoch from locked_until - now())::float8 as seconds from fellow_jobs where id = ${context.jobId}` as unknown as { name: string; seconds: number }[]
+      seen[row!.name] = Math.round(row!.seconds / 10) * 10
+      throw new Error('out of service')
+    }
+    const base = { queue: 'ops-work', payload: z.object({}), handler: (_: unknown, context: { jobId: string }) => held(context) }
+    for (const job of [
+      defineJob({ ...base, name: 'ops.work.plain' }),
+      defineJob({ ...base, name: 'ops.work.delivery', work: 'delivery' }),
+      defineJob({ ...base, name: 'ops.work.collection', work: 'collection' }),
+      defineJob({ ...base, name: 'ops.work.patient', work: 'delivery', maxAttempts: 3, backoff: 1000, timeout: 600 }),
+    ]) await dispatch(job, {})
+    await runJobs({ queues: ['ops-work'] })
+    const rows = (await getPool()`select name, status, max_attempts as attempts, extract(epoch from run_at - now())::float8 as wait from fellow_jobs where queue like '%ops-work' order by name`) as { name: string; status: string; attempts: number; wait: number }[]
+    expect(rows.map(({ name, status, attempts }) => [name, status, attempts])).toEqual([['ops.work.collection', 'pending', 4], ['ops.work.delivery', 'pending', 8], ['ops.work.patient', 'pending', 3], ['ops.work.plain', 'pending', 5]])
+    // The wait is drawn within a fifth of the base, so that jobs that failed together do not come back together.
+    for (const [index, base] of [300, 30, 1000, 5].entries()) {
+      expect(rows[index]!.wait).toBeGreaterThan(base * 0.8 - 2)
+      expect(rows[index]!.wait).toBeLessThan(base * 1.2 + 1)
+    }
+    expect(seen).toEqual({ 'ops.work.collection': 930, 'ops.work.delivery': 330, 'ops.work.patient': 630, 'ops.work.plain': 330 })
+    expect(() => defineJob({ ...base, name: 'ops.work.contradiction', work: 'once', maxAttempts: 3 })).toThrow('is declared `once`, which is a single attempt')
+  })
+
+  /** What a worker that was killed leaves behind. */
+  const lose = (id: string | null, attempts: number) => getPool()`update fellow_jobs set status = 'running', attempts = ${attempts}, locked_by = 'gone', locked_until = now() - interval '1 second' where id = ${id}`
+
+  test('a job declared `once` never runs again on its own, not even when its worker is lost', async () => {
+    let ran = 0
+    const job = defineJob({ name: 'ops.charge.create', queue: 'ops-once', work: 'once', payload: z.object({ fails: z.boolean() }), handler: ({ fails }) => {
+      ran++
+      if (fails) throw new Error('refused by the bank')
+    } })
+    const failed = await dispatch(job, { fails: true })
+    expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, dead: 1 })
+    expect(ran).toBe(1)
+
+    const lost = await dispatch(job, { fails: false })
+    await lose(lost.id, 1)
+    expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, dead: 1 })
+    expect(ran).toBe(1)
+    const dead = await listJobs({ status: 'dead', name: 'ops.charge.create' })
+    expect(dead.map((row) => [row.id, row.last_error])).toEqual([
+      [lost.id!, 'FellowError: Its worker stopped before the end, and a job declared `once` does not run again on its own.'],
+      [failed.id!, 'Error: refused by the bank'],
+    ])
+    expect((await listErrorGroups()).filter((group) => group.route === 'job:ops.charge.create')).toHaveLength(2)
+
+    // A person decides that it may.
+    expect(await retryJob(lost.id!)).toBe(true)
+    expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, completed: 1 })
+    expect(ran).toBe(2)
+  })
+
+  test('a job that stops its worker every time is given up after its attempts, and one more', async () => {
+    let ran = 0
+    const job = defineJob({ name: 'ops.poison.run', queue: 'ops-poison', maxAttempts: 2, payload: z.object({}), handler: () => void ran++ })
+    const { id } = await dispatch(job, {})
+    await lose(id, 2)
+    expect(await runJobs({ queues: ['ops-poison'] })).toMatchObject({ completed: 1 })
+    await lose(id, 3)
+    expect(await runJobs({ queues: ['ops-poison'] })).toMatchObject({ processed: 1, dead: 1 })
+    expect(ran).toBe(1)
+    const [dead] = await listJobs({ status: 'dead', name: 'ops.poison.run' })
+    expect(dead!.last_error).toBe('FellowError: Its worker stopped before the end, and not only once: 3 attempts of 2. The job may be what stops it.')
   })
 
   test('jobs dispatched in a rolled-back transaction never run; idempotency keys deduplicate', async () => {

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseCron } from '@fellowframework/core'
+import { parseCron, type JobWork } from '@fellowframework/core'
 import { GENERATOR_OPTIONS, requireModule } from './generators'
 import { assertIdentifier, camel, words } from './names'
 import { executePlan } from './plan'
@@ -62,16 +62,29 @@ async function assertSchedulable(context: CommandContext, module: string, file: 
   )
 }
 
+/** What `--work` writes in the job, and what its comment then says about running again. */
+const WORK: Record<JobWork, string> = {
+  delivery: '`delivery`: up to 8 attempts in about an hour, 60 seconds each. A handler may run more than once: keep it idempotent.',
+  collection: '`collection`: up to 4 attempts, 5, 10 and 20 minutes apart, 15 minutes each. A handler may run more than once: keep it idempotent.',
+  once: '`once`: a single attempt of up to 15 minutes. If it fails or its worker is lost, it waits for a person (`fellow queue:list --status dead`).',
+}
+
 export const opsGeneratorCommands: Command[] = [
   {
     name: 'make:job',
     summary: 'Create a background job (runs in a worker, in the tenant context of whoever dispatched it).',
-    usage: 'fellow make:job <module>.<name> [--queue default]',
-    options: [...GENERATOR_OPTIONS, { name: 'queue', type: 'string', description: 'Queue name. Default: default.' }],
+    usage: 'fellow make:job <module>.<name> [--work delivery|collection|once] [--queue default]',
+    options: [
+      ...GENERATOR_OPTIONS,
+      { name: 'work', type: 'string', description: 'What the job is for, which decides its attempts, waits and timeout: `delivery` (e-mail, webhook, message), `collection` (reads an outside source) or `once` (expensive, or that must not happen twice). Default: 5 attempts, a few seconds apart.' },
+      { name: 'queue', type: 'string', description: 'Queue name. Default: default.' },
+    ],
     mutates: true,
     async run(context) {
       const { module, rest, name } = qualified(context, 'name')
       const queue = String(context.flags.queue ?? 'default')
+      const work = context.flags.work as JobWork | undefined
+      if (work !== undefined && !Object.hasOwn(WORK, work)) throw new UsageError(`--work takes ${Object.keys(WORK).join(', ')}, and not "${work}".`)
       return executePlan(context, [
         {
           path: `modules/${module}/jobs/${rest.join('.')}.ts`,
@@ -79,7 +92,8 @@ export const opsGeneratorCommands: Command[] = [
 
 /**
  * ${words(rest.join('_'))}. Dispatch with \`await dispatch(${camel(rest.join('_'))}Job, { ... })\`: inside a transaction
- * the job is queued only if the transaction commits. Handlers may run more than once: keep them idempotent.
+ * the job is queued only if the transaction commits.
+ * ${work ? WORK[work] : 'Handlers may run more than once: keep them idempotent.'}
  */
 export const ${camel(rest.join('_'))}Job = defineJob({
   name: '${name}',
@@ -87,7 +101,7 @@ export const ${camel(rest.join('_'))}Job = defineJob({
   payload: z.object({
     id: z.uuid(),
   }),
-  maxAttempts: 5,
+  ${work ? `work: '${work}'` : 'maxAttempts: 5'},
   async handler(payload, context) {
     // context.tenantId is the tenant of the dispatcher; sql() is scoped to it.
     void payload

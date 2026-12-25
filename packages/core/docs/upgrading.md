@@ -41,6 +41,10 @@ Nothing to change in the code.
 - **To replace a search written by hand,** run `fellow make:search <module>.<entity> --fields ...` (`fellow docs database`,
   Search). It writes new files and does not touch your queries. The migration rewrites the table: on a large one, run it at
   a quiet hour. If your lists read `select *`, name the columns.
+- **A job that stops its worker every time is given up,** after its attempts and one more. It was taken over again without
+  end. `fellow doctor` counts it among the dead jobs, and `fellow queue:retry <id>` gives it new attempts.
+- **Look at the jobs that send or fetch.** With the default, five attempts are over in about a minute. `work: 'delivery'` goes
+  on for an hour (`fellow docs operations`).
 
 ## 1.0.0-beta.3
 
