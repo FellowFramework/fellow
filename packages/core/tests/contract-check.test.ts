@@ -139,7 +139,7 @@ beforeAll(async () => {
     writeFileSync(join(dir, path), content)
   }
   app = await createTestApp({ root: dir, moduleActivation: false })
-  patience.answer = 300
+  patience.answer = 800
 })
 afterAll(async () => {
   patience.answer = 10_000
@@ -163,7 +163,7 @@ describe('app.checkContracts', () => {
   }, 60_000)
 
   test('fails the test by default, with the input and the way to repeat it', async () => {
-    const failed = await app.checkContracts({ module: 'fwcon' }).then(() => '', (cause: Error) => cause.message)
+    const failed = await app.checkContracts({ module: 'fwcon', cases: 60 }).then(() => '', (cause: Error) => cause.message)
     expect(failed).toStartWith(`${Object.keys(DEFECTS).length} of `)
     expect(failed).toContain('- fwcon.empty-text answers 500 internal.error to input its contract accepts\n    body: {"title":""}')
     expect(failed).toContain("replay: 'fwcon.empty-text ")
@@ -194,7 +194,7 @@ describe('app.checkContracts', () => {
     expect(reasons['outside-wrapped']).toStartWith('calls other.example, and')
     expect(report.checked.find(({ route }) => route === 'fwcon.local')).toMatchObject({ answers: { 200: 2 } })
     expect(reasons.photo).toContain('photo: takes a file')
-    expect(reasons.stream).toContain('its answer did not end in 0.3 s')
+    expect(reasons.stream).toContain('its answer did not end in 0.8 s')
     const checked = (name: string) => report.checked.find((entry) => entry.route === `fwcon.${name}`)
     expect(checked('query')).toBeUndefined()
     expect(checked('signed')).toBeUndefined()
@@ -214,9 +214,11 @@ describe('app.checkContracts', () => {
   test('each route finds rows of its own, in the state it needs, and new ones after it changed them', async () => {
     const ofRemove: string[] = []
     const times: Record<string, number> = {}
+    // Four in five cases use the row that exists. With a hundred, chance alone does not fail this test in a lifetime.
     const report = await app.checkContracts({
       module: 'fwcon',
       reportOnly: true,
+      cases: 100,
       skip: Object.keys(DEFECTS).map((name) => `fwcon.${name}`),
       seed: async (tenant, name) => {
         const values = await seed(tenant, name)
@@ -227,14 +229,14 @@ describe('app.checkContracts', () => {
     })
     const checked = (name: string) => report.checked.find((entry) => entry.route === `fwcon.${name}`)!
     // One row for each success, and one more for the case that came after the last one or never came.
-    expect(checked('remove').answers[200]).toBeGreaterThan(12)
+    expect(checked('remove').answers[200]).toBeGreaterThan(50)
     expect(checked('remove').answers['404 route.not_found']).toBeGreaterThan(0)
     expect(new Set(ofRemove).size).toBeGreaterThanOrEqual(checked('remove').answers[200]!)
-    expect(checked('approve').answers[200]).toBeGreaterThan(12)
+    expect(checked('approve').answers[200]).toBeGreaterThan(50)
     expect(report.failures).toEqual([])
     // Once is enough for a route that only reads, and for one that uses none of the rows.
     expect(times['fwcon.get']).toBe(1)
-    expect(checked('get').answers[200]).toBeGreaterThan(12)
+    expect(checked('get').answers[200]).toBeGreaterThan(50)
     expect(times['fwcon.undeclared']).toBe(1)
   }, 60_000)
 

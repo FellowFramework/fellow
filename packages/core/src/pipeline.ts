@@ -101,12 +101,12 @@ export function parseInput(schema: Schema | undefined, value: unknown, source: s
   return result.value
 }
 
-/** PostgreSQL's refusals of text it cannot keep: NUL in `text` and `jsonb`, and half of a surrogate pair in `jsonb`. */
-const UNSTORABLE_TEXT = new Set<unknown>(['22021', '22P05', '22P02'])
-
-/** The 422 for a refusal of the database that is about the characters somebody sent. Undefined when it is not. */
-function unstorableText(cause: unknown, input: Prepared['input']): FellowError | undefined {
-  if (!UNSTORABLE_TEXT.has((cause as { errno?: unknown } | null)?.errno)) return undefined
+/**
+ * The 422 for a refusal of the database that is about the characters somebody sent. Undefined when it is not. PostgreSQL
+ * keeps no NUL in `text` (22021) or `jsonb` (22P05), and no half of a surrogate pair in `jsonb` (22P02).
+ */
+function unstorableText(cause: unknown, input: Prepared['input'] | undefined): FellowError | undefined {
+  if (!input || !/^22(?:021|P05|P02)$/.test(String((cause as { errno?: unknown } | null)?.errno))) return undefined
   const issues: ValidationIssue[] = []
   const look = (value: unknown, path: string): void => {
     if (typeof value === 'string') {
@@ -246,7 +246,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   )
 
   async function execute(): Promise<Response> {
-  const state: { identity: Identity | null } = { identity: null }
+  const state: { identity: Identity | null; input?: Prepared['input'] } = { identity: null }
   const ip = clientIp(request, options.ip)
   const rawParams: Record<string, string> = options.params ?? {}
   try {
@@ -337,11 +337,11 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
           } else {
             parsedBody = contract.input?.body ? parseInput(contract.input.body, await readBody(request, contract), 'body') : undefined
           }
-          const input = {
+          const input = (state.input = {
             params: parseInput(contract.input?.params, rawParams, 'params'),
             query: parseInput(contract.input?.query, Object.fromEntries(url.searchParams), 'query'),
             body: parsedBody,
-          }
+          })
           const validatedParams =
             input.params && typeof input.params === 'object' ? (input.params as Record<string, unknown>) : rawParams
           return runMiddleware(
@@ -382,9 +382,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
               }
               return response
             },
-          ).catch((cause: unknown) => {
-            throw unstorableText(cause, input) ?? cause
-          })
+          )
         },
       ),
         )
@@ -392,7 +390,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
     )
     return finalize(response)
   } catch (cause) {
-    const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })
+    const error = cause instanceof FellowError ? cause : (unstorableText(cause, state.input) ?? new FellowError('internal.error', 'An unexpected error occurred.', { cause }))
     if (error.status >= 500) {
       log.error('request.failed', {
         requestId,
