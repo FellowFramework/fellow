@@ -359,4 +359,44 @@ end
 $do$;
 `,
   },
+  {
+    name: '0012_operations',
+    sql: `-- fellow:global fellow_backups
+-- fellow:global fellow_alerts
+-- fellow:global fellow_requests
+-- For \`operations\` in app.ts: the copies \`fellow backup --due\` made, the episodes \`fellow work\` saw and told, and the
+-- requests per minute that the web processes count, which are other processes than the one that reads the sum.
+create table fellow_backups (
+  id bigserial primary key,
+  file text not null,
+  bytes bigint,
+  sha256 text,
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  verified_at timestamptz,
+  removed_at timestamptz,
+  error text
+);
+create table fellow_alerts (
+  name text primary key,
+  title text not null,
+  detail text not null,
+  action text not null,
+  started_at timestamptz not null default now(),
+  seen_at timestamptz not null default now(),
+  notified_at timestamptz,
+  -- Addresses still to be told.
+  pending text[] not null,
+  attempts integer not null default 0,
+  next_attempt_at timestamptz not null default now()
+);
+create table fellow_requests (
+  minute timestamptz primary key,
+  requests integer not null,
+  failures integer not null
+);
+-- A worker that stopped is not alive, and its last sign of life still counts for \`/__fellow/ready\`.
+alter table fellow_workers add column stopped_at timestamptz;
+`,
+  },
 ]

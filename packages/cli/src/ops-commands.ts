@@ -1,5 +1,4 @@
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { basename, isAbsolute, join, relative, resolve } from 'node:path'
+import { isAbsolute, relative } from 'node:path'
 import {
   FELLOW_VERSION,
   cancelActiveQuery,
@@ -30,10 +29,10 @@ import {
   type JobRow,
   type WorkflowStatus,
 } from '@fellowframework/core'
-import { bootProject, buildIntelligence, loadProject, migrationStatus } from '@fellowframework/core/project'
-import { fileDigest, findApproval } from './agent/approvals'
+import { bootProject, buildIntelligence, loadProject, watchOperations, workedOnce } from '@fellowframework/core/project'
 import { buildItems, search } from './agent/search'
-import { EXIT, UsageError, paint, requireArg, type Command, type CommandResult } from './runtime'
+import { SHEET_LANGUAGES, operationsSheet, renderSheet, type SheetLanguage } from './operations-sheet'
+import { EXIT, UsageError, applicationName, paint, requireArg, type Command, type CommandResult } from './runtime'
 
 async function withDb(fn: () => Promise<CommandResult>): Promise<CommandResult> {
   try {
@@ -192,27 +191,6 @@ async function diagnose(root: string, id: string): Promise<CommandResult> {
   }
 }
 
-// ── Backup ────────────────────────────────────────────────────────────────────────────────────
-
-async function sha256File(path: string): Promise<string> {
-  const hasher = new Bun.CryptoHasher('sha256')
-  for await (const chunk of createReadStream(path)) hasher.update(chunk as Buffer)
-  return hasher.digest('hex')
-}
-
-/** Backups need a role that sees every tenant's rows: the application role must not (RLS). */
-const backupUrl = () => process.env.FELLOW_BACKUP_DATABASE_URL ?? process.env.DATABASE_URL
-
-function backupDiagnostic(message: string, suggestion: string): Diagnostic {
-  return { id: 'FW-BACKUP-001', severity: 'error', rule: 'backup', message, suggestion }
-}
-
-async function runTool(command: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' })
-  const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
-  return { code: await child.exited, stdout, stderr }
-}
-
 export const opsCommands: Command[] = [
   {
     name: 'work',
@@ -222,7 +200,7 @@ export const opsCommands: Command[] = [
       { name: 'queue', type: 'string', description: 'Comma-separated queues. Default: default.' },
       { name: 'concurrency', type: 'string', description: 'Jobs run at the same time. Default: 4.' },
       { name: 'once', type: 'boolean', description: 'Process what is ready, then exit (cron jobs, tests, CI).' },
-      { name: 'no-scheduler', type: 'boolean', description: 'Do not run cron schedules or the daily retention in this worker.' },
+      { name: 'no-scheduler', type: 'boolean', description: 'Do not run cron schedules, the daily retention or the alerts of `operations` in this worker.' },
     ],
     mutates: true,
     run: (context) =>
@@ -240,9 +218,13 @@ export const opsCommands: Command[] = [
             for (const key of Object.keys(totals) as (keyof typeof totals)[]) totals[key] += result[key]
             if (result.processed === 0) break
           }
+          await workedOnce(queues)
+          // After the queue was emptied: a job that waited for this run is not a queue that nobody serves.
+          if (scheduler) await watchOperations(applicationName(context.root))
           return { data: { queues, scheduled, retention, resumed, ...totals }, text: `Processed ${totals.processed} job(s): ${totals.completed} completed, ${totals.retried} retried, ${totals.dead} dead. Scheduled ${scheduled}${retention ? ' and the daily retention' : ''}, resumed ${resumed} workflow(s).` }
         }
         let lastMinute = -1
+        let watching: Promise<void> | null = null
         const worker = startWorker({
           queues,
           concurrency: Number(context.flags.concurrency ?? 4),
@@ -253,6 +235,8 @@ export const opsCommands: Command[] = [
             if (scheduler) {
               await runDueSchedules()
               await dispatchDailyRetention()
+              // Not awaited: a mail server that does not answer must not hold the queue, nor the worker's sign of life.
+              watching ??= watchOperations(applicationName(context.root)).finally(() => (watching = null))
             }
             await resumeOverdueWorkflows()
           },
@@ -264,6 +248,8 @@ export const opsCommands: Command[] = [
           process.once('SIGTERM', stop)
         })
         await worker.stop()
+        // An alert on its way has a moment to leave; one that does not is sent by the next worker.
+        await Promise.race([watching, Bun.sleep(5000)])
         return { data: { worker: worker.id, stopped: true }, text: 'Worker stopped.' }
       }),
   },
@@ -455,72 +441,17 @@ export const opsCommands: Command[] = [
     run: (context) => withDb(() => diagnose(context.root, requireArg(context, 0, 'id'))),
   },
   {
-    name: 'backup',
-    summary: 'Back up the database with pg_dump (custom format) and write a manifest with its SHA-256.',
-    usage: 'fellow backup [--out backups] [--schema-only]',
-    options: [
-      { name: 'out', type: 'string', description: 'Output directory. Default: backups.' },
-      { name: 'schema-only', type: 'boolean', description: 'Schema without data (works with the application role).' },
-    ],
-    mutates: true,
-    async run(context) {
-      const url = backupUrl()
-      if (!url) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [backupDiagnostic('DATABASE_URL is not set.', 'Set DATABASE_URL or FELLOW_BACKUP_DATABASE_URL.')] }
-      const schemaOnly = !!context.flags['schema-only']
-      if (!schemaOnly && !process.env.FELLOW_BACKUP_DATABASE_URL) {
-        const health = await dbHealth()
-        await closeDb()
-        if (health.ok && !health.bypassesRls) {
-          return {
-            exitCode: EXIT.ENVIRONMENT,
-            diagnostics: [backupDiagnostic(`Role "${health.role}" is subject to row-level security, so it cannot read every tenant's rows.`, 'Set FELLOW_BACKUP_DATABASE_URL to a role with BYPASSRLS used only for backups (never by the application), or pass --schema-only.')],
-          }
-        }
-      }
-      const out = resolve(context.root, String(context.flags.out ?? 'backups'))
-      mkdirSync(out, { recursive: true })
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-')
-      const file = join(out, `fellow-${stamp}${schemaOnly ? '-schema' : ''}.dump`)
-      const result = await runTool(['pg_dump', '--format=custom', '--no-owner', '--exclude-table-data=*.fellow_cache', ...(schemaOnly ? ['--schema-only'] : []), '--file', file, url]).catch((cause: Error) => ({ code: 127, stdout: '', stderr: cause.message }))
-      if (result.code !== 0) {
-        return { exitCode: result.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED, diagnostics: [backupDiagnostic(`pg_dump failed: ${result.stderr.trim().split('\n')[0]}`, result.code === 127 ? 'Install the PostgreSQL client tools (pg_dump, pg_restore).' : 'Check the role and the connection string.')] }
-      }
-      const project = await loadProject(context.root)
-      const migrations = await migrationStatus(project).then((states) => states.filter((s) => s.status === 'applied').length).catch(() => null)
-      await closeDb()
-      const manifest = {
-        file: basename(file),
-        sha256: await sha256File(file),
-        bytes: statSync(file).size,
-        schemaOnly,
-        database: new URL(url).pathname.slice(1),
-        migrations,
-        fellow: FELLOW_VERSION,
-        createdAt: new Date().toISOString(),
-      }
-      writeFileSync(`${file}.json`, `${JSON.stringify(manifest, null, 2)}\n`)
-      return { data: { ...manifest, path: relative(context.root, file) }, text: `${paint.green('Backup written')} ${relative(context.root, file)} (${manifest.bytes} bytes, sha256 ${manifest.sha256.slice(0, 16)}…)` }
-    },
-  },
-  {
-    name: 'backup:verify',
-    summary: 'Verify a backup: checksum against its manifest and a readable archive (pg_restore --list).',
-    usage: 'fellow backup:verify <file.dump>',
-    async run(context) {
-      const file = resolve(context.root, requireArg(context, 0, 'file'))
-      if (!existsSync(file)) throw new UsageError(`Backup "${file}" not found.`)
-      const diagnostics: Diagnostic[] = []
-      const manifestFile = `${file}.json`
-      const manifest = existsSync(manifestFile) ? (JSON.parse(readFileSync(manifestFile, 'utf8')) as { sha256: string }) : null
-      const sha256 = await sha256File(file)
-      if (!manifest) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'warning', rule: 'backup-manifest', message: 'No manifest next to the backup; the checksum cannot be compared.', suggestion: 'Keep the .json manifest written by `fellow backup` with the dump.' })
-      else if (manifest.sha256 !== sha256) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-manifest', message: 'The backup does not match the checksum in its manifest: it is corrupted or was changed.', suggestion: 'Use another backup.' })
-      const listing = await runTool(['pg_restore', '--list', file]).catch((cause: Error) => ({ code: 127, stdout: '', stderr: cause.message }))
-      if (listing.code !== 0) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-readable', message: `pg_restore cannot read the archive: ${listing.stderr.trim().split('\n')[0]}`, suggestion: 'Use another backup.' })
-      const tables = listing.stdout.split('\n').filter((line) => / TABLE DATA /.test(line)).length
-      const objects = listing.stdout.split('\n').filter((line) => line && !line.startsWith(';')).length
-      const failed = diagnostics.some((d) => d.severity === 'error')
-      return { exitCode: failed ? EXIT.FAILED : EXIT.OK, data: { file: relative(context.root, file), sha256, objects, tables }, diagnostics, text: failed ? '' : `${paint.green('Backup OK')} ${objects} object(s), ${tables} table(s) with data, sha256 ${sha256.slice(0, 16)}…` }
+    name: 'ops:sheet',
+    summary: 'Write the operations sheet: what runs, backup, alerts, cost, data that is deleted and isolation, declared in app.ts and seen in the database.',
+    usage: 'fellow ops:sheet [--language en|pt-BR] > operations.md',
+    options: [{ name: 'language', type: 'string', description: `Language of the text: ${SHEET_LANGUAGES.join(' or ')}. Default: en. \`--json\` has the same data without text.` }],
+    run: (context) => {
+      const language = String(context.flags.language ?? 'en') as SheetLanguage
+      if (!SHEET_LANGUAGES.includes(language)) throw new UsageError(`--language must be ${SHEET_LANGUAGES.join(' or ')}.`)
+      return withDb(async () => {
+        const sheet = await operationsSheet(context.root)
+        return { data: sheet, text: renderSheet(sheet, language) }
+      })
     },
   },
   {
@@ -558,28 +489,6 @@ export const opsCommands: Command[] = [
           text: result.canceled ? `${paint.green('Canceled')} query pid ${result.pid}.` : `Query pid ${result.pid} was not canceled (already finished or not permitted).`,
         }
       })
-    },
-  },
-  {
-    name: 'restore',
-    summary: 'Restore a verified backup over the database (pg_restore --clean). Needs `fellow approve backup.restore <file>`.',
-    usage: 'fellow restore <file.dump>',
-    mutates: true,
-    async run(context) {
-      const file = resolve(context.root, requireArg(context, 0, 'file'))
-      if (!existsSync(file)) throw new UsageError(`Backup "${file}" not found.`)
-      const target = relative(context.root, file)
-      if (!findApproval(context.root, 'backup.restore', target, fileDigest(context.root, target)!)) {
-        return {
-          exitCode: EXIT.FAILED,
-          diagnostics: [{ id: 'FW-APPROVAL-001', severity: 'error', rule: 'approval-required', message: `Restoring "${target}" replaces the current data and needs a human approval.`, suggestion: `Verify it with \`fellow backup:verify ${target}\`, then ask a person to run \`fellow approve backup.restore ${target}\`.`, data: { action: 'backup.restore', target } }],
-        }
-      }
-      const url = backupUrl()
-      if (!url) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [backupDiagnostic('DATABASE_URL is not set.', 'Set FELLOW_BACKUP_DATABASE_URL.')] }
-      const result = await runTool(['pg_restore', '--clean', '--if-exists', '--no-owner', '--single-transaction', '--dbname', url, file]).catch((cause: Error) => ({ code: 127, stdout: '', stderr: cause.message }))
-      if (result.code !== 0) return { exitCode: EXIT.FAILED, diagnostics: [backupDiagnostic(`pg_restore failed (nothing was changed): ${result.stderr.trim().split('\n')[0]}`, 'Restore with a role that owns the objects (FELLOW_BACKUP_DATABASE_URL).')] }
-      return { data: { restored: target }, text: `${paint.green('Restored')} ${target}. Run \`fellow doctor\`.` }
     },
   },
 ]

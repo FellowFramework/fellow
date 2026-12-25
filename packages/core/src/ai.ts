@@ -5,7 +5,8 @@ import { getContext, hasPermission, runAsTenant, type Identity } from './context
 import { query as dbQuery, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { log, redact } from './logger'
-import { consumeQuota, defineQuota, recordQuotaUsage, type QuotaDefinition } from './quota'
+import { spend } from './operations'
+import { aiBudget, consumeQuota, defineQuota, quotaUsage, recordQuotaUsage, type QuotaDefinition } from './quota'
 import { toJsonSchema, validate, type Schema } from './validation'
 
 export interface AiUsage {
@@ -500,6 +501,33 @@ export function defineAgent(config: AiAgentConfig) {
     }
   }
 
+  const inTenant = <T>(tenantId: string, work: () => Promise<T>) => (getContext()?.tenantId === tenantId ? work() : runAsTenant(tenantId, work))
+
+  /** `operations.budget.ai` is read in each run: agents are defined before app.ts is loaded. */
+  const checkBudget = async (tenantId: string | null) => {
+    const budget = aiBudget()
+    if (!budget || !tenantId || !process.env.DATABASE_URL) return
+    const { used, limit, period } = await inTenant(tenantId, () => quotaUsage(budget))
+    if (used >= limit) throw new FellowError('quota.exceeded', `The AI budget of this tenant for ${period} is spent.`, { status: 429, details: { quota: budget.name, limit, period } })
+  }
+
+  let costUnknown = false
+  /** Charges what the providers say the run cost, whatever its end was. A paid answer is never lost because this failed. */
+  const chargeBudget = async (tenantId: string | null, usage: AiUsage, provider: AiProvider) => {
+    const budget = aiBudget()
+    if (!budget || !tenantId || !process.env.DATABASE_URL || usage.totalTokens === 0) return
+    if (usage.cost === undefined) {
+      if (!costUnknown) log.warn('ai.cost_unknown', { agent: config.id, provider: provider.name, model: provider.model, hint: 'The provider did not say what the run cost, so `operations.budget.ai` does not see it.' })
+      costUnknown = true
+      return
+    }
+    try {
+      await inTenant(tenantId, () => spend(budget, tenantId, Math.ceil(usage.cost! * 1_000_000)))
+    } catch (cause) {
+      log.warn('ai.budget_charge_failed', { agent: config.id, cost: usage.cost, error: cause instanceof Error ? cause.message : String(cause) })
+    }
+  }
+
   const auditedPrompt = (prompt: string) => ({
     promptChars: prompt.length,
     ...(config.auditPrompt && { promptPreview: (shouldRedact ? String(redact(prompt)) : prompt).slice(0, 120) }),
@@ -550,6 +578,7 @@ export function defineAgent(config: AiAgentConfig) {
 
       try {
         // Reserve estimated input tokens up front so an exhausted tenant never triggers an LLM call.
+        await checkBudget(tenantId)
         await checkQuota(tenantId, reserved, options)
 
         for (steps = 1; steps <= maxSteps; steps++) {
@@ -679,6 +708,7 @@ export function defineAgent(config: AiAgentConfig) {
         })
       } finally {
         await settleQuota(tenantId, reserved, usage, options)
+        await chargeBudget(tenantId, usage, lastProvider)
       }
     },
     async *stream(prompt: string, options: AiRunOptions = {}): AsyncIterable<AiStreamEvent> {
@@ -702,6 +732,7 @@ export function defineAgent(config: AiAgentConfig) {
       options.signal?.addEventListener('abort', onAbort, { once: true })
 
       try {
+        await checkBudget(tenantId)
         await checkQuota(tenantId, reserved, options)
         let lastError: unknown
         for (let i = 0; i < providers.length; i++) {
@@ -787,7 +818,9 @@ export function defineAgent(config: AiAgentConfig) {
       } finally {
         options.signal?.removeEventListener('abort', onAbort)
         // A stream cut short never reports its usage, but what was emitted was paid for.
-        await settleQuota(tenantId, reserved, usage.totalTokens === 0 && emittedText ? normalizeUsage(undefined, reserved, estimateTokens(emittedText)) : usage, options)
+        const paid = usage.totalTokens === 0 && emittedText ? normalizeUsage(undefined, reserved, estimateTokens(emittedText)) : usage
+        await settleQuota(tenantId, reserved, paid, options)
+        await chargeBudget(tenantId, paid, activeProvider)
       }
     },
   }

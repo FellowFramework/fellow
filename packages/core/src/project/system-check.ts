@@ -7,6 +7,7 @@ import type { Diagnostic } from '../diagnostics'
 import { durableConsumer, loadModuleListeners } from '../event'
 import type { Project } from './discovery'
 import { migrationStatus, orderedMigrations } from './migrations'
+import { operationsDiagnostics } from './operations'
 import { databaseSchemaReport, type DatabaseSchemaReport, type RlsPolicySchema } from './schema'
 import { columnsQuery, isSingleStatement, mainStatement, singleStatement, sqlWords, tablesIn } from './sql-shape'
 
@@ -117,6 +118,9 @@ export async function checkSystem(project: Project, code: SystemCode | null, rea
     const module = diagnostic.module ?? (diagnostic.file ? moduleOf(diagnostic.file) : undefined)
     report.diagnostics.push(module ? { ...diagnostic, module } : diagnostic)
   }
+  const operations = await operationsDiagnostics(project)
+  operations.diagnostics.forEach(add)
+  report.notVerified.push(...operations.notVerified)
   const usesDatabase = !!code?.queries.length || project.modules.some((module) => module.migrations.length + module.entities.length + module.jobs.length + module.workflows.length > 0)
   if (!usesDatabase) return report
   if (!code) report.notVerified.push({ rules: CODE_RULES, reason })

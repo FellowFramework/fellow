@@ -8,7 +8,7 @@ export const envSchema = z.object({
     .string()
     .min(1)
     .optional()
-    .describe('PostgreSQL connection URL that does not go through a pooler in transaction mode, used only to LISTEN. Default: DATABASE_URL.'),
+    .describe('PostgreSQL connection URL that does not go through a pooler in transaction mode, used to LISTEN and for the lock of `fellow backup --due`. Default: DATABASE_URL.'),
   FELLOW_SECRET: z
     .string()
     .min(32, 'FELLOW_SECRET must have at least 32 characters')
@@ -69,3 +69,6 @@ export function requireEnv<K extends keyof FellowEnv>(key: K): NonNullable<Fello
 export function resetEnv(): void {
   cached = undefined
 }
+
+/** Whether this process serves people: the ahead-of-time executable always does, the others say it in NODE_ENV. */
+export const isProduction = (): boolean => process.env.NODE_ENV === 'production' || process.env.FELLOW_ENV === 'production'

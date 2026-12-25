@@ -31,6 +31,20 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.5
+
+Nothing to change in the code.
+
+- **To have copies, alerts or a ceiling on AI,** declare `operations` in `app.ts` (`fellow docs operations`, "Operations in
+  app.ts"). Without it nothing changes.
+- **A cron that already calls `fellow backup`** can call `fellow backup --due`, which verifies each copy and deletes the old ones.
+  It starts its own count: what was made before is neither counted nor deleted.
+- **`fellow restore` uses the role of `DATABASE_URL`,** which has to be the one that runs `fellow migrate` and
+  owns the tables. After a restore made by an earlier version they belong to the role of the copies:
+  `reassign owned by records_backup to records;` gives them back.
+- **`fellow_workers` keeps the worker that stopped,** until another one starts. A query of yours that counts live workers
+  needs `stopped_at is null`.
+
 ## 1.0.0-beta.4
 
 Nothing to change in the code.

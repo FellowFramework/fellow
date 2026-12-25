@@ -1,6 +1,7 @@
 import type { BearerAuthenticator } from './auth'
 import type { KnowledgeOptions } from './knowledge'
 import type { OpenApiOptions } from './openapi'
+import { checkOperations, type Operations } from './operations-definition'
 import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
 import { setRedactKeys } from './logger'
@@ -111,6 +112,12 @@ export interface AppDefinition {
    * deployments that run `fellow retention:run` on their own schedule. See `fellow docs operations`.
    */
   retention?: false | { hour?: number }
+  /**
+   * What the application asks of whoever keeps it running: copies of the database (`fellow backup --due`), alerts by
+   * e-mail (`fellow work`) and a ceiling on the cost of AI. `fellow ops:sheet` writes it down. *Preview.* See
+   * `fellow docs operations`.
+   */
+  operations?: Operations
   /** HTTP server of the web process. See `fellow docs deployment`. */
   server?: ServerOptions
   /** Called for every unexpected (5xx) error, after it was logged. */
@@ -216,6 +223,10 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
   }
   if (definition.trailingSlash !== undefined && definition.trailingSlash !== 'ignore' && definition.trailingSlash !== 'strip' && definition.trailingSlash !== 'add') {
     throw new Error(`Fellow: trailingSlash in app.ts must be 'ignore', 'strip' or 'add', got ${String(definition.trailingSlash)}.`)
+  }
+  if (definition.operations !== undefined) {
+    const problems = checkOperations(definition.operations)
+    if (problems.length > 0) throw new Error(`Fellow: app.ts declares operations that cannot be followed. ${problems.join('. ')}.`)
   }
   const idleTimeout = definition.server?.idleTimeout
   if (idleTimeout !== undefined && idleTimeout !== 0 && (!Number.isInteger(idleTimeout) || idleTimeout < 10 || idleTimeout > 255)) {

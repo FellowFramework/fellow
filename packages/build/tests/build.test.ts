@@ -567,7 +567,10 @@ test('the production server outlasts Bun\'s idle limit when asked, and on SIGTER
     const response = await slow
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ ok: true })
+    const answered = performance.now()
     expect(await server.exited).toBe(0)
+    // With nothing left to wait for, it ends: a timer that nobody cleared would hold it.
+    expect(performance.now() - answered).toBeLessThan(900)
   } finally {
     server?.kill('SIGKILL')
     rmSync(root, { recursive: true, force: true })

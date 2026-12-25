@@ -108,7 +108,10 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-JOB-003 | warning | Workflow in progress at a version no file defines, or whose input the contract now refuses (*Preview*) |
 | FW-DIAG-001 | error | `fellow diagnose` found nothing for the id given |
 | FW-BACKUP-001 | error | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure) |
-| FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read |
+| FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read; or a copy `fellow backup --due` recorded is no longer where it was left |
+| FW-OPS-001 | error | `operations` in `app.ts` cannot be followed, and the application does not start with it (*Preview*) |
+| FW-OPS-002 | warning | `operations.alerts` is declared and nothing in the project configures notifications (*Preview*) |
+| FW-OPS-003 | warning | `operations.backup` is declared and `.env.example` does not name `FELLOW_BACKUP_DATABASE_URL` (*Preview*) |
 | FW-REG-001 | error | Module from a registry needs a dependency that is not installed (or not at a compatible version) |
 | FW-REG-002 | error | Downloaded package does not match the integrity recorded in the registry index, or its manifest does not match the entry |
 | FW-REG-003 | warning/error | Installed module is outdated, yanked or cannot be checked against its registry |
@@ -164,3 +167,5 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
 - **FW-SQL-003 and FW-ENTITY-003** are explained in `fellow docs database`.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
+- **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without
+  running its `boot`. If it does not load here, the three are listed as not verified.

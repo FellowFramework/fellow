@@ -67,6 +67,9 @@ People look for rows by a name or a title: run `make:search <module>.<entity> --
 Slow or external work goes to a job (`make:job --work delivery|collection|once`, `dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
 with every side effect inside `ctx.step`. Handlers run at least once: make them idempotent. Read `bun fellow docs operations`.
 
+Backup, alerts when something stops and the monthly ceiling on AI are `operations` in `app.ts`, not code of yours. Changing
+them needs a human approval (`bun fellow docs operations`).
+
 Before changing something other code uses, ask the compiler instead of reading files: `bun fellow inspect <file> --refs --json`
 gives the resolved type of every export, the shapes a route accepts and returns, and each place it is used. Over MCP,
 `fellow_types` with `proposed` checks an edit before it is written and names what it would break elsewhere.

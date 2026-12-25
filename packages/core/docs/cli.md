@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 114 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 115 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -806,7 +806,7 @@ fellow work [--queue default,mail] [--concurrency 4] [--once] [--no-scheduler]
 - `--queue <value>` — Comma-separated queues. Default: default.
 - `--concurrency <value>` — Jobs run at the same time. Default: 4.
 - `--once` — Process what is ready, then exit (cron jobs, tests, CI).
-- `--no-scheduler` — Do not run cron schedules or the daily retention in this worker.
+- `--no-scheduler` — Do not run cron schedules, the daily retention or the alerts of `operations` in this worker.
 
 ### `fellow queue:status`
 
@@ -913,6 +913,16 @@ Explain a failure from a request id, error fingerprint, job id or workflow id: w
 fellow diagnose <request-id|fingerprint|job-id|workflow-id>
 ```
 
+### `fellow ops:sheet`
+
+Write the operations sheet: what runs, backup, alerts, cost, data that is deleted and isolation, declared in app.ts and seen in the database.
+
+```bash
+fellow ops:sheet [--language en|pt-BR] > operations.md
+```
+
+- `--language <value>` — Language of the text: en or pt-BR. Default: en. `--json` has the same data without text.
+
 ### `fellow ops:queries`
 
 List active non-idle PostgreSQL queries in the current database.
@@ -934,13 +944,14 @@ fellow ops:cancel <pid>
 
 ### `fellow backup`
 
-Back up the database with pg_dump (custom format) and write a manifest with its SHA-256.
+Back up the database with pg_dump (custom format) and write a manifest with its SHA-256. With --due, follow `operations.backup` of app.ts.
 
 ```bash
-fellow backup [--out backups] [--schema-only]
+fellow backup [--out backups] [--due | --schema-only]
 ```
 
 - `--out <value>` — Output directory. Default: backups.
+- `--due` — Make a copy only if the last one is older than `every`, verify it, record it and delete the ones made with --due more than `keep` ago. For the server's cron.
 - `--schema-only` — Schema without data (works with the application role).
 
 ### `fellow backup:verify`

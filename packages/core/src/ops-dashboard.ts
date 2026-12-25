@@ -10,6 +10,8 @@ import { log } from './logger'
 import { getMetricsSnapshot, type MetricSummary, type MetricsSnapshot } from './metrics'
 import { clientIp } from './middleware'
 import { escapeHtml } from './page'
+import { operationsState, type OperationsState } from './operations'
+import type { Operations } from './operations-definition'
 import { cancelJob, listJobs, queueStats, retryJob, type QueueStats } from './queue'
 import { getApp } from './registry'
 import { listSchedules } from './schedule'
@@ -62,6 +64,8 @@ export interface OpsDashboardSnapshot {
   auditChain: AuditVerification | null
   activeQueries: ActiveQuery[]
   aiRuns: { count: number; tokens: number } | null
+  /** `operations` of app.ts, and what the database shows of it. Null when it is not declared. */
+  operations?: { declared: Operations; state: OperationsState | null } | null
 }
 
 export interface ActiveQuery {
@@ -163,6 +167,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
   }))
   const registeredModules = getApp().modules.map((m) => ({ id: m.id, version: m.version, status: 'registered' }))
   const metrics = getMetricsSnapshot()
+  const declared = getApp().operations
 
   if (!process.env.DATABASE_URL) {
     return {
@@ -183,6 +188,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
       auditChain: null,
       activeQueries: [],
       aiRuns: null,
+      operations: declared ? { declared, state: null } : null,
     }
   }
 
@@ -196,6 +202,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
   let auditChain: AuditVerification | null = null
   let activeQueries: ActiveQuery[] = []
   let aiRuns: OpsDashboardSnapshot['aiRuns'] = null
+  let operations: OpsDashboardSnapshot['operations'] = declared ? { declared, state: null } : null
 
   if (health.ok) {
     try {
@@ -251,6 +258,11 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
         if (aiRow) aiRuns = { count: aiRow.count, tokens: Number(aiRow.tokens) }
       } catch {}
     }
+    if (declared) {
+      try {
+        operations = { declared, state: await operationsState(declared) }
+      } catch {}
+    }
     try {
       activeQueries = await listActiveQueries({ minMs: 0, limit: 20 })
     } catch {}
@@ -282,6 +294,7 @@ export async function collectOpsSnapshot(identity: Identity, hours = 24): Promis
     auditChain,
     activeQueries,
     aiRuns,
+    operations,
   }
 }
 
@@ -306,6 +319,36 @@ export function renderSparklineSvg(values: number[], label: string): string {
           })
           .join(' ')
   return `<svg class="spark" viewBox="0 0 120 28" role="img" aria-label="${safeLabel}"><title>${safeLabel}</title><polyline fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round" points="${points}"/></svg>`
+}
+
+/** What `operations` declares in app.ts, beside what the database shows of it. */
+function renderOperations({ operations, generatedAt }: OpsDashboardSnapshot): string {
+  if (!operations) return ''
+  const { declared, state } = operations
+  const at = (date: Date) => `${new Date(date).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  const row = (name: string, asked: string, seen: string) => `<tr><td>${name}</td><td>${escapeHtml(asked)}</td><td>${seen}</td></tr>`
+  const unread = '<span class="dim">not read</span>'
+  const backup = () => {
+    if (!state?.backup) return unread
+    const { last, kept, attempt, lateAt } = state.backup
+    const late = new Date(lateAt) < new Date(generatedAt)
+    return `<span class="badge ${late ? 'err' : last ? 'ok' : 'warn'}">${last ? at(last.startedAt) : 'no verified copy'}</span> ${kept} kept${attempt?.error ? ` · last attempt failed: ${escapeHtml(attempt.error)}` : ''}`
+  }
+  const when: NonNullable<Operations['alerts']>['when'] = declared.alerts?.when ?? {}
+  const conditions = [
+    ...(when.backupOlderThan ? [`backup older than ${when.backupOlderThan}`] : []),
+    ...(when.queueWaiting ? [`job waiting for ${when.queueWaiting}`] : []),
+    ...(when.errorRate ? [`${Number((when.errorRate * 100).toFixed(1))}% of requests failing`] : []),
+  ]
+  return `<section class="card">
+    <h2>Backup, Alerts &amp; Cost</h2>
+    <table><thead><tr><th></th><th>Declared in app.ts</th><th>Seen</th></tr></thead><tbody>
+    ${declared.backup ? row('Backup', `every ${declared.backup.every}, kept for ${declared.backup.keep}`, backup()) : ''}
+    ${declared.alerts ? row('Alerts', `${conditions.join(', ')} → ${declared.alerts.to.join(', ')}`, state ? state.alerts.map((alert) => `<span class="badge err">${escapeHtml(alert.title)}</span> since ${at(alert.startedAt)}, last seen ${at(alert.seenAt)}${alert.notifiedAt ? '' : ' · nobody was told yet'}`).join('<br>') || '<span class="badge ok">none open</span>' : unread) : ''}
+    ${declared.budget?.ai ? row('AI', `US$ ${declared.budget.ai.perTenantMonthlyUsd} per tenant and month`, 'enforced before each run') : ''}
+    </tbody></table>
+  </section>
+`
 }
 
 /** Renders the self-contained Operations Dashboard HTML with inline SVG sparklines, CSP nonce script, SSE live updates and CSRF-protected actions. */
@@ -408,6 +451,7 @@ a{color:inherit}
     ${metricCard('Outbound HTTP', s.metrics.outbound)}
   </section>
 
+  ${renderOperations(s)}
   <section class="card">
     <h2>Active Database Queries</h2>
     ${table(

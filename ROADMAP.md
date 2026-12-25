@@ -32,7 +32,7 @@ One release each, as previews. What does not fit before the release candidate mo
 - **`fellow check` reads the whole system** (in `beta.2`)**:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
 - **Contracts proven by generated cases** (in `beta.3`)**:** property-based tests derived from the contracts each route already declares.
 - **Declared intent** (in `beta.4`)**:** a module says that an entity is searchable or what kind of work a job does, and Fellow chooses the index and the retries. A declared cache was written too and moves to 1.1 ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md) says why).
-- **Operations next to the application:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
+- **Operations next to the application** (in `beta.5`)**:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
 
 ---
 
@@ -44,7 +44,7 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 - **Front ends:** First-class **Vue 3** (`@fellowframework/vue`), **React 19** (`@fellowframework/react`) with opt-in SSR hydration, and **Astro** (`@fellowframework/astro`), plus `<fellow-ask>` (`@fellowframework/ask`) with WebMCP and HTTP `/mcp`.
 - **Multi-tenant security:** Forced PostgreSQL 19 RLS, tenant registry, `apiKeyBearer` service keys, `jwksBearer` & hardened `userinfoBearer` (negative cache + per-IP failure caps), pre-auth IP rate limiting, CHIPS `SameSite=None; Partitioned` sessions, CSP `frame-ancestors`, hash-chained audit log, quotas, feature flags, retention, `safeFetch`, cross-tenant `checkIsolation`, and `checkContracts` with drawn values.
 - **Operations & modules:** Transactional PostgreSQL queues, outbox events, durable workflows with compensations, per-tenant cron, SSE channels, Web Operations Dashboard (`/__fellow/ops`), backups/restore with human approval, per-tenant module activation, entitlements, and Ed25519-signed module registries.
-- **Agent-native engineering:** 65 Architecture Validator rules (`FW-*`), 5-layer `.agents/` & `.claude/` customization with deterministic hooks (`fellow hook`), 11-language + 1-hop AST `fellow context --pack`, optional hybrid semantic context search (`fellow context --semantic`, opt-in embeddings with lexical fallback) and pgvector `vectorSearch()` under forced RLS, Task Planner + Evidence Reports, interactive `[y/N]` human approvals, native `bun check` + TS 7.1 `contentMappers`, `fellow schema`, `fellow dev:status`, and 24 compact-JSON MCP tools.
+- **Agent-native engineering:** 68 Architecture Validator rules (`FW-*`), 5-layer `.agents/` & `.claude/` customization with deterministic hooks (`fellow hook`), 11-language + 1-hop AST `fellow context --pack`, optional hybrid semantic context search (`fellow context --semantic`, opt-in embeddings with lexical fallback) and pgvector `vectorSearch()` under forced RLS, Task Planner + Evidence Reports, interactive `[y/N]` human approvals, native `bun check` + TS 7.1 `contentMappers`, `fellow schema`, `fellow dev:status`, and 24 compact-JSON MCP tools.
 
 ---
 

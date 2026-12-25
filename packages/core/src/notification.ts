@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import { getContext } from './context'
 import { FellowError, errors } from './errors'
 import { sql } from './db'
+import { isProduction } from './config'
 
 export interface Recipient {
   /** Identity subject the notification belongs to. */
@@ -229,7 +230,8 @@ export interface NotifyResult {
   skipped?: 'no_address'
 }
 
-const isProduction = () => process.env.NODE_ENV === 'production' || process.env.FELLOW_ENV === 'production'
+/** Whether the application set this channel. One it did not set writes to the log, or fails in production. */
+export const channelConfigured = (name: ChannelName): boolean => channels[name] !== undefined
 
 function channelFor(name: ChannelName): Channel {
   const configured = channels[name]

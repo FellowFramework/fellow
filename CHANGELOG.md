@@ -3,6 +3,30 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.5 (unreleased)
+
+Backup, alerts and cost are declared in `app.ts` and compared with what happens ([ADR 0053](packages/core/docs/adr/0053-operations-declared-beside-the-application.md)). Everything new here is *Preview*.
+
+### Added
+
+- **`operations` in `defineApp`:** how often the database is copied and for how long the copies are kept, who is told when something stops, and how much AI may cost each tenant in a month. The boot refuses a declaration that cannot be followed.
+- **`fellow backup --due`** makes a copy when the declaration says it is time, reads it from beginning to end, checks that it is of this database and of now, records it, and deletes the ones it made that are past their time. The server's cron calls it as often as it likes.
+- **Alerts by e-mail from `fellow work`,** in production: no recent verified copy, a job that waits too long, too many requests failing. One message per episode and address. A mail server that does not answer holds neither the queue nor the worker.
+- **A monthly ceiling on the cost of AI** by tenant, counted from what the providers report. Past it, new runs answer 429 before the provider is called.
+- **`fellow ops:sheet`** writes the operations sheet, in English or Brazilian Portuguese: what runs, what is copied, who is told, what is deleted and what is isolated, declared beside seen. The dashboard has the same comparison.
+- **`fellow doctor` fails in production** when the copy is late, or when the alerts would reach nobody.
+- **FW-OPS-001, FW-OPS-002 and FW-OPS-003:** a declaration that cannot be followed, alerts that nothing sends, a backup whose credential nobody is told to set.
+- **`worker.silentSeconds` in `/__fellow/ready`:** how long ago a worker last gave a sign of life, for the monitor outside.
+
+### Changed
+
+- **A worker that stops leaves its row** in `fellow_workers`, with the time it stopped, until another one starts, and so does `fellow work --once`. It was deleted at once, so nobody could tell when the last one had left.
+
+### Fixed
+
+- **`fellow restore` gives the tables back to the application.** They came back owned by the role of `FELLOW_BACKUP_DATABASE_URL`, and the application could not read them. It restores with the role of `DATABASE_URL`, and leaves the extensions that are installed, with their tables, as they are: dropping PostGIS or `vector` takes the administrator who installed it.
+- **`fellow backup` and `fellow restore` no longer put the password of the database in the arguments** of `pg_dump` and `pg_restore`, which every user of the machine could read while they ran.
+
 ## 1.0.0-beta.4 (2026-12-25)
 
 A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md)). Everything new here is *Preview*.

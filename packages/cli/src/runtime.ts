@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 
 /** Stable exit codes. Automation may rely on them. */
@@ -170,4 +172,13 @@ export function renderDiagnostics(diagnostics: Diagnostic[]): string {
   const errors = diagnostics.filter((d) => d.severity === 'error').length
   const warnings = diagnostics.filter((d) => d.severity === 'warning').length
   return `${lines.join('\n')}\n\n${errors} error(s), ${warnings} warning(s)`
+}
+
+/** The name in package.json: what tells one system from another in a mailbox and on paper. */
+export function applicationName(root: string): string {
+  try {
+    return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).name || basename(root)
+  } catch {
+    return basename(root)
+  }
 }

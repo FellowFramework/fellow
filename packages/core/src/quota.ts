@@ -1,6 +1,7 @@
 import { getContext } from './context'
 import { sql, transaction } from './db'
 import { FellowError } from './errors'
+import { getApp } from './registry'
 import { getTenant } from './tenants'
 
 export interface QuotaDefinition {
@@ -20,8 +21,15 @@ export function defineQuota(definition: QuotaDefinition): QuotaDefinition {
   return definition
 }
 
+/** `operations.budget.ai` as a quota. It counts in millionths of a dollar, because one run costs a fraction of a cent. */
+export function aiBudget(): QuotaDefinition | null {
+  const usd = getApp().operations?.budget?.ai?.perTenantMonthlyUsd
+  return usd === undefined ? null : { name: 'ai.cost.microusd', description: 'Cost of AI runs, in millionths of a US dollar (`operations.budget.ai`).', limit: Math.round(usd * 1_000_000), period: 'month' }
+}
+
 export function listQuotaDefinitions(): QuotaDefinition[] {
-  return [...definitions.values()].sort((a, b) => a.name.localeCompare(b.name))
+  const budget = aiBudget()
+  return [...definitions.values(), ...(budget ? [budget] : [])].sort((a, b) => a.name.localeCompare(b.name))
 }
 
 function periodKey(period: QuotaDefinition['period'], now = new Date()): string {
@@ -79,10 +87,17 @@ export async function consumeQuota(quota: QuotaDefinition, amount = 1): Promise<
  * Nothing is refused here; the next `consumeQuota` is, once the count is over the limit.
  */
 export async function recordQuotaUsage(quota: QuotaDefinition, amount: number): Promise<void> {
+  await addQuotaUsage(quota, amount)
+}
+
+/** `recordQuotaUsage`, with the total after it: of the calls that ran together, one sees the limit being passed. */
+export async function addQuotaUsage(quota: QuotaDefinition, amount: number): Promise<number> {
   const tenantId = tenantOf()
-  await sql`
+  const [row] = await sql<{ used: string }>`
     insert into fellow_quota_usage (tenant_id, quota, period, used) values (${tenantId}, ${quota.name}, ${periodKey(quota.period)}, ${amount})
-    on conflict (tenant_id, quota, period) do update set used = fellow_quota_usage.used + ${amount}, updated_at = now()`
+    on conflict (tenant_id, quota, period) do update set used = fellow_quota_usage.used + ${amount}, updated_at = now()
+    returning used`
+  return Number(row!.used)
 }
 
 /** Gives units back (e.g. a stored document was deleted, for `total` quotas). */

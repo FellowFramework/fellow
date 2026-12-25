@@ -146,6 +146,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'schedule:list',
       'errors',
       'diagnose',
+      'ops:sheet',
       'ops:queries',
       'ops:cancel',
       'backup',

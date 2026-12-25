@@ -3,7 +3,7 @@ import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { CLIENT_TYPES_FILE, buildIntelligence, buildKnowledge, buildOpenApi, checkSystem, databaseSchemaReport, detectStackFromRoot, generateClientTypes, loadProject, migrate, migrationStatus, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
@@ -69,6 +69,47 @@ function systemSummary({ queries, rows, withoutTenant, waiting, isolated, notVer
     ...notVerified.map(({ rules, reason }) => `${rules.join(', ')}, because ${reason}`),
   ]
   return [...(covered.length ? [`Checked as a system: ${covered.join(', ')}.`] : []), ...left.map((item) => `Not verified: ${item}.`)]
+}
+
+type Check = { name: string; status: 'ok' | 'warn' | 'fail'; message: string; suggestion?: string; environment?: boolean }
+
+/**
+ * `operations` of app.ts against this installation: a copy that is late, and alerts that nobody would get. They are
+ * failures in production only: a developer's database has no copies.
+ */
+async function operationsChecks(root: string): Promise<Check[]> {
+  const failure = isProduction() ? 'fail' : 'warn'
+  const { operations, problems, error } = await declaredOperations(root)
+  if (error) return [{ name: 'operations', status: 'warn', message: `app.ts could not be loaded (${error}), so backup and alerts were not looked at.`, suggestion: 'Run `fellow check`.' }]
+  if (problems.length > 0) return [{ name: 'operations', status: 'fail', message: problems.join('; '), suggestion: 'Fix `operations` in app.ts: the application does not start with it.' }]
+  if (!operations) return []
+  const checks: Check[] = []
+  const state = await operationsState(operations)
+  const at = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+  if (state.backup) {
+    const { last, kept, attempt, lateAt } = state.backup
+    const message = `${last ? `The newest verified copy is from ${at(last.startedAt)} (${kept} kept).` : 'There is no verified copy.'}${attempt?.error ? ` The last attempt, at ${at(attempt.startedAt)}, failed: ${attempt.error}` : ''}`
+    const suggestion = 'Run `fellow backup --due` where the copies are made: the cron of the server should call it.'
+    checks.push(
+      Date.now() > lateAt.getTime()
+        ? { name: 'backup', status: failure, message, suggestion }
+        : last && !attempt?.error
+          ? { name: 'backup', status: 'ok', message }
+          : { name: 'backup', status: 'warn', message, suggestion },
+    )
+  }
+  if (operations.alerts) {
+    // The channel is set by the boot, which may depend on variables that only this environment has.
+    const problem = await bootProject(root).then(() => (channelConfigured('mail') ? null : 'the mail channel is not configured'), (cause: Error) => `the application did not boot here (${cause.message})`)
+    checks.push(
+      problem
+        ? { name: 'alerts', status: failure, message: `Alerts for ${operations.alerts.to.join(', ')} would not be sent: ${problem}.`, suggestion: 'Call `configureNotifications({ mail: smtpChannel({ url, from }) })` in the boot of app.ts, with its variables set here.', environment: true }
+        : state.alerts.length > 0
+          ? { name: 'alerts', status: 'warn', message: `${state.alerts.length} open: ${state.alerts.map((alert) => `${alert.title} (last seen ${at(alert.seenAt)}${alert.notifiedAt ? '' : ', nobody was told yet'})`).join('; ')}.` }
+          : { name: 'alerts', status: 'ok', message: isProduction() ? `None open; sent to ${operations.alerts.to.join(', ')}.` : 'Off: they are sent in production only (NODE_ENV).' },
+    )
+  }
+  return checks
 }
 
 export type TypeChecker = 'tsc' | 'bun'
@@ -241,7 +282,6 @@ export const projectCommands: Command[] = [
     summary: 'Diagnose the environment: runtime, configuration, database, migrations and modules.',
     usage: 'fellow doctor',
     async run(context) {
-      type Check = { name: string; status: 'ok' | 'warn' | 'fail'; message: string; suggestion?: string; environment?: boolean }
       const checks: Check[] = []
       checks.push(
         bunIsSupported(Bun.version)
@@ -405,8 +445,9 @@ export const projectCommands: Command[] = [
               if (overdue && overdue.n > 0) checks.push({ name: 'workflows', status: 'warn', message: `${overdue.n} workflow(s) past their wake-up time.`, suggestion: 'Make sure a worker runs (`fellow work`): it resumes overdue workflows.' })
               const errors = await listErrorGroups({ sinceHours: 24, limit: 500 })
               if (errors.length > 0) checks.push({ name: 'errors', status: 'warn', message: `${errors.length} error group(s) in the last 24 hours (${errors.reduce((sum, group) => sum + group.count, 0)} occurrence(s)).`, suggestion: 'Run `fellow errors` and `fellow diagnose <fingerprint>`.' })
+              checks.push(...(await operationsChecks(context.root)))
             } catch {
-              // Operations tables arrive with migration 0008; the migrations check already reports pending ones.
+              // Operations tables arrive with migrations 0008 and 0012; the migrations check already reports pending ones.
             }
           }
           await closeDb()
@@ -545,7 +586,8 @@ export const projectCommands: Command[] = [
         throw new UsageError(`Unknown module "${only}". Modules: ${project.modules.map((module) => module.id).join(', ') || 'none'}.`)
       }
       const { code, reason } = await systemCode(project)
-      const intel = { ...buildIntelligence(project), system: code && systemMap(project, code), ...(!code && { systemNotRead: reason }) }
+      const { operations } = await declaredOperations(context.root)
+      const intel = { ...buildIntelligence(project), ...(operations && { operations }), system: code && systemMap(project, code), ...(!code && { systemNotRead: reason }) }
       if (context.flags.write) {
         mkdirSync(join(context.root, '.fellow'), { recursive: true })
         writeFileSync(join(context.root, '.fellow', 'intelligence.json'), `${JSON.stringify(intel, null, 2)}\n`)

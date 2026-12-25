@@ -69,6 +69,16 @@ add a line for any other directory your modules import from.
 
 If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
+`fellow backup` and `fellow restore` call `pg_dump` and `pg_restore`, which the Bun image does not have. Add them to the runtime
+stage, in the major version of your server: `pg_dump` refuses a server newer than itself, and `pg_restore` from 17 on does
+not restore into a server before 17. Debian's own package may be of another version.
+
+```dockerfile
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
+  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
+  && apt-get install -y --no-install-recommends postgresql-client-19 && rm -rf /var/lib/apt/lists/*
+```
+
 Run migrations once per release before switching traffic (for example `bun fellow migrate` in a pre-deploy hook or one-off container) and start `bun fellow work` as a separate container from the same image when using background jobs, workflows or schedules.
 
 Because the same release image runs both web (`./.output/aot/my-app`) and worker (`bun fellow work`, which does not listen on port 3000), configure HTTP health checks (`/__fellow/health` and `/__fellow/ready`) on the **web** service in your orchestrator (Docker Compose, Swarm, CapRover or Kubernetes) instead of baking an HTTP `HEALTHCHECK` into the shared `Dockerfile`—otherwise worker containers will be marked `unhealthy` and restarted in a loop (if you bake a `HEALTHCHECK` into a web-only image, pass `--no-healthcheck` when running `bun fellow work`).
@@ -134,7 +144,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes, in every process | Disables development tokens and verbose errors, and keeps undelivered messages out of the log. The ahead-of-time executable assumes it; `fellow work` runs from source and does not |
-| `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used only to listen for notifications (real-time channels between processes, immediate start of jobs) |
+| `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, used to listen for notifications (real-time channels between processes, immediate start of jobs) and to hold the lock of `fellow backup --due` |
 | `REDIS_URL` | with Redis, Valkey or KiviDB | Used by `FELLOW_CACHE=redis` and `FELLOW_BROADCAST=redis` |
 | `SERVER_SHUTDOWN_TIMEOUT` | no | Seconds the web process waits for open requests on shutdown (default 5) |
 | `FELLOW_CACHE=postgres` | several web instances | Cache, rate limits and single sign-on attempts shared through your database (the default, `memory`, is per process: a login that starts in one and returns to another fails). `redis` uses a server that speaks that protocol (Redis, Valkey, KiviDB) instead |
@@ -145,7 +155,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | `FELLOW_ZOD_COMPILE=0` | optional | Use Zod's runtime parser instead of the compiled fast path (diagnosis only; results are the same) |
 | `FELLOW_SLOW_QUERY_MS` | optional | Slow query threshold (default 500) |
 | `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows (default 30 days) and audit entries (off unless set), applied daily by `fellow work` |
-| `FELLOW_BACKUP_DATABASE_URL` | for backups | Separate `BYPASSRLS` role used only by `fellow backup` / `fellow restore` |
+| `FELLOW_BACKUP_DATABASE_URL` | for backups | Separate `BYPASSRLS` role used only by `fellow backup`. Set it where that runs, never in the web process or in `fellow work` |
 | `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` | optional | OpenTelemetry export (see `fellow docs operations`) |
 
 ## Checklist
@@ -162,4 +172,6 @@ Pages get no long-lived cache header, so a deploy shows at once.
 4. HSTS and a Content-Security-Policy (`fellow docs routes`, "HSTS and Content-Security-Policy"): Fellow does not send them by default.
 5. Health checks: liveness `/__fellow/health`, readiness `/__fellow/ready`, and (if enabled via `opsDashboard: true`) the auth-protected Web Operations Dashboard at `/__fellow/ops` and `/__fellow/ops.json`.
 6. At least one `fellow work` process; `fellow queue:status` shows live workers.
-7. Scheduled `fellow backup` with `fellow backup:verify`. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.
+7. `operations` in `app.ts`, the server's cron calling `fellow backup --due`, and a monitor outside the machine on
+   `/__fellow/ready` (`fellow docs operations`, "Operations in app.ts"). `fellow ops:sheet` writes down what is running.
+8. Retention runs daily in `fellow work` (from 03:00 UTC; `retention` in `app.ts`); check `fellow schedule:list` shows `fellow.retention`, or set `retention: false` and schedule `fellow retention:run` yourself.

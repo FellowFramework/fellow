@@ -1,5 +1,6 @@
 import { getCacheStore } from './cache'
 import { dbHealth } from './db'
+import { workerSilence } from './operations'
 import { getApp } from './registry'
 
 export interface ReadinessCheck {
@@ -41,9 +42,12 @@ export async function readinessChecks(): Promise<ReadinessCheck[]> {
 export async function readinessHandler(): Promise<Response> {
   const checks = await readinessChecks()
   const ok = checks.every((check) => check.ok)
+  // A worker that stopped does not take the web process out of rotation: whoever watches from outside reads how long it
+  // has been silent. It is also who sends the alerts, so nobody inside can tell.
+  const silentSeconds = checks[0]!.ok ? await workerSilence().catch(() => null) : null
   // Error texts stay out of the public answer; operators read them with `fellow doctor`.
   return Response.json(
-    { ok, checks: checks.map(({ name, ok, latencyMs }) => ({ name, ok, latencyMs })) },
+    { ok, checks: checks.map(({ name, ok, latencyMs }) => ({ name, ok, latencyMs })), worker: { silentSeconds } },
     { status: ok ? 200 : 503, headers: { 'cache-control': 'no-store' } },
   )
 }

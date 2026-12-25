@@ -3,6 +3,7 @@ import { closeCache } from './cache'
 import { closeDb } from './db'
 import { setDraining } from './health'
 import { log } from './logger'
+import { flushRequests } from './operations'
 import { getApp } from './registry'
 
 /** The request as srvx (the server under Nitro) passes it on Bun. */
@@ -22,6 +23,9 @@ export function beginShutdown(): void {
 
 /** Nitro `close` hook: no request is left, or the deadline passed. A failure to close is logged, never thrown. */
 export async function finishShutdown(): Promise<void> {
+  let late: Timer | undefined
+  await Promise.race([flushRequests(), new Promise((resolve) => (late = setTimeout(resolve, 1000)))])
+  clearTimeout(late) // It would hold the process until it fired.
   const closing = { database: closeDb({ timeout: 1 }), cache: closeCache(), broadcast: closeBroadcast() }
   await Promise.all(
     Object.entries(closing).map(([name, promise]) =>

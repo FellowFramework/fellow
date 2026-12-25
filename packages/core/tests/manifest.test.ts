@@ -17,7 +17,7 @@ test('FELLOW_MANIFEST stays in sync with core version, packages, requirements an
     .sort()
   expect(FELLOW_MANIFEST.packages.map((entry) => entry.name).sort()).toEqual(actualPackages)
 
-  const validatorFiles = ['validator.ts', 'code-shape.ts', 'system-check.ts'].map((file) => readFileSync(join(packagesDir, 'core/src/project', file), 'utf8')).join('\n')
+  const validatorFiles = ['validator.ts', 'code-shape.ts', 'system-check.ts', 'operations.ts'].map((file) => readFileSync(join(packagesDir, 'core/src/project', file), 'utf8')).join('\n')
   const ruleIds = new Set([...validatorFiles.matchAll(/id:\s*'(FW-[A-Z]+-\d{3})'/g)].map((match) => match[1]!))
   expect(FELLOW_MANIFEST.validator.rules).toBe(ruleIds.size)
 })

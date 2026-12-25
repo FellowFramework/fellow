@@ -435,6 +435,12 @@ describe('assisted fixes and approvals', () => {
       const appKeyChange = requiredApprovals(scratch, 'T-app-login', { created: [], modified: ['app.ts'], deleted: [] }, [], { baselineAppKeys })
       expect(appKeyChange).toHaveLength(1)
       expect(appKeyChange[0]!.why).toContain('app.ts changed (loginPath, ssr)')
+      // Who is told, how long copies are kept and what may be spent are decisions of a person too.
+      const declared = (keep: string) => writeFileSync(join(scratch, 'app.ts'), `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: false, operations: { backup: { every: '24h', keep: '${keep}' } } })\n`)
+      declared('30d')
+      const declaredKeys = hashDefineAppKeys(scratch)!
+      declared('2d')
+      expect(requiredApprovals(scratch, 'T-app-operations', { created: [], modified: ['app.ts'], deleted: [] }, [], { baselineAppKeys: declaredKeys })).toMatchObject([{ action: 'auth.change', why: expect.stringContaining('app.ts changed (operations)') }])
 
       // 7. Tasks already in awaiting-approval keep their frozen evidence approvals when later tasks edit auth files.
       const frozenTask = join(scratch, '.fellow/tasks/0001-frozen')

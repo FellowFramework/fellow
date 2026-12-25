@@ -206,9 +206,10 @@ and anything whose signal was lost, so a pooler that drops notifications only co
 
 The worker boots the application (manifests, `app.ts`, listeners, jobs, workflows, schedules, channels), records a
 heartbeat in `fellow_workers`, runs the scheduler once a minute, queues the daily retention job (see
-[Retention](#retention)) and reschedules workflows whose wake-up job was lost. `--no-scheduler` turns off both the
-cron schedules and the retention in that worker. `SIGTERM` stops claiming, waits for running jobs and exits. Deploy web and worker processes from the same
-release: a delivery for a listener the worker does not have fails with a clear error.
+[Retention](#retention)), sends the alerts the application declares (see [Operations in app.ts](#operations-in-appts))
+and reschedules workflows whose wake-up job was lost. `--no-scheduler` turns off the cron schedules, the retention and the
+alerts in that worker. `SIGTERM` stops claiming, waits for running jobs and exits. Deploy web and worker processes from the
+same release: a delivery for a listener the worker does not have fails with a clear error.
 
 ## Idempotent routes
 
@@ -291,6 +292,11 @@ process that publishes get it directly. Each process with subscribers keeps one 
 | `GET /__fellow/health` | Liveness: the process answers. Never touches dependencies. |
 | `GET /__fellow/ready` | Readiness: database (with a role subject to RLS) and cache answer. 503 while draining. |
 
+`/__fellow/ready` also has `worker.silentSeconds`: the time since a worker last gave a sign of life, or `null` if none ever
+did. `fellow work` gives one every 15 seconds, and `fellow work --once` when it ends. It never makes the answer a 503, because
+the web process works without it. Have the monitor outside look at the number, with a limit above the interval of your cron if
+you use `--once`: a stopped worker cannot send the alert about itself.
+
 On `SIGTERM` the web process stops listening at once, so a new connection is refused instead of reaching a 503: take the
 instance out of rotation before the signal (see [Shutdown](deployment.md#shutdown)). To fail readiness earlier, from
 your own code, call `setDraining()`.
@@ -331,7 +337,7 @@ fellow diagnose <id>            # request id, fingerprint, job id or workflow id
 `fellow diagnose` gathers the error group, the jobs, events and audit entries of the same request, the workflow
 history, the file and line that raised the error, the most relevant project code, known causes for the error
 signature and the next steps. `fellow doctor` also reports ready jobs with no live worker, dead jobs, overdue
-workflows and recent error groups.
+workflows, recent error groups and, when `app.ts` declares them, late copies and open alerts.
 
 ## Web Operations Dashboard
 
@@ -358,23 +364,138 @@ export default defineApp({
   script-src 'nonce-…'; connect-src 'self'`). `POST /__fellow/ops/action` enforces `x-csrf-token` on session cookies
   (bearer tokens exempt), validates a strict allow-list (`job.retry`, `job.cancel`, `workflow.cancel`, `query.cancel`),
   logs `ops.action`, and writes an audit entry for tenant-scoped actors.
-- Displays runtime/PostgreSQL 19 RLS role health, active DB queries, AI run/token totals, queue depths, live workers,
+- Displays what `operations` declares beside what is seen, runtime/PostgreSQL 19 RLS role health, active DB queries, AI run/token totals, queue depths, live workers,
   dead jobs, durable workflows, cron schedules, recent error groups, installed modules and (for tenant-scoped viewers)
   audit hash-chain integrity — strictly operational metadata, never raw job payloads, cookies or secrets.
+
+## Operations in app.ts
+
+*Preview* until the release candidate ([ADR 0053](adr/0053-operations-declared-beside-the-application.md)). What the
+application asks of whoever keeps it running is declared beside it, and compared with what happens:
+
+```ts
+// app.ts
+import { configureNotifications, defineApp, smtpChannel } from '@fellowframework/core'
+
+export default defineApp({
+  operations: {
+    backup: { every: '24h', keep: '30d' },
+    alerts: {
+      to: ['ops@example.org'],
+      when: { backupOlderThan: '26h', queueWaiting: '15m', errorRate: 0.02 },
+    },
+    budget: { ai: { perTenantMonthlyUsd: 200 } },
+  },
+  boot() {
+    configureNotifications({ mail: smtpChannel({ url: process.env.SMTP_URL!, from: 'records@example.org' }) })
+  },
+})
+```
+
+Each part and each condition is optional. A duration is a whole number of minutes, hours or days: `15m`, `24h`, `30d`.
+
+| Where | What it does with the declaration |
+|---|---|
+| The boot | Refuses one that cannot be followed, such as copies that leave before the next one is made |
+| `fellow check` | Refuses the same (FW-OPS-001). Warns about alerts that nothing sends (FW-OPS-002) and about a backup whose credential `.env.example` does not name (FW-OPS-003) |
+| `fellow backup --due` | Makes, verifies and deletes the copies (see [Backups](#backups)) |
+| `fellow work` | Looks at the conditions every minute and sends the alerts |
+| `fellow doctor` | Fails when the copy is late, or when the mail channel is not configured in that environment |
+| `/__fellow/ops` and `fellow intel` | Show it: the dashboard, beside what was seen |
+
+**It is about production** (`NODE_ENV=production`, in the worker too). Outside it `fellow work` sends nothing, and
+`fellow doctor` only warns: the database of a developer has no copies, and its `.env` may have the real mail server.
+
+In a task of an agent, a change to `operations` needs a human approval, like the rest of `app.ts` (`fellow docs agents`).
+
+### Alerts
+
+- **`backupOlderThan`:** there is no verified copy newer than this.
+- **`queueWaiting`:** a job, in any queue, has been ready for longer than this. Nobody serves the queue, or there is more work
+  than workers. A job scheduled for later is not waiting.
+- **`errorRate`:** the part of the requests of the last 15 minutes that the server answered with a 5xx, when at least five
+  failed. `0.02` is 2%. The web processes count, and add their counts to the database once a minute.
+
+Each address gets one e-mail per episode, which is over after three hours without the condition. An address whose message was
+refused is tried again after 2, 4, 8 minutes, up to one hour. The log always has it (`operations.alert`), for whoever
+watches the logs, and says when it could not be sent (`operations.alert_not_sent`).
+
+With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call.
+
+### The ceiling on AI
+
+`budget.ai.perTenantMonthlyUsd` adds up what the providers report for each run of an agent (`usage.cost`), by tenant and
+calendar month (UTC). Past it, `run` and `stream` answer 429 `quota.exceeded` before calling the provider, and the addresses
+in `alerts` are told once. The run that passes it finishes. See `fellow docs ai`.
+
+It is a quota, `ai.cost.microusd`, counted in millionths of a dollar. One tenant can have its own:
+`fellow tenant:limits <tenant> --set ai.cost.microusd=50000000` is US$ 50.
+
+### The operations sheet
+
+```bash
+fellow ops:sheet > operations.md                    # English
+fellow ops:sheet --language pt-BR > ficha.md        # Brazilian Portuguese
+```
+
+It writes what runs, the copies, the alerts, the ceiling, the data that is deleted and when, the scheduled work and the
+isolation between tenants, with what is declared beside what the database shows at that moment. It also lists what is not
+declared. Run it in the production environment to attach it to a contract. `--json` has the same data.
 
 ## Backups
 
 ```bash
-fellow backup                     # pg_dump custom format + manifest with SHA-256
+fellow backup --due               # for the server's cron: makes a copy only when one is due
+fellow backup                     # one now: pg_dump custom format + manifest with SHA-256
 fellow backup:verify backups/fellow-2026-12-03T02-00-00-000Z.dump
 fellow restore backups/fellow-2026-12-03T02-00-00-000Z.dump   # needs: fellow approve backup.restore <file>
 ```
 
 The application role is subject to row-level security and cannot read every tenant, so full backups use
-`FELLOW_BACKUP_DATABASE_URL`: a role with `BYPASSRLS` used only for backups and restores, never by the
-application (FW-BACKUP-001 otherwise; `--schema-only` works with the application role). Verify every backup
-and rehearse restores in a separate database. Point-in-time recovery (WAL archiving) belongs to the database
-platform and complements these logical backups.
+`FELLOW_BACKUP_DATABASE_URL`: another role, which reads every row, changes nothing and is never given to the application
+(FW-BACKUP-001 otherwise; `--schema-only` works with the application role). The administrator of the database creates it:
+
+```sql
+create role records_backup login bypassrls password '...' in role pg_read_all_data;
+```
+
+Point-in-time recovery (WAL archiving) belongs to the database platform and complements these logical backups.
+
+`--due` follows `operations.backup` of `app.ts`. Let the cron of the server call it often, for instance every hour: it answers
+"not due" until the newest verified copy is older than `every`, less half an hour of slack.
+
+```bash
+# crontab of the server: another container of the same image, with the credential that only it has.
+# The directory belongs to the user of the image (`bun`, 1000).
+17 * * * *  docker run --rm --env-file /etc/records/backup.env -v /srv/backups:/app/backups records:latest bun fellow backup --due
+```
+
+Each call looks for the copies recorded before. One that is no longer in the directory, or has another size, stops counting,
+and the addresses in `alerts` are told: the usual reason is a directory that is not a volume and ended with its container. To
+take copies to another machine, copy them and leave these; `keep` deletes them in time.
+
+A run that is due, one at a time whatever calls it:
+
+1. records the copy in `fellow_backups` with the application role (`DATABASE_URL`), and makes it with
+   `FELLOW_BACKUP_DATABASE_URL`;
+2. verifies it: reads the archive from beginning to end, and looks in it for the record of step 1. A copy of another
+   database, or of a replica that is behind, fails here;
+3. deletes the copies it made more than `keep` ago. It never touches a file it did not make.
+
+It exits with 0 when the copy was made or was not due, 1 when it failed (the reason is recorded, and goes in the alert) or
+when an earlier copy disappeared or could not be deleted, and 3 when the environment is not ready. The files are readable
+only by the user who runs it.
+
+### Restoring
+
+`fellow restore` works with the role of `DATABASE_URL`: the one that runs `fellow migrate`, for whoever restores owns the
+tables. It creates the extensions that are missing, when that role may, and leaves the others, with the tables that are
+theirs, as they are. If it may not create one, have the administrator of the database install it first.
+
+Restore into an empty database, and point the application to it. Over the one in use the data is replaced too, but a table
+that a later migration created stays there, and the next `fellow migrate` stops on it.
+
+Restore a copy from time to time in a separate database: it is the only complete proof.
 
 ## Retention
 
@@ -388,7 +509,7 @@ cron, still queue it exactly once a day. The job, in one pass:
 2. prunes the audit log of entries older than `FELLOW_AUDIT_RETENTION_DAYS`, when set (off by default);
 3. deletes completed and cancelled jobs and workflows and fully delivered events older than
    `FELLOW_OPERATIONS_RETENTION_DAYS` (default 30), expired idempotency keys and expired sessions. Dead jobs and
-   failed workflows are kept for inspection.
+   failed workflows are kept for inspection, and alerts for at least 32 days.
 
 It retries up to 3 times like any job and logs `retention.completed` with the rows deleted per table.
 

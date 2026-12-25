@@ -14,6 +14,7 @@ import { stackCommands } from './stack-commands'
 import { tenancyCommands } from './tenancy-commands'
 import { moduleCommands } from './module-commands'
 import { opsCommands } from './ops-commands'
+import { backupCommands } from './backup-commands'
 import { opsGeneratorCommands } from './generators-ops'
 import { searchGeneratorCommands } from './generators-search'
 import { registryCommands } from './registry-commands'
@@ -27,6 +28,7 @@ const commands: Command[] = [
   ...tenancyCommands,
   ...moduleCommands,
   ...opsCommands,
+  ...backupCommands,
   ...registryCommands,
   ...upgradeCommands,
   ...generatorCommands,

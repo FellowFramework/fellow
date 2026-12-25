@@ -6,6 +6,7 @@ import { query } from './db'
 import { FellowError } from './errors'
 import { pruneIdempotencyKeys } from './idempotency'
 import { log } from './logger'
+import { pruneAlerts } from './operations'
 import { defineJob, dispatch, pruneEvents, pruneJobs } from './queue'
 import { getApp } from './registry'
 import { pruneSessions } from './session'
@@ -97,6 +98,8 @@ export async function applyRetention(modules: readonly { id: string; retention?:
       { tenant: '*', module: 'fellow', table: 'fellow_idempotency', days: 0, rows: await pruneIdempotencyKeys() },
       { tenant: '*', module: 'fellow', table: 'fellow_sessions', days: 0, rows: await pruneSessions() },
       { tenant: '*', module: 'fellow', table: 'fellow_api_keys', days, rows: await pruneApiKeys(days) },
+      // Not before 32 days: the ceiling of a month is told once in that month.
+      { tenant: '*', module: 'fellow', table: 'fellow_alerts', days: Math.max(days, 32), rows: await pruneAlerts(Math.max(days, 32)) },
     )
   }
   return results

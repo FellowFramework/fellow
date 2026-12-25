@@ -421,6 +421,8 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
     getPool()`insert into fellow_workers (id, host, queues) values (${id}, ${hostname()}, ${queues}) on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
   const loop = async () => {
     await heartbeat()
+    // The rows of workers that ended: this one has just given a newer sign of life.
+    await getPool()`delete from fellow_workers where stopped_at is not null or heartbeat_at < now() - interval '1 hour'`.catch(() => undefined)
     void subscribe()
     let lastBeat = Date.now()
     let lastTick = 0
@@ -468,10 +470,17 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
       await done
       await signals?.unlisten().catch(() => undefined)
       await Promise.allSettled(inflight)
-      await getPool()`delete from fellow_workers where id = ${id}`.catch(() => undefined)
+      await getPool()`update fellow_workers set heartbeat_at = now(), stopped_at = now() where id = ${id}`.catch(() => undefined)
       log.info('worker.stopped', { worker: id })
     },
   }
+}
+
+/** The sign of life of `fellow work --once`, which is gone before anybody looks: one row, of a worker that stopped. */
+export async function workedOnce(queues: string[]): Promise<void> {
+  await getPool()`
+    insert into fellow_workers (id, host, queues, stopped_at) values ('once', ${hostname()}, ${queues.map(stored)}, now())
+    on conflict (id) do update set host = excluded.host, queues = excluded.queues, heartbeat_at = now(), stopped_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
 }
 
 export async function listJobs(filter: { status?: JobRow['status']; name?: string; tenantId?: string; limit?: number } = {}): Promise<JobRow[]> {
@@ -513,8 +522,17 @@ export async function queueStats(): Promise<{ queues: QueueStats[]; workers: { i
       count(*) filter (where status = 'dead')::int as dead,
       extract(epoch from now() - min(run_at) filter (where status = 'pending' and run_at <= now()))::int as "oldestReadySeconds"
     from fellow_jobs group by queue order by queue`) as QueueStats[]
-  const workers = (await getPool()`select id, host, queues, heartbeat_at from fellow_workers where heartbeat_at > now() - interval '60 seconds' order by id`) as never
+  const workers = (await getPool()`select id, host, queues, heartbeat_at from fellow_workers where heartbeat_at > now() - interval '60 seconds' and stopped_at is null order by id`) as never
   return { queues: queues.map((entry) => ({ ...entry, queue: unscoped(entry.queue) })), workers }
+}
+
+/** Queues with a job that has been ready for longer than `ms`. It is asked every minute: it reads the pending jobs only. */
+export async function waitingQueues(ms: number): Promise<{ queue: string; ready: number; waitingMs: number }[]> {
+  const rows = (await getPool()`
+    select queue, count(*)::int as ready, (extract(epoch from now() - min(run_at)) * 1000)::float8 as "waitingMs"
+    from fellow_jobs where status = 'pending' and run_at <= now() and starts_with(queue, ${scope})
+    group by queue having min(run_at) < now() - make_interval(secs => ${ms / 1000}) order by queue`) as { queue: string; ready: number; waitingMs: number }[]
+  return rows.map((row) => ({ ...row, queue: unscoped(row.queue) }))
 }
 
 /** Deletes completed and cancelled jobs older than `days` (dead jobs are kept for inspection). */

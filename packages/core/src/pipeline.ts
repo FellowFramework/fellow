@@ -14,6 +14,7 @@ import { recordError } from './error-groups'
 import { completeIdempotencyKey, releaseIdempotencyKey, reserveIdempotencyKey, type IdempotencyOptions, type Reservation } from './idempotency'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
 import { recordMetric } from './metrics'
+import { countRequest } from './operations'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -241,6 +242,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
       span.setAttribute('http.response.status_code', response.status)
       instruments.requests.record(elapsed, { route: contract.id, status: response.status })
       recordMetric('requests', elapsed, { error: response.status >= 500 })
+      countRequest(response.status >= 500)
       return response
     }, SpanKind.SERVER),
   )

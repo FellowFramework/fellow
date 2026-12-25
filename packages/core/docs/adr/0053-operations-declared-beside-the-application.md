@@ -1,0 +1,84 @@
+# ADR 0053: backup, alerts and cost are declared beside the application
+
+**Status:** accepted. **Preview** until the release candidate ([ADR 0049](0049-beta-with-validations-to-do.md)).
+**Date:** 2026-12-25.
+
+## Context
+
+What takes a public system down is seldom its code. The backup stopped three months ago and nobody noticed. The worker was
+not started after the last deploy, and the queue grew in silence. The AI bill of one month cost more than the server.
+
+How often to copy the database, whom to tell and how much may be spent are decisions about the application. They usually
+live somewhere else: a crontab, a panel of another team, a contract. Nothing compares what was agreed with what happens, and
+whoever reads the code, person or agent, cannot see any of it.
+
+## Decision
+
+1. **`operations` in `defineApp` has three parts: `backup`, `alerts` and `budget`.** Each is optional, and nothing changes
+   for an application that declares none.
+2. **What is declared is compared with what is seen.** The boot and `fellow check` refuse a declaration that cannot be
+   followed. `fellow doctor` fails when the copy is late or the alerts would reach nobody. The dashboard and
+   `fellow ops:sheet` show both sides.
+3. **Only production is judged.** Nobody copies the database of a developer, and an `.env` may have the real mail server:
+   outside production `fellow work` sends nothing, and `fellow doctor` only warns.
+4. **Changing it is up to a person.** In a task of an agent, a change to `operations` asks for an approval, like the rest of
+   `app.ts`: turning off a backup must not go by unnoticed.
+
+### Backup
+
+- **The server's cron calls `fellow backup --due`, as often as it likes.** The declaration decides whether a copy is due.
+  Changing `every` is a change in the code, reviewed like any other, and no crontab is edited.
+- **It is not done by `fellow work`.** A complete copy needs a role that ignores row-level security. That credential would be
+  within reach of all the code of the application. It stays in the process that copies, and only there.
+- **A copy counts after it was verified.** It is read from beginning to end, and the record written in the database moments
+  before has to be in it. A copy of the staging database, or of a replica that stopped, is complete, readable and
+  useless; this is how it is noticed.
+- **Only what `--due` made is deleted, and only after a newer copy was verified.** When copies start to fail, the old ones
+  stay.
+- **Each call looks for the copies it recorded.** One that is no longer there, or has another size, stops counting: another is
+  made at once, and people are told. A copy written inside a container that ends is perfect for a few seconds, and the record
+  alone would say every day that all is well.
+
+### Alerts
+
+- **Three conditions, looked at every minute by the worker:** no recent copy, a job that waits, and requests that fail.
+  They are the ones an application can tell about itself. Everything else belongs to a monitoring system, which
+  OpenTelemetry already feeds.
+- **One e-mail per episode.** It is over after three hours without the condition. Whoever gets sixty messages an hour
+  creates a filter for them.
+- **"Sent" is what the mail server accepted, address by address.** The others are tried again, at longer and longer waits, up
+  to one hour. Sending never holds the queue: a mail server that does not answer is one of the reasons for an alert.
+- **The web process counts its answers in memory and adds them to a row per minute.** Counting in the database at each
+  request would cost more than most requests. A process that dies takes at most a minute of counts with it.
+- **`/__fellow/ready` says how long the worker has been silent, and does not fail for it.** The worker is who sends the
+  alerts, so nobody inside can tell that it stopped. Failing would take a web process that works out of rotation.
+
+### Cost
+
+- **It is a ceiling on what Fellow already measures:** what the providers report for each run, added up by tenant and month.
+  Past it, new runs answer 429, and those who are in `alerts` are told once.
+- **The run that passes the ceiling finishes.** Its cost is only known at the end, and the answer was already paid for.
+- **The price of servers is not in it.** Fellow cannot measure it, and a number typed by hand is not control.
+
+### The sheet
+
+- **`fellow ops:sheet` writes what runs, what is copied, who is told, what is deleted and what is isolated,** in English or in
+  Brazilian Portuguese, to attach to a contract. It is generated, so it does not age, and it says what is **not** declared.
+
+## Alternatives refused
+
+- **A field for each condition somebody may want,** or a small language for rules. That is a monitoring system, and there are
+  good ones.
+- **Copies sent to another machine by Fellow.** Each place asks for a credential and a tool that already exists (`rclone`,
+  `restic`, a volume that is replicated). What Fellow can say is that the copy is good.
+- **A price per model, to estimate what the provider does not report.** Prices change without notice, and a ceiling that
+  counts the wrong number is worse than one that says it could not count.
+
+## Honest limits
+
+- When the whole machine stops, nobody in it can tell. A monitor outside has to look at `/__fellow/ready`.
+- A copy on the same disk does not survive the disk. Restoring one from time to time is still the only proof.
+- A provider that does not report the cost is not counted, and the log says so once. An interrupted stream is usually not
+  reported either.
+- It is a logical copy: what was written after the last one is lost. Point-in-time recovery belongs to the database platform.
+- The alerts are in English.

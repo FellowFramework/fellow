@@ -333,3 +333,4 @@ export {
   type ChannelDefinition,
 } from './broadcast'
 export { healthHandler, readinessChecks, readinessHandler, setDraining, type ReadinessCheck } from './health'
+export type { Operations } from './operations-definition'

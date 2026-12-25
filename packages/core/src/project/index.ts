@@ -51,3 +51,18 @@ export {
 export { exportTenant, runRetention, type ExportManifest } from './tenant-data'
 export type { RetentionOptions, RetentionResult } from '../retention'
 export { bootProject } from './boot'
+export { declaredOperations, invalidOperations, type DeclaredOperations } from './operations'
+export { durationMs, type Operations } from '../operations-definition'
+export {
+  backupState,
+  openAlert,
+  operationsState,
+  watchOperations,
+  type BackupCopy,
+  type BackupState,
+  type OpenAlert,
+  type OperationsState,
+} from '../operations'
+export { isProduction } from '../config'
+export { channelConfigured } from '../notification'
+export { workedOnce } from '../queue'
