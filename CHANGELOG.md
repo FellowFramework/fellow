@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.4 (unreleased)
+## 1.0.0-beta.4 (2026-12-25)
 
 A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md)). Everything new here is *Preview*.
 
