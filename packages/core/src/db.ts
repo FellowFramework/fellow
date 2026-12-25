@@ -1,6 +1,6 @@
 import { SQL } from 'bun'
 import { getEnv, requireEnv } from './config'
-import { getContext, openTransactions, runWithContext } from './context'
+import { getContext, openTransactions, runWithContext, type ExecutionContext } from './context'
 import { FellowError } from './errors'
 import { log } from './logger'
 import { instruments } from './telemetry'
@@ -110,14 +110,20 @@ async function retryOnCachedPlan<T>(fn: () => Promise<T>, maxRetries: number): P
  * Every `sql` call inside `fn` (at any depth) joins this transaction. Nested calls join the outer one.
  */
 export async function transaction<T>(fn: () => Promise<T>): Promise<T> {
-  const context = getContext() ?? { requestId: crypto.randomUUID(), identity: null, tenantId: null }
+  const context: ExecutionContext = getContext() ?? { requestId: crypto.randomUUID(), identity: null, tenantId: null }
   if (context.tx) return fn()
   let pending: (() => unknown)[] = []
   const result = (await retryOnCachedPlan(async () => {
     pending = []
     return getPool().begin(async (tx) => {
       await bindTenant(tx as unknown as Executor, context.tenantId)
-      return runWithContext({ ...context, tx, afterCommit: pending }, fn)
+      const inside: ExecutionContext = { ...context, tx, afterCommit: pending }
+      try {
+        return await runWithContext(inside, fn)
+      } finally {
+        // A `redirect()` made inside is of the response too.
+        if (inside.redirectStatus) context.redirectStatus = inside.redirectStatus
+      }
     })
   }, 1)) as T
   for (const callback of pending) {

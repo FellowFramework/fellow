@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { appendResponseHeader, configureLogger, defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, type Identity } from '../src'
+import { appendResponseHeader, configureLogger, defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, transaction, type Identity } from '../src'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -195,6 +195,20 @@ test('redirect() emits a 3xx response with Location header and empty body', asyn
   expect(r2.status).toBe(307)
   expect(r2.headers.get('location')).toBe('https://example.test/sso')
   expect(await r2.text()).toBe('')
+})
+
+test.skipIf(!process.env.DATABASE_URL)('redirect() inside a transaction is of the response too', async () => {
+  const save = defineRoute({
+    id: 'notes.notes.save',
+    method: 'POST',
+    path: '/save',
+    access: 'public',
+    tenant: 'none',
+    output: z.null(),
+    handler: () => transaction(() => transaction(async () => redirect('/saved', 303))),
+  })
+  const response = await executeRoute(save.contract, new Request('http://x/save', { method: 'POST' }))
+  expect([response.status, response.headers.get('location'), await response.text()]).toEqual([303, '/saved', ''])
 })
 
 test.skipIf(!process.env.DATABASE_URL)('audit records the created resource id from output.id and custom resourceId', async () => {
