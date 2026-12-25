@@ -64,6 +64,12 @@ const DEEPEST = 3
 const APART_MAX = 4
 
 /**
+ * A value for a `jsonb` column, as `${jsonText(value)}::text::jsonb`. Bun sends a number or a boolean with a type of its
+ * own, which PostgreSQL does not take there.
+ */
+export const jsonText = (value: unknown): string | null => (value == null ? null : JSON.stringify(value))
+
+/**
  * Returns the shared connection pool, creating it on first use. Prefer `sql` and `transaction`.
  *
  * Inside a transaction it is another one, of at most four connections: `audit()` and `runAsTenant()` write apart from the

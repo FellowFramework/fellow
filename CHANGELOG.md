@@ -31,6 +31,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **Workers find the next job by the index, however many wait.** Every search sorted all of them: with 100 thousand waiting, a worker went through 88 jobs per second, and now 450.
 - **A worker lets go of the clock of each job when the job ends.** It kept them, with what the job had received, until the timeout: 110 MB after 5,000 quick jobs of 20 KB each.
 - **A workflow past its `timeout` undoes what it did,** as the documentation says, and it wakes up for that when nobody answers. It failed without undoing, and only when a signal came.
+- **A workflow step may return a number or a boolean.** PostgreSQL refused to keep it, so the step ran again at every attempt and the workflow failed. It was the same with the result of a workflow, its input and the payload of a job.
 - **A workflow step that takes more than five minutes runs once.** Another worker then took the workflow over and began the same step, next to the first. The two wrote over each other, and what one undid the other did again. A run now holds its workflow while its process lives, and one that lost it writes nothing more.
 - **With `Promise.all` in a workflow, the steps that are running when a branch waits or fails are kept.** The run left without them, so they could run twice, or never be undone.
 - **Undoing a workflow has attempts of its own.** After the last attempt it had a single try, and one failure left the rest as it was. What cannot be undone, because the code changed, is named in the error.

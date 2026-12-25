@@ -398,6 +398,33 @@ describe.skipIf(!enabled)('durable workflows', () => {
     await expect(runAsTenant(crypto.randomUUID(), () => getWorkflow(id))).rejects.toMatchObject({ code: 'workflow.not_found' })
   })
 
+  test('a step, a signal, an input and a result carry any JSON value, and so does a job', async () => {
+    const values: z.core.util.JSONType[] = [1, 0, -1.5, true, false, null, 'text', '12', 'null', '{"a":1}', '', [], [1, 'a', null], {}, { a: [{ b: false }] }]
+    let carried: unknown[] = []
+    let received: unknown
+    const echo = defineWorkflow({
+      name: 'ops.echo.value',
+      version: 1,
+      input: z.json(),
+      async run(ctx, input) {
+        const first = await ctx.step('first', () => input)
+        const signal = await ctx.waitForSignal('value')
+        carried = [input, first, signal]
+        return first
+      },
+    })
+    const job = defineJob({ name: 'ops.echo.job', payload: z.json(), handler: (payload) => void (received = payload) })
+    for (const value of values) {
+      const { id } = await runAsTenant(tenant, () => startWorkflow(echo, value))
+      await advance()
+      await runAsTenant(tenant, () => signalWorkflow(id, 'value', value))
+      await runAsTenant(tenant, () => dispatch(job, value))
+      await advance()
+      expect([carried, received]).toEqual([[value, value, value], value])
+      expect(await getWorkflow(id)).toMatchObject({ status: 'completed', output: value })
+    }
+  })
+
   test('idempotency keys belong to a tenant: another tenant never gets the first one\'s instance', async () => {
     const other = crypto.randomUUID()
     const start = (id: string) => runAsTenant(id, () => startWorkflow(routing, { doc: 'D9' }, { idempotencyKey: 'routing:15' }))
@@ -760,6 +787,38 @@ describe.skipIf(!enabled)('durable workflows', () => {
       await advance()
       expect((await getWorkflow(failing.id)).status).toBe('completed')
       expect(did).toEqual(['seat'])
+    })
+
+    test('a branch that takes its time between two steps is come back for while the others wait', async () => {
+      const ask = defineWorkflow({
+        name: 'ops.ask.approval',
+        version: 1,
+        input: z.object({}),
+        async run(ctx) {
+          const remind = async () => {
+            for (const name of ['mail', 'chat']) {
+              await Bun.sleep(150) // it reads who to tell
+              await ctx.step(name, () => void did.push(name))
+            }
+            await Bun.sleep(150)
+            await ctx.sleep('a day', '1d')
+          }
+          await Promise.all([ctx.waitForSignal('approval'), remind()])
+        },
+      })
+      did.length = 0
+      const { id } = await runAsTenant(tenant, () => startWorkflow(ask, {}))
+      const state = async () => { const { status, wake_at } = await getWorkflow(id); return [status, wake_at && Math.round((wake_at.getTime() - Date.now()) / 3_600_000)] }
+      await runJobs()
+      expect([await state(), did]).toEqual([['waiting', null], []])
+      for (let i = 0; i < 3; i++) {
+        await Bun.sleep(200) // the branch gets to its step, and finds that the run left
+        await runJobs()
+      }
+      expect([await state(), did]).toEqual([['waiting', 24], ['mail', 'chat']])
+      expect(await jobsOf(id)).toEqual([{ status: 'pending', attempts: 0, locked_by: null }]) // the one that wakes it
+      await runAsTenant(tenant, () => cancelWorkflow(id))
+      await advance()
     })
   })
 })

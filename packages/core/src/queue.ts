@@ -2,7 +2,7 @@ import { recordError } from './error-groups'
 import { hostname } from 'node:os'
 import { z as zod, type z } from 'zod'
 import { captureContext, getContext, runWithEnvelope, type ContextEnvelope } from './context'
-import { afterCommit, getPool, sql, transaction } from './db'
+import { afterCommit, getPool, jsonText, sql, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { currentRegisteringModule, durableConsumer, setOutboxWriter } from './event'
 import { isModuleActive } from './lifecycle'
@@ -169,7 +169,7 @@ export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payloa
   const runAt = options.runAt ?? new Date(Date.now() + (options.delay ?? 0) * 1000)
   const rows = await sql<{ id: string }>`
     insert into fellow_jobs (tenant_id, queue, name, payload, envelope, max_attempts, run_at, idempotency_key)
-    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.work === 'once' ? DEFAULTS.maxAttempts : jobNumbers(job).maxAttempts}, ${runAt}, ${options.idempotencyKey ?? null})
+    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${jsonText(parsed.data) ?? 'null'}::text::jsonb, ${envelope as unknown as object}, ${job.work === 'once' ? DEFAULTS.maxAttempts : jobNumbers(job).maxAttempts}, ${runAt}, ${options.idempotencyKey ?? null})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`
   if (!rows[0]) return { id: null, duplicate: true }
@@ -543,7 +543,7 @@ const deliverEvent = defineJob({
 
 setOutboxWriter(async (event, consumers) => {
   const envelope = captureContext()
-  await sql`insert into fellow_events (id, tenant_id, name, version, payload, request_id) values (${event.id}, ${envelope.tenantId}, ${event.name}, ${event.version}, ${event.payload as object}, ${envelope.requestId})`
+  await sql`insert into fellow_events (id, tenant_id, name, version, payload, request_id) values (${event.id}, ${envelope.tenantId}, ${event.name}, ${event.version}, ${jsonText(event.payload) ?? 'null'}::text::jsonb, ${envelope.requestId})`
   for (const consumer of consumers) await enqueue(deliverEvent, { eventId: event.id, consumer }, { idempotencyKey: `${event.id}:${consumer}`, envelope })
   instruments.events.add(1, { event: event.name })
 })
