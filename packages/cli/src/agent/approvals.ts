@@ -45,8 +45,8 @@ export interface PendingApproval {
   target: string
   digest: string
   why: string
-  /** Task id whose changes require this approval. */
-  task: string
+  /** Task id whose changes require this approval, when it is one. */
+  task?: string
   /** Explicit command a human can run for this approval. */
   command: string
 }
@@ -135,7 +135,7 @@ function isAppSource(path: string): boolean {
 }
 
 /** Strips line and block comments so JSDoc or prose mentioning auth helpers never triggers a false positive. */
-function withoutComments(code: string): string {
+export function withoutComments(code: string): string {
   return code
     .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:'"`])\/\/.*$/gm, (_, before: string) => before)
@@ -265,6 +265,40 @@ function findReachedCredentialServices(root: string, routePath: string, routeCod
 
 const NON_AUTH_APP_KEYS = new Set(['ssr', 'errorPage', 'notFoundPage'])
 
+/** `defineApp({ ... })` of an app.ts without comments: the text of each option, and the code around the call. */
+export function splitDefineApp(stripped: string): { before: string; options: { key: string | null; text: string }[]; after: string } | null {
+  const match = /\bexport\s+default\s+defineApp\s*\(\s*\{/.exec(stripped)
+  if (!match) return null
+  const start = match.index + match[0].length
+  const options: { key: string | null; text: string }[] = []
+  let depth = 0
+  let from = start
+  let quote: string | null = null
+  const push = (to: number) => {
+    const text = stripped.slice(from, to).trim()
+    if (!text) return
+    const name = /^(?:async\s+)?(?:['"]([\w$-]+)['"]|([A-Za-z_$][\w$]*))\s*(?::|\(|,|$)/.exec(text)
+    options.push({ key: name ? (name[1] ?? name[2])! : null, text: text.replace(/\s+/g, ' ') })
+  }
+  for (let i = start; i < stripped.length; i++) {
+    const ch = stripped[i]!
+    if (quote) {
+      if (ch === '\\') i++
+      else if (ch === quote) quote = null
+    } else if (ch === "'" || ch === '"' || ch === '`') quote = ch
+    else if (ch === '{' || ch === '[' || ch === '(') depth++
+    else if (ch === '}' && depth === 0) {
+      push(i)
+      return { before: stripped.slice(0, match.index).trim(), options, after: stripped.slice(i + 1).trim() }
+    } else if (ch === '}' || ch === ']' || ch === ')') depth--
+    else if (ch === ',' && depth === 0) {
+      push(i)
+      from = i + 1
+    }
+  }
+  return null
+}
+
 /**
  * Hashes each top-level property of `export default defineApp({ ... })` in `app.ts`.
  * Returns `null` (fail closed) when `app.ts` is missing, contains extra code, spread properties,
@@ -273,89 +307,25 @@ const NON_AUTH_APP_KEYS = new Set(['ssr', 'errorPage', 'notFoundPage'])
 export function hashDefineAppKeys(root: string): Record<string, string> | null {
   const file = join(root, 'app.ts')
   if (!existsSync(file)) return null
-  const stripped = withoutComments(readFileSync(file, 'utf8')).trim()
-  const match = /\bexport\s+default\s+defineApp\s*\(\s*\{/.exec(stripped)
-  if (!match) return null
-  const before = stripped.slice(0, match.index).trim()
+  const split = splitDefineApp(withoutComments(readFileSync(file, 'utf8')).trim())
+  if (!split || !/^\)\s*;?$/.test(split.after)) return null
   // Only allow import declarations before `export default defineApp({ ... })`.
-  const withoutImports = before.replace(/\bimport\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"][^'"]+['"]\s*;?/g, '').trim()
-  if (withoutImports.length > 0) return null
-
-  const openBrace = match.index + match[0].length - 1
-  let depth = 0
-  let closeBrace = -1
-  let quote: string | null = null
-  for (let i = openBrace; i < stripped.length; i++) {
-    const ch = stripped[i]!
-    if (quote) {
-      if (ch === '\\') i++
-      else if (ch === quote) quote = null
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '{') depth++
-    else if (ch === '}') {
-      depth--
-      if (depth === 0) {
-        closeBrace = i
-        break
-      }
-    }
-  }
-  if (closeBrace < 0) return null
-  const after = stripped.slice(closeBrace + 1).trim()
-  if (!/^\)\s*;?$/.test(after)) return null
-
-  const body = stripped.slice(openBrace + 1, closeBrace)
-  const entries: string[] = []
-  let start = 0
-  let brace = 0
-  let bracket = 0
-  let paren = 0
-  quote = null
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i]!
-    if (quote) {
-      if (ch === '\\') i++
-      else if (ch === quote) quote = null
-      continue
-    }
-    if (ch === "'" || ch === '"' || ch === '`') {
-      quote = ch
-      continue
-    }
-    if (ch === '{') brace++
-    else if (ch === '}') brace--
-    else if (ch === '[') bracket++
-    else if (ch === ']') bracket--
-    else if (ch === '(') paren++
-    else if (ch === ')') paren--
-    else if (ch === ',' && brace === 0 && bracket === 0 && paren === 0) {
-      entries.push(body.slice(start, i))
-      start = i + 1
-    }
-  }
-  entries.push(body.slice(start))
-
+  if (split.before.replace(/\bimport\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"][^'"]+['"]\s*;?/g, '').trim().length > 0) return null
   const keys: Record<string, string> = {}
-  for (const raw of entries) {
-    const entry = raw.trim()
-    if (!entry) continue
-    if (entry.startsWith('...') || entry.startsWith('[')) return null
-    const prop = /^(?:['"]([A-Za-z0-9_$-]+)['"]|([A-Za-z_$][A-Za-z0-9_$]*))\s*(?::|\(|,|$)/.exec(entry)
-    if (!prop) return null
-    const key = (prop[1] ?? prop[2])!
-    keys[key] = hashContent(entry.replace(/\s+/g, ' '))
+  for (const { key, text } of split.options) {
+    if (key === null) return null
+    keys[key] = hashContent(text)
   }
   return keys
 }
 
+type Requirement = Omit<RequiredApproval, 'approved' | 'approvedBy'>
+
 export interface RequiredApprovalOptions {
   /** Per-key hashes of `defineApp({...})` recorded at task baseline (optional; missing fails closed). */
   baselineAppKeys?: Record<string, string> | null
+  /** What the lock on access requires (`accessRequired`), when the application has it: the files of the task are not read for it. */
+  access?: Requirement[]
 }
 
 /**
@@ -369,7 +339,7 @@ export function requiredApprovals(
   contracts: ContractChange[],
   options: RequiredApprovalOptions = {},
 ): RequiredApproval[] {
-  const required: Omit<RequiredApproval, 'approved' | 'approvedBy'>[] = []
+  const required: Requirement[] = []
   for (const path of [...files.created, ...files.modified]) {
     if (!/^modules\/[^/]+\/migrations\/.+\.sql$/.test(path)) continue
     const sql = readFileSync(join(root, path), 'utf8')
@@ -378,6 +348,15 @@ export function requiredApprovals(
       required.push({ action: 'migration.destructive', target: path, digest: fileDigest(root, path)!, why: `Destructive statement at line ${destructive[0]!.line}: ${destructive[0]!.statement.slice(0, 80)}` })
     }
   }
+  required.push(...(options.access ?? authChanges(root, task, files, contracts, options.baselineAppKeys)))
+  return required.map((entry) => {
+    const approval = findApproval(root, entry.action, entry.target, entry.digest)
+    return { ...entry, approved: !!approval, ...(approval && { approvedBy: approval.approvedBy }) }
+  })
+}
+
+/** `auth.change` of a task in an application without the lock on access: by the files it touched and what they use. */
+function authChanges(root: string, task: string, files: FileChanges, contracts: ContractChange[], baselineAppKeys: RequiredApprovalOptions['baselineAppKeys']): Requirement[] {
   // Adding an ordinary route or permission needs no approval; changing existing access rules, roles, policies,
   // authentication files or introducing credential issuance / external-signature bypasses does.
   const auth = contracts.filter(
@@ -386,11 +365,11 @@ export function requiredApprovals(
   let appChangedKeys: string[] | null = null
   const authFiles = [...files.created, ...files.modified, ...files.deleted].filter((path) => {
     if (path === 'app.ts') {
-      if (files.modified.includes('app.ts') && options.baselineAppKeys) {
+      if (files.modified.includes('app.ts') && baselineAppKeys) {
         const currentKeys = hashDefineAppKeys(root)
         if (currentKeys) {
-          const allKeys = new Set([...Object.keys(options.baselineAppKeys), ...Object.keys(currentKeys)])
-          const changed = [...allKeys].filter((key) => options.baselineAppKeys![key] !== currentKeys[key]).sort()
+          const allKeys = new Set([...Object.keys(baselineAppKeys), ...Object.keys(currentKeys)])
+          const changed = [...allKeys].filter((key) => baselineAppKeys[key] !== currentKeys[key]).sort()
           if (changed.length > 0 && changed.every((key) => NON_AUTH_APP_KEYS.has(key))) return false
           if (changed.length > 0) appChangedKeys = changed
         }
@@ -426,26 +405,17 @@ export function requiredApprovals(
       subjectPaths.push(path)
     }
   }
-  if (authRelevant.length > 0 || subjectPaths.length > 0) {
-    const subject = JSON.stringify([authRelevant, subjectPaths.map((path) => [path, fileDigest(root, path)])])
-    const fileReasons = [
-      ...codeFindings.values(),
-      ...authFiles
-        .filter((path) => !codeFindings.has(path))
-        .map((path) => (path === 'app.ts' && appChangedKeys ? `app.ts changed (${appChangedKeys.join(', ')})` : `${path} changed`)),
-    ]
-    required.push({
-      action: 'auth.change',
-      target: task,
-      digest: hashContent(subject),
-      // Every change is listed: whoever approves reads this, and a role left out is a role approved unseen.
-      why: [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...fileReasons].join('; '),
-    })
-  }
-  return required.map((entry) => {
-    const approval = findApproval(root, entry.action, entry.target, entry.digest)
-    return { ...entry, approved: !!approval, ...(approval && { approvedBy: approval.approvedBy }) }
-  })
+  if (authRelevant.length === 0 && subjectPaths.length === 0) return []
+  const subject = JSON.stringify([authRelevant, subjectPaths.map((path) => [path, fileDigest(root, path)])])
+  const fileReasons = [
+    ...codeFindings.values(),
+    ...authFiles
+      .filter((path) => !codeFindings.has(path))
+      .map((path) => (path === 'app.ts' && appChangedKeys ? `app.ts changed (${appChangedKeys.join(', ')})` : `${path} changed`)),
+  ]
+  // Every change is listed: whoever approves reads this, and a role left out is a role approved unseen.
+  const why = [...authRelevant.map((change) => `${change.kind} ${change.id} ${change.change}`), ...fileReasons].join('; ')
+  return [{ action: 'auth.change', target: task, digest: hashContent(subject), why }]
 }
 
 export async function approverName(root: string): Promise<string> {
@@ -480,13 +450,17 @@ function readTaskEvidence(root: string, taskId: string): { status?: string; appr
   }
 }
 
-/** Pending approvals required by a single task against its frozen evidence snapshot (when awaiting approval) or baseline. */
-export async function taskPendingApprovals(root: string, taskId: string, snapshot?: LiveProjectSnapshot): Promise<PendingApproval[]> {
+/**
+ * Pending approvals required by a single task against its frozen evidence snapshot (when awaiting approval) or baseline.
+ * `access`: what the lock on access waits for now (`pendingAccess`), null when nothing, undefined without the lock.
+ */
+export async function taskPendingApprovals(root: string, taskId: string, { access, snapshot }: { access?: PendingApproval | null; snapshot?: LiveProjectSnapshot } = {}): Promise<PendingApproval[]> {
   const evidence = readTaskEvidence(root, taskId)
   if (evidence?.status === 'awaiting-approval' && Array.isArray(evidence.approvals)) {
-    return evidence.approvals
+    const frozen = access === undefined ? evidence.approvals : evidence.approvals.filter((entry) => entry.action !== 'auth.change')
+    return frozen
       .filter((entry) => !findApproval(root, entry.action, entry.target, entry.digest))
-      .map(({ action, target, digest, why }) => ({
+      .map(({ action, target, digest, why }): PendingApproval => ({
         action,
         target,
         digest,
@@ -494,6 +468,7 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
         task: taskId,
         command: `fellow approve ${action} ${target}`,
       }))
+      .concat(access ?? [])
   }
   const baseline = readTaskBaseline(root, taskId)
   if (!baseline) return []
@@ -504,10 +479,10 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
     taskId,
     diffFiles(withoutIgnored(root, baseline.files), currentFiles),
     diffContracts(baseline.contracts, currentContracts),
-    { baselineAppKeys: baseline.appKeys },
+    { baselineAppKeys: baseline.appKeys, ...(access !== undefined && { access: [] }) },
   )
     .filter((entry) => !entry.approved)
-    .map(({ action, target, digest, why }) => ({
+    .map(({ action, target, digest, why }): PendingApproval => ({
       action,
       target,
       digest,
@@ -515,6 +490,7 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
       task: taskId,
       command: `fellow approve ${action} ${target}`,
     }))
+    .concat(access ?? [])
 }
 
 /**
@@ -522,19 +498,20 @@ export async function taskPendingApprovals(root: string, taskId: string, snapsho
  * Completed historical tasks are skipped so later edits to auth or migration files do not reopen them.
  * Tasks already in `awaiting-approval` keep their frozen evidence approvals until `task:evidence` is rerun.
  */
-export async function findPendingApprovals(root: string): Promise<PendingApproval[]> {
+export async function findPendingApprovals(root: string, access?: PendingApproval | null): Promise<PendingApproval[]> {
   const dir = join(root, '.fellow', 'tasks')
-  if (!existsSync(dir)) return []
+  const first = access ? [access] : []
+  if (!existsSync(dir)) return first
   const active = readdirSync(dir)
     .filter((name) => existsSync(join(dir, name, 'plan.json')) && existsSync(join(dir, name, 'baseline.json')))
     .sort()
     .filter((id) => readTaskEvidence(root, id)?.status !== 'complete')
-  if (active.length === 0) return []
+  if (active.length === 0) return first
   const snapshot: LiveProjectSnapshot = { files: hashFiles(root), contracts: await contractsOf(root) }
-  const seen = new Set<string>()
-  const pending: PendingApproval[] = []
+  const seen = new Set(first.map(({ action, target }) => `${action}:${target}`))
+  const pending = [...first]
   for (const id of active) {
-    for (const item of await taskPendingApprovals(root, id, snapshot)) {
+    for (const item of await taskPendingApprovals(root, id, { access, snapshot })) {
       const key = `${item.action}:${item.target}`
       if (seen.has(key)) continue
       seen.add(key)

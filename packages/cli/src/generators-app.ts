@@ -552,6 +552,18 @@ const DEFAULT_APP = `import { defineApp } from '@fellowframework/core'
 
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({
+  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
+  approvals: ['auth.change'],
+  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
+  tenancy: { verifyStatus: true },
+})
+`
+
+/** What `fellow new` wrote before 1.0.0-beta.6. */
+const DEFAULT_APP_BETA_5 = `import { defineApp } from '@fellowframework/core'
+
+// Application-level configuration: global middleware, shared page props, notification channels.
+export default defineApp({
   // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
   tenancy: { verifyStatus: true },
 })
@@ -561,6 +573,8 @@ const AUTH_APP = `import { defineApp } from '@fellowframework/core'
 
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({
+  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
+  approvals: ['auth.change'],
   // Unauthenticated page visits are redirected here (see modules/accounts).
   loginPath: '/login',
   // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
@@ -996,7 +1010,7 @@ test('accounts.login.show never redirects outside the site', async () => {
     },
   ]
   const appPath = join(context.root, 'app.ts')
-  if (!existsSync(appPath) || readFileSync(appPath, 'utf8') === DEFAULT_APP) files.push({ path: 'app.ts', content: AUTH_APP, intent: 'update' })
+  if (!existsSync(appPath) || [DEFAULT_APP, DEFAULT_APP_BETA_5].includes(readFileSync(appPath, 'utf8'))) files.push({ path: 'app.ts', content: AUTH_APP, intent: 'update' })
   else if (!readFileSync(appPath, 'utf8').includes('loginPath')) {
     notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath was not added.', suggestion: "Add `loginPath: '/login'` to defineApp({...}) in app.ts." })
   }

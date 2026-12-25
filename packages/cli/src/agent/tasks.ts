@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, isPage, loadProject, validateProject, type Intelligence, type SystemReport } from '@fellowframework/core/project'
 import { UsageError } from '../runtime'
+import { accessRequired, accessState } from './access'
 import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
 import { buildItems, search, type SearchResult } from './search'
 import { compactContracts, contractsOf, diffContracts, diffFiles, hashFiles, moduleOfFile, withoutIgnored, type ContractChange, type Contracts, type FileChanges, type FileHashes } from './snapshot'
@@ -444,7 +445,7 @@ export async function buildEvidence(
     return { id: requirement.id, text: requirement.text, met: criteria.length > 0 && criteria.every((criterion) => criterion.status === 'verified') }
   })
   const migrations = project.modules.flatMap((module) => module.migrations).filter((migration) => files.created.includes(migration.file) || files.modified.includes(migration.file)).map((migration) => ({ file: migration.file, destructive: migration.analysis.destructive.length > 0 }))
-  const approvals = requiredApprovals(root, id, files, contracts, { baselineAppKeys: baseline.appKeys })
+  const approvals = requiredApprovals(root, id, files, contracts, { baselineAppKeys: baseline.appKeys, access: accessRequired(accessState(project), baseline.createdAt) })
 
   const risks: Evidence['risks'] = [...(plan?.risks ?? []).map((risk) => ({ ...risk, source: 'plan' as const }))]
   for (const migration of migrations) if (migration.destructive) risks.push({ description: `Destructive migration ${migration.file}`, mitigation: 'Back up the affected tables; requires approval.', source: 'detected' })

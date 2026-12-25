@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, symlinkSync, unlinkSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import {
   planStack,
@@ -19,7 +19,12 @@ import { EXIT, UsageError, renderDiagnostics, requireArg, type Command } from '.
 import { detectActiveAssistants, loadStackInput, parseAssistantsFlag } from './stack-commands'
 import { writeClientTypes } from './commands'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
+import { startAccess } from './agent/access'
 import { renderAgentLayer } from './agent/layer'
+
+/** The first lines of `defineApp` in a new application. */
+const ACCESS_LOCK = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
+  approvals: ['auth.change'],`
 
 const GITIGNORE = `node_modules
 .output
@@ -33,6 +38,7 @@ public/_fellow
 !.fellow/stack.json
 !.fellow/tasks/
 !.fellow/approvals.json
+!.fellow/access.json
 !.fellow/trust/
 `
 
@@ -433,7 +439,7 @@ bun fellow build            # build .output/aot/${executable} (AOT executable)
     },
     {
       path: 'app.ts',
-      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({})\n`,
+      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({\n${ACCESS_LOCK}\n})\n`,
     },
     ...healthModuleFiles(name),
   ]
@@ -580,7 +586,7 @@ declare module '*.sass' {}
     },
     {
       path: 'app.ts',
-      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({})\n`,
+      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({\n${ACCESS_LOCK}\n})\n`,
     },
     {
       path: 'modules/home/module.ts',
@@ -879,7 +885,7 @@ function renderAppTs(blueprint: StackBlueprint): string {
     bootLines.push('    configureNotifications({', ...entries, '    })')
   }
 
-  const body: string[] = []
+  const body: string[] = [ACCESS_LOCK]
   if (hasPages && answers.auth === 'oidc') {
     body.push('  // Unauthenticated page visits are redirected here (see modules/oidc).', "  loginPath: '/api/oidc/login',")
   } else if (hasPages && answers.auth === 'sessions') {
@@ -1136,6 +1142,29 @@ export function templateFiles(
   return { files: [...files.values()], notes }
 }
 
+/**
+ * Runs with the application able to load before `bun install`: the core this CLI uses stands in for the one it will
+ * have. Nothing stays behind.
+ */
+async function withCore<T>(root: string, run: () => Promise<T>): Promise<T> {
+  let installed = false
+  try {
+    Bun.resolveSync('@fellowframework/core', root)
+    installed = true
+  } catch {}
+  if (installed) return run()
+  const link = join(root, 'node_modules', '@fellowframework', 'core')
+  const made = mkdirSync(dirname(link), { recursive: true })
+  symlinkSync(dirname(Bun.resolveSync('@fellowframework/core/package.json', import.meta.dir)), link, 'junction')
+  try {
+    return await run()
+  } finally {
+    unlinkSync(link)
+    // Only the folders made here, and only while empty.
+    if (made) for (const dir of [dirname(link), join(root, 'node_modules')]) if (dir.startsWith(made)) rmdirSync(dir)
+  }
+}
+
 export const scaffoldCommands: Command[] = [
   {
     name: 'new',
@@ -1219,14 +1248,17 @@ export const scaffoldCommands: Command[] = [
       })
       const result = executePlan({ ...context, root }, files, notes)
 
-      // The typed client needs the modules to load, which needs @fellowframework/core: possible once dependencies resolve.
       let types = false
-      if (result.exitCode === 0 && !context.flags['dry-run'] && template !== 'astro' && template !== 'api') {
+      if (result.exitCode === 0 && !context.flags['dry-run'] && template !== 'astro') {
         try {
-          const project = await loadProject(root)
-          if (project.diagnostics.length === 0) types = !!writeClientTypes({ ...context, root }, project)
+          const project = await withCore(root, () => loadProject(root))
+          if (project.diagnostics.length === 0) {
+            if (template !== 'api') types = !!writeClientTypes({ ...context, root }, project)
+            // The starting point: from here on, code that gives more access than the template waits for a person.
+            startAccess(project, 'fellow new', `What the template "${template}" gives`)
+          }
         } catch {
-          // Dependencies not installed yet: `bun fellow types` (or `fellow dev`) generates it later.
+          // It does not load here: `bun fellow types` (or `fellow dev`) writes the client later, and a person approves the access.
         }
       }
 

@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
+import { accessDiagnostics, accessState } from './agent/access'
 import { fileDigest, findApproval } from './agent/approvals'
 import { directProblem } from './database-address'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
@@ -244,6 +245,8 @@ export const projectCommands: Command[] = [
         if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
       }
       const [types, system] = await Promise.all([context.flags['no-types'] ? [] : typecheck(context), systemReport(context, project)])
+      // A module that did not load has no roles or routes to compare: its own error comes first.
+      if (!hasErrors(project.diagnostics)) diagnostics.push(...accessDiagnostics(accessState(project)))
       // Row-level security enabled in a loop is not written out in the migration, and the catalog shows it.
       const isolated = new Set(system.isolated)
       const rules = diagnostics.splice(0).filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
@@ -891,7 +894,23 @@ export const projectCommands: Command[] = [
       if (sourcemap && !['none', 'external', 'linked'].includes(sourcemap)) {
         throw new UsageError(`Unknown sourcemap "${sourcemap}". Expected: none, external, linked.`)
       }
-      writeClientTypes(context, await loadProject(context.root))
+      const project = await loadProject(context.root)
+      writeClientTypes(context, project)
+      const access = accessState(project)
+      // A module that did not load has no roles or routes to compare with what was approved.
+      const unread = access.locked ? project.diagnostics.filter((d) => d.severity === 'error') : []
+      const unapproved = [...unread, ...accessDiagnostics(access, 'error')]
+      // It refuses at the end, so whoever ran it learns whether the application builds; nothing that could be shipped stays.
+      const finished = (result: CommandResult): CommandResult => {
+        if (unapproved.length === 0) return result
+        rmSync(join(context.root, '.output'), { recursive: true, force: true })
+        return {
+          exitCode: EXIT.FAILED,
+          data: { builds: true, output: null },
+          diagnostics: unapproved,
+          text: `${renderDiagnostics(unapproved)}\n\nThe application builds, and .output/ was removed: a person approves who may do what before it is shipped (\`fellow docs auth\`).`,
+        }
+      }
       const { buildApp } = await import('@fellowframework/build')
       try {
         await buildApp(context.root, {
@@ -903,18 +922,18 @@ export const projectCommands: Command[] = [
         const message = cause instanceof Error ? cause.message : String(cause)
         return { exitCode: EXIT.FAILED, data: { output: '.output' }, diagnostics: [{ id: 'FW-BUILD-001', severity: 'error', rule: 'build-succeeds', message: message.slice(0, 4000) }] }
       }
-      if (preset === 'static') return { data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' }
+      if (preset === 'static') return finished({ data: { profile: 'static', output: '.output/public' }, text: 'Built .output/public/: static files for any static host, no server.' })
       if (profile === 'production' || (!explicitProfile && !compilePreset)) {
-        return { data: { profile: 'production', output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' }
+        return finished({ data: { profile: 'production', output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' })
       }
       const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
       const compiled = await compileOutput(context.root, name, { target, aot: profile === 'aot', trim })
       const executable = relative(context.root, compiled.executable)
       const dir = relative(context.root, join(compiled.executable, '..'))
-      return {
+      return finished({
         data: { profile, executable, bytes: compiled.bytes, assets: compiled.assets, start: `./${executable}` },
         text: `Built ${executable} (${(compiled.bytes / 1024 / 1024).toFixed(1)} MB, ${compiled.assets} asset(s) in ${relative(context.root, join(compiled.executable, '..', 'public'))}).\nShip the whole ${dir} directory. Start: ./${executable}`,
-      }
+      })
     },
   },
 ]

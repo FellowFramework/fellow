@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { hasErrors, type Diagnostic } from '@fellowframework/core'
 import { loadProject, validateProject } from '@fellowframework/core/project'
+import { ACCESS_FILE, accessRequired, accessState } from './access'
 import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
 import { validateAgentLayer } from './layer'
 import { contractsOf, diffContracts, hashContent, type FileChanges } from './snapshot'
@@ -51,6 +52,8 @@ function copyProjectForOverlay(source: string, dest: string): void {
     if (entry.isDirectory()) cpSync(from, to, { recursive: true })
     else if (entry.isFile()) cpSync(from, to)
   }
+  // What a person approved, to say what the change would still need.
+  for (const file of ['.fellow/approvals.json', ACCESS_FILE]) if (existsSync(join(source, file))) cpSync(join(source, file), join(dest, file))
   const nm = join(source, 'node_modules')
   if (existsSync(nm)) symlinkSync(nm, join(dest, 'node_modules'), 'dir')
 }
@@ -105,7 +108,7 @@ export async function simulateChanges(
       'simulation',
       changes,
       diffContracts(baselineContracts, overlayContracts),
-      { baselineAppKeys },
+      { baselineAppKeys, access: accessRequired(accessState(project)) },
     )
     const affected = affectedTests(project, normalized.map((f) => f.path))
     const safe = !hasErrors(diagnostics) && approvals.every((entry) => entry.approved)

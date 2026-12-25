@@ -58,7 +58,8 @@ const TEXT_ONLY_GIT = new Set(['commit', 'log', 'show', 'grep', 'diff', 'tag'])
 const INLINE_WRITE = /\b(?:Bun\.write|writeFile(?:Sync)?|appendFile(?:Sync)?|createWriteStream|open\s*\()/
 const PRIVATE_KEY_PATTERN = /-----BEGIN\s+(?:RSA\s+|EC\s+|DSA\s+|OPENSSH\s+|PGP\s+)?PRIVATE\s+KEY-----/
 
-const isApprovalsPath = (path: string) => /(?:^|\/)approvals\.json$/.test(path)
+/** What a person approved: the list, and the access it vouches for. */
+const isApprovalsPath = (path: string) => /(?:^|\/)approvals\.json$|(?:^|\/)\.fellow\/access\.json$/.test(path)
 const isSecretEnvPath = (path: string) => /^\.env(?:\.(?:local|prod|production|staging))?$/.test(path.split('/').pop() ?? '')
 const isMigrationPath = (path: string) => /(?:^|\/)migrations\/\d{4}_[^/]+\.sql$/.test(path)
 
@@ -144,8 +145,8 @@ function evaluateShellCommand(source: string, root: string): PreToolHookOutput {
     }
     const inline = (name === 'bun' || name === 'deno') && args.some((arg) => arg === '-e' || arg === '--eval') ? args.join(' ') : ''
     const written = writtenPaths(command, name, args)
-    if (written.some(isApprovalsPath) || (inline && INLINE_WRITE.test(inline) && /approvals\.json/.test(inline))) {
-      return { decision: 'deny', reason: 'Agents cannot write `.fellow/approvals.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.' }
+    if (written.some(isApprovalsPath) || (inline && INLINE_WRITE.test(inline) && /approvals\.json|\.fellow\/access\.json/.test(inline))) {
+      return { decision: 'deny', reason: 'Agents cannot write `.fellow/approvals.json` or `.fellow/access.json`, from the shell either. Only a human may record approvals interactively via `fellow approve`.' }
     }
     if (command.words.includes('migrate') && command.words.includes('--allow-destructive')) {
       asks.push({ decision: 'force_ask', reason: 'Destructive database migration (`--allow-destructive`) requires explicit human confirmation.' })
@@ -245,10 +246,10 @@ export function evaluatePreToolHook(payload: HookPayload, fallbackRoot: string):
     const rel = normalizeRelPath(rawPath, root)
     const file = basename(rawPath)
 
-    if (rel === '.fellow/approvals.json' || rel.endsWith('/.fellow/approvals.json')) {
+    if (/(?:^|\/)\.fellow\/(?:approvals|access)\.json$/.test(rel)) {
       return {
         decision: 'deny',
-        reason: 'Agents cannot edit `.fellow/approvals.json`. Only a human may record approvals interactively via `fellow approve`.',
+        reason: `Agents cannot edit \`.fellow/${file}\`. Only a human may record approvals interactively via \`fellow approve\`.`,
       }
     }
 

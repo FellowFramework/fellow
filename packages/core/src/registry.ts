@@ -113,6 +113,12 @@ export interface AppDefinition {
    */
   retention?: false | { hour?: number }
   /**
+   * What waits for a person, besides the actions that always do. `auth.change`: the build refuses code that gives more
+   * access than `.fellow/access.json`, which a person approves with `fellow approve`. New applications declare it.
+   * *Preview.* See `fellow docs auth`.
+   */
+  approvals?: 'auth.change'[]
+  /**
    * What the application asks of whoever keeps it running: copies of the database (`fellow backup --due`), alerts by
    * e-mail (`fellow work`) and a ceiling on the cost of AI. `fellow ops:sheet` writes it down. *Preview.* See
    * `fellow docs operations`.

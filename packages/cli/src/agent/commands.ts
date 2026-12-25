@@ -5,6 +5,7 @@ import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, t
 import { placeOf } from '../database-address'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
+import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
 import { APPROVAL_ACTIONS, approverName, cannotRecord, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
@@ -57,8 +58,27 @@ function taskBaselineChanges(root: string, id: string): string[] {
   return [...changes.created, ...changes.modified, ...changes.deleted]
 }
 
+const isAccess = ({ action, target }: { action: string; target: string }) => action === 'auth.change' && target === ACCESS_TARGET
+
+/** A build made from git has only what git keeps. */
+function ignoredFiles(root: string): string {
+  const files = ['.fellow/approvals.json', ACCESS_FILE]
+  const { exitCode, stdout } = Bun.spawnSync(['git', 'check-ignore', ...files], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
+  if (exitCode > 1) return ''
+  const ignored = stdout.toString().trim().split('\n').filter(Boolean)
+  return ignored.length > 0
+    ? `\n${paint.yellow(`git ignores ${ignored.join(' and ')}: a build made from a clone would be refused.`)} Add to .gitignore: ${ignored.map((file) => `!${file}`).join(' ')}`
+    : `\nCommit ${files.join(' and ')}: a build made from a clone needs both.`
+}
+
+/** What waits for a person, the lock on access included. */
+async function allPending(root: string): Promise<{ pending: PendingApproval[]; access: AccessState }> {
+  const access = accessState(await loadProject(root))
+  return { pending: await findPendingApprovals(root, access.locked ? pendingAccess(access) : undefined), access }
+}
+
 function formatPendingApproval(item: PendingApproval): string {
-  return `${paint.yellow('pending')}  ${item.action.padEnd(22)} ${item.target}\n         ${paint.dim(item.why)}\n         ${paint.dim(`run: ${item.command}`)}`
+  return `${paint.yellow('pending')}  ${item.action.padEnd(22)} ${item.target}\n${item.why.split('\n').map((line) => `         ${paint.dim(line)}`).join('\n')}\n         ${paint.dim(`run: ${item.command}`)}`
 }
 
 function formatRecordedApproval(approval: Approval): string {
@@ -332,7 +352,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         if (first === 'list') {
           if (context.args.length > 1) throw new UsageError('`fellow approve list` does not take extra arguments. Use `--pending` to show only pending approvals.')
           if (context.flags.reason) throw new UsageError('`--reason` cannot be used with `fellow approve list`.')
-          const pending = await findPendingApprovals(context.root)
+          const { pending } = await allPending(context.root)
           if (context.flags.pending) {
             return { data: { pending }, text: formatApprovalsOutput(pending, [], 'pending') }
           }
@@ -353,14 +373,14 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           return { exitCode: EXIT.ENVIRONMENT, diagnostics: [{ id: 'FW-ENV-001', severity: 'error', rule: 'environment-ready', message: `The approval could not be recorded in .fellow/approvals.json: ${readOnly}`, suggestion: 'Run it as a user who may write there. In an image, create the directory for the user who runs it (`fellow docs deployment`).' }] }
         }
         const reason = context.flags.reason ? String(context.flags.reason) : undefined
-        const approvePending = async (items: PendingApproval[]): Promise<CommandResult> => {
+        const approvePending = async (items: PendingApproval[], access: AccessState): Promise<CommandResult> => {
           const who = await approverName(context.root)
           const recorded: Approval[] = []
           if (items.length > 1) console.log(`${paint.bold(`Pending approvals (${items.length}):`)}\n`)
           for (let index = 0; index < items.length; index++) {
             const item = items[index]!
             const prefix = items.length > 1 ? `[${index + 1}/${items.length}] ` : ''
-            console.log(`${paint.bold(`${prefix}${APPROVAL_ACTIONS[item.action]}`)}\n  action: ${item.action}\n  target: ${item.target}\n  ${item.why}\n`)
+            console.log(`${paint.bold(`${prefix}${APPROVAL_ACTIONS[item.action]}`)}\n  action: ${item.action}\n  target: ${item.target}\n${item.why.split('\n').map((line) => `  ${line}`).join('\n')}\n`)
             if (await confirmInteractive('Approve? [y/N]: ')) {
               const approval: Approval = {
                 action: item.action,
@@ -370,6 +390,8 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
                 approvedAt: new Date().toISOString(),
                 ...(reason && { reason }),
               }
+              // What was on the screen, not what the code says by now.
+              if (isAccess(item)) writeAccess(context.root, access.now)
               recordApproval(context.root, approval)
               recorded.push(approval)
               if (items.length > 1) console.log(`${paint.green('Approved.')}\n`)
@@ -385,15 +407,15 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             data: items.length === 1 ? recorded[0] : { approved: recorded, remaining },
             text:
               items.length === 1
-                ? paint.green(`Approved by ${who}. Recorded in .fellow/approvals.json.`)
+                ? `${paint.green(`Approved by ${who}. Recorded in .fellow/approvals.json.`)}${items.some(isAccess) ? ignoredFiles(context.root) : ''}`
                 : paint.green(`Approved ${recorded.length} of ${items.length} pending approval(s).${remaining > 0 ? ` ${remaining} still pending.` : ''}`),
           }
         }
 
         if (!first) {
-          const pending = await findPendingApprovals(context.root)
+          const { pending, access } = await allPending(context.root)
           if (pending.length === 0) return { data: { approved: [], pending: [] }, text: 'No pending approvals.' }
-          return approvePending(pending)
+          return approvePending(pending, access)
         }
 
         if (context.args.length === 1) {
@@ -407,14 +429,21 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             if (cause instanceof UsageError && cause.message.startsWith('Ambiguous task')) throw cause
             throw new UsageError(`Unknown action or task "${first}". Use \`fellow approve list\`, a task id/prefix, or one of: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
           }
-          const pending = await taskPendingApprovals(context.root, id)
+          const access = accessState(await loadProject(context.root))
+          const pending = await taskPendingApprovals(context.root, id, { access: access.locked ? pendingAccess(access) : undefined })
           if (pending.length === 0) return { data: { task: id, approved: [], pending: [] }, text: `No pending approvals for task ${id}.` }
-          return approvePending(pending)
+          return approvePending(pending, access)
         }
 
         const action = first as ApprovalAction
         const target = requireArg(context, 1, 'target')
         if (!(action in APPROVAL_ACTIONS)) throw new UsageError(`Unknown action "${action}". Actions: ${Object.keys(APPROVAL_ACTIONS).join(', ')}.`)
+        if (isAccess({ action, target })) {
+          const access = accessState(await loadProject(context.root))
+          // The first approval turns the lock on in an application that does not declare it.
+          const item = pendingAccess(access.locked ? access : { ...access, locked: true, problem: 'nobody approved it yet' })
+          return item ? approvePending([item], access) : { data: { approved: [], pending: [] }, text: 'Nothing waits: the code gives no more access than a person approved.' }
+        }
         let resolvedTarget = target
         let digest: string | null
         let why: string
@@ -470,11 +499,11 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           throw new UsageError('Use either --pending or --all, not both.')
         }
         if (context.flags.pending) {
-          const pending = await findPendingApprovals(context.root)
+          const { pending } = await allPending(context.root)
           return { data: { pending }, text: formatApprovalsOutput(pending, [], 'pending') }
         }
         if (context.flags.all) {
-          const [pending, approvals] = [await findPendingApprovals(context.root), readApprovals(context.root)]
+          const [{ pending }, approvals] = [await allPending(context.root), readApprovals(context.root)]
           return { data: { pending, approvals }, text: formatApprovalsOutput(pending, approvals, 'all') }
         }
         const approvals = readApprovals(context.root)
