@@ -49,12 +49,15 @@ None of them is a decision about the business: the business says "people look fo
   that lost a race in the database, and not a mail server that is out for half an hour. Few people know that when they write
   `maxAttempts: 5`. The three purposes cover what applications had tuned by hand; a number the job sets still wins.
 - **`once` is a promise about lost workers too.** "At least once" is right for almost everything, and wrong for a charge. A
-  job of this kind that was interrupted goes to the dead state, with the reason, and a person decides.
+  job of this kind that was interrupted goes to the dead state, with the reason, and a person decides, about that one:
+  retrying every dead job at once leaves it out. The promise starts with the handler. What fails before it, such as a worker
+  that does not have the job yet, did nothing and is tried again.
 - **The queue is not part of the purpose.** A worker serves the queues it was told to. A job that moved to a queue nobody
   serves would wait forever.
 - **Two things the queue did wrong are fixed with it.** A job was held for the longest timeout among all jobs, so one of 15
   minutes made every other wait 15 minutes after a crash. And a job that brought its worker down was taken over again
-  without end; now it is given up after its attempts and one more.
+  without end; now it is given up after its attempts and one more. The jobs that ran next to it were lost as often and would
+  be given up too, so a worker takes back only one lost job at a time.
 
 ## Alternatives refused
 

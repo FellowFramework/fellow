@@ -94,14 +94,16 @@ export function defineWorkflow<I extends z.ZodType, O>(definition: WorkflowDefin
 class Suspend {
   constructor(readonly status: 'sleeping' | 'waiting', readonly wakeAt: Date | null, readonly waitingFor: string | null) {}
 }
-class Cancelled {}
+/** Nothing new runs in a workflow that goes no further: it only learns what there is to undo. */
+class Over {}
 
 const json = (value: unknown) => (value === undefined ? null : JSON.parse(JSON.stringify(value)))
 
+const RUN_ATTEMPTS = 25
 const runJob = defineJob({
   name: 'fellow.workflow.run',
   payload: z.object({ workflowId: z.uuid() }),
-  maxAttempts: 25,
+  maxAttempts: RUN_ATTEMPTS,
   backoff: 2,
   maxBackoff: 300,
   handler: ({ workflowId }, job) => advance(workflowId, job),
@@ -203,7 +205,7 @@ async function advance(id: string, job: JobContext): Promise<void> {
   const leased = (await getPool()`
     update fellow_workflows set locked_until = now() + interval '5 minutes', status = case when status in ('sleeping', 'waiting') then 'running' else status end, updated_at = now()
     where id = ${id} and status not in ('completed', 'failed', 'cancelled') and (locked_until is null or locked_until < now())
-    returning *`) as WorkflowRow[]
+    returning *, now() as clock`) as (WorkflowRow & { clock: Date })[]
   const workflow = leased[0]
   if (!workflow) {
     const [current] = (await getPool()`select status from fellow_workflows where id = ${id}`) as { status: string }[]
@@ -218,12 +220,21 @@ async function advance(id: string, job: JobContext): Promise<void> {
   const steps = new Map(((await getPool()`select * from fellow_workflow_steps where workflow_id = ${id}`) as StepRow[]).map((row) => [row.step, row]))
   const used = new Set<string>()
   const compensations: { name: string; output: unknown; fn: (output: unknown) => Promise<void> | void }[] = []
-  const cancelling = workflow.cancel_requested
+  const attempts = Math.min(definition.maxAttempts ?? 5, RUN_ATTEMPTS)
+  /** The clock of the database, which is also the one that decides when its job is due. */
+  const now = new Date(workflow.clock)
+  /** Why it goes no further, if so. */
+  const over: { status: 'cancelled' | 'failed'; error?: string } | null = workflow.cancel_requested
+    ? { status: 'cancelled' }
+    : workflow.deadline && new Date(workflow.deadline) <= now
+      ? { status: 'failed', error: 'FellowError: Workflow exceeded its timeout.' }
+      : job.lost && job.attempt > Math.min(attempts, 20) + 1 // the last ones are for undoing
+        ? { status: 'failed', error: `FellowError: Its worker stopped before the end, and not only once: ${job.attempt - 1} attempts of ${attempts}. A step may be what stops it.` }
+        : null
   const claimName = (name: string) => {
     if (used.has(name)) throw new FellowError('workflow.step_name_reused', `Step name "${name}" is used twice in ${workflow.name}.`, { status: 500 })
     used.add(name)
   }
-  const now = new Date()
 
   const context: WorkflowContext = {
     workflowId: id,
@@ -235,7 +246,7 @@ async function advance(id: string, job: JobContext): Promise<void> {
         if (options.compensate) compensations.push({ name, output: recorded.output, fn: options.compensate as never })
         return recorded.output as never
       }
-      if (cancelling) throw new Cancelled()
+      if (over) throw new Over()
       const output = json(await withSpan(`workflow.step ${name}`, { 'fellow.workflow.id': id, 'fellow.workflow.name': workflow.name }, async () => fn()))
       await getPool()`
         insert into fellow_workflow_steps (workflow_id, step, kind, status, output, finished_at) values (${id}, ${name}, 'step', 'completed', ${output}, now())
@@ -247,7 +258,7 @@ async function advance(id: string, job: JobContext): Promise<void> {
       claimName(name)
       const recorded = steps.get(name)
       if (recorded?.status === 'completed') return
-      if (cancelling) throw new Cancelled()
+      if (over) throw new Over()
       if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at) <= now) {
         await getPool()`update fellow_workflow_steps set status = 'completed', finished_at = now() where workflow_id = ${id} and step = ${name}`
         return
@@ -260,7 +271,7 @@ async function advance(id: string, job: JobContext): Promise<void> {
       claimName(name)
       const recorded = steps.get(name)
       if (recorded?.status === 'completed') return ((recorded.output as { value?: unknown } | null)?.value ?? null) as never
-      if (cancelling) throw new Cancelled()
+      if (over) throw new Over()
       if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at) <= now) {
         await getPool()`update fellow_workflow_steps set status = 'completed', output = ${json({ value: null, timedOut: true })}, finished_at = now() where workflow_id = ${id} and step = ${name} and status = 'waiting'`
         return null
@@ -271,29 +282,45 @@ async function advance(id: string, job: JobContext): Promise<void> {
     },
   }
 
-  try {
-    if (!cancelling && workflow.deadline && new Date(workflow.deadline) < now) throw new FellowError('workflow.timeout', `Workflow exceeded its timeout.`, { status: 504 })
-    const input = definition.input.parse(workflow.input)
-    const output = await withSpan(`workflow ${workflow.name}`, { 'fellow.workflow.id': id, 'fellow.workflow.version': workflow.version }, () => definition.run(context, input))
-    if (cancelling) {
+  const run = () => withSpan(`workflow ${workflow.name}`, { 'fellow.workflow.id': id, 'fellow.workflow.version': workflow.version }, () => definition.run(context, definition.input.parse(workflow.input)))
+  if (over) {
+    let failure: string | undefined
+    try {
+      // One attempt past the last: undoing is what stops the worker.
+      if (job.attempt > RUN_ATTEMPTS) throw new Error('its worker stopped before the end')
+      const unreached = () => [...steps.values()].some((row) => row.kind === 'step' && row.status === 'completed' && !used.has(row.step))
+      await run().catch(async (cause) => {
+        // It stops at the first step still to run, when another branch (`Promise.all`) may be on its way to one that ran.
+        for (let turn = 0; turn < 100 && unreached(); turn++) await Bun.sleep(10)
+        // Any other error matters only if there are steps it did not get to.
+        if (!(cause instanceof Over) && unreached()) throw cause
+      })
       await compensate(workflow, compensations)
-      await end(workflow, 'cancelled', {})
-    } else await end(workflow, 'completed', { output })
+    } catch (cause) {
+      if (job.attempt < RUN_ATTEMPTS) {
+        await getPool()`update fellow_workflows set locked_until = null, updated_at = now() where id = ${id}`
+        throw cause // tried again; what is undone is recorded
+      }
+      failure = `compensation failed: ${(cause as Error).message}`
+    }
+    const error = [over.error, failure].filter(Boolean).join('; ') || undefined
+    if (error) log.error('workflow.failed', { workflowId: id, workflow: workflow.name, error })
+    await end(workflow, failure ? 'failed' : over.status, { error })
+    return
+  }
+  try {
+    await end(workflow, 'completed', { output: await run() })
   } catch (cause) {
     if (cause instanceof Suspend) {
+      const deadline = workflow.deadline && new Date(workflow.deadline)
+      const wakeAt = !cause.wakeAt || (deadline && deadline < cause.wakeAt) ? deadline : cause.wakeAt
       await getPool()`
-        update fellow_workflows set status = ${cause.status}, wake_at = ${cause.wakeAt}, waiting_for = ${cause.waitingFor}, locked_until = null, updated_at = now() where id = ${id}`
-      if (cause.wakeAt) await schedule(workflow, cause.wakeAt)
-      return
-    }
-    if (cause instanceof Cancelled) {
-      await compensate(workflow, compensations)
-      await end(workflow, 'cancelled', {})
+        update fellow_workflows set status = ${cause.status}, wake_at = ${wakeAt}, waiting_for = ${cause.waitingFor}, locked_until = null, updated_at = now() where id = ${id}`
+      if (wakeAt) await schedule(workflow, wakeAt)
       return
     }
     const message = cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)
-    const timedOut = cause instanceof FellowError && cause.code === 'workflow.timeout'
-    if (!timedOut && job.attempt < (definition.maxAttempts ?? 5)) {
+    if (job.attempt < attempts) {
       await getPool()`update fellow_workflows set locked_until = null, error = ${message}, updated_at = now() where id = ${id}`
       throw cause // the job retries with backoff; completed steps are replayed
     }

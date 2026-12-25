@@ -43,6 +43,8 @@ Nothing to change in the code.
   a quiet hour. If your lists read `select *`, name the columns.
 - **A job that stops its worker every time is given up,** after its attempts and one more. It was taken over again without
   end. `fellow doctor` counts it among the dead jobs, and `fellow queue:retry <id>` gives it new attempts.
+- **A workflow with a `timeout` now undoes its steps when it passes it,** and wakes up for that. The ones that were already
+  waiting do so at their next signal or wake-up.
 - **Look at the jobs that send or fetch.** With the default, five attempts are over in about a minute. `work: 'delivery'` goes
   on for an hour (`fellow docs operations`).
 

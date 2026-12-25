@@ -34,8 +34,10 @@ await dispatch(indexDocument, { id }, { delay: 60, idempotencyKey: `index:${id}`
 
 - **Transactional.** `dispatch` writes in the current transaction: a rollback discards the job (outbox pattern).
 - **At least once.** When a worker is lost, another takes the job over after its `timeout` (five minutes at least), up to its
-  attempts and one more. Make handlers idempotent: `once(key, fn)` runs a side effect at most once per key in the tenant.
-  A job that must never repeat is `work: 'once'`, below.
+  attempts and one more. A worker takes these one at a time, next to its other jobs, so that one that brings it down does not
+  use up the attempts of the rest. Make handlers idempotent: `once(key, fn)` runs a side effect at most once per key in the
+  tenant. A job that must never repeat is `work: 'once'`, below.
+- **The database may be away when a job ends.** The worker insists on recording it for as long as it holds the job.
 - **Idempotency keys.** A second `dispatch` with the same `idempotencyKey`, for the same job in the same tenant, is
   ignored (`duplicate: true`). Another tenant using the same key gets its own job.
 - **Retries.** Errors retry with exponential backoff. A `FellowError` with a 4xx status (except 409 and 429) is
@@ -59,9 +61,13 @@ export default defineJob({ name: 'records.receipt.send', work: 'delivery', paylo
 | `once` | What is expensive or must not happen twice: a charge, a paid AI run | 1 | none | 15 min |
 
 - **A number the job sets wins:** `work: 'delivery', timeout: 180`.
+- **At its time limit an attempt counts as failed, but nobody can stop a handler that is still running.** Give the limit to
+  what it waits for too: `fetch(url, { signal: AbortSignal.timeout(50_000) })`.
 - **`once` runs at most once.** An error ends it, and so does a worker that is lost halfway, when nobody knows how much was
-  done. The job goes to the dead state with the reason, `fellow doctor` counts it, and only a person runs it again
-  (`fellow queue:retry <id>`). It takes no `maxAttempts` and no `backoff`.
+  done. The job goes to the dead state with the reason, `fellow doctor` counts it, and only a person runs it again, by its
+  id (`fellow queue:retry <id>`): `--dead` leaves it alone and says so. It takes no `maxAttempts` and no `backoff`. What
+  stops it before the handler begins, such as a worker of the release before, which does not have the job yet, is tried
+  again like in any other job.
 - `fellow make:job <module>.<name> --work delivery` writes it, and `fellow intel --json` lists every job with its numbers.
 
 ## Durable events
@@ -116,7 +122,11 @@ Rules that keep replay correct:
 - Step names are stable identifiers. Changing the order or names of steps of running instances needs a new
   `version`; keep the old version deployed until its instances finish.
 - A signal sent before the workflow reaches `waitForSignal` is kept and consumed when it gets there.
-- A wait that times out returns `null`; a workflow past its `timeout` fails.
+- A wait that times out returns `null`. A workflow past its `timeout` starts nothing new, undoes what it did and fails, also
+  when nobody answers.
+- Undoing that fails is tried again, up to 25 times over an hour and a half. After that the workflow fails and its error says so.
+- A step that brings its worker down every time ends the workflow after `maxAttempts` (5) and one more, and what came before
+  it is undone.
 - Starting again with the same `idempotencyKey`, for the same workflow in the same tenant, returns the first instance
   (`duplicate: true`). Keys of other tenants never match.
 - Inside a tenant context, other tenants' workflows do not exist (`workflow.not_found`).

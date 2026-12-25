@@ -164,6 +164,64 @@ describe.skipIf(!enabled)('jobs', () => {
     }
   })
 
+  test('the time limit of a job is let go of when the job ends', async () => {
+    const job = defineJob({ name: 'ops.quick.run', queue: 'ops-quick', timeout: 77, payload: z.object({}), handler: () => undefined })
+    await dispatch(job, {})
+    const set = spyOn(globalThis, 'setTimeout')
+    const cleared = spyOn(globalThis, 'clearTimeout')
+    await runJobs({ queues: ['ops-quick'] })
+    const limit = set.mock.results[set.mock.calls.findIndex(([, ms]) => ms === 77_000)]?.value as unknown
+    expect(limit).toBeDefined()
+    expect(cleared.mock.calls.some(([timer]) => (timer as unknown) === limit)).toBe(true)
+    set.mockRestore()
+    cleared.mockRestore()
+  })
+
+  test('a job that ends while the database is away is done, and not done again', async () => {
+    // The database refuses the end of the job twice. A sequence counts them, as it does not go back with the refused update.
+    const clean = 'drop trigger if exists fwtest_away on fellow_jobs; drop function if exists fwtest_away(); drop sequence if exists fwtest_away;'
+    await getPool().unsafe(`${clean}
+      create sequence fwtest_away;
+      create function fwtest_away() returns trigger language plpgsql as $$ begin
+        if nextval('fwtest_away') <= 2 then raise exception 'terminating connection due to administrator command' using errcode = '57P01'; end if;
+        return new;
+      end $$;
+      create trigger fwtest_away before update on fellow_jobs for each row
+        when (old.name = 'ops.away.run' and new.status <> 'running') execute function fwtest_away()`)
+    try {
+      let ran = 0
+      const job = defineJob({ name: 'ops.away.run', queue: 'ops-away', work: 'once', payload: z.object({}), handler: () => void ran++ })
+      await dispatch(job, {})
+      expect(await runJobs({ queues: ['ops-away'] })).toMatchObject({ processed: 1, completed: 1 })
+      expect(ran).toBe(1)
+      expect((await listJobs({ name: 'ops.away.run' })).map(({ status, attempts }) => [status, attempts])).toEqual([['completed', 1]])
+    } finally {
+      await getPool().unsafe(clean)
+    }
+  })
+
+  test('a failure does not touch a job that another worker has taken over; a job that is done stays done', async () => {
+    const taken = (id: string) => getPool()`update fellow_jobs set locked_by = 'other', attempts = attempts + 1 where id = ${id}`
+    const job = defineJob({ name: 'ops.slow.run', queue: 'ops-slow', payload: z.object({ fails: z.boolean() }), handler: async ({ fails }, { jobId }) => {
+      await taken(jobId)
+      if (fails) throw new Error('late')
+    } })
+    const read = async (id: string | null) => (await getPool()`select status, attempts, locked_by, last_error from fellow_jobs where id = ${id}`)[0]
+    const late = await dispatch(job, { fails: true })
+    expect(await runJobs({ queues: ['ops-slow'] })).toEqual({ processed: 1, completed: 0, retried: 0, dead: 0 })
+    expect(await read(late.id)).toEqual({ status: 'running', attempts: 2, locked_by: 'other', last_error: null })
+    const done = await dispatch(job, { fails: false })
+    expect(await runJobs({ queues: ['ops-slow'] })).toMatchObject({ completed: 1 })
+    expect(await read(done.id)).toMatchObject({ status: 'completed' })
+  })
+
+  test('an error whose message PostgreSQL cannot store still ends the job', async () => {
+    const job = defineJob({ name: 'ops.nul.run', queue: 'ops-nul', maxAttempts: 1, payload: z.object({}), handler: () => { throw new Error('read \0 from the file') } })
+    await dispatch(job, {})
+    expect(await runJobs({ queues: ['ops-nul'] })).toMatchObject({ dead: 1 })
+    expect((await listJobs({ name: 'ops.nul.run' }))[0]!.last_error).toBe('Error: read  from the file')
+  })
+
   /** What a worker that was killed leaves behind. */
   const lose = (id: string | null, attempts: number) => getPool()`update fellow_jobs set status = 'running', attempts = ${attempts}, locked_by = 'gone', locked_until = now() - interval '1 second' where id = ${id}`
 
@@ -201,6 +259,23 @@ describe.skipIf(!enabled)('jobs', () => {
     expect(await retryJob(lost.id!)).toBe(true)
     expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, completed: 1 })
     expect(ran).toBe(3)
+  })
+
+  test('a job declared `once` that did not begin is still to run', async () => {
+    let ran = 0
+    const later = { name: 'ops.refund.create', queue: 'ops-later', work: 'once' as const, payload: z.object({}), handler: () => void ran++ }
+    // The new release of the site queued it, and a worker of the one before, which does not have it, took it first.
+    const { id } = await dispatch(later, {})
+    expect(await runJobs({ queues: ['ops-later'] })).toMatchObject({ processed: 1, retried: 1 })
+    defineJob(later)
+    await getPool()`update fellow_jobs set run_at = now() where id = ${id}`
+    expect(await runJobs({ queues: ['ops-later'] })).toMatchObject({ processed: 1, completed: 1 })
+    expect(ran).toBe(1)
+    // Its payload is refused before it begins, as a corrected release may accept it.
+    defineJob({ ...later, payload: z.object({ order: z.string() }) as never })
+    await getPool()`insert into fellow_jobs (name, queue, payload, max_attempts) values ('ops.refund.create', 'ops-later', '{}', 5)`
+    expect(await runJobs({ queues: ['ops-later'] })).toMatchObject({ processed: 1, retried: 1 })
+    expect(ran).toBe(1)
   })
 
   test('a job that stops its worker every time is given up after its attempts, and one more', async () => {
@@ -360,6 +435,166 @@ describe.skipIf(!enabled)('durable workflows', () => {
     expect((await getWorkflow(cancelled.id)).status).toBe('cancelled')
     expect(calls).toEqual(['reserve:D3', 'release:R1'])
   })
+
+  test('past its timeout, nothing new runs and what was done is undone, also when nobody answers', async () => {
+    const did: string[] = []
+    const limited = defineWorkflow({
+      name: 'ops.limited.wait',
+      version: 1,
+      input: z.object({}),
+      timeout: '1h',
+      async run(ctx) {
+        await ctx.step('reserve', () => 'R1', { compensate: (code) => void did.push(`release:${code}`) })
+        await ctx.waitForSignal('approval')
+        await ctx.step('archive', () => void did.push('archive'))
+      },
+    })
+    const wakes = async (id: string) => {
+      const [row] = await getPool()`
+        select extract(epoch from w.wake_at - now())::int as workflow, extract(epoch from j.run_at - now())::int as job
+        from fellow_workflows w join fellow_jobs j on j.payload->>'workflowId' = w.id::text and j.status = 'pending' where w.id = ${id}` as unknown as { workflow: number; job: number }[]
+      return [row!.workflow, row!.job]
+    }
+    const napping = defineWorkflow({ name: 'ops.napping.wait', version: 1, input: z.object({}), timeout: '1h', run: (ctx) => ctx.sleep('nap', '10m') })
+    const nap = await runAsTenant(tenant, () => startWorkflow(napping, {}))
+    await advance()
+    for (const seconds of await wakes(nap.id)) expect(Math.abs(seconds - 600)).toBeLessThan(30) // its own time comes first
+    await runAsTenant(tenant, () => cancelWorkflow(nap.id))
+    await advance()
+
+    for (const answered of [true, false]) {
+      const { id } = await runAsTenant(tenant, () => startWorkflow(limited, {}))
+      await advance()
+      // It wakes at its timeout, as the wait has none of its own.
+      for (const seconds of await wakes(id)) expect(Math.abs(seconds - 3600)).toBeLessThan(30)
+      await getPool()`update fellow_workflows set deadline = now() where id = ${id}`
+      if (answered) await runAsTenant(tenant, () => signalWorkflow(id, 'approval'))
+      await advance()
+      expect(await getWorkflow(id)).toMatchObject({ status: 'failed', error: 'FellowError: Workflow exceeded its timeout.' })
+      expect(did.splice(0)).toEqual(['release:R1'])
+    }
+  })
+
+  test('a step that stops its worker every time is given up, and what came before it is undone', async () => {
+    const did: string[] = []
+    const heavy = defineWorkflow({
+      name: 'ops.heavy.convert',
+      version: 1,
+      input: z.object({}),
+      maxAttempts: 2,
+      async run(ctx) {
+        await ctx.step('reserve', () => 'R1', { compensate: (code) => void did.push(`release:${code}`) })
+        await ctx.step('convert', () => void did.push('convert'))
+      },
+    })
+    const start = async () => {
+      const { id } = await runAsTenant(tenant, () => startWorkflow(heavy, {}))
+      // What a worker that stopped in the second step leaves behind.
+      await getPool()`insert into fellow_workflow_steps (workflow_id, step, kind, status, output, finished_at) values (${id}, 'reserve', 'step', 'completed', ${'R1'}, now())`
+      return id
+    }
+    const lose = async (id: string, attempts: number) => {
+      await getPool()`update fellow_jobs set status = 'running', attempts = ${attempts}, locked_by = 'gone', locked_until = now() - interval '1 second' where name = 'fellow.workflow.run' and payload->>'workflowId' = ${id}`
+      await runJobs()
+    }
+    const once = await start()
+    await lose(once, 2) // the deploy that stopped its last attempt
+    expect((await getWorkflow(once)).status).toBe('completed')
+    expect(did.splice(0)).toEqual(['convert'])
+    const busy = await start() // it waited for another worker to let go of the workflow, many times
+    await getPool()`update fellow_jobs set attempts = 9, run_at = now() where name = 'fellow.workflow.run' and payload->>'workflowId' = ${busy}`
+    await runJobs()
+    expect((await getWorkflow(busy)).status).toBe('completed')
+    expect(did.splice(0)).toEqual(['convert'])
+
+    const id = await start()
+    await lose(id, 3)
+    expect(await getWorkflow(id)).toMatchObject({ status: 'failed', error: 'FellowError: Its worker stopped before the end, and not only once: 3 attempts of 2. A step may be what stops it.' })
+    expect(did.splice(0)).toEqual(['release:R1'])
+
+    // Undoing is what stops it: it is not tried for ever either.
+    const hopeless = await start()
+    await lose(hopeless, 25)
+    expect(await getWorkflow(hopeless)).toMatchObject({ status: 'failed', error: expect.stringContaining('compensation failed') })
+    expect(did).toEqual([])
+  })
+
+  test('undoing that fails is tried again, and what is undone already stays undone', async () => {
+    const did: string[] = []
+    let broken: 'reading' | 'undoing' | null = null
+    const paid = defineWorkflow({
+      name: 'ops.paid.order',
+      version: 1,
+      input: z.object({}),
+      async run(ctx) {
+        await ctx.step('reserve', () => 'R1', { compensate: () => { if (broken === 'undoing') throw new Error('the bank is away'); did.push('release') } })
+        if (broken === 'reading') throw new Error('the catalog is away')
+        await ctx.step('charge', () => 'C1', { compensate: () => void did.push('refund') })
+        await ctx.waitForSignal('never')
+      },
+    })
+    const { id } = await runAsTenant(tenant, () => startWorkflow(paid, {}))
+    await advance()
+    await runAsTenant(tenant, () => cancelWorkflow(id))
+    // The code did not get to the second step: undoing only the first would leave a charge that nobody knows of.
+    broken = 'reading'
+    await advance()
+    expect([(await getWorkflow(id)).status, did]).toEqual(['running', []])
+    broken = 'undoing'
+    await advance()
+    expect([(await getWorkflow(id)).status, did]).toEqual(['running', ['refund']])
+    broken = null
+    await advance()
+    expect((await getWorkflow(id)).status).toBe('cancelled')
+    expect(did.splice(0)).toEqual(['refund', 'release'])
+
+    // One that never works is said at the last attempt: the workflow was not undone, so it was not cancelled.
+    const other = await runAsTenant(tenant, () => startWorkflow(paid, {}))
+    await advance()
+    await runAsTenant(tenant, () => cancelWorkflow(other.id))
+    broken = 'undoing'
+    await getPool()`update fellow_jobs set attempts = 24 where name = 'fellow.workflow.run' and status = 'pending' and payload->>'workflowId' = ${other.id}`
+    await advance()
+    expect(await getWorkflow(other.id)).toMatchObject({ status: 'failed', error: 'compensation failed: the bank is away' })
+  })
+
+  test('what ran in every branch is undone, also in the ones that are behind', async () => {
+    const did: string[] = []
+    let ready = false
+    const trip = defineWorkflow({
+      name: 'ops.trip.book',
+      version: 1,
+      input: z.object({}),
+      async run(ctx) {
+        const book = (name: string) => ctx.step(name, () => name, { compensate: () => void did.push(name) })
+        const flight = async () => {
+          for (const name of ['flight', 'seat', 'meal']) {
+            await Bun.sleep(5)
+            await book(name)
+          }
+        }
+        const hotel = () => ctx.step('hotel', () => { if (!ready) throw new Error('no rooms') })
+        await Promise.all([hotel(), flight()])
+      },
+    })
+    const { id } = await runAsTenant(tenant, () => startWorkflow(trip, {}))
+    await advance()
+    const booked = async () => Number((await getPool()`select count(*) as steps from fellow_workflow_steps where workflow_id = ${id} and status = 'completed'`)[0].steps)
+    for (let wait = 0; wait < 100 && (await booked()) < 3; wait++) await Bun.sleep(10)
+    await runAsTenant(tenant, () => cancelWorkflow(id))
+    ready = true
+    await advance()
+    expect((await getWorkflow(id)).status).toBe('cancelled')
+    expect(did.sort()).toEqual(['flight', 'meal', 'seat'])
+  })
+
+  test('one that asks for more attempts than its job has fails with the last of them', async () => {
+    const stubborn = defineWorkflow({ name: 'ops.stubborn.try', version: 1, input: z.object({}), maxAttempts: 40, run: () => { throw new Error('no') } })
+    const { id } = await runAsTenant(tenant, () => startWorkflow(stubborn, {}))
+    await getPool()`update fellow_jobs set attempts = 24 where name = 'fellow.workflow.run' and payload->>'workflowId' = ${id}`
+    await advance()
+    expect(await getWorkflow(id)).toMatchObject({ status: 'failed', error: 'Error: no' })
+  })
 })
 
 describe.skipIf(!enabled)('scheduler', () => {
@@ -444,6 +679,27 @@ describe.skipIf(!enabled)('worker', () => {
     }
   }, 15_000)
 
+  test('takes one job at a time among those that lost their worker, next to the others', async () => {
+    const active = { lost: 0, fresh: 0 }
+    const peak = { lost: 0, fresh: 0 }
+    let ran = 0
+    const job = defineJob({ name: 'ops.retake.run', queue: 'ops-retake', payload: z.object({ kind: z.enum(['lost', 'fresh']) }), async handler({ kind }) {
+      peak[kind] = Math.max(peak[kind], ++active[kind])
+      await Bun.sleep(60)
+      active[kind]--
+      ran++
+    } })
+    for (const kind of ['lost', 'lost', 'lost', 'fresh', 'fresh'] as const) await dispatch(job, { kind })
+    await getPool()`update fellow_jobs set status = 'running', attempts = 1, locked_by = 'gone', locked_until = now() - interval '1 second' where name = 'ops.retake.run' and payload->>'kind' = 'lost'`
+    const worker = startWorker({ queues: ['ops-retake'], concurrency: 5, pollMs })
+    try {
+      expect(await within(() => ran === 5, 5000)).toBe(true)
+      expect(peak).toEqual({ lost: 1, fresh: 2 })
+    } finally {
+      await worker.stop()
+    }
+  }, 15_000)
+
   test('claims no more jobs than it asked for, even when PostgreSQL believes the queue is small', async () => {
     const job = defineJob({ name: 'ops.claim.run', queue: 'ops-claim', payload: z.object({}), handler: () => undefined })
     // Statistics of a small table bring the plan that runs the search for ready jobs once per row of the table.
@@ -453,6 +709,41 @@ describe.skipIf(!enabled)('worker', () => {
     const left = (await getPool()`select status, count(*)::int as jobs from fellow_jobs where name = 'ops.claim.run' group by status order by status`) as { status: string; jobs: number }[]
     expect([...left]).toEqual([{ status: 'completed', jobs: 1 }, { status: 'pending', jobs: 19 }])
     expect(await runJobs({ queues: ['ops-claim'] })).toMatchObject({ processed: 19, completed: 19 })
+  })
+
+  test('takes the oldest first across its queues, by the index, however many wait', async () => {
+    const ran: number[] = []
+    const payload = z.object({ n: z.number() })
+    const jobs = ['ops-east', 'ops-west'].map((queue) => defineJob({ name: `ops.${queue.slice(4)}.run`, queue, payload, handler: ({ n }) => void ran.push(n) }))
+    for (const n of [3, 1, 4, 2]) await dispatch(jobs[n % 2]!, { n }, { runAt: new Date(Date.now() - 60_000 + n * 1000) })
+    await runJobs({ queues: ['ops-east', 'ops-west'] })
+    expect(ran).toEqual([1, 2, 3, 4])
+
+    // What the worker asks of PostgreSQL, planned over a queue that is long for a table with this many rows.
+    let search: [strings: string[], ...values: unknown[]] | undefined
+    const pool = getPool()
+    const spy = spyOn(await import('../src/db'), 'getPool').mockImplementation(
+      () =>
+        new Proxy(pool, {
+          apply(target, self, args) {
+            if (args[0].join('').includes('skip locked')) search = args as typeof search
+            return Reflect.apply(target as never, self, args)
+          },
+        }),
+    )
+    await runJobs({ queues: ['ops-long', 'ops-east'] }).finally(() => spy.mockRestore())
+    const [strings, ...values] = search!
+    await transaction(async () => {
+      await sql`insert into fellow_jobs (name, queue, payload, envelope, max_attempts) select 'ops.long.run', 'ops-long', '{}', '{}', 5 from generate_series(1, 20000)`
+      await sql`analyze fellow_jobs`
+      const explain = [`explain ${strings[0]}`, ...strings.slice(1)] as unknown as TemplateStringsArray
+      Object.defineProperty(explain, 'raw', { value: explain }) // what makes of it a template for Bun.SQL
+      const plan = (await sql<Record<string, string>>(explain, ...values)).map((row) => Object.values(row)[0]).join('\n')
+      const ready = /CTE ready\n([\s\S]*?)\n\s+CTE /.exec(plan)![1]!
+      expect(ready).toContain('fellow_jobs_ready_idx')
+      expect(ready).not.toContain('Sort')
+      throw new Error('rollback')
+    }).catch((cause: Error) => expect(cause.message).toBe('rollback'))
   })
 
   test('polls without signals, and runs onTick once per interval', async () => {

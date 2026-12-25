@@ -20,10 +20,16 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 ### Fixed
 
 - **Many transactions that write to the audit log at the same time do not stop the process.** `audit()` and `runAsTenant()` write apart from the transaction that calls them, on a second connection. As many of those transactions as the pool has connections (`FELLOW_DB_POOL_MAX`, 10) waited for each other for ever, and every request after them too. What runs apart from a transaction now has up to 4 connections of its own.
-- **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason.
+- **The cache and the channels work again when Redis comes back.** After half a minute away, the client gave up, and only a new process connected again. Until then every request waited for up to 31 seconds. A command now waits for two seconds, which is a restart, fails at once after that, and works as soon as the server answers.
+- **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason. A worker takes back one lost job at a time, so the ones that were running next to it are not lost with it again.
 - **A job whose worker was lost waits its own timeout to be taken over,** and not the longest one among all jobs.
+- **A job that ends while the database is away is recorded when it comes back.** It stayed as running, and ran again.
+- **Workers find the next job by the index, however many wait.** Every search sorted all of them: with 100 thousand waiting, a worker went through 88 jobs per second, and now 450.
+- **A worker lets go of the clock of each job when the job ends.** It kept them, with what the job had received, until the timeout: 110 MB after 5,000 quick jobs of 20 KB each.
+- **A workflow past its `timeout` undoes what it did,** as the documentation says, and it wakes up for that when nobody answers. It failed without undoing, and only when a signal came.
+- **`redirect()` inside `transaction()` redirects.** The answer had the address and the status 200.
 - **The cache in memory lets go of what expired.** An entry only left when somebody read it again, and nobody reads the counter of a rate limit whose window ended. A process with 1,000 visitors per minute on such a route kept 340 MB after a day.
-- **`fellow intel` and `fellow doctor` work in an application without migrations yet.** They stopped with an internal error when `app.ts` or a job already asked for PostgreSQL.
+- **`fellow intel` and `fellow doctor` work in an application without migrations yet,** and in one with a login page and no database. They stopped with an internal error when `app.ts` or a job already asked for PostgreSQL.
 
 ## 1.0.0-beta.3 (2026-12-25)
 

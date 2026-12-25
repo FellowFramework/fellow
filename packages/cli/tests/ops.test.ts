@@ -49,6 +49,32 @@ describe.skipIf(!enabled)('operations commands', () => {
     }
   })
 
+  test('queue:retry --dead leaves the jobs declared `once` to a person, and says which', async () => {
+    const { closeDb, getPool } = await import('@fellowframework/core')
+    const app = join(scratch, 'retry')
+    mkdirSync(join(app, 'modules/billing/jobs'), { recursive: true })
+    writeFileSync(join(app, 'package.json'), '{"name":"scratch-retry","type":"module"}')
+    writeFileSync(join(app, 'modules/billing/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'billing', version: '0.1.0', fellow: '^1.0.0-alpha.0' })\n")
+    const job = (name: string, work: string) => writeFileSync(join(app, `modules/billing/jobs/${name}.ts`), `import { defineJob, z } from '@fellowframework/core'\nexport default defineJob({ name: 'billing.retrytest.${name}', work: '${work}', payload: z.object({}), handler: () => undefined })\n`)
+    job('charge', 'once')
+    job('receipt', 'delivery')
+    const dead = async (name: string) => String((await getPool()`insert into fellow_jobs (name, payload, envelope, status, last_error) values (${`billing.retrytest.${name}`}, '{}', '{}', 'dead', 'Error: refused') returning id`)[0].id)
+    const statusOf = async (id: string) => (await getPool()`select status from fellow_jobs where id = ${id}`)[0].status
+    try {
+      const [charge, receipt] = [await dead('charge'), await dead('receipt')]
+      const retry = async (...args: string[]) => (await fellow(app, 'queue:retry', ...args)).result.data
+      expect(await retry('--dead', '--name', 'billing.retrytest.receipt')).toEqual({ retried: 1, skipped: [] })
+      expect(await retry('--dead', '--name', 'billing.retrytest.charge')).toEqual({ retried: 0, skipped: [{ id: charge, name: 'billing.retrytest.charge', lastError: 'Error: refused' }] })
+      expect([await statusOf(charge), await statusOf(receipt)]).toEqual(['dead', 'pending'])
+      expect(await retry(charge)).toEqual({ retried: 1, skipped: [] })
+      expect(await statusOf(charge)).toBe('pending')
+      expect((await fellow(app, 'queue:retry', charge)).exitCode).toBe(2) // not dead any more
+    } finally {
+      await getPool()`delete from fellow_jobs where name like 'billing.retrytest.%'`
+      await closeDb()
+    }
+  })
+
   test('queue:status and schedule:list read the real state', async () => {
     expect((await fellow(example, 'queue:status')).result.data.workers).toBeArray()
     const schedules = (await fellow(example, 'schedule:list')).result.data.schedules

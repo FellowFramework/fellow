@@ -306,19 +306,31 @@ export const opsCommands: Command[] = [
     summary: 'Put a dead or cancelled job back in the queue, or every dead job with --dead.',
     usage: 'fellow queue:retry <id> | --dead [--name <job>]',
     options: [
-      { name: 'dead', type: 'boolean', description: 'Retry every dead job (optionally filtered by --name).' },
+      { name: 'dead', type: 'boolean', description: 'Retry every dead job (optionally filtered by --name), except the ones declared `once`: those only by id.' },
       { name: 'name', type: 'string', description: 'Only jobs with this name (with --dead).' },
     ],
     mutates: true,
     run: (context) =>
       withDb(async () => {
-        const ids = context.flags.dead
-          ? (await listJobs({ status: 'dead', name: context.flags.name ? String(context.flags.name) : undefined, limit: 1000 })).map((job) => job.id)
-          : [requireArg(context, 0, 'id')]
+        if (!context.flags.dead) {
+          const id = requireArg(context, 0, 'id')
+          if (!(await retryJob(id))) throw new UsageError(`Job ${id} is not dead or cancelled.`)
+          return { data: { retried: 1, skipped: [] }, text: '1 job(s) queued again.' }
+        }
+        const { modules } = await loadProject(context.root)
+        const once = new Set(modules.flatMap(({ jobs }) => jobs.filter(({ definition }) => definition.work === 'once').map(({ name }) => name)))
+        const dead = await listJobs({ status: 'dead', name: context.flags.name ? String(context.flags.name) : undefined, limit: 1000 })
         let retried = 0
-        for (const id of ids) if (await retryJob(String(id))) retried++
-        if (!context.flags.dead && retried === 0) throw new UsageError(`Job ${ids[0]} is not dead or cancelled.`)
-        return { data: { retried }, text: `${retried} job(s) queued again.` }
+        for (const job of dead) if (!once.has(job.name) && (await retryJob(job.id))) retried++
+        const skipped = dead.filter(({ name }) => once.has(name)).map(({ id, name, last_error }) => ({ id, name, lastError: last_error }))
+        return {
+          data: { retried, skipped },
+          text: [
+            `${retried} job(s) queued again.`,
+            ...(skipped.length > 0 ? [`${skipped.length} declared \`once\` left as they are, as part of the work may be done already. After checking, run each with \`fellow queue:retry <id>\`:`] : []),
+            ...skipped.map(({ id, name }) => `  ${id} ${name}`),
+          ].join('\n'),
+        }
       }),
   },
   {

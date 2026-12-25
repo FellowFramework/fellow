@@ -17,6 +17,8 @@ export interface JobContext {
   attempt: number
   /** Tenant of the work (from the envelope captured at dispatch), or null. */
   tenantId: string | null
+  /** @internal The worker of the attempt before was lost, and nobody knows how far it got. */
+  lost?: boolean
 }
 
 /** The numbers a job runs with. */
@@ -160,7 +162,7 @@ export async function enqueue<S extends z.ZodType>(job: JobDefinition<S>, payloa
   const runAt = options.runAt ?? new Date(Date.now() + (options.delay ?? 0) * 1000)
   const rows = await sql<{ id: string }>`
     insert into fellow_jobs (tenant_id, queue, name, payload, envelope, max_attempts, run_at, idempotency_key)
-    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${jobNumbers(job).maxAttempts}, ${runAt}, ${options.idempotencyKey ?? null})
+    values (${envelope.tenantId}, ${stored(job.queue ?? 'default')}, ${job.name}, ${parsed.data as object}, ${envelope as unknown as object}, ${job.work === 'once' ? DEFAULTS.maxAttempts : jobNumbers(job).maxAttempts}, ${runAt}, ${options.idempotencyKey ?? null})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`
   if (!rows[0]) return { id: null, duplicate: true }
@@ -192,64 +194,105 @@ function backoffSeconds(job: RegisteredJob | undefined, attempt: number): number
 
 /** Seconds a worker may hold a job before another takes it over: its own timeout and a margin, five minutes at least. */
 const LEASE = DEFAULTS.timeout + 30
+const leaseOf = (job: RegisteredJob | undefined) => Math.max(LEASE, jobNumbers(job ?? {}).timeout + 30)
 function longerLeases(): Record<string, number> {
-  return Object.fromEntries([...jobs.values()].map((job) => [job.name, jobNumbers(job).timeout + 30] as const).filter(([, seconds]) => seconds > LEASE))
+  return Object.fromEntries([...jobs.values()].map((job) => [job.name, leaseOf(job)] as const).filter(([, seconds]) => seconds > LEASE))
 }
 
+/** A job this worker holds. `lost` when it was running and its worker did not finish it. */
+type ClaimedJob = JobRow & { locked_by: string; lost: boolean }
+
 /** Why a job whose worker was lost does not run again, or null. */
-function interrupted(row: JobRow, job: RegisteredJob): string | null {
-  if (job.work === 'once') return row.attempts > 1 ? 'Its worker stopped before the end, and a job declared `once` does not run again on its own.' : null
+function interrupted(row: ClaimedJob, job: RegisteredJob): string | null {
+  if (!row.lost) return null
+  if (job.work === 'once') return 'Its worker stopped before the end, and a job declared `once` does not run again on its own.'
   // Only a lost worker goes past the attempts. One more is for the deploy that stopped the last of them.
   return row.attempts > row.max_attempts + 1 ? `Its worker stopped before the end, and not only once: ${row.attempts - 1} attempts of ${row.max_attempts}. The job may be what stops it.` : null
 }
 
 /**
- * Claims ready jobs (and jobs whose worker died), skipping rows other workers hold. The search is a materialized CTE
- * because it must run once: as `where id in (select ...)`, PostgreSQL runs it again for every row of a table it believes
- * is small, and each run skips the rows already locked and claims others, past the limit.
+ * Claims ready jobs, and at most `lost` whose worker died, skipping rows other workers hold. The searches are materialized
+ * CTEs because each must run once: as `where id in (select ...)`, PostgreSQL runs it again for every row of a table it
+ * believes is small, and each run skips the rows already locked and claims others, past the limit. Each queue is searched
+ * on its own because then the index gives the oldest first: with `queue = any(...)`, every waiting job is sorted each time.
  */
-async function claim(workerId: string, queues: string[], limit: number): Promise<JobRow[]> {
+async function claim(workerId: string, queues: string[], limit: number, lost: 0 | 1): Promise<ClaimedJob[]> {
   return (await getPool()`
-    with ready as materialized (
-      select id from fellow_jobs
-      where queue = any(${queues}) and (
-        (status = 'pending' and run_at <= now()) or (status = 'running' and locked_until < now())
-      )
-      order by run_at limit ${limit}
+    with lost as materialized (
+      select id, run_at from fellow_jobs
+      where queue = any(${queues}) and status = 'running' and locked_until < now()
+      order by run_at limit ${lost}
       for update skip locked
+    ), ready as materialized (
+      select job.id, job.run_at from unnest(${queues}::text[]) as wanted (queue), lateral (
+        select id, run_at from fellow_jobs
+        where queue = wanted.queue and status = 'pending' and run_at <= now()
+        order by run_at limit ${limit}
+        for update skip locked
+      ) job
+    ), taken as materialized (
+      select * from (select id, run_at, true as lost from lost union all select id, run_at, false from ready) found
+      order by lost desc, run_at limit ${limit}
     )
     update fellow_jobs set status = 'running', attempts = attempts + 1, locked_by = ${workerId},
       locked_until = now() + make_interval(secs => coalesce((${longerLeases()}::jsonb ->> fellow_jobs.name)::float8, ${LEASE}))
-    from ready where fellow_jobs.id = ready.id
-    returning fellow_jobs.*`) as JobRow[]
+    from taken where fellow_jobs.id = taken.id
+    returning fellow_jobs.*, taken.lost`) as ClaimedJob[]
 }
 
-async function finish(row: JobRow, error: unknown): Promise<'completed' | 'retry' | 'dead'> {
+/**
+ * Writes how a job ended, again and again while this worker holds it: the work is done already, and a database that is
+ * away for a while must not make it look undone.
+ */
+async function insist<T>(row: ClaimedJob, until: number, write: () => Promise<T>): Promise<T> {
+  for (let pause = 250; ; pause = Math.min(pause * 2, 5000)) {
+    try {
+      return await write()
+    } catch (cause) {
+      // What PostgreSQL refuses for what it says (class 22, data; 42, names and permissions) it refuses again.
+      if (/^(22|42)/.test(String((cause as { errno?: unknown }).errno)) || performance.now() + pause > until) throw cause
+      log.warn('job.end_not_recorded', { jobId: row.id, job: row.name, error: cause })
+      await Bun.sleep(pause)
+    }
+  }
+}
+
+/** `began` is false when what failed came before the handler. `until` is when the worker no longer holds the job. */
+async function finish(row: ClaimedJob, error: unknown, began: boolean, until: number): Promise<'completed' | 'retry' | 'dead' | 'skipped'> {
   const definition = jobs.get(row.name)
   if (!error) {
-    await getPool()`update fellow_jobs set status = 'completed', finished_at = now(), locked_by = null, locked_until = null, last_error = null where id = ${row.id}`
+    // Also when another worker has taken the job over meanwhile: it is done.
+    await insist(row, until, () => getPool()`update fellow_jobs set status = 'completed', finished_at = now(), locked_by = null, locked_until = null, last_error = null where id = ${row.id}`)
     return 'completed'
   }
-  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  // PostgreSQL has no NUL in a text.
+  const message = (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replaceAll('\0', '')
   const permanent = error instanceof FellowError && error.status < 500 && error.status !== 409 && error.status !== 429
-  if (row.attempts >= row.max_attempts || permanent || definition?.work === 'once') {
-    await getPool()`update fellow_jobs set status = 'dead', finished_at = now(), locked_by = null, locked_until = null, last_error = ${message} where id = ${row.id}`
-    // Unexpected failures join the error groups read by `fellow errors` and `fellow diagnose`.
-    if (!permanent) await recordError(error, { route: `job:${row.name}`, requestId: row.envelope?.requestId, tenantId: row.tenant_id })
-    return 'dead'
-  }
-  await getPool()`
-    update fellow_jobs set status = 'pending', locked_by = null, locked_until = null, last_error = ${message},
-      run_at = now() + make_interval(secs => ${backoffSeconds(definition, row.attempts)}) where id = ${row.id}`
-  return 'retry'
+  const over = permanent || row.attempts >= row.max_attempts || (definition?.work === 'once' && (began || row.lost))
+  // A failure counts only for the worker that still holds the job.
+  const [held] = await insist(row, until, () => over
+    ? getPool()`
+      update fellow_jobs set status = 'dead', finished_at = now(), locked_by = null, locked_until = null, last_error = ${message}
+      where id = ${row.id} and status = 'running' and locked_by = ${row.locked_by} and attempts = ${row.attempts} returning 1`
+    : getPool()`
+      update fellow_jobs set status = 'pending', locked_by = null, locked_until = null, last_error = ${message},
+        run_at = now() + make_interval(secs => ${backoffSeconds(definition, row.attempts)})
+      where id = ${row.id} and status = 'running' and locked_by = ${row.locked_by} and attempts = ${row.attempts} returning 1`)
+  if (!held) return 'skipped'
+  if (!over) return 'retry'
+  // Unexpected failures join the error groups read by `fellow errors` and `fellow diagnose`.
+  if (!permanent) await recordError(error, { route: `job:${row.name}`, requestId: row.envelope?.requestId, tenantId: row.tenant_id })
+  return 'dead'
 }
 
 /** Runs one claimed job in the tenant context of its envelope. */
-async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 'skipped'> {
+async function execute(row: ClaimedJob): Promise<'completed' | 'retry' | 'dead' | 'skipped'> {
   const definition = jobs.get(row.name)
   const started = performance.now()
   const envelope = row.envelope?.requestId ? row.envelope : { tenantId: row.tenant_id, subject: null, roles: [], requestId: crypto.randomUUID() }
   let error: unknown = null
+  let began = false
+  let limit: ReturnType<typeof setTimeout> | undefined
   await withRemoteParent(envelope.traceparent, () =>
     withSpan(`job ${row.name}`, { 'fellow.job.id': String(row.id), 'fellow.job.attempt': row.attempts, 'fellow.tenant': row.tenant_id ?? '' }, async () =>
       runWithEnvelope(envelope, async () => {
@@ -262,18 +305,24 @@ async function execute(row: JobRow): Promise<'completed' | 'retry' | 'dead' | 's
           }
           const payload = definition.payload.parse(row.payload)
           const timeout = jobNumbers(definition).timeout * 1000
+          began = true
           await Promise.race([
-            definition.handler(payload, { jobId: String(row.id), attempt: row.attempts, tenantId: row.tenant_id }),
-            new Promise((_, reject) => setTimeout(() => reject(new FellowError('job.timeout', `Job exceeded ${timeout / 1000}s.`, { status: 504 })), timeout).unref?.()),
+            definition.handler(payload, { jobId: String(row.id), attempt: row.attempts, tenantId: row.tenant_id, lost: row.lost }),
+            new Promise((_, reject) => {
+              limit = setTimeout(() => reject(new FellowError('job.timeout', `Job exceeded ${timeout / 1000}s.`, { status: 504 })), timeout)
+              limit.unref?.()
+            }),
           ])
         } catch (cause) {
           error = cause
+        } finally {
+          clearTimeout(limit)
         }
       }),
     SpanKind.CONSUMER),
   )
-  const outcome = await finish(row, error)
-  if (error) log[outcome === 'dead' ? 'error' : 'warn'](outcome === 'dead' ? 'job.dead' : 'job.retry', { jobId: row.id, job: row.name, attempt: row.attempts, tenantId: row.tenant_id, error })
+  const outcome = await finish(row, error, began, started + leaseOf(definition) * 1000)
+  if (error) log[outcome === 'dead' ? 'error' : 'warn'](outcome === 'skipped' ? 'job.taken_over' : `job.${outcome}`, { jobId: row.id, job: row.name, attempt: row.attempts, tenantId: row.tenant_id, error })
   const jobElapsed = performance.now() - started
   instruments.jobs.add(1, { job: row.name, outcome })
   instruments.jobDuration.record(jobElapsed, { job: row.name })
@@ -290,7 +339,7 @@ export async function runJobs(options: { queues?: string[]; max?: number; worker
   const queues = (options.queues ?? [...new Set(['default', ...[...jobs.values()].map((job) => job.queue ?? 'default')])]).map(stored)
   const totals = { processed: 0, completed: 0, retried: 0, dead: 0 }
   while (totals.processed < (options.max ?? Infinity)) {
-    const batch = await claim(workerId, queues, 1)
+    const batch = await claim(workerId, queues, 1, 1)
     if (batch.length === 0) break
     const outcome = await execute(batch[0]!)
     totals.processed++
@@ -314,9 +363,11 @@ export interface Worker {
  */
 export function startWorker(options: { queues?: string[]; concurrency?: number; pollMs?: number; onTick?: () => Promise<void> } = {}): Worker {
   const id = `${hostname()}:${process.pid}:${crypto.randomUUID().slice(0, 8)}`
-  const queues = (options.queues ?? ['default']).map(stored)
+  const queues = [...new Set(options.queues ?? ['default'])].map(stored)
   const concurrency = options.concurrency ?? 4
   let running = 0
+  /** Jobs that lost their worker run one at a time here: if one of them is what stops it, the others are not lost again. */
+  let retaking = false
   let stopped = false
   const pollMs = options.pollMs ?? 1000
   // `signaled` keeps a signal that arrives while the loop is claiming, so it is not slept through.
@@ -370,14 +421,18 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
         }
         signaled = false
         const free = concurrency - running
-        const batch = free > 0 ? await claim(id, queues, free) : []
+        const batch = free > 0 ? await claim(id, queues, free, retaking ? 0 : 1) : []
         for (const row of batch) {
           running++
-          const task = execute(row).finally(() => {
-            // At capacity the loop sleeps with jobs possibly waiting: a free slot must wake it.
-            if (running-- >= concurrency) wakeUp()
-            inflight.delete(task)
-          })
+          if (row.lost) retaking = true
+          const task = execute(row)
+            .catch((cause) => log.error('worker.job_failed', { jobId: row.id, job: row.name, error: cause }))
+            .finally(() => {
+              if (row.lost) retaking = false
+              // At capacity the loop sleeps with jobs possibly waiting: a free slot must wake it.
+              if (running-- >= concurrency || row.lost) wakeUp()
+              inflight.delete(task)
+            })
           inflight.add(task)
         }
         if (batch.length === 0 || running >= concurrency) await idle()
