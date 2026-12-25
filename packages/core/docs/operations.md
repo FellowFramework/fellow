@@ -123,14 +123,19 @@ Rules that keep replay correct:
 - Step names are stable identifiers. Changing the order or names of steps of running instances needs a new
   `version`; keep the old version deployed until its instances finish.
 - A signal sent before the workflow reaches `waitForSignal` is kept and consumed when it gets there.
-- A wait that times out returns `null`. A workflow past its `timeout` starts nothing new, undoes what it did and fails, also
-  when nobody answers. When the timeout or a cancellation comes during a step, it waits for that step to end.
+- A wait counts from when the run gets to it, and one that times out returns `null`.
+- A workflow past its `timeout` starts nothing new, undoes what it did and fails, also when nobody answers. When the timeout
+  or a cancellation comes during a step, it waits for that step to end.
 - A step may take hours. The run holds its workflow while its process lives, and no other worker begins the same step. So a
   step that never returns holds it too: give what it waits for a limit (`AbortSignal.timeout(60_000)`).
-- When the process stops, another worker goes on in about five minutes, and **the step that was running begins again**. Make
-  each step safe to repeat: an idempotency key for a charge, `on conflict` for a row.
+- The process says every minute that it lives, and a step that blocks it (`Bun.spawnSync`, a long loop without `await`) keeps
+  it from saying so. After five minutes another worker begins that step. Use `Bun.spawn`, or a `Worker`.
+- When the process stops, another worker goes on in about five minutes, and **the step that was running begins again**. So does
+  one that ended while the database was away. Make each step safe to repeat: an idempotency key for a charge, `on conflict`
+  for a row.
 - With `Promise.all`, a branch that waits does not stop the others. When one fails, the steps that are running end and are
-  kept, and nothing new begins until the next attempt.
+  kept, and nothing new begins until the next attempt: the next `ctx.step` of the other branches throws, so what they hold
+  (a `finally`, a place in a limiter) is let go of. `await` every branch, for nobody sees what the others do.
 - Undoing that fails is tried again, up to 25 times over an hour and a half. After that the workflow fails and its error says so.
 - To undo, the function runs again over the recorded results, and what counts is what it gets to within ten seconds. A step
   it does not get to, because the code changed without a new `version`, is not undone, and the error of the workflow names it.

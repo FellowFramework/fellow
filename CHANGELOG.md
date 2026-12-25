@@ -34,7 +34,8 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **A workflow step may return a number or a boolean.** PostgreSQL refused to keep it, so the step ran again at every attempt and the workflow failed. It was the same with the result of a workflow, its input and the payload of a job.
 - **A workflow step that takes more than five minutes runs once.** Another worker then took the workflow over and began the same step, next to the first. The two wrote over each other, and what one undid the other did again. A run now holds its workflow while its process lives, and one that lost it writes nothing more.
 - **With `Promise.all` in a workflow, the steps that are running when a branch waits or fails are kept.** The run left without them, so they could run twice, or never be undone.
-- **Undoing a workflow has attempts of its own.** After the last attempt it had a single try, and one failure left the rest as it was. What cannot be undone, because the code changed, is named in the error.
+- **Undoing a workflow has attempts of its own.** After the last attempt it had a single try, and one failure left the rest as it was. When the worker stopped in the middle, the next one ran the workflow forward again, and could ship what had been refunded. What cannot be undone, because the code changed, is named in the error.
+- **A wait in a workflow counts from when it begins.** It counted from the start of the run, so after a step of ten minutes `waitForSignal(name, { timeout: '5m' })` returned at once, and nobody could have answered.
 - **A job that waits for a workflow another worker holds loses no attempt.**
 - **An event stream whose channels do not all open is let go of.** Each browser that tried again while Redis was away left one behind.
 - **`redirect()` inside `transaction()` redirects.** The answer had the address and the status 200.

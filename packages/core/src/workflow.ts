@@ -94,8 +94,15 @@ export function defineWorkflow<I extends z.ZodType, O>(definition: WorkflowDefin
 class Suspend {
   constructor(readonly status: 'sleeping' | 'waiting', readonly wakeAt: Date | null, readonly waitingFor: string | null) {}
 }
-/** Nothing new runs in a workflow that goes no further: it only learns what there is to undo. */
-class Over {}
+/**
+ * Nothing new runs in a workflow that goes no further: it only learns what there is to undo. Bun prints the message when
+ * nobody waits for the branch that gets it.
+ */
+class Over extends Error {
+  constructor() {
+    super('This run of the workflow has ended, and one of its branches was still going. When nobody waits for that branch, `await` it or put it in `Promise.all`.')
+  }
+}
 /** Another run took the workflow over, because this one gave no sign of life in time: it writes nothing more. */
 class Lost {}
 
@@ -224,17 +231,19 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
   const used = new Set<string>()
   const compensations: Compensation[] = []
   const attempts = Math.min(definition?.maxAttempts ?? 5, RUN_ATTEMPTS - 1)
-  /** The clock of the database, which is also the one that decides when its job is due. */
-  const now = new Date(workflow.clock)
   const began = performance.now()
+  /** The time of the database, which is also what decides when its job is due. */
+  const now = () => new Date(workflow.clock).getTime() + performance.now() - began
   const deadline = workflow.deadline && new Date(workflow.deadline)
-  const late = () => deadline !== null && deadline.getTime() - now.getTime() <= performance.now() - began
+  const late = () => deadline !== null && deadline.getTime() <= now()
   /** Why it goes no further, if that was known when it began. */
   const over: { status: 'cancelled' | 'failed'; error?: string } | null = workflow.cancel_requested
     ? workflow.error === null ? { status: 'cancelled' } : { status: 'failed', error: workflow.error }
     : late() ? { status: 'failed', error: 'FellowError: Workflow exceeded its timeout.' } : null
 
   let lease = workflow.locked_until
+  /** It is still of this run: the last sign of life is its own, or the answer to that one was lost and the time of the one before has not run out. */
+  const held = () => getPool()`(locked_until = ${lease} or (locked_until is not null and now() < ${lease}))`
   let lost = false
   let cancelled = false
   let last: Promise<unknown> = Promise.resolve()
@@ -244,7 +253,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       const [row] = (await getPool()`
         with held as (
           update fellow_workflows set locked_until = date_trunc('milliseconds', now()) + make_interval(secs => ${holding.lease})
-          where id = ${id} and locked_until = ${lease} returning id, locked_until, cancel_requested
+          where id = ${id} and ${held()} returning id, locked_until, cancel_requested
         ), kept as (
           insert into fellow_workflow_steps (workflow_id, step, kind, status, output, finished_at)
           select id, ${step.name}::text, ${step.kind}::text, 'completed', ${jsonText(step.output)}::text::jsonb, now() from held where ${step.name}::text is not null
@@ -260,7 +269,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
     return mine
   }
   const pulse = setInterval(() => void hold().catch(() => undefined), holding.pulse * 1000)
-  /** The last thing a run writes, with `lease` as the proof that it has the workflow. False when it was cancelled meanwhile. */
+  /** The last thing a run writes, if the workflow is still its own. False when it was cancelled meanwhile. */
   const leave = async (write: () => Promise<unknown[]>): Promise<boolean> => {
     const mine = last.catch(() => undefined).then(write)
     last = mine
@@ -272,18 +281,19 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
     const ended = await leave(() => getPool()`
       update fellow_workflows set status = ${status}, output = ${jsonText(output)}::text::jsonb, error = ${error ?? null},
         waiting_for = null, wake_at = null, locked_until = null, updated_at = now()
-      where id = ${id} and locked_until = ${lease} and (${status !== 'completed'} or not cancel_requested) returning 1`)
+      where id = ${id} and ${held()} and (${status !== 'completed'} or not cancel_requested) returning 1`)
     if (ended && workflow.tenant_id) await audit(`workflow.${status}`, { tenantId: workflow.tenant_id, resource: { type: 'workflow', id }, outcome: status === 'completed' ? 'success' : 'failure', data: { name: workflow.name, ...(error && { error }) } })
     return ended
   }
   /** Lets go of it, for another attempt. With `failed`, why; with `undoing`, that attempt only undoes what was done. */
   const release = (failed: string | null = null, undoing = false) => leave(() => getPool()`
     update fellow_workflows set locked_until = null, error = coalesce(${failed}::text, error), cancel_requested = cancel_requested or ${undoing}, updated_at = now()
-    where id = ${id} and locked_until = ${lease} and (${failed === null} or not cancel_requested) returning 1`)
-  /** Undoing has a job of its own, with its own attempts. */
-  const undoLater = async (failed: string, at?: Date) => {
-    if (!(await release(failed, true))) await release()
-    await schedule(workflow, at)
+    where id = ${id} and ${held()} and (${failed === null} or not cancel_requested) returning 1`)
+  /** It failed. That is written before anything is undone, which a job of its own does: whoever goes on from here only undoes. */
+  const fail = async (failed: string, cause: unknown = failed) => {
+    if (await release(failed, true)) log.error('workflow.failed', { workflowId: id, workflow: workflow.name, error: cause })
+    else await release()
+    await schedule(workflow)
   }
 
   /** The steps in progress, of every branch (`Promise.all`). */
@@ -307,7 +317,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       const back = suspended && turn < 30
       suspended = false
       if (back) await schedule(workflow, undefined, Math.min(30, turn * 10)).catch(() => undefined)
-      await new Promise(() => {}) // nobody waits for this one any more: it stays where it is
+      throw new Over() // nobody waits for this one any more, and what it holds around its steps is let go of
     }
     if (lost) throw new Lost()
     stopped ||= !over && (cancelled || late())
@@ -345,8 +355,8 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       const recorded = steps.get(name)
       if (recorded?.status === 'completed') return
       await goOn()
-      if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at) <= now) return await hold({ name, kind: 'sleep' })
-      const wakeAt = recorded?.wake_at ? new Date(recorded.wake_at) : new Date(now.getTime() + durationSeconds(duration) * 1000)
+      if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at).getTime() <= now()) return await hold({ name, kind: 'sleep' })
+      const wakeAt = recorded?.wake_at ? new Date(recorded.wake_at) : new Date(now() + durationSeconds(duration) * 1000)
       if (!recorded) await getPool()`insert into fellow_workflow_steps (workflow_id, step, kind, status, wake_at) values (${id}, ${name}, 'sleep', 'waiting', ${wakeAt}) on conflict do nothing`
       suspend('sleeping', wakeAt, null)
     },
@@ -355,12 +365,12 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       const recorded = steps.get(name)
       if (recorded?.status === 'completed') return ((recorded.output as { value?: unknown } | null)?.value ?? null) as never
       await goOn()
-      if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at) <= now) {
+      if (recorded?.status === 'waiting' && recorded.wake_at && new Date(recorded.wake_at).getTime() <= now()) {
         await hold()
         await getPool()`update fellow_workflow_steps set status = 'completed', output = ${json({ value: null, timedOut: true })}, finished_at = now() where workflow_id = ${id} and step = ${name} and status = 'waiting'`
         return null
       }
-      const wakeAt = recorded?.wake_at ? new Date(recorded.wake_at) : options.timeout ? new Date(now.getTime() + durationSeconds(options.timeout) * 1000) : null
+      const wakeAt = recorded?.wake_at ? new Date(recorded.wake_at) : options.timeout ? new Date(now() + durationSeconds(options.timeout) * 1000) : null
       if (!recorded) await getPool()`insert into fellow_workflow_steps (workflow_id, step, kind, status, wake_at) values (${id}, ${name}, 'signal', 'waiting', ${wakeAt}) on conflict do nothing`
       return suspend('waiting', wakeAt, name)
     },
@@ -387,7 +397,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
     }
     const error = [reason.error, missed.length > 0 && `not undone, as the code did not get to them again: ${missed.join(', ')}`, failure && `compensation failed: ${failure}`].filter(Boolean).join('; ') || undefined
     await end(failure ? 'failed' : reason.status, { error })
-    if (over && error) log.error('workflow.failed', { workflowId: id, workflow: workflow.name, error })
+    if (error && error !== workflow.error) log.error('workflow.failed', { workflowId: id, workflow: workflow.name, error })
   }
 
   try {
@@ -411,7 +421,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
     // The last attempt of the job runs nothing: it ends a workflow whose worker always stopped after the time of the job,
     // when the job was not lost with it.
     if ((job.lost && job.attempt > attempts + 1) || job.attempt >= RUN_ATTEMPTS) {
-      return await undoLater(`FellowError: Its worker stopped before the end, and not only once: ${job.attempt - 1} attempts of ${attempts}. A step may be what stops it.`)
+      return await fail(`FellowError: Its worker stopped before the end, and not only once: ${job.attempt - 1} attempts of ${attempts}. A step may be what stops it.`)
     }
     const { output, cause } = await run().then((output) => ({ output, cause: null as unknown }), (cause: unknown) => ({ output: null, cause: cause ?? new Error('It failed without an error.') }))
     if (!cause && !stopped) {
@@ -436,7 +446,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       const wakeAt = wakes.length > 0 ? new Date(Math.min(...wakes.map((date) => date.getTime()))) : null
       const waits = await leave(() => getPool()`
         update fellow_workflows set status = ${cause.status}, wake_at = ${wakeAt}, waiting_for = ${cause.waitingFor}, locked_until = null, updated_at = now()
-        where id = ${id} and locked_until = ${lease} and not cancel_requested returning 1`)
+        where id = ${id} and ${held()} and not cancel_requested returning 1`)
       if (waits) return wakeAt ? await schedule(workflow, wakeAt) : undefined
       stopped = true
     }
@@ -450,14 +460,7 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
       await release()
       return await schedule(workflow) // it begins again, knowing that it goes no further
     }
-    log.error('workflow.failed', { workflowId: id, workflow: workflow.name, error: cause })
-    try {
-      await undo({ status: 'failed', error: message }, cause)
-    } catch (failure) {
-      if (failure instanceof Lost) throw failure
-      log.warn('workflow.compensation_failed', { workflowId: id, error: failure })
-      await undoLater(message, new Date(Date.now() + 2000)) // the attempts of this job were for the work
-    }
+    await fail(message, cause)
   } catch (cause) {
     if (!(cause instanceof Lost)) throw cause
     log.warn('workflow.taken_over', { workflowId: id, workflow: workflow.name })

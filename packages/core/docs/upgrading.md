@@ -47,6 +47,8 @@ Nothing to change in the code.
   waiting do so at their next signal or wake-up.
 - **A step that never returns now holds its workflow for as long as its process lives.** It was begun again next to itself
   every five minutes. Give what a step waits for a limit (`fellow docs operations`, Workflows).
+- **While workers of the version before still run,** a workflow that fails for good may end as `cancelled`, without its error,
+  when one of them finishes it. What it did is undone in both.
 - **Look at the jobs that send or fetch.** With the default, five attempts are over in about a minute. `work: 'delivery'` goes
   on for an hour (`fellow docs operations`).
 

@@ -638,14 +638,19 @@ describe.skipIf(!enabled)('durable workflows', () => {
       input: z.object({}),
       maxAttempts: 1,
       async run(ctx) {
-        await ctx.step('charge', () => 'C1', { compensate: () => { if (away-- > 0) throw new Error('the bank is away'); did.push('refund') } })
+        await ctx.step('charge', () => 'C1', { compensate: async () => {
+          // Whoever goes on from here, when this worker stops, does not ship what was refunded.
+          expect(await getWorkflow(ctx.workflowId)).toMatchObject({ status: 'running', cancel_requested: true, error: 'Error: no truck' })
+          if (away-- > 0) throw new Error('the bank is away')
+          did.push('refund')
+        } })
         await ctx.step('ship', () => { did.push('ship'); throw new Error('no truck') })
       },
     })
     const { id } = await runAsTenant(tenant, () => startWorkflow(paid, {}))
     await advance()
     await advance()
-    expect([await getWorkflow(id), did]).toMatchObject([{ status: 'running', error: 'Error: no truck' }, ['ship']])
+    expect([away, await getWorkflow(id), did]).toMatchObject([0, { status: 'running', error: 'Error: no truck' }, ['ship']])
     await advance()
     expect([await getWorkflow(id), did]).toMatchObject([{ status: 'failed', error: 'Error: no truck' }, ['ship', 'refund']])
   })
@@ -715,9 +720,26 @@ describe.skipIf(!enabled)('durable workflows', () => {
       await run
     })
 
-    test('a run that lost its workflow writes nothing more and begins nothing more', async () => {
+    test('a run whose sign of life got no answer still has its workflow', async () => {
       const { id, run } = await converting()
-      await getPool()`update fellow_workflows set locked_until = now() + interval '1 hour' where id = ${id}` // another run has it
+      // What a connection that breaks between the write and its answer leaves behind.
+      await getPool()`update fellow_workflows set locked_until = locked_until + interval '1 millisecond' where id = ${id}`
+      gate.resolve()
+      await run
+      expect((await getWorkflow(id)).status).toBe('completed')
+      expect(did).toEqual(['convert', 'deliver'])
+    })
+
+    /** Its process gave no sign of life for longer than it may, and another run has the workflow. */
+    const takeOver = async (id: string) => {
+      await Bun.sleep(400)
+      await getPool()`update fellow_workflows set locked_until = now() + interval '1 hour' where id = ${id}`
+    }
+
+    test('a run that lost its workflow writes nothing more and begins nothing more', async () => {
+      Object.assign(holding, { lease: 0.3, pulse: 60 })
+      const { id, run } = await converting()
+      await takeOver(id)
       gate.resolve()
       await run
       expect((await getWorkflow(id)).steps).toEqual([])
@@ -729,12 +751,13 @@ describe.skipIf(!enabled)('durable workflows', () => {
       expect(did).toEqual(['convert', 'convert', 'deliver'])
 
       const both = await converting() // another worker has the job too
-      await getPool()`update fellow_workflows set locked_until = now() + interval '1 hour' where id = ${both.id}`
+      await takeOver(both.id)
       await getPool()`update fellow_jobs set locked_by = 'another', attempts = 2 where payload->>'workflowId' = ${both.id}`
       gate.resolve()
       await both.run
       expect(await jobsOf(both.id)).toEqual([{ status: 'running', attempts: 2, locked_by: 'another' }])
       await getPool()`delete from fellow_jobs where payload->>'workflowId' = ${both.id}`
+      Object.assign(holding, { lease: 0.6, pulse: 0.15 })
     })
 
     test('a cancellation, or the timeout, that comes while a step runs lets nothing else begin', async () => {
@@ -787,6 +810,58 @@ describe.skipIf(!enabled)('durable workflows', () => {
       await advance()
       expect((await getWorkflow(failing.id)).status).toBe('completed')
       expect(did).toEqual(['seat'])
+    })
+
+    test('a branch that begins nothing more lets go of what it holds around its steps', async () => {
+      let free = 2
+      const queued: (() => void)[] = []
+      /** Two at a time in this process, as the usual limiters do. */
+      const limit = async <T>(work: () => Promise<T>): Promise<T> => {
+        if (free > 0) free--
+        else await new Promise<void>((next) => queued.push(next))
+        try {
+          return await work()
+        } finally {
+          const next = queued.shift()
+          if (next) next()
+          else free++
+        }
+      }
+      let fails = true
+      const files = defineWorkflow({
+        name: 'ops.files.convert',
+        version: 1,
+        input: z.object({}),
+        async run(ctx) {
+          const file = (name: string) => limit(() => ctx.step(name, async () => { if (name === 'b' && fails) throw new Error('no space'); await Bun.sleep(20); did.push(name) }))
+          const album = () => ctx.step('album', async () => { await Bun.sleep(60); await ctx.step('cover', () => void did.push('cover')) }) // a step in a step
+          await Promise.all([...['a', 'b', 'c', 'd', 'e'].map(file), album()])
+        },
+      })
+      did.length = 0
+      const { id } = await runAsTenant(tenant, () => startWorkflow(files, {}))
+      await advance()
+      expect(await getWorkflow(id)).toMatchObject({ status: 'running', error: 'Error: no space' })
+      expect([did.splice(0), free, queued]).toEqual([['a', 'c'], 2, []]) // `c` took the place of the one that failed
+      fails = false
+      await advance()
+      expect((await getWorkflow(id)).status).toBe('completed')
+      expect(did.sort()).toEqual(['b', 'cover', 'd', 'e'])
+    })
+
+    test('a wait counts from when it begins, not from the start of the run', async () => {
+      const slow = defineWorkflow({ name: 'ops.slow.ask', version: 1, input: z.object({ sleeps: z.boolean() }), async run(ctx, { sleeps }) {
+        await ctx.step('convert', () => Bun.sleep(1100))
+        return sleeps ? await ctx.sleep('answer', 1) : await ctx.waitForSignal('answer', { timeout: 1 })
+      } })
+      for (const sleeps of [true, false]) {
+        const { id } = await runAsTenant(tenant, () => startWorkflow(slow, { sleeps }))
+        await runJobs()
+        const { status, steps } = await getWorkflow(id)
+        expect(status).toBe(sleeps ? 'sleeping' : 'waiting')
+        const [convert, answer] = steps
+        expect(answer!.wake_at!.getTime() - convert!.finished_at!.getTime()).toBeWithin(995, 1200)
+      }
     })
 
     test('a branch that takes its time between two steps is come back for while the others wait', async () => {
