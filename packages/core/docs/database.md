@@ -139,11 +139,11 @@ The entity gets `search: ['title', 'summary']`, the field people start typing fi
 
 | `match` | Finds | With 100 thousand rows per tenant |
 |---|---|---|
-| `words` (default) | Every word typed, in any order and in any part of the text. The most recent first | 20 to 25 ms (0.2 s with one million): it reads all the entries of the tenant in the index |
+| `words` (default) | Every word typed, in any order and in any part of the text. The most recent first | 20 to 30 ms (0.2 s with one million), and up to twice that when many rows changed since the last vacuum: it reads all the entries of the tenant in the index |
 | `start` | What starts with the text typed, in alphabetical order, to complete a field | 0.2 ms: it goes to the place in the index |
 
 Those times are of `benchmarks/search`: 20 tenants, 2 million rows, PostgreSQL 19 on one computer. In the same table an
-`ilike '%…%'` written by hand took 0.5 ms for a word that many recent rows have and 160 ms for one that few have, because it
+`ilike '%…%'` written by hand took 0.6 ms for a word that many recent rows have and 170 ms for one that few have, because it
 reads the rows by date until it fills a page. It does not find "João" by "joao" either.
 
 - **What does not matter:** accents, capital letters, ligatures, full-width forms, repeated spaces, and the quotes and dashes

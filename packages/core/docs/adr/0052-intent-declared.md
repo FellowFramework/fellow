@@ -30,8 +30,8 @@ None of them is a decision about the business: the business says "people look fo
 - **A stored column and a btree index.** Under forced row-level security PostgreSQL only gives an index the operators marked
   `LEAKPROOF`. The text search (`@@`), trigrams and `like` are not, so a GIN index is written on every insert and never
   read. A comparison of ranges is, and answers "starts with" in 0.2 ms.
-- **"Every word, anywhere" reads the tenant's entries in the index.** It costs the same whatever is typed: 20 to 25 ms for
-  100 thousand rows. Without the search, a word that few rows have took 160 ms. A word that most rows have was faster, 0.5
+- **"Every word, anywhere" reads the tenant's entries in the index.** It costs the same whatever is typed: 20 to 30 ms for
+  100 thousand rows. Without the search, a word that few rows have took 170 ms. A word that most rows have was faster, 0.6
   ms, because the reading by date finds a page early; the constant cost is the one a person can count on.
 - **The database folds the text, in one function used on both sides.** What was typed and what is stored go through
   `fellow_fold`. It needs no extension, which managed databases may not have and an application role cannot create.

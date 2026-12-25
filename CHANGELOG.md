@@ -9,7 +9,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 
 ### Added
 
-- **`search` in `defineEntity`, and `fellow make:search`.** The entity names the text fields people search by, and the command writes a stored column and its index, two queries, a route and a test. "joao" finds "João", by any word or by the beginning, under forced row-level security and without an extension. With 100 thousand rows per tenant, 20 to 25 ms by words and 0.2 ms by the beginning (`benchmarks/search`).
+- **`search` in `defineEntity`, and `fellow make:search`.** The entity names the text fields people search by, and the command writes a stored column and its index, two queries, a route and a test. "joao" finds "João", by any word or by the beginning, under forced row-level security and without an extension. With 100 thousand rows per tenant, 20 to 30 ms by words and 0.2 ms by the beginning (`benchmarks/search`).
 - **`fellow_fold`, `fellow_search_text` and `fellow_words`** in the database, created by `fellow migrate`: text without accents, capital letters or the quotes of a word processor, to compare in any query.
 - **FW-ENTITY-003:** `fellow check` says when the database does not keep the search an entity declares.
 - **`-- fellow:vacuum <table>`** in a migration: `fellow migrate` vacuums the table after the commit, so that PostgreSQL reads its indexes without the table from the start.
@@ -28,7 +28,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason. A worker takes back one lost job at a time, so the ones that were running next to it are not lost with it again.
 - **A job whose worker was lost waits its own timeout to be taken over,** and not the longest one among all jobs.
 - **A job that ends while the database is away is recorded when it comes back.** It stayed as running, and ran again.
-- **Workers find the next job by the index, however many wait.** Every search sorted all of them: with 100 thousand waiting, a worker went through 88 jobs per second, and now 450.
+- **Workers find the next job by the index, however many wait.** Every search sorted all of them: with 100 thousand waiting, a worker went through 82 jobs per second, and now 448.
 - **A worker lets go of the clock of each job when the job ends.** It kept them, with what the job had received, until the timeout: 110 MB after 5,000 quick jobs of 20 KB each.
 - **A workflow past its `timeout` undoes what it did,** as the documentation says, and it wakes up for that when nobody answers. It failed without undoing, and only when a signal came.
 - **A workflow step may return a number or a boolean.** PostgreSQL refused to keep it, so the step ran again at every attempt and the workflow failed. It was the same with the result of a workflow, its input and the payload of a job.
