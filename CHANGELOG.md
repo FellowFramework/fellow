@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.5 (unreleased)
+## 1.0.0-beta.5 (2026-12-25)
 
 Backup, alerts and cost are declared in `app.ts` and compared with what happens ([ADR 0053](packages/core/docs/adr/0053-operations-declared-beside-the-application.md)). Everything new here is *Preview*.
 
