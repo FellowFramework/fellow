@@ -1,3 +1,4 @@
+import { heapStats } from 'bun:jsc'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -90,6 +91,19 @@ describe('cache', () => {
       }
     }
     configureCache(memoryStore())
+  })
+
+  test('the memory store lets go of what expired, also when nobody asks for it again', async () => {
+    const store = memoryStore()
+    const objects = () => (Bun.gc(true), heapStats().objectTypeCounts.Object ?? 0)
+    const before = objects()
+    // A rate limit has one counter per window: none of these is ever read again.
+    for (let window = 0; window < 50_000; window++) await store.increment(`ratelimit:ip:192.0.2.1:${window}`, 0.001)
+    expect(objects() - before).toBeLessThan(10_000)
+    await store.set('kept', 'without a TTL')
+    await store.set('later', 'v', 60)
+    for (let window = 0; window < 5_000; window++) await store.increment(`again:${window}`, 0.001)
+    expect([await store.get('kept'), await store.get('later')]).toEqual(['without a TTL', 'v'])
   })
 
   test('isolates keys per tenant and supports remember/increment/add', async () => {

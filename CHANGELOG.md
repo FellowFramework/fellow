@@ -21,6 +21,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 
 - **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason.
 - **A job whose worker was lost waits its own timeout to be taken over,** and not the longest one among all jobs.
+- **The cache in memory lets go of what expired.** An entry only left when somebody read it again, and nobody reads the counter of a rate limit whose window ended. A process with 1,000 visitors per minute on such a route kept 340 MB after a day.
 - **`fellow intel` and `fellow doctor` work in an application without migrations yet.** They stopped with an internal error when `app.ts` or a job already asked for PostgreSQL.
 
 ## 1.0.0-beta.3 (2026-12-25)

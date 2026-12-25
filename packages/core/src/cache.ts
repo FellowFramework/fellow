@@ -29,12 +29,22 @@ export function memoryStore(): CacheStore {
     return entry
   }
   const expiry = (ttl?: number) => (ttl ? Date.now() + ttl * 1000 : 0)
+  let sweepAt = 1000
+  const put = (key: string, value: string, expires: number) => {
+    data.set(key, { value, expires })
+    // Nobody asks again for the counter of a window that ended, so it has to leave without being read. Looking at every
+    // entry each time their number doubles costs the same per write, however many there are.
+    if (data.size < sweepAt) return
+    const now = Date.now()
+    for (const [old, entry] of data) if (entry.expires && entry.expires <= now) data.delete(old)
+    sweepAt = Math.max(1000, data.size * 2)
+  }
   return {
     async get(key) {
       return live(key)?.value ?? null
     },
     async set(key, value, ttl) {
-      data.set(key, { value, expires: expiry(ttl) })
+      put(key, value, expiry(ttl))
     },
     async delete(key) {
       data.delete(key)
@@ -42,12 +52,12 @@ export function memoryStore(): CacheStore {
     async increment(key, ttl) {
       const entry = live(key)
       const next = Number(entry?.value ?? 0) + 1
-      data.set(key, { value: String(next), expires: entry?.expires ?? expiry(ttl) })
+      put(key, String(next), entry?.expires ?? expiry(ttl))
       return next
     },
     async add(key, value, ttl) {
       if (live(key)) return false
-      data.set(key, { value, expires: expiry(ttl) })
+      put(key, value, expiry(ttl))
       return true
     },
     async take(key) {
