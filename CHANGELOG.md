@@ -25,6 +25,8 @@ Who gets in, what goes to production and what a tenant has wait for a person ([A
 
 - **The hooks of Claude Code run from any folder.** They ran `bun fellow` where the agent was, so after a `cd` they failed and nothing was guarded. `fellow upgrade` fixes a project that has them.
 - **`fellow upgrade` keeps what you wrote in `.claude/settings.json` and `.agents/hooks.json`.** It replaced the whole file, permissions included.
+- **`fellow upgrade` keeps an exact version exact.** It turned `1.0.0-alpha.60` into a range, and the next `bun install` could bring another version.
+- **`fellow docs:check` reads as a command only what is written as code,** and leaves what is quoted to the command in the quotes.
 - **`fellow token` is refused with `FELLOW_ENV=production` too.**
 
 ## 1.0.0-beta.5 (2026-12-25)

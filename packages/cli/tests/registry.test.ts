@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSyn
 import { join } from 'node:path'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { recordApproval, fileDigest } from '../src/agent/approvals'
+import { FELLOW_VERSION } from '@fellowframework/core'
 import { FELLOW_RANGE } from '../src/generators'
 import { keyFingerprint } from '../src/packages'
 import { readIndex, resolveVersion, serveRegistry } from '../src/registry'
@@ -243,14 +244,14 @@ describe('upgrade tools', () => {
   test('upgrade never lowers a dependency range newer than the CLI', async () => {
     const ahead = join(base, 'ahead')
     app(ahead, {})
-    const deps = { '@fellowframework/core': '^1.0.999', '@fellowframework/build': '1.0.999', '@fellowframework/vue': '^0.5.0', nitro: '3.0.99123100' }
+    const deps = { '@fellowframework/core': '^1.0.999', '@fellowframework/build': '1.0.999', '@fellowframework/vue': '^0.5.0', '@fellowframework/ask': '1.0.0-alpha.60', nitro: '3.0.99123100' }
     writeFileSync(join(ahead, 'package.json'), JSON.stringify({ name: 'scratch-ahead', type: 'module', dependencies: deps }, null, 2))
     const check = await fellow(ahead, 'upgrade:check')
     expect(check.result.diagnostics.filter((d: { id: string }) => d.id === 'FW-UPG-003').length).toBe(2)
     expect((await fellow(ahead, 'upgrade')).exitCode).toBe(0)
     const pkg = JSON.parse(readFileSync(join(ahead, 'package.json'), 'utf8'))
-    // The older range is still upgraded; the newer ones, Nitro included, are left as they were.
-    expect(pkg.dependencies).toEqual({ ...deps, '@fellowframework/vue': FELLOW_RANGE })
+    // The older range is still upgraded, and an exact version stays exact; the newer ones, Nitro included, are left as they were.
+    expect(pkg.dependencies).toEqual({ ...deps, '@fellowframework/vue': FELLOW_RANGE, '@fellowframework/ask': FELLOW_VERSION })
   })
 
   test('upgrade updates .fellow/stack.json recorded fellow version to the installed CLI version', async () => {
@@ -265,7 +266,6 @@ describe('upgrade tools', () => {
 
     expect((await fellow(withStack, 'upgrade')).exitCode).toBe(0)
     const updated = JSON.parse(readFileSync(join(withStack, '.fellow/stack.json'), 'utf8'))
-    const { FELLOW_VERSION } = await import('@fellowframework/core')
     expect(updated.fellow).toBe(FELLOW_VERSION)
     expect(updated.template).toBe('saas')
     expect((await fellow(withStack, 'upgrade:check')).exitCode).toBe(0)

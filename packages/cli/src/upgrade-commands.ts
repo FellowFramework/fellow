@@ -114,6 +114,7 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
     const text = readFileSync(packageFile, 'utf8')
     const json = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; engines?: { bun?: string } }
     let changed = text
+    const raised = new Set<string>()
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
       for (const [name, range] of Object.entries(group)) {
         if (!name.startsWith('@fellowframework/') || range.startsWith('workspace:') || Bun.semver.satisfies(FELLOW_VERSION, range)) continue
@@ -134,11 +135,14 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
           continue
         }
         seen.push(base)
-        changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${FELLOW_RANGE}"`)
+        // Who wrote an exact version wants one: it goes to this version, and not to a range.
+        const next = /^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(range) ? FELLOW_VERSION : FELLOW_RANGE
+        raised.add(next)
+        changed = changed.replace(`"${name}": "${range}"`, `"${name}": "${next}"`)
       }
     }
     // TypeScript 7.1 is the native compiler `fellow check` runs and `fellow inspect` asks: an older one is raised.
-    const reasons = changed !== text ? [`@fellowframework/* dependencies → ${FELLOW_RANGE}`] : []
+    const reasons = changed !== text ? [`@fellowframework/* dependencies → ${[...raised].join(', ')}`] : []
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {
       const range = group.typescript
       const floor = range ? rangeFloor(range) : null
