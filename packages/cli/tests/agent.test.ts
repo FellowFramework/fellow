@@ -174,6 +174,37 @@ describe('task planner and evidence', () => {
 })
 
 describe('plans checked against the start of the task', () => {
+  // Before the ones below: they add tables, and without a database the tests of the scratch project would not run.
+  test('the evidence says which changed routes had their contract verified, and why not the others', async () => {
+    const created = await fellow('task:new', 'Contar tarefas', '--module', 'tasks', '--test', 'tasks.count.show succeeds')
+    const id = created.result.data.id as string
+    expect((await fellow('make:route', 'tasks.count.show')).exitCode).toBe(0)
+    expect((await fellow('make:route', 'tasks.count.reset', '--method', 'POST')).exitCode).toBe(0)
+    const reset = join(root, 'modules/tasks/routes/count.reset.ts')
+    writeFileSync(reset, readFileSync(reset, 'utf8').replace('return { ok: true }', "throw errors.conflict('tasks.count.busy', 'Busy.')").replace('import { defineRoute', 'import { defineRoute, errors'))
+    const without = (await fellow('task:evidence', id)).result.data
+    expect(without.notVerified).toContain('Route tasks.count.show changed and its contract was not verified (`fellow make:contracts tasks` writes the test that does it).')
+
+    mkdirSync(join(root, 'node_modules'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../core/node_modules/fast-check'), join(root, 'node_modules/fast-check'), 'dir')
+    const file = join(root, 'modules/tasks/tests/contracts.test.ts')
+    writeFileSync(file, `import { expect, test } from 'bun:test'
+import { createTestApp } from '@fellowframework/core/testing'
+test('contracts', async () => {
+  const app = await createTestApp()
+  expect((await app.checkContracts({ module: 'tasks' })).failures).toEqual([])
+  await app.close()
+})
+`)
+    const { data } = (await fellow('task:evidence', id)).result
+    const about = (route: string) => (data.notVerified as string[]).filter((line) => line.startsWith(`Route ${route} `))
+    expect(about('tasks.count.show')).toEqual([])
+    expect(about('tasks.count.reset')).toEqual([expect.stringMatching(/^Route tasks\.count\.reset changed and its contract was not verified: no case succeeded \(\d+ × 409 tasks\.count\.busy\)/)])
+    expect(data.tests.contracts.failures).toEqual([])
+    expect(readFileSync(join(root, '.fellow/tasks', id, 'evidence.md'), 'utf8')).toMatch(/Contracts: \d+ route\(s\), \d+ drawn case\(s\), 0 failure\(s\), \d+ not verified/)
+    for (const path of ['routes/count.show.ts', 'routes/count.reset.ts', 'tests/count.show.test.ts', 'tests/count.reset.test.ts', 'tests/contracts.test.ts']) rmSync(join(root, 'modules/tasks', path))
+  }, 60_000)
+
   test('what the task adds or removes is not reported as already there or missing once it is done', async () => {
     await fellow('make:route', 'tasks.task.snooze', '--method', 'POST')
     const created = await fellow('task:new', 'Lembrar tarefas atrasadas')

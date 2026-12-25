@@ -59,6 +59,15 @@ export function configureLogger(next?: LogSink): void {
   sink = next ?? defaultSink
 }
 
+/** Drops every entry until the function it returns is called (contract checks provoke errors by the hundred). */
+export function muteLogger(): () => void {
+  const before = sink
+  sink = { write() {} }
+  return () => {
+    sink = before
+  }
+}
+
 function write(level: Level, event: string, fields: Record<string, unknown> = {}) {
   const minimum = (process.env.FELLOW_LOG_LEVEL as Level | undefined) ?? 'info'
   if (ORDER[level] < (ORDER[minimum] ?? 20)) return

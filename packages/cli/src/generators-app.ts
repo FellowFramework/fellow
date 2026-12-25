@@ -179,7 +179,7 @@ export function inferFieldsFromEntity(entityFile: string): Field[] {
     else if (/^z\.(?:union\s*\(\s*\[\s*z\.record|record|json)\s*\(/.test(expr)) type = 'json'
     else if (/z\.uuid\s*\(|\.uuid\s*\(/.test(expr)) type = 'uuid'
     else if (/z\.boolean\s*\(/.test(expr)) type = 'bool'
-    else if (/z\.int\s*\(|z\.coerce\.int\s*\(|z\.number\s*\([^)]*\)[^,]*\.int\s*\(|z\.coerce\.number\s*\([^)]*\)[^,]*\.int\s*\(/.test(expr)) type = 'int'
+    else if (/z\.int(?:32)?\s*\(|z\.coerce\.int\s*\(|z\.number\s*\([^)]*\)[^,]*\.int\s*\(|z\.coerce\.number\s*\([^)]*\)[^,]*\.int\s*\(/.test(expr)) type = 'int'
     else if (/z\.number\s*\(|z\.coerce\.number\s*\(/.test(expr)) type = 'number'
     else if (/z\.(?:coerce\.)?date\s*\(|\.datetime\s*\(/.test(expr)) type = 'timestamp'
     else if (/\.max\s*\(\s*(?:[2-9]\d{3}|\d{5,})\s*\)/.test(expr) || /^z\.string\s*\(\s*\)(?:\.nullable\(\)|\.optional\(\))*$/.test(expr)) type = 'text'

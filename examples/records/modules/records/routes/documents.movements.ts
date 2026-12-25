@@ -1,4 +1,5 @@
 import { defineRoute, z } from '@fellowframework/core'
+import { documentId } from '../entities/document'
 import { getDocument } from '../services/documents'
 import { listMovements } from '../services/routing'
 
@@ -7,7 +8,7 @@ export default defineRoute({
   method: 'GET',
   path: '/api/records/documents/:id/movements',
   summary: 'Routing history of a document',
-  input: { params: z.object({ id: z.uuid() }) },
+  input: { params: z.object({ id: documentId }) },
   output: z.object({
     items: z.array(z.object({ id: z.string(), from_status: z.string().nullable(), to_status: z.string(), note: z.string().nullable(), actor: z.string().nullable(), created_at: z.date() })),
   }),

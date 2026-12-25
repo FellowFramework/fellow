@@ -47,7 +47,7 @@ async function fellowWithEnv(cwd: string | null, extraEnv: Record<string, string
   const child = Bun.spawn(['bun', bin, ...args, '--json', ...(cwd ? ['--cwd', cwd] : [])], { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe', env })
   const stdout = await new Response(child.stdout).text()
   const exitCode = await child.exited
-  return { exitCode, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; message: string }[] } }
+  return { exitCode, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; severity: string; message: string; file?: string }[] } }
 }
 
 const fellow = (cwd: string | null, ...args: string[]) => fellowWithEnv(cwd, {}, ...args)
@@ -313,6 +313,20 @@ test('module template: an external developer builds, checks, signs and publishes
   expect((await fellow(dir, 'fix')).exitCode).toBe(0)
   expect((await fellow(dir, 'check')).result.diagnostics.filter((d) => !d.id.startsWith('FW-TEST'))).toEqual([])
   expect((await fellow(dir, 'registry:init', 'registry', '--name', 'local')).exitCode).toBe(0)
+
+  // The id of one entity does not compile in the place of another's.
+  expect((await fellow(dir, 'make:entity', 'demo_module.box', '--fields', 'title:string')).exitCode).toBe(0)
+  const swap = join(dir, 'modules/demo_module/services/swap.ts')
+  const swapped = (id: string) => `import type { BoxId } from '../entities/box'\nimport type { ItemId } from '../entities/item'\nimport { getItem } from './items'\n\nexport const read = (item: ItemId, box: BoxId) => [getItem(${id}), box, item]\n`
+  writeFileSync(swap, swapped('item'))
+  expect((await fellow(dir, 'check')).result.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
+  writeFileSync(swap, swapped('box'))
+  const refused = (await fellow(dir, 'check')).result.diagnostics.filter((d) => d.severity === 'error')
+  expect(refused.map((d) => d.file)).toEqual(['modules/demo_module/services/swap.ts'])
+  expect(refused[0]!.message).toContain('demo_module.item')
+  rmSync(swap)
+  rmSync(join(dir, 'modules/demo_module/entities/box.ts'))
+  rmSync(join(dir, 'modules/demo_module/migrations/0002_create_demo_module_boxes.sql'))
   expect((await fellow(dir, 'module:keygen')).exitCode).toBe(0)
   const packed = await fellow(dir, 'module:pack', 'demo_module', '--sign', '.fellow/keys/publisher.key.pem')
   expect(packed.result.data.signed).toBe(true)

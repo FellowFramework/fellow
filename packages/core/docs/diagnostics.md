@@ -71,6 +71,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-CODE-005 | warning | Exported function that only forwards its arguments to another function |
 | FW-CODE-006 | warning | Service not reached by any test, directly or through a tested route |
 | FW-TEST-002 | error | A test failed |
+| FW-TEST-003 | warning | `fellow make:contracts` wrote a test that needs fast-check, which is not installed (`bun add -d fast-check`) |
 | FW-GEN-001 | error | Generator would overwrite a file with different content |
 | FW-GEN-002 | warning | Generator could not update the manifest automatically |
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |

@@ -1,4 +1,4 @@
-import { validate, type Schema } from './validation'
+import { validate, type Schema, type ValidationIssue } from './validation'
 import { audit } from './audit'
 import { resolveAuth } from './auth'
 import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
@@ -99,6 +99,30 @@ export function parseInput(schema: Schema | undefined, value: unknown, source: s
   const result = validate(schema, value)
   if (!result.ok) throw errors.validation(source, result.issues)
   return result.value
+}
+
+/** PostgreSQL's refusals of text it cannot keep: NUL in `text` and `jsonb`, and half of a surrogate pair in `jsonb`. */
+const UNSTORABLE_TEXT = new Set<unknown>(['22021', '22P05', '22P02'])
+
+/** The 422 for a refusal of the database that is about the characters somebody sent. Undefined when it is not. */
+function unstorableText(cause: unknown, input: Prepared['input']): FellowError | undefined {
+  if (!UNSTORABLE_TEXT.has((cause as { errno?: unknown } | null)?.errno)) return undefined
+  const issues: ValidationIssue[] = []
+  const look = (value: unknown, path: string): void => {
+    if (typeof value === 'string') {
+      if (value.includes('\u0000') || !value.isWellFormed()) issues.push({ path, code: 'invalid_format', message: 'Text with a character that cannot be stored.' })
+    } else if (value && typeof value === 'object' && !(value instanceof Blob)) {
+      for (const [key, item] of Object.entries(value)) {
+        look(key, path)
+        look(item, path ? `${path}.${key}` : key)
+      }
+    }
+  }
+  for (const source of ['params', 'query', 'body'] as const) {
+    look(input[source], '')
+    if (issues.length > 0) return errors.validation(source, issues)
+  }
+  return undefined
 }
 
 const bodyTooLarge = (max: number) => new FellowError('request.too_large', `Request body exceeds ${max} bytes.`, { status: 413, details: { maxBytes: max } })
@@ -358,7 +382,9 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
               }
               return response
             },
-          )
+          ).catch((cause: unknown) => {
+            throw unstorableText(cause, input) ?? cause
+          })
         },
       ),
         )

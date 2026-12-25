@@ -42,6 +42,22 @@ modules/<id>/
 - Table: `<module>_<plural>` (`records_documents`).
 - Error code: `<module>.<entity>.<problem>` (`records.document.not_found`).
 
+## Ids with a type of their own
+
+The generators give the id of each entity its own type, so the id of one entity does not compile in the place of
+another's:
+
+```ts
+// modules/records/entities/document.ts
+export const documentId = z.uuid().brand<'records.document'>()
+export type DocumentId = z.infer<typeof documentId>
+```
+
+Use `documentId` in the contracts that take the id (`params: z.object({ id: documentId })`) and `DocumentId` in the
+services. The contract gives the type once it has validated the value, `sql<Document>` returns rows that already have it,
+and `documentId.parse(text)` is for everything else. Nothing changes at run time, in the JSON or for the typed client,
+which still sends text.
+
 ## Sources of truth
 
 Nothing is declared twice. The manifest holds what cannot be derived (identity, version,

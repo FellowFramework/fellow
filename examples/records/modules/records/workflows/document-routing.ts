@@ -1,4 +1,5 @@
 import { defineWorkflow, z } from '@fellowframework/core'
+import { documentId } from '../entities/document'
 import { moveDocument } from '../services/routing'
 
 /**
@@ -9,7 +10,7 @@ import { moveDocument } from '../services/routing'
 export default defineWorkflow({
   name: 'records.document.routing',
   version: 1,
-  input: z.object({ documentId: z.uuid(), requestedBy: z.string().nullable(), note: z.string().nullable().default(null) }),
+  input: z.object({ documentId, requestedBy: z.string().nullable(), note: z.string().nullable().default(null) }),
   async run(ctx, { documentId, requestedBy, note }) {
     const sent = await ctx.step('send-to-review', () => moveDocument(documentId, 'in_review', { actor: requestedBy, note: note ?? 'Sent for review' }), {
       compensate: (previous) => moveDocument(documentId, previous.from, { note: 'Returned: review not approved' }).then(() => undefined),

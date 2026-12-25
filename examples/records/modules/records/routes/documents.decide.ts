@@ -1,4 +1,5 @@
 import { FellowError, defineRoute, signalWorkflow, useIdentity, z } from '@fellowframework/core'
+import { documentId } from '../entities/document'
 import { routingWorkflowOf } from '../services/routing'
 
 export default defineRoute({
@@ -6,7 +7,7 @@ export default defineRoute({
   method: 'POST',
   path: '/api/records/documents/:id/decision',
   summary: 'Approve or reject a document under review',
-  input: { params: z.object({ id: z.uuid() }), body: z.object({ approved: z.boolean(), note: z.string().max(1000).nullable().optional() }) },
+  input: { params: z.object({ id: documentId }), body: z.object({ approved: z.boolean(), note: z.string().max(1000).nullable().optional() }) },
   output: z.object({ delivered: z.boolean() }),
   status: 202,
   access: { permission: 'records.document.decide' },

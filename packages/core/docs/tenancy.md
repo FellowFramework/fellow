@@ -139,6 +139,8 @@ reads cross-tenant data, so it requires a human approval bound to that tenant:
   that bypass RLS.
 - `fellow make:isolation <module>` creates a test that seeds data as tenant A and calls every tenant-scoped route
   as tenant B with every permission (`app.checkIsolation`). Any 2xx on A's resource, or A's data in B's response, is a leak.
+- `fellow make:contracts <module>` creates a test that also calls every route without a tenant, without the permission and
+  without signing in, and expects 4xx with the handler not run (`fellow docs testing`).
 
 ## Outbound requests
 

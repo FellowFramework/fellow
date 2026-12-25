@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 112 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 113 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -1190,6 +1190,17 @@ fellow make:isolation <module> [--factory <name>]
 - `--force` — Overwrite files that differ from the generated content.
 - `--factory <value>` — Factory file in modules/<module>/factories (default: the first one, when present).
 
+### `fellow make:contracts`
+
+Create a contract test for a module: runs every route with drawn values and compares the answers with the contract. Accepted input never answers 5xx, the output matches, refused input answers 422, and who may not call gets 401 or 403.
+
+```bash
+fellow make:contracts <module>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
 ### `fellow make:service`
 
 Create an application service and its test.
@@ -1306,9 +1317,9 @@ added automatically.
 
 | Type | Column | Schema | Form field (`--page`) |
 |---|---|---|---|
-| `string` | `text` | `z.string().min(1).max(255)` | text input |
+| `string` | `text` | `z.string().min(1).max(255)`, trimmed on input | text input |
 | `text` | `text` | `z.string()` | textarea |
-| `int` / `number` | `integer` / `double precision` | `z.int()` / `z.number()` | number input |
+| `int` / `number` | `integer` / `double precision` | `z.int32()` / `z.number()` | number input |
 | `bool` | `boolean` | `z.boolean()` | checkbox |
 | `uuid` | `uuid` | `z.uuid()` | text input |
 | `timestamp` | `timestamptz` | `z.date()` (input: `z.coerce.date()`) | date and time |

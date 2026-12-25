@@ -3,6 +3,28 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.3 (unreleased)
+
+`app.checkContracts()` calls every route of a module with values nobody chose and compares each answer with the contract ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)). Everything new here is *Preview*.
+
+### Added
+
+- **`app.checkContracts()`.** Input the contract accepts never answers 5xx and the answer matches `output`; input it refuses answers 4xx without running the handler; so do callers without a login, a permission or a tenant; a repeated `Idempotency-Key` gets the first answer. Every field is tried at its limits, then 25 drawn inputs look for combinations. A failure prints the smallest input that shows it, the error the answer hides and how to repeat that one case. It needs fast-check, an optional development dependency.
+- **`fellow make:contracts <module>`** writes the test. On the reference application it sends 183 accepted inputs to six routes in under two seconds.
+- **The report says what it did not verify, and why:** a route that only answered 404 because no row was in the state it needs, one that calls an outside service (no `fetch` leaves the computer while the check runs), one whose input cannot be drawn.
+- **The Evidence Report counts both checks.** It has what `fellow check` read from the system and the contracts, and lists each changed route whose contract no test verified.
+- **Ids with a type of their own.** `make:entity` and `make:resource` write `documentId = z.uuid().brand<'records.document'>()`: the id of one entity does not compile in the place of another's.
+
+### Changed
+
+- **Generated fields accept what the column and the service take.** `int` is `z.int32()`, and `string` drops the spaces at both ends before it asks for one character, so a blank is refused.
+- **`testIdentity({ via })`** keeps the value. It was accepted and ignored.
+
+### Fixed
+
+- **Text PostgreSQL cannot keep answers 422, not 500.** A NUL character, or half of a surrogate pair in a `jsonb`, is named with its field.
+- **`app.checkIsolation()` works with modules that ask for an entitlement.** Its two tenants now have what the modules ask for.
+
 ## 1.0.0-beta.2 (2026-12-24)
 
 `fellow check` reads the whole system: the queries of the code against the database, and what each route reaches ([ADR 0050](packages/core/docs/adr/0050-check-reads-the-whole-system.md)). Everything here is *Preview*.

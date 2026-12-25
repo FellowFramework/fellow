@@ -1,6 +1,6 @@
 {
   "name": "@fellowframework/core",
-  "version": "1.0.0-beta.2",
+  "version": "1.0.0-beta.3",
   "description": "Fellow Framework core: contracts, request pipeline, tenant context, PostgreSQL 19 RLS, migrations, SSR runtime, operations dashboard and docs on Nitro and Bun. Countdown to 1.0.0 Stable: March 13, 2027!",
   "license": "MIT",
   "homepage": "https://fellow.run/docs",
@@ -55,9 +55,13 @@
     "zod": "^4.0.0"
   },
   "peerDependencies": {
+    "fast-check": ">=5.0.0",
     "nitro": ">=3.0.26122300"
   },
   "peerDependenciesMeta": {
+    "fast-check": {
+      "optional": true
+    },
     "nitro": {
       "optional": true
     }
@@ -66,6 +70,7 @@
     "@types/nodemailer": "^8.0.2",
     "@valibot/to-json-schema": "^1.8.1",
     "arktype": "^3.0.2",
+    "fast-check": "^5.0.1",
     "valibot": "^1.6.0"
   },
   "engines": {

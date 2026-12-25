@@ -33,11 +33,22 @@ function template(message: string): string {
     .slice(0, 300)
 }
 
+let paused = false
+
+/** Records nothing until the function it returns is called: errors provoked by a contract check are not incidents. */
+export function pauseErrorRecording(): () => void {
+  paused = true
+  return () => {
+    paused = false
+  }
+}
+
 /**
  * Groups unexpected errors by fingerprint (error type, message template, origin and route) with counts and
  * the last request id, for `fellow errors` and `fellow diagnose`. Never throws.
  */
 export async function recordError(cause: unknown, details: { route?: string; requestId?: string; tenantId?: string | null }): Promise<string | null> {
+  if (paused) return null
   try {
     const error = cause instanceof Error ? cause : new Error(String(cause))
     const location = errorLocation(error)

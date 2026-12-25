@@ -182,6 +182,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'make:middleware',
       'make:notification',
       'make:isolation',
+      'make:contracts',
       'make:service',
       'make:test',
       'make:config',
@@ -300,9 +301,9 @@ added automatically.
 
 | Type | Column | Schema | Form field (\`--page\`) |
 |---|---|---|---|
-| \`string\` | \`text\` | \`z.string().min(1).max(255)\` | text input |
+| \`string\` | \`text\` | \`z.string().min(1).max(255)\`, trimmed on input | text input |
 | \`text\` | \`text\` | \`z.string()\` | textarea |
-| \`int\` / \`number\` | \`integer\` / \`double precision\` | \`z.int()\` / \`z.number()\` | number input |
+| \`int\` / \`number\` | \`integer\` / \`double precision\` | \`z.int32()\` / \`z.number()\` | number input |
 | \`bool\` | \`boolean\` | \`z.boolean()\` | checkbox |
 | \`uuid\` | \`uuid\` | \`z.uuid()\` | text input |
 | \`timestamp\` | \`timestamptz\` | \`z.date()\` (input: \`z.coerce.date()\`) | date and time |

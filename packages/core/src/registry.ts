@@ -138,6 +138,17 @@ export function getApp(): Readonly<App> {
   return app
 }
 
+/** Runs `run` with parts of the app replaced, and puts them back (tests only). */
+export async function withApp<T>(parts: Partial<App>, run: () => Promise<T>): Promise<T> {
+  const before = app
+  app = { ...app, ...parts }
+  try {
+    return await run()
+  } finally {
+    app = before
+  }
+}
+
 /** Clears the registry (tests only). */
 export function resetApp(): void {
   setRedactKeys()

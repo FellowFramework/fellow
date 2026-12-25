@@ -888,7 +888,7 @@ function diffBlueprints(current: StackBlueprint, next: StackBlueprint): StackEvo
   }
   if (current.answers.tenancy !== 'multi' && next.answers.tenancy === 'multi') {
     appChanges.push('Enable `tenancy: { verifyStatus: true }` and `moduleActivation: true` in `app.ts`.')
-    commands.push('bun fellow make:isolation <module> --dry-run')
+    commands.push('bun fellow make:isolation <module> --dry-run', 'bun fellow make:contracts <module> --dry-run')
   }
   if (current.answers.knowledge === 'none' && next.answers.knowledge !== 'none') {
     const sources = next.answers.knowledge === 'docs' ? "['docs']" : "['docs', 'contracts']"

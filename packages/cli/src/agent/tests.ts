@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { closeDb, dbHealth, getEnv, getPool, resetEnv, type Diagnostic } from '@fellowframework/core'
 import { loadProject, type Project } from '@fellowframework/core/project'
+import type { ContractsReport } from '@fellowframework/core/testing'
 import { moduleOfFile } from './snapshot'
 
 export interface TestCase {
@@ -28,6 +29,8 @@ export interface TestSummary {
   failed: { name: string; file: string; line?: number; message?: string }[]
   cases?: TestCase[]
   output?: string
+  /** What `app.checkContracts()` verified during the run, over every test that called it. */
+  contracts?: Pick<ContractsReport, 'checked' | 'notVerified' | 'undeclared'> & { failures: { route: string; message: string }[] }
 }
 
 /** PostgreSQL out of connections: whatever fails after this in the run may be a consequence. */
@@ -92,6 +95,18 @@ export function resolveTestEnv(root: string, baseEnv: NodeJS.ProcessEnv = proces
     }
   }
   return env
+}
+
+/** The reports `app.checkContracts()` left, one per line, as one. */
+function readContracts(file: string): TestSummary['contracts'] {
+  if (!existsSync(file)) return undefined
+  const reports = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as ContractsReport)
+  return {
+    checked: reports.flatMap((report) => report.checked),
+    notVerified: reports.flatMap((report) => report.notVerified),
+    undeclared: reports.flatMap((report) => report.undeclared),
+    failures: reports.flatMap((report) => report.failures.map(({ route, message }) => ({ route, message }))),
+  }
 }
 
 async function spawnCapture(root: string, command: string[], env: Record<string, string | undefined> = process.env) {
@@ -179,6 +194,9 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   }
   const report = join(root, '.fellow', 'test-results.xml')
   mkdirSync(dirname(report), { recursive: true })
+  const contractsFile = join(root, '.fellow', 'contracts.jsonl')
+  rmSync(contractsFile, { force: true })
+  testEnv.FELLOW_CONTRACTS_REPORT = contractsFile
   const parallel: string[] = []
   if (options.parallel) {
     const requested = options.parallel === true ? navigator.hardwareConcurrency : options.parallel
@@ -188,6 +206,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   }
   const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
+  const contracts = readContracts(contractsFile)
   const failedCases = cases.filter((test) => test.status === 'fail')
   // Out of connections, a test fails for want of data, a file that cannot start leaves no test in the report at all, and
   // the reason may only be in the output: nothing in such a run says that the code is wrong.
@@ -202,6 +221,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
     files: [...new Set(cases.map((test) => test.file))].sort(),
     failed: failedCases.map((test) => ({ name: fullName(test), file: test.file, line: test.line, message: test.message })),
     ...(options.cases && { cases }),
+    ...(contracts && { contracts }),
     ...(options.output && run.exitCode !== 0 && { output: (run.stderr || run.stdout).slice(-4000) }),
   }
   const diagnostics: Diagnostic[] =

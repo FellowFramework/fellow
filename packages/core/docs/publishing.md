@@ -20,6 +20,7 @@ dependency declared in the manifest (see `fellow docs modules`).
 ```bash
 fellow check --tests          # architecture rules, types, tests
 fellow make:isolation billing # cross-tenant isolation test for every tenant-scoped route
+fellow make:contracts billing # every route with drawn values, compared with its contract
 fellow module:validate billing
 ```
 

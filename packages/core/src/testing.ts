@@ -11,8 +11,9 @@ import { closeDb, getPool } from './db'
 import { loadModuleListeners } from './event'
 import { runAsTenant } from './context'
 import { FellowError } from './errors'
+import { setFlag } from './flags'
 import { KNOWLEDGE_PATH, knowledgeHandler, setKnowledge } from './knowledge'
-import { activateModule, installedModule, recordInstalled } from './lifecycle'
+import { activateModule, grantEntitlement, installedModule, recordInstalled } from './lifecycle'
 import { configureNotifications, memoryChannel, type Delivery } from './notification'
 import { OPENAPI_PATH, openApiHandler, setOpenApiDocument } from './openapi'
 import { executePage, type FellowPage } from './page'
@@ -22,6 +23,9 @@ import { executeRoute, type RouteContract } from './route'
 import { scopeQueues } from './queue'
 import { configureStorage, FILES_PATH, memoryDisk, serveSignedFile } from './storage'
 import { createTenant as registerTenant, type Tenant } from './tenants'
+import { checkContracts, type ContractsOptions, type ContractsReport } from './contract-check'
+
+export type { ContractFailure, ContractsOptions, ContractsReport } from './contract-check'
 
 export interface CallOptions {
   params?: Record<string, string>
@@ -84,6 +88,12 @@ export interface TestApp {
    * permission. See `IsolationOptions`.
    */
   checkIsolation(options: IsolationOptions): Promise<IsolationReport>
+  /**
+   * Runs every route with drawn values and compares the answers with the contract: accepted input never answers 5xx, the
+   * output matches, refused input answers 4xx, who may not call never reaches the handler, and a repeated
+   * `Idempotency-Key` gets the first answer. Needs `fast-check`. Cases run the real handlers. See `ContractsOptions`.
+   */
+  checkContracts(options?: ContractsOptions): Promise<ContractsReport>
   close(): Promise<void>
 }
 
@@ -119,14 +129,15 @@ async function checkIsolation(
   routes: Map<string, Contract>,
   options: IsolationOptions,
   trackedTenants: Set<string>,
+  activateAll: (tenantId: string) => Promise<void>,
 ): Promise<IsolationReport> {
   const a = crypto.randomUUID()
   const b = crypto.randomUUID()
   trackedTenants.add(a)
   trackedTenants.add(b)
   if (getApp().moduleActivation) {
-    await app.activate(a)
-    await app.activate(b)
+    await activateAll(a)
+    await activateAll(b)
   }
   const seeded = await runAsTenant(a, () => options.seed(a))
   const secrets = [...Object.values(seeded).map(String), ...(options.markers ?? [])].filter((value) => value.length >= 6)
@@ -289,6 +300,12 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
     }
   }
 
+  /** Every module, for a tenant that contracted all they ask for: a check looks at the routes, not at what was sold. */
+  const activateAll = async (tenantId: string) => {
+    for (const key of new Set(project.modules.flatMap((module) => module.manifest?.entitlements ?? []))) await grantEntitlement(tenantId, key, { source: 'testing' })
+    await activate(tenantId)
+  }
+
   const trackedTenants = new Set<string>()
   const routes = new Map<string, Contract>()
   for (const module of project.modules) for (const route of module.routes) routes.set(route.contract.id, route.contract)
@@ -337,7 +354,25 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
       else if (Array.isArray(tenantOptions.activate) && tenantOptions.activate.length > 0) await activate(tenant.id, ...tenantOptions.activate)
       return tenant
     },
-    checkIsolation: (options) => checkIsolation(app, routes, options, trackedTenants),
+    checkIsolation: (options) => checkIsolation(app, routes, options, trackedTenants, activateAll),
+    checkContracts: (options) =>
+      checkContracts(
+        {
+          root: project.root,
+          routes,
+          call: (routeId, call) => app.call(routeId, call),
+          tenant: async () => {
+            if (!process.env.DATABASE_URL) return crypto.randomUUID()
+            const { id } = await app.createTenant()
+            if (getApp().moduleActivation) await activateAll(id)
+            return id
+          },
+          asTenant: (tenantId, run) => (tenantId ? runAsTenant(tenantId, run) : run()),
+          enable: async (flag, tenantId) => (process.env.DATABASE_URL ? setFlag(flag, { tenantId, enabled: true }) : undefined),
+          identity: testIdentity,
+        },
+        options,
+      ),
     async call(routeId, call = {}) {
       const contract = routes.get(routeId)
       if (!contract) throw new Error(`Unknown route "${routeId}". Known routes: ${[...routes.keys()].join(', ') || '(none)'}`)
@@ -433,7 +468,7 @@ export function testIdentity(overrides: Partial<Identity> = {}): Identity {
     tenantId: overrides.tenantId === undefined ? crypto.randomUUID() : overrides.tenantId,
     permissions: overrides.permissions ?? [],
     roles: overrides.roles ?? [],
-    via: 'test',
+    via: overrides.via ?? 'test',
     ...(overrides.name !== undefined && { name: overrides.name }),
   })
 }

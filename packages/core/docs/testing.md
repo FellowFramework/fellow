@@ -54,6 +54,91 @@ When `app.ts` sets `moduleActivation: true` and tests run against a database (`m
 - Mark always-on modules `core: true` in `module.ts`, or pass `createTestApp({ moduleActivation: false })` only when testing a module in isolation.
 - `app.checkIsolation({ module?, seed(tenantId), bodies?, markers?, verify?, skip?, reportOnly? })` fails the test when another tenant reaches the seeded data (`reportOnly: true` returns the leaks instead). It automatically activates non-core modules for both test tenants when `moduleActivation: true` is enabled. Pass `module` to limit the check to one module's routes; `fellow make:isolation <module>` generates this test using a local factory when one exists, or a custom `seed(tenantId)` template for route-only integration modules without factories.
 
+## Contracts checked with drawn values (`app.checkContracts()`)
+
+*Preview* until the release candidate ([ADR 0051](adr/0051-contracts-checked-with-drawn-values.md)).
+
+`app.checkContracts()` calls every route of a module with values nobody chose and compares each answer with the contract.
+You write it once per module, and routes added later are covered:
+
+```bash
+bun add -d fast-check
+fellow make:contracts records
+```
+
+```ts
+test('the routes of records keep their contracts', async () => {
+  await app.checkContracts({
+    module: 'records',
+    // Rows that exist, by the name of the path parameter, query or body field that points to them.
+    seed: async (tenantId, route) => {
+      const document = await documentFactory.create()
+      if (route === 'records.documents.decide') await sendForReview(document.id)
+      return { id: document.id }
+    },
+  })
+}, 120_000)
+```
+
+| Call | What must hold |
+|---|---|
+| Input the contract accepts | Never 5xx, and the answer matches `output` |
+| Input the contract refuses | 4xx, and the handler does not run |
+| Nobody signed in, without the permission, without a tenant | 4xx, and the handler does not run |
+| The same `Idempotency-Key` twice (`idempotent: true`) | The first answer, and the handler does not run again |
+
+Every field is tried at its limits, one at a time: empty, blank, as long as allowed, with quotes, accents and markup, the
+ends of a number, each choice, `null`, left out. Then 25 drawn inputs look for the combinations nobody lists. A failure
+prints the smallest input that shows it, the error the answer hides and the text that repeats only that case. This one
+comes from a service that trims the title, under a contract that accepts a blank one:
+
+```
+2 of 6 route(s) do not keep their contract:
+- records.documents.create the answer does not match `output`
+    body: {"title":" ","status":"."}
+    cause: title: Too small: expected string to have >=1 characters
+    repeat this case: replay: 'records.documents.create -2115749600 1'
+- records.documents.list the answer does not match `output`
+    query: {"limit":"100"}
+    cause: items.28.title: Too small: expected string to have >=1 characters
+    repeat this case: replay: 'records.documents.list -2115749600 1'
+```
+
+The second failure is what users see: one blank title, and the list answers 500 to everybody from then on.
+
+| Option | What it is for |
+|---|---|
+| `seed(tenantId, route)` | Creates rows and returns their ids by name. It runs for each route, and again when a case changed the rows, so use random values where they must be unique |
+| `identity(tenantId, route)` | Who calls, when a route needs a user that exists: `() => ({ subject: user.id })`. By default, a made-up user with every permission |
+| `headers` | Headers of every call, such as `origin` |
+| `bodies` | The body of a route, by route id, when it cannot be drawn: an upload, a rule JSON Schema does not express |
+| `skip` | Route ids to leave out, such as the ones that call an AI provider |
+| `cases` | Drawn inputs per route, on top of the limits. Default: 25 |
+| `replay` | Repeats one case, with the text a failure prints |
+| `reportOnly` | Returns the report instead of failing the test |
+
+It returns `{ tenant, checked, notVerified, undeclared, failures }`. Read `notVerified`: it names each route that was not
+checked, or only in part, and what is missing. A route whose cases all answered 404 or 409 is there, because its answer
+was never compared with `output`; creating the row it needs in `seed` solves it. `undeclared` lists the domain errors a
+route answered with and does not declare in `errors`. They fail nothing.
+
+While the check runs, `fetch` refuses every address outside this computer, so drawn values reach nobody's service. To
+check a route that calls one, replace `fetch` in the test with what the service answers. Clients that do not use `fetch`
+(SMTP, another database) are not stopped: point them to a test server or use `skip`.
+
+**When it fails, the contract usually says less than the code needs.** Say it in the contract, and the answer becomes a
+422 that names the field:
+
+| The contract says | The code needs |
+|---|---|
+| `z.string().min(1)`, and the service trims | `z.string().trim().min(1)`, in this order: with `.min(1).trim()`, a blank is accepted and stored empty |
+| `z.number().int()`, for an `integer` column | `z.int32()` |
+| A date as `z.string().regex(…)` | `z.iso.date()`: the expression accepts `0000-00-00` |
+| An id as `z.string()` | `z.uuid()` |
+
+It checks the contract, not the business: a route that answers 200 with the wrong total passes. That is why FW-TEST-001
+still asks for a test that names the route. Pages, jobs and workflows are not part of it.
+
 ## Configuration in tests (`config.reset()`)
 
 `getEnv()` and each module's `defineConfig` keep the first values they read. `createTestApp()` clears both, so a
@@ -111,7 +196,8 @@ expect(result).toMatchObject({ processed: 1, completed: 1, dead: 0 })
 ## What to test for every route
 
 Success, invalid input (422), anonymous (401), missing permission (403) and cross-tenant access.
-`fellow make:resource` generates all of them. A route no test mentions raises warning `FW-TEST-001`.
+`fellow make:resource` generates all of them. A route no test mentions raises warning `FW-TEST-001`. For values you would
+not think of, add `fellow make:contracts <module>`.
 
 ## Running
 

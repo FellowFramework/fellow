@@ -1,5 +1,5 @@
 import { defineRoute, z } from '@fellowframework/core'
-import { documentSchema } from '../entities/document'
+import { documentId, documentSchema } from '../entities/document'
 import { getDocument } from '../services/documents'
 
 export default defineRoute({
@@ -7,7 +7,7 @@ export default defineRoute({
   method: 'GET',
   path: '/api/records/documents/:id',
   summary: 'Get a document',
-  input: { params: z.object({ id: z.uuid() }) },
+  input: { params: z.object({ id: documentId }) },
   output: documentSchema,
   access: { permission: 'records.document.read' },
   tenant: 'required',

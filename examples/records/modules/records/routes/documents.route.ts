@@ -1,4 +1,5 @@
 import { defineRoute, startWorkflow, useIdentity, z } from '@fellowframework/core'
+import { documentId } from '../entities/document'
 import { routingWorkflowOf, setRoutingWorkflow } from '../services/routing'
 import routing from '../workflows/document-routing'
 
@@ -7,7 +8,7 @@ export default defineRoute({
   method: 'POST',
   path: '/api/records/documents/:id/routing',
   summary: 'Send a document for review (starts the routing workflow)',
-  input: { params: z.object({ id: z.uuid() }), body: z.object({ note: z.string().max(1000).nullable().optional() }).optional() },
+  input: { params: z.object({ id: documentId }), body: z.object({ note: z.string().max(1000).nullable().optional() }).optional() },
   output: z.object({ workflowId: z.uuid(), started: z.boolean() }),
   status: 202,
   access: { permission: 'records.document.route' },

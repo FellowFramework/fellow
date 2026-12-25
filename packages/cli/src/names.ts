@@ -79,9 +79,9 @@ export interface Field {
 }
 
 export const FIELD_TYPES: Record<FieldType, { sql: string; zod: string; input: string; sample: string }> = {
-  string: { sql: 'text', zod: 'z.string().min(1).max(255)', input: 'z.string().min(1).max(255)', sample: `'Sample'` },
+  string: { sql: 'text', zod: 'z.string().min(1).max(255)', input: 'z.string().trim().min(1).max(255)', sample: `'Sample'` },
   text: { sql: 'text', zod: 'z.string()', input: 'z.string()', sample: `'Sample text'` },
-  int: { sql: 'integer', zod: 'z.int()', input: 'z.int()', sample: '1' },
+  int: { sql: 'integer', zod: 'z.int32()', input: 'z.int32()', sample: '1' },
   number: { sql: 'double precision', zod: 'z.number()', input: 'z.number()', sample: '1.5' },
   bool: { sql: 'boolean', zod: 'z.boolean()', input: 'z.boolean()', sample: 'true' },
   uuid: { sql: 'uuid', zod: 'z.uuid()', input: 'z.uuid()', sample: `'3f2b0c7e-8a41-4c5d-9e6f-1a2b3c4d5e6f'` },

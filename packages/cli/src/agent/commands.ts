@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
-import { buildIntelligence, detectStackFromRoot, loadProject, validateProject } from '@fellowframework/core/project'
+import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project, type SystemReport } from '@fellowframework/core/project'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { APPROVAL_ACTIONS, approverName, fileDigest, findPendingApprovals, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
@@ -34,6 +34,8 @@ import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tes
 export interface AgentCommandDeps {
   commands: () => Command[]
   typecheck: (context: CommandContext) => Promise<Diagnostic[]>
+  /** Queries, tenants and queued work compared with the database (`fellow check`). */
+  system: (context: CommandContext, project: Project) => Promise<SystemReport>
 }
 
 function docsTopics(): { topic: string; title: string; file: string }[] {
@@ -291,7 +293,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       ],
       async run(context) {
         const id = resolveTask(context.root, requireArg(context, 0, 'id'))
-        const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], typecheck: context.flags['no-types'] ? undefined : (root) => deps.typecheck({ ...context, root }) })
+        const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], system: async (root) => deps.system({ ...context, root }, await loadProject(root)), typecheck: context.flags['no-types'] ? undefined : (root) => deps.typecheck({ ...context, root }) })
         const written = writeEvidence(context.root, evidence)
         const { diagnostics, ...data } = evidence
         return {

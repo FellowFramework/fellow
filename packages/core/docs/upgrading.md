@@ -31,6 +31,19 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.3
+
+Nothing to change in the code.
+
+- **NUL characters now answer 422.** A text with `\u0000`, or half of a surrogate pair in a `jsonb`, that PostgreSQL refused
+  answered 500. The answer now names the field. A route that accepts them and does not store them is not affected.
+- **To check your contracts,** run `bun add -d fast-check` and `fellow make:contracts <module>` for each module
+  (`fellow docs testing`). Expect it to find something the first time.
+- **New resources differ from the ones you have,** and existing files are not touched. The id has a type of its own
+  (`fellow docs conventions`), `int` fields accept what the column holds (`z.int32()`), and `string` fields drop the spaces
+  at both ends, so a blank is refused. `fellow make:resource` over an entity made by an earlier version reports a
+  conflict and writes nothing. With `--force` it replaces the file, so commit yours first.
+
 ## 1.0.0-beta.2
 
 Nothing to change in the code. `fellow check` finds more, so read what it says the first time:

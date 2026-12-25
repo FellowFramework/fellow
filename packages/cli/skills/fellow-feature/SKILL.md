@@ -59,7 +59,7 @@ Field types: `string`, `text`, `int`, `number`, `bool`, `uuid`, `timestamp`, `st
 (object or array); `?` makes a field nullable. A route guarded by a permission the module already has:
 `make:route <module>.<resource>.<action> --permission <existing>`. A page is a component path: `make:page <module>/<Path>`.
 
-Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make:policy`, `make:event`, `make:notification`, `make:service`, `make:test`, `make:config`, `make:factory`, `make:middleware`, `make:isolation`, `make:job`, `make:workflow`, `make:schedule`, `make:channel`.
+Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make:policy`, `make:event`, `make:notification`, `make:service`, `make:test`, `make:config`, `make:factory`, `make:middleware`, `make:isolation`, `make:contracts`, `make:job`, `make:workflow`, `make:schedule`, `make:channel`.
 
 Slow or external work goes to a job (`dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
 with every side effect inside `ctx.step`. Handlers run at least once: make them idempotent. Read `bun fellow docs operations`.
@@ -71,6 +71,8 @@ gives the resolved type of every export, the shapes a route accepts and returns,
 Business rules go in `modules/<module>/services`. Routes stay thin. Write the tests named in `acceptance`, including negative cases (no permission, other tenant, invalid input).
 Sensitive changes are audited (`audit: true` on the route, or `audit()` in the service); checks that depend on the record
 (ownership, state) go in `authorize`. Keep the module's isolation test (`make:isolation`) passing: add seeds and bodies for new routes.
+Keep its contract test (`make:contracts`) passing too: it calls each route with drawn values. A failure means the contract
+accepts what the code cannot take: correct the contract or the code, and do not add the route to `skip`.
 
 ## 4. Verify
 

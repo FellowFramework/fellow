@@ -48,7 +48,7 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
 }
 
 /** The code against the database it runs on (ADR 0050). */
-async function systemReport(context: CommandContext, project: Project): Promise<SystemReport> {
+export async function systemReport(context: CommandContext, project: Project): Promise<SystemReport> {
   const { code, reason } = context.flags['no-types'] ? { code: null, reason: 'the compiler was skipped (--no-types)' } : await systemCode(project)
   try {
     return await checkSystem(project, code, reason)

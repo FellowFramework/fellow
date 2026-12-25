@@ -29,8 +29,8 @@
 
 One release each, as previews. What does not fit before the release candidate moves to 1.1; the date does not move for it.
 
-- **`fellow check` reads the whole system:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
-- **Contracts proven by generated cases:** property-based tests derived from the contracts each route already declares.
+- **`fellow check` reads the whole system** (in `beta.2`)**:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
+- **Contracts proven by generated cases** (in `beta.3`)**:** property-based tests derived from the contracts each route already declares.
 - **Declared intent:** a module says that an entity is searchable, how fresh an answer must be or what kind of work a job does, and Fellow chooses the index, the cache and the retries.
 - **Operations next to the application:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
 
@@ -42,7 +42,7 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 
 - **Runtime & contracts:** Bun-only execution (no Node.js, no Vite), Nitro 3, Zod 4 compiled fast path + Standard Schema support, `defineRoute` (JSON + custom `contentType`), `definePage` (Inertia v3, `redirect()`, per-page `ssr`, `document.head` deduplication), OpenAPI 3.2.1 (`fellow openapi` & opt-in `/__fellow/openapi.json`), `trailingSlash`, 3-phase middleware (`before-auth`, `after-auth`, `after-input`).
 - **Front ends:** First-class **Vue 3** (`@fellowframework/vue`), **React 19** (`@fellowframework/react`) with opt-in SSR hydration, and **Astro** (`@fellowframework/astro`), plus `<fellow-ask>` (`@fellowframework/ask`) with WebMCP and HTTP `/mcp`.
-- **Multi-tenant security:** Forced PostgreSQL 19 RLS, tenant registry, `apiKeyBearer` service keys, `jwksBearer` & hardened `userinfoBearer` (negative cache + per-IP failure caps), pre-auth IP rate limiting, CHIPS `SameSite=None; Partitioned` sessions, CSP `frame-ancestors`, hash-chained audit log, quotas, feature flags, retention, `safeFetch`, and cross-tenant `checkIsolation`.
+- **Multi-tenant security:** Forced PostgreSQL 19 RLS, tenant registry, `apiKeyBearer` service keys, `jwksBearer` & hardened `userinfoBearer` (negative cache + per-IP failure caps), pre-auth IP rate limiting, CHIPS `SameSite=None; Partitioned` sessions, CSP `frame-ancestors`, hash-chained audit log, quotas, feature flags, retention, `safeFetch`, cross-tenant `checkIsolation`, and `checkContracts` with drawn values.
 - **Operations & modules:** Transactional PostgreSQL queues, outbox events, durable workflows with compensations, per-tenant cron, SSE channels, Web Operations Dashboard (`/__fellow/ops`), backups/restore with human approval, per-tenant module activation, entitlements, and Ed25519-signed module registries.
 - **Agent-native engineering:** 64 Architecture Validator rules (`FW-*`), 5-layer `.agents/` & `.claude/` customization with deterministic hooks (`fellow hook`), 11-language + 1-hop AST `fellow context --pack`, optional hybrid semantic context search (`fellow context --semantic`, opt-in embeddings with lexical fallback) and pgvector `vectorSearch()` under forced RLS, Task Planner + Evidence Reports, interactive `[y/N]` human approvals, native `bun check` + TS 7.1 `contentMappers`, `fellow schema`, `fellow dev:status`, and 24 compact-JSON MCP tools.
 

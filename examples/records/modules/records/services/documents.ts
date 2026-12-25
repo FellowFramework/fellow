@@ -1,5 +1,5 @@
 import { errors, sql, useTenant } from '@fellowframework/core'
-import type { Document, DocumentInput } from '../entities/document'
+import type { Document, DocumentId, DocumentInput } from '../entities/document'
 
 // Every query is scoped twice: explicitly by tenant_id and by row-level security in the database.
 
@@ -19,7 +19,7 @@ export async function listDocuments(options: { limit: number; offset: number }):
     limit ${options.limit} offset ${options.offset}`
 }
 
-export async function getDocument(id: string): Promise<Document> {
+export async function getDocument(id: DocumentId): Promise<Document> {
   const [row] = await sql<Document>`
     select * from records_documents
     where tenant_id = ${useTenant()} and id = ${id}`

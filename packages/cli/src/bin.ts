@@ -5,7 +5,7 @@ import { parseArgs } from 'node:util'
 import { BUN_MINIMUM, bunIsSupported, configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
 import { findProjectRoot } from '@fellowframework/core/project'
 import { agentCommands } from './agent/commands'
-import { projectCommands, typecheck } from './commands'
+import { projectCommands, systemReport, typecheck } from './commands'
 import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
 import { EXIT, UsageError, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
@@ -22,7 +22,7 @@ const commands: Command[] = [
   ...scaffoldCommands,
   ...stackCommands,
   ...projectCommands,
-  ...agentCommands({ commands: () => commands, typecheck }),
+  ...agentCommands({ commands: () => commands, typecheck, system: systemReport }),
   ...tenancyCommands,
   ...moduleCommands,
   ...opsCommands,

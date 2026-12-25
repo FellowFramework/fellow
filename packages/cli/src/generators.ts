@@ -134,9 +134,12 @@ function entityFiles(context: CommandContext, n: ResourceNames, fields: Field[])
       path: `modules/${n.module}/entities/${n.entity}.ts`,
       content: `import { defineEntity, z } from '@fellowframework/core/contracts'
 
+/** The id of a ${words(n.entity)} has a type of its own: the id of anything else does not compile in its place. */
+export const ${n.entityVar}Id = z.uuid().brand<'${n.module}.${n.entity}'>()
+
 /** Shape exposed by the module. \`tenant_id\` is deliberately absent: it never leaves the server. */
 export const ${n.entityVar}Schema = z.object({
-  id: z.uuid(),
+  id: ${n.entityVar}Id,
 ${fields.map((field) => zodLine(field, 'zod')).join('\n')}
   created_at: z.date(),
   updated_at: z.date(),
@@ -147,6 +150,7 @@ export const ${n.entityVar}InputSchema = z.object({
 ${fields.map((field) => zodLine(field, 'input')).join('\n')}
 })
 
+export type ${n.Entity}Id = z.infer<typeof ${n.entityVar}Id>
 export type ${n.Entity} = z.infer<typeof ${n.entityVar}Schema>
 export type ${n.Entity}Input = z.infer<typeof ${n.entityVar}InputSchema>
 
@@ -199,7 +203,7 @@ function resourceFiles(n: ResourceNames, fields: Field[], withPage = false, acti
     {
       path: `${base}/services/${n.entities}.ts`,
       content: `import { errors, sql, useTenant } from '@fellowframework/core'
-import type { ${n.Entity}, ${n.Entity}Input } from '../entities/${n.entity}'
+import type { ${n.Entity}, ${n.Entity}Id, ${n.Entity}Input } from '../entities/${n.entity}'
 
 // Every query is scoped twice: explicitly by tenant_id and by row-level security in the database.
 
@@ -219,7 +223,7 @@ export async function list${n.Entities}(options: { limit: number; offset: number
     limit \${options.limit} offset \${options.offset}\`
 }
 
-export async function get${n.Entity}(id: string): Promise<${n.Entity}> {
+export async function get${n.Entity}(id: ${n.Entity}Id): Promise<${n.Entity}> {
   const [row] = await sql<${n.Entity}>\`
     select * from ${n.table}
     where tenant_id = \${useTenant()} and id = \${id}\`
@@ -275,7 +279,7 @@ export default defineRoute({
     {
       path: `${base}/routes/${n.entities}.get.ts`,
       content: `import { defineRoute, z } from '@fellowframework/core'
-import { ${n.entityVar}Schema } from '../entities/${n.entity}'
+import { ${n.entityVar}Id, ${n.entityVar}Schema } from '../entities/${n.entity}'
 import { get${n.Entity} } from '../services/${n.entities}'
 
 export default defineRoute({
@@ -283,7 +287,7 @@ export default defineRoute({
   method: 'GET',
   path: '/api/${n.module}/${n.entities}/:id',
   summary: 'Get a ${words(n.entity)}',
-  input: { params: z.object({ id: z.uuid() }) },
+  input: { params: z.object({ id: ${n.entityVar}Id }) },
   output: ${n.entityVar}Schema,
   access: { permission: '${perm}.read' },
   tenant: 'required',
@@ -396,6 +400,12 @@ function tableFlag(context: { flags: Record<string, unknown> }): string | undefi
   if (value === undefined) return undefined
   if (typeof value !== 'string' || !value) throw new UsageError('--table needs a name, e.g. --table votacoes.')
   return value
+}
+
+/** Factories of a module, by file name. */
+function factoriesOf(root: string, module: string): string[] {
+  const dir = join(root, 'modules', module, 'factories')
+  return existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => file.replace(/\.ts$/, '')).sort() : []
 }
 
 export const generatorCommands: Command[] = [
@@ -686,8 +696,7 @@ export default ${camel(`${entity}_${fact}`)}
       const module = requireArg(context, 0, 'module')
       assertIdentifier(module, 'Module')
       requireModule(context, module)
-      const dir = join(context.root, 'modules', module, 'factories')
-      const factories = existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => file.replace(/\.ts$/, '')).sort() : []
+      const factories = factoriesOf(context.root, module)
       const explicitFactory = context.flags.factory ? String(context.flags.factory) : undefined
       if (explicitFactory && !factories.includes(explicitFactory)) {
         throw new UsageError(
@@ -770,6 +779,74 @@ test('no tenant-scoped route of ${module} reaches another tenant', async () => {
 `,
         },
       ])
+    },
+  },
+  {
+    name: 'make:contracts',
+    summary: 'Create a contract test for a module: runs every route with drawn values and compares the answers with the contract. Accepted input never answers 5xx, the output matches, refused input answers 422, and who may not call gets 401 or 403.',
+    usage: 'fellow make:contracts <module>',
+    options: [...GENERATOR_OPTIONS],
+    mutates: true,
+    async run(context) {
+      const module = requireArg(context, 0, 'module')
+      assertIdentifier(module, 'Module')
+      requireModule(context, module)
+      const project = await loadProject(context.root)
+      const routes = (project.modules.find((entry) => entry.id === module)?.routes ?? []).map((entry) => entry.contract).filter((contract) => !isPage(contract))
+      if (routes.length === 0) throw new UsageError(`Module "${module}" has no routes to check. Create one with \`fellow make:route\` or \`fellow make:resource\`.`)
+      const names = [...new Set(routes.flatMap((contract) => [...contract.path.matchAll(/:([^/]+)/g)].map((match) => match[1]!)))].sort()
+      const factory = names.includes('id') ? factoriesOf(context.root, module)[0] : undefined
+      const others = names.filter((name) => !factory || name !== 'id')
+      const seed = [
+        ...(factory ? [`      const ${camel(factory)} = await ${camel(factory)}Factory.create()`] : []),
+        `      return { ${[...(factory ? [`id: ${camel(factory)}.id`] : []), ...others.map((name) => `${name}: crypto.randomUUID()`)].join(', ')} }`,
+      ]
+      const installed = (() => {
+        try {
+          return !!Bun.resolveSync('fast-check', context.root)
+        } catch {
+          return false
+        }
+      })()
+      const notes: Diagnostic[] = installed
+        ? []
+        : [{ id: 'FW-TEST-003', severity: 'warning', rule: 'fast-check-installed', message: 'app.checkContracts() draws its cases with fast-check, which is not installed.', suggestion: 'Run `bun add -d fast-check`.' }]
+      return executePlan(
+        context,
+        [
+          {
+            path: `modules/${module}/tests/contracts.test.ts`,
+            content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+${factory ? `import ${camel(factory)}Factory from '../factories/${factory}'\n` : ''}
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+})
+afterAll(() => app.close())
+
+// Every route runs with values nobody chose. A failure prints the smallest input that shows it and how to repeat it.
+// Routes that call an AI provider or an outside service go to \`skip\`, and the report lists them as not verified.
+test('the routes of ${module} keep their contracts', async () => {
+  const report = await app.checkContracts({
+    module: '${module}',${
+      names.length > 0
+        ? `
+    // Rows that exist, by the name of the path parameter, query or body field that points to them. It runs for each
+    // route and receives its id: \`async (tenantId, route) =>\` can leave the row in the state that route needs.
+    seed: async () => {
+${seed.join('\n')}
+    },`
+        : ''
+    }
+  })
+  expect(report.checked.length).toBeGreaterThan(0)
+}, 120_000)
+`,
+          },
+        ],
+        notes,
+      )
     },
   },
 ]
