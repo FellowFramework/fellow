@@ -1,0 +1,1092 @@
+{
+  "at": "2026-12-25T00:34:32.244Z",
+  "versions": [
+    "1.0.0-beta.2",
+    "1.0.0-beta.3"
+  ],
+  "bun": "1.5.0",
+  "platform": "linux-x64",
+  "cpus": 20,
+  "pinned": {
+    "server": "0-3",
+    "load": "4-7"
+  },
+  "rounds": 7,
+  "seconds": 4,
+  "connections": 32,
+  "documentsPerTenant": 200,
+  "rows": [
+    {
+      "measure": "aot · build, ms",
+      "before": 1127.71,
+      "value": 1122.64,
+      "change": -0.004,
+      "noise": 0.03,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · executable, MB",
+      "before": 79.397,
+      "value": 79.397,
+      "change": 0,
+      "noise": 0,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · startup, ms",
+      "before": 101.606,
+      "value": 101.041,
+      "change": -0.006,
+      "noise": 0.011,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · memory idle, MB",
+      "before": 39.777,
+      "value": 39.738,
+      "change": -0.001,
+      "noise": 0.003,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · health, req/s",
+      "before": 127154.25,
+      "value": 125607.25,
+      "change": -0.012,
+      "noise": 0.054,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · health, p99 ms",
+      "before": 0.501,
+      "value": 0.503,
+      "change": 0.005,
+      "noise": 0.041,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · listing with login and RLS, req/s",
+      "before": 7744.25,
+      "value": 7708.5,
+      "change": -0.005,
+      "noise": 0.029,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · listing with login and RLS, p99 ms",
+      "before": 5.73,
+      "value": 5.801,
+      "change": 0.012,
+      "noise": 0.036,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · page, req/s",
+      "before": 54957,
+      "value": 56847.25,
+      "change": 0.034,
+      "noise": 0.079,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · page, p99 ms",
+      "before": 1.132,
+      "value": 1.088,
+      "change": -0.039,
+      "noise": 0.083,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · static file, req/s",
+      "before": 5413.75,
+      "value": 5426.5,
+      "change": 0.002,
+      "noise": 0.048,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · static file, p99 ms",
+      "before": 11.701,
+      "value": 11.649,
+      "change": -0.004,
+      "noise": 0.051,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · memory after load, MB",
+      "before": 77.988,
+      "value": 77.438,
+      "change": -0.007,
+      "noise": 0.047,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · build, ms",
+      "before": 391.86,
+      "value": 385.236,
+      "change": -0.017,
+      "noise": 0.032,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · startup, ms",
+      "before": 127.32,
+      "value": 127.244,
+      "change": -0.001,
+      "noise": 0.011,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · memory idle, MB",
+      "before": 40.73,
+      "value": 40.828,
+      "change": 0.002,
+      "noise": 0.003,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · health, req/s",
+      "before": 123200.25,
+      "value": 127211.5,
+      "change": 0.033,
+      "noise": 0.05,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · health, p99 ms",
+      "before": 0.746,
+      "value": 0.704,
+      "change": -0.056,
+      "noise": 0.029,
+      "verdict": "unclear, better"
+    },
+    {
+      "measure": "production · listing with login and RLS, req/s",
+      "before": 7874.5,
+      "value": 8083,
+      "change": 0.026,
+      "noise": 0.046,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · listing with login and RLS, p99 ms",
+      "before": 6.952,
+      "value": 6.976,
+      "change": 0.004,
+      "noise": 0.063,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · page, req/s",
+      "before": 57989.25,
+      "value": 58476,
+      "change": 0.008,
+      "noise": 0.052,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · page, p99 ms",
+      "before": 1.137,
+      "value": 1.146,
+      "change": 0.007,
+      "noise": 0.086,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · static file, req/s",
+      "before": 4574.75,
+      "value": 4559.25,
+      "change": -0.003,
+      "noise": 0.05,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · static file, p99 ms",
+      "before": 13.938,
+      "value": 14.017,
+      "change": 0.006,
+      "noise": 0.058,
+      "verdict": "same"
+    },
+    {
+      "measure": "production · memory after load, MB",
+      "before": 104.715,
+      "value": 103.281,
+      "change": -0.014,
+      "noise": 0.064,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · build, ms",
+      "before": 445.063,
+      "value": 442.257,
+      "change": -0.006,
+      "noise": 0.039,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · executable, MB",
+      "before": 154.245,
+      "value": 154.245,
+      "change": 0,
+      "noise": 0,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · startup, ms",
+      "before": 123.981,
+      "value": 124.795,
+      "change": 0.007,
+      "noise": 0.013,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · memory idle, MB",
+      "before": 43.719,
+      "value": 43.785,
+      "change": 0.002,
+      "noise": 0.001,
+      "verdict": "unclear, worse"
+    },
+    {
+      "measure": "compiled · health, req/s",
+      "before": 128584.75,
+      "value": 129573.5,
+      "change": 0.008,
+      "noise": 0.043,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · health, p99 ms",
+      "before": 0.718,
+      "value": 0.692,
+      "change": -0.036,
+      "noise": 0.051,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · listing with login and RLS, req/s",
+      "before": 8389.25,
+      "value": 8111.5,
+      "change": -0.033,
+      "noise": 0.053,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · listing with login and RLS, p99 ms",
+      "before": 6.763,
+      "value": 6.765,
+      "change": 0,
+      "noise": 0.031,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · page, req/s",
+      "before": 59973.25,
+      "value": 59380.5,
+      "change": -0.01,
+      "noise": 0.051,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · page, p99 ms",
+      "before": 1.131,
+      "value": 1.169,
+      "change": 0.034,
+      "noise": 0.063,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · static file, req/s",
+      "before": 4775.25,
+      "value": 4748.75,
+      "change": -0.006,
+      "noise": 0.036,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · static file, p99 ms",
+      "before": 13.14,
+      "value": 13.405,
+      "change": 0.02,
+      "noise": 0.036,
+      "verdict": "same"
+    },
+    {
+      "measure": "compiled · memory after load, MB",
+      "before": 106.156,
+      "value": 110.031,
+      "change": 0.037,
+      "noise": 0.042,
+      "verdict": "same"
+    },
+    {
+      "measure": "dev · start, ms",
+      "before": 568.767,
+      "value": 565.481,
+      "change": -0.006,
+      "noise": 0.021,
+      "verdict": "same"
+    },
+    {
+      "measure": "dev · route reload, ms",
+      "before": 185.36,
+      "value": 186.549,
+      "change": 0.006,
+      "noise": 0.015,
+      "verdict": "same"
+    },
+    {
+      "measure": "dev · memory, MB",
+      "before": 179.488,
+      "value": 181.043,
+      "change": 0.009,
+      "noise": 0.02,
+      "verdict": "same"
+    }
+  ],
+  "samples": {
+    "1.0.0-beta.2": {
+      "aot · build, ms": [
+        1086.262,
+        1113.612,
+        1142.294,
+        1127.71,
+        1101.157,
+        1127.925,
+        1153.52
+      ],
+      "aot · executable, MB": [
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397
+      ],
+      "aot · startup, ms": [
+        98.803,
+        101.762,
+        101.479,
+        101.606,
+        100.927,
+        102.861,
+        102.308
+      ],
+      "aot · memory idle, MB": [
+        39.777,
+        39.723,
+        39.828,
+        39.75,
+        39.605,
+        39.859,
+        39.816
+      ],
+      "aot · health, req/s": [
+        134056.25,
+        120897.25,
+        117256.5,
+        127154.25,
+        129589.75,
+        128993.75,
+        120935.5
+      ],
+      "aot · health, p99 ms": [
+        0.479,
+        0.507,
+        0.542,
+        0.501,
+        0.49,
+        0.497,
+        0.522
+      ],
+      "aot · listing with login and RLS, req/s": [
+        7730.5,
+        7631.75,
+        7797.75,
+        7744.25,
+        8216.25,
+        7944.5,
+        7711.25
+      ],
+      "aot · listing with login and RLS, p99 ms": [
+        5.659,
+        5.814,
+        5.73,
+        5.761,
+        5.453,
+        5.726,
+        6.113
+      ],
+      "aot · page, req/s": [
+        56203.5,
+        55507.25,
+        56593,
+        54957,
+        54760.5,
+        51765.75,
+        54397.25
+      ],
+      "aot · page, p99 ms": [
+        1.159,
+        1.105,
+        1.085,
+        1.127,
+        1.132,
+        1.256,
+        1.143
+      ],
+      "aot · static file, req/s": [
+        5740,
+        5413.75,
+        5346,
+        5154,
+        5143.75,
+        5584,
+        5436
+      ],
+      "aot · static file, p99 ms": [
+        10.886,
+        11.701,
+        11.766,
+        12.348,
+        12.294,
+        11.244,
+        11.478
+      ],
+      "aot · memory after load, MB": [
+        79.887,
+        76.316,
+        76.355,
+        77.988,
+        74.117,
+        80.258,
+        80.586
+      ],
+      "production · build, ms": [
+        391.86,
+        400.371,
+        417.066,
+        390.056,
+        383.589,
+        386.535,
+        402.776
+      ],
+      "production · startup, ms": [
+        124.171,
+        128.356,
+        127.759,
+        126.695,
+        127.302,
+        129.169,
+        127.32
+      ],
+      "production · memory idle, MB": [
+        40.824,
+        40.887,
+        40.73,
+        40.695,
+        40.832,
+        40.727,
+        40.621
+      ],
+      "production · health, req/s": [
+        126951.25,
+        133075.75,
+        123200.25,
+        117081.25,
+        123444.5,
+        120099,
+        117687
+      ],
+      "production · health, p99 ms": [
+        0.73,
+        0.681,
+        0.74,
+        0.761,
+        0.746,
+        0.763,
+        0.762
+      ],
+      "production · listing with login and RLS, req/s": [
+        7874.5,
+        8579.25,
+        8221.25,
+        7658,
+        8030.5,
+        7512.25,
+        7796.5
+      ],
+      "production · listing with login and RLS, p99 ms": [
+        7.042,
+        6.478,
+        6.8,
+        7.881,
+        6.847,
+        7.285,
+        6.952
+      ],
+      "production · page, req/s": [
+        64369.5,
+        59199.25,
+        56718.75,
+        63121.75,
+        57989.25,
+        56224.5,
+        57877
+      ],
+      "production · page, p99 ms": [
+        1.063,
+        1.196,
+        1.164,
+        1.048,
+        1.137,
+        1.136,
+        1.203
+      ],
+      "production · static file, req/s": [
+        4822,
+        4736.5,
+        4548.75,
+        4375.25,
+        4605,
+        3913.75,
+        4574.75
+      ],
+      "production · static file, p99 ms": [
+        13.198,
+        13.408,
+        14.048,
+        14.74,
+        13.898,
+        16.447,
+        13.938
+      ],
+      "production · memory after load, MB": [
+        106.684,
+        101.438,
+        104.715,
+        108.418,
+        100.727,
+        117.793,
+        97.965
+      ],
+      "compiled · build, ms": [
+        435.28,
+        469.24,
+        439.15,
+        445.063,
+        452.045,
+        702.952,
+        435.93
+      ],
+      "compiled · executable, MB": [
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245
+      ],
+      "compiled · startup, ms": [
+        123.249,
+        124.079,
+        122.881,
+        124.267,
+        123.545,
+        205.248,
+        123.981
+      ],
+      "compiled · memory idle, MB": [
+        43.73,
+        43.727,
+        43.703,
+        43.719,
+        43.664,
+        43.551,
+        43.734
+      ],
+      "compiled · health, req/s": [
+        131424,
+        130492,
+        121121.25,
+        125868,
+        128584.75,
+        74777,
+        130142.5
+      ],
+      "compiled · health, p99 ms": [
+        0.691,
+        0.698,
+        0.76,
+        0.728,
+        0.695,
+        1.467,
+        0.718
+      ],
+      "compiled · listing with login and RLS, req/s": [
+        7980.5,
+        8607.5,
+        8422.5,
+        7976,
+        8389.25,
+        6289.25,
+        8494
+      ],
+      "compiled · listing with login and RLS, p99 ms": [
+        6.789,
+        6.479,
+        6.649,
+        6.86,
+        6.763,
+        9.546,
+        6.708
+      ],
+      "compiled · page, req/s": [
+        57287.25,
+        59973.25,
+        60345,
+        56023.5,
+        62373.75,
+        56749.5,
+        61556.5
+      ],
+      "compiled · page, p99 ms": [
+        1.149,
+        1.087,
+        1.131,
+        1.148,
+        1.04,
+        1.223,
+        1.117
+      ],
+      "compiled · static file, req/s": [
+        4841.5,
+        4775.25,
+        4821,
+        4821.75,
+        4655.5,
+        4446.25,
+        4686.75
+      ],
+      "compiled · static file, p99 ms": [
+        13.022,
+        13.14,
+        13.012,
+        12.972,
+        13.597,
+        14.225,
+        13.472
+      ],
+      "compiled · memory after load, MB": [
+        106.527,
+        104.594,
+        105.637,
+        114.359,
+        106.156,
+        104.555,
+        110.695
+      ],
+      "dev · start, ms": [
+        568.767,
+        569.136,
+        566.919,
+        554.626,
+        558.774,
+        599.142,
+        570.968
+      ],
+      "dev · route reload, ms": [
+        183.207,
+        185.948,
+        184.159,
+        181.894,
+        185.36,
+        190.019,
+        186.532
+      ],
+      "dev · memory, MB": [
+        179.488,
+        177.228,
+        167.483,
+        176.895,
+        181.333,
+        179.626,
+        183.13
+      ]
+    },
+    "1.0.0-beta.3": {
+      "aot · build, ms": [
+        1118.509,
+        1099.892,
+        1087.62,
+        1137.961,
+        1151,
+        1184.925,
+        1122.64
+      ],
+      "aot · executable, MB": [
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397,
+        79.397
+      ],
+      "aot · startup, ms": [
+        100.648,
+        101.107,
+        102.109,
+        101.041,
+        103.45,
+        100.89,
+        100.998
+      ],
+      "aot · memory idle, MB": [
+        39.602,
+        39.781,
+        39.574,
+        39.859,
+        39.609,
+        39.738,
+        39.785
+      ],
+      "aot · health, req/s": [
+        125607.25,
+        129054.25,
+        124429.75,
+        127988,
+        126677.5,
+        122648.5,
+        117131
+      ],
+      "aot · health, p99 ms": [
+        0.503,
+        0.499,
+        0.517,
+        0.506,
+        0.503,
+        0.499,
+        0.54
+      ],
+      "aot · listing with login and RLS, req/s": [
+        7751.25,
+        7664.75,
+        7708.5,
+        7627.5,
+        7977.5,
+        7676.5,
+        8288.5
+      ],
+      "aot · listing with login and RLS, p99 ms": [
+        5.973,
+        5.801,
+        5.852,
+        5.758,
+        5.973,
+        5.714,
+        5.315
+      ],
+      "aot · page, req/s": [
+        62104,
+        53785.25,
+        55898.5,
+        56847.25,
+        60902,
+        56383,
+        61569
+      ],
+      "aot · page, p99 ms": [
+        0.995,
+        1.145,
+        1.106,
+        1.12,
+        1.009,
+        1.088,
+        0.997
+      ],
+      "aot · static file, req/s": [
+        5462.75,
+        5338,
+        5412,
+        5574.75,
+        5533,
+        5426.5,
+        5130.75
+      ],
+      "aot · static file, p99 ms": [
+        11.459,
+        11.776,
+        11.692,
+        11.245,
+        11.356,
+        11.649,
+        12.302
+      ],
+      "aot · memory after load, MB": [
+        76.801,
+        73.102,
+        82.781,
+        77.438,
+        78.059,
+        76.77,
+        80.461
+      ],
+      "production · build, ms": [
+        391.952,
+        374.846,
+        385.236,
+        374.547,
+        386.953,
+        389.99,
+        372.21
+      ],
+      "production · startup, ms": [
+        127.113,
+        127.244,
+        127.597,
+        126.406,
+        127.419,
+        127.396,
+        126.027
+      ],
+      "production · memory idle, MB": [
+        40.836,
+        40.699,
+        40.789,
+        40.719,
+        40.84,
+        40.828,
+        40.891
+      ],
+      "production · health, req/s": [
+        117073.75,
+        129975.5,
+        127211.5,
+        128617.5,
+        127501.75,
+        126843.75,
+        122266
+      ],
+      "production · health, p99 ms": [
+        0.767,
+        0.702,
+        0.703,
+        0.71,
+        0.702,
+        0.704,
+        0.758
+      ],
+      "production · listing with login and RLS, req/s": [
+        8223,
+        8108,
+        7963.75,
+        8445.75,
+        7883.75,
+        7807.75,
+        8083
+      ],
+      "production · listing with login and RLS, p99 ms": [
+        6.744,
+        6.971,
+        6.976,
+        6.611,
+        6.982,
+        6.99,
+        6.983
+      ],
+      "production · page, req/s": [
+        63915,
+        56963.5,
+        58018.5,
+        60888.5,
+        58476,
+        61997.5,
+        56714
+      ],
+      "production · page, p99 ms": [
+        1.022,
+        1.167,
+        1.176,
+        1.068,
+        1.146,
+        1.11,
+        1.274
+      ],
+      "production · static file, req/s": [
+        4458.75,
+        4549.25,
+        4638.75,
+        4559.25,
+        4630.75,
+        4716.75,
+        4392
+      ],
+      "production · static file, p99 ms": [
+        14.135,
+        14.133,
+        13.749,
+        14.017,
+        13.877,
+        13.415,
+        14.6
+      ],
+      "production · memory after load, MB": [
+        100.859,
+        105.824,
+        101.676,
+        104.422,
+        101.387,
+        108.215,
+        103.281
+      ],
+      "compiled · build, ms": [
+        445.647,
+        432.332,
+        418.167,
+        441.751,
+        443.254,
+        442.257,
+        448.95
+      ],
+      "compiled · executable, MB": [
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245,
+        154.245
+      ],
+      "compiled · startup, ms": [
+        124.384,
+        127.622,
+        124.795,
+        123.649,
+        123.696,
+        125.324,
+        126.63
+      ],
+      "compiled · memory idle, MB": [
+        43.785,
+        43.711,
+        43.789,
+        43.82,
+        43.797,
+        43.727,
+        43.766
+      ],
+      "compiled · health, req/s": [
+        122887.75,
+        131697.5,
+        129573.5,
+        124756.5,
+        124417.75,
+        129872,
+        131188.25
+      ],
+      "compiled · health, p99 ms": [
+        0.738,
+        0.685,
+        0.688,
+        0.743,
+        0.716,
+        0.692,
+        0.688
+      ],
+      "compiled · listing with login and RLS, req/s": [
+        8278.5,
+        7923,
+        8454.5,
+        8265.5,
+        7921,
+        8111.5,
+        7939.5
+      ],
+      "compiled · listing with login and RLS, p99 ms": [
+        6.759,
+        6.969,
+        6.715,
+        6.759,
+        6.904,
+        6.765,
+        6.993
+      ],
+      "compiled · page, req/s": [
+        58574,
+        57304,
+        60463.25,
+        60996,
+        59380.5,
+        59037.75,
+        60783.75
+      ],
+      "compiled · page, p99 ms": [
+        1.262,
+        1.169,
+        1.075,
+        1.088,
+        1.188,
+        1.132,
+        1.189
+      ],
+      "compiled · static file, req/s": [
+        4575.75,
+        4779.25,
+        4549.25,
+        4804.75,
+        4602.75,
+        4838,
+        4748.75
+      ],
+      "compiled · static file, p99 ms": [
+        13.884,
+        13.206,
+        13.938,
+        13.123,
+        13.825,
+        12.988,
+        13.405
+      ],
+      "compiled · memory after load, MB": [
+        104.559,
+        110.031,
+        110.332,
+        111.801,
+        106.008,
+        110.441,
+        99.941
+      ],
+      "dev · start, ms": [
+        570.734,
+        565.481,
+        560.5,
+        566.826,
+        553.682,
+        564.301,
+        565.842
+      ],
+      "dev · route reload, ms": [
+        187.675,
+        182.871,
+        186.67,
+        185.854,
+        186.549,
+        184.609,
+        189.614
+      ],
+      "dev · memory, MB": [
+        181.043,
+        182.22,
+        180.337,
+        181.492,
+        173.48,
+        182.422,
+        178.98
+      ]
+    }
+  }
+}
