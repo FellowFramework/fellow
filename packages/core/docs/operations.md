@@ -65,7 +65,8 @@ export default defineJob({ name: 'records.receipt.send', work: 'delivery', paylo
   what it waits for too: `fetch(url, { signal: AbortSignal.timeout(50_000) })`.
 - **`once` runs at most once.** An error ends it, and so does a worker that is lost halfway, when nobody knows how much was
   done. The job goes to the dead state with the reason, `fellow doctor` counts it, and only a person runs it again, by its
-  id (`fellow queue:retry <id>`): `--dead` leaves it alone and says so. It takes no `maxAttempts` and no `backoff`. What
+  id (`fellow queue:retry <id>`): `--dead` leaves it alone and says so, and so it does with a job this code does not have
+  or whose file does not load, as nobody can tell what that one declares. It takes no `maxAttempts` and no `backoff`. What
   stops it before the handler begins, such as a worker of the release before, which does not have the job yet, is tried
   again like in any other job.
 - `fellow make:job <module>.<name> --work delivery` writes it, and `fellow intel --json` lists every job with its numbers.
@@ -123,8 +124,16 @@ Rules that keep replay correct:
   `version`; keep the old version deployed until its instances finish.
 - A signal sent before the workflow reaches `waitForSignal` is kept and consumed when it gets there.
 - A wait that times out returns `null`. A workflow past its `timeout` starts nothing new, undoes what it did and fails, also
-  when nobody answers.
+  when nobody answers. When the timeout or a cancellation comes during a step, it waits for that step to end.
+- A step may take hours. The run holds its workflow while its process lives, and no other worker begins the same step. So a
+  step that never returns holds it too: give what it waits for a limit (`AbortSignal.timeout(60_000)`).
+- When the process stops, another worker goes on in about five minutes, and **the step that was running begins again**. Make
+  each step safe to repeat: an idempotency key for a charge, `on conflict` for a row.
+- With `Promise.all`, a branch that waits does not stop the others. When one fails, the steps that are running end and are
+  kept, and nothing new begins until the next attempt.
 - Undoing that fails is tried again, up to 25 times over an hour and a half. After that the workflow fails and its error says so.
+- To undo, the function runs again over the recorded results, and what counts is what it gets to within ten seconds. A step
+  it does not get to, because the code changed without a new `version`, is not undone, and the error of the workflow names it.
 - A step that brings its worker down every time ends the workflow after `maxAttempts` (5) and one more, and what came before
   it is undone.
 - Starting again with the same `idempotencyKey`, for the same workflow in the same tenant, returns the first instance

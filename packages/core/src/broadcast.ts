@@ -208,17 +208,22 @@ export function redisTransport(url = process.env.REDIS_URL ?? 'redis://localhost
   const publisher = openRedis(url)
   let subscriber: RedisConnection | undefined
   const topics = new Map<string, { listeners: Set<(message: string) => void>; subscribed: Promise<unknown> }>()
-  const dispatch = (message: string, topic: string) => {
-    for (const listener of topics.get(topic)?.listeners ?? []) listener(message)
-  }
   return {
     async publish(topic, message) {
       await publisher.use((client) => client.publish(topic, message))
     },
     async subscribe(topic, listener) {
-      const { use } = (subscriber ??= openRedis(url))
+      const { use } = (subscriber ??= openRedis(url, { subscriptions: true }))
       let entry = topics.get(topic)
-      if (!entry) topics.set(topic, (entry = { listeners: new Set(), subscribed: use((client) => client.subscribe(topic, dispatch)) }))
+      if (!entry) {
+        const own = new Set<(message: string) => void>()
+        // Bun keeps the function of a subscription that nobody could end, because the server was away, and calls it again
+        // when the server is back: by then the listeners may be others, with a function of their own.
+        const dispatch = (message: string) => {
+          if (topics.get(topic)?.listeners === own) for (const receive of own) receive(message)
+        }
+        topics.set(topic, (entry = { listeners: own, subscribed: use((client) => client.subscribe(topic, dispatch)) }))
+      }
       const { listeners, subscribed } = entry
       listeners.add(listener)
       try {
@@ -405,10 +410,15 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
           }
         }
         send(`retry: 3000\n: connected ${names.join(',')}\n\n`)
-        for (const sub of subscriptions) {
-          unsubscribers.push(
-            await subscribeBroadcast(sub.scope, sub.name, (message) => send(`id: ${message.id}\ndata: ${JSON.stringify(message)}\n\n`)),
-          )
+        try {
+          for (const sub of subscriptions) {
+            unsubscribers.push(
+              await subscribeBroadcast(sub.scope, sub.name, (message) => send(`id: ${message.id}\ndata: ${JSON.stringify(message)}\n\n`)),
+            )
+          }
+        } catch (cause) {
+          await close() // the browser hears that the stream broke, and connects again
+          throw cause
         }
         timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? HEARTBEAT_MS)
         request.signal.addEventListener('abort', end)

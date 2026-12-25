@@ -17,6 +17,10 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **`cache.take(key)`** reads a value and deletes it in one step, so that of all who ask only one gets it: for login tickets and anything else used once. In memory, PostgreSQL, Redis, Valkey and KiviDB, and in a store of the application.
 - **`fellow intel --json` lists the jobs of each module,** with the numbers they run with.
 
+### Changed
+
+- **`fellow make:route` writes an optional body,** as a route with no field yet has nothing to ask for. A `POST` without a body answered 422. Rounds with real agents found it ([`benchmarks/agent`](benchmarks/agent/README.md)).
+
 ### Fixed
 
 - **Many transactions that write to the audit log at the same time do not stop the process.** `audit()` and `runAsTenant()` write apart from the transaction that calls them, on a second connection. As many of those transactions as the pool has connections (`FELLOW_DB_POOL_MAX`, 10) waited for each other for ever, and every request after them too. What runs apart from a transaction now has up to 4 connections of its own.
@@ -27,6 +31,11 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **Workers find the next job by the index, however many wait.** Every search sorted all of them: with 100 thousand waiting, a worker went through 88 jobs per second, and now 450.
 - **A worker lets go of the clock of each job when the job ends.** It kept them, with what the job had received, until the timeout: 110 MB after 5,000 quick jobs of 20 KB each.
 - **A workflow past its `timeout` undoes what it did,** as the documentation says, and it wakes up for that when nobody answers. It failed without undoing, and only when a signal came.
+- **A workflow step that takes more than five minutes runs once.** Another worker then took the workflow over and began the same step, next to the first. The two wrote over each other, and what one undid the other did again. A run now holds its workflow while its process lives, and one that lost it writes nothing more.
+- **With `Promise.all` in a workflow, the steps that are running when a branch waits or fails are kept.** The run left without them, so they could run twice, or never be undone.
+- **Undoing a workflow has attempts of its own.** After the last attempt it had a single try, and one failure left the rest as it was. What cannot be undone, because the code changed, is named in the error.
+- **A job that waits for a workflow another worker holds loses no attempt.**
+- **An event stream whose channels do not all open is let go of.** Each browser that tried again while Redis was away left one behind.
 - **`redirect()` inside `transaction()` redirects.** The answer had the address and the status 200.
 - **The cache in memory lets go of what expired.** An entry only left when somebody read it again, and nobody reads the counter of a rate limit whose window ended. A process with 1,000 visitors per minute on such a route kept 340 MB after a day.
 - **`fellow intel` and `fellow doctor` work in an application without migrations yet,** and in one with a login page and no database. They stopped with an internal error when `app.ts` or a job already asked for PostgreSQL.

@@ -21,6 +21,13 @@ export interface JobContext {
   lost?: boolean
 }
 
+/** @internal Thrown by a handler whose work another worker holds: the job comes back in `seconds`, and this time does not count. */
+export class Later extends Error {
+  constructor(readonly seconds: number) {
+    super(`Another worker holds it: the job comes back in ${Math.round(seconds)} s.`)
+  }
+}
+
 /** The numbers a job runs with. */
 export interface JobNumbers {
   maxAttempts: number
@@ -265,6 +272,14 @@ async function finish(row: ClaimedJob, error: unknown, began: boolean, until: nu
     await insist(row, until, () => getPool()`update fellow_jobs set status = 'completed', finished_at = now(), locked_by = null, locked_until = null, last_error = null where id = ${row.id}`)
     return 'completed'
   }
+  if (error instanceof Later) {
+    // One that lost its worker is still that until it runs: it stays with nobody, to be taken over once more.
+    await insist(row, until, () => getPool()`
+      update fellow_jobs set status = ${row.lost ? 'running' : 'pending'}, attempts = attempts - 1, locked_by = null,
+        run_at = now() + make_interval(secs => ${error.seconds}), locked_until = case when ${row.lost} then now() + make_interval(secs => ${error.seconds}) end
+      where id = ${row.id} and status = 'running' and locked_by = ${row.locked_by} and attempts = ${row.attempts}`)
+    return 'retry'
+  }
   // PostgreSQL has no NUL in a text.
   const message = (error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replaceAll('\0', '')
   const permanent = error instanceof FellowError && error.status < 500 && error.status !== 409 && error.status !== 429
@@ -322,6 +337,7 @@ async function execute(row: ClaimedJob): Promise<'completed' | 'retry' | 'dead' 
     SpanKind.CONSUMER),
   )
   const outcome = await finish(row, error, began, started + leaseOf(definition) * 1000)
+  if (error instanceof Later) error = null // nothing went wrong
   if (error) log[outcome === 'dead' ? 'error' : 'warn'](outcome === 'skipped' ? 'job.taken_over' : `job.${outcome}`, { jobId: row.id, job: row.name, attempt: row.attempts, tenantId: row.tenant_id, error })
   const jobElapsed = performance.now() - started
   instruments.jobs.add(1, { job: row.name, outcome })

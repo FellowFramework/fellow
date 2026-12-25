@@ -37,7 +37,9 @@ import {
   transaction,
   createTenant,
   sql,
+  type WorkflowDefinition,
 } from '../src'
+import { holding } from '../src/workflow'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -514,8 +516,9 @@ describe.skipIf(!enabled)('durable workflows', () => {
 
     // Undoing is what stops it: it is not tried for ever either.
     const hopeless = await start()
+    await getPool()`update fellow_workflows set cancel_requested = true, error = 'Error: no' where id = ${hopeless}`
     await lose(hopeless, 25)
-    expect(await getWorkflow(hopeless)).toMatchObject({ status: 'failed', error: expect.stringContaining('compensation failed') })
+    expect(await getWorkflow(hopeless)).toMatchObject({ status: 'failed', error: 'Error: no; compensation failed: its worker stopped before the end' })
     expect(did).toEqual([])
   })
 
@@ -573,14 +576,13 @@ describe.skipIf(!enabled)('durable workflows', () => {
             await book(name)
           }
         }
-        const hotel = () => ctx.step('hotel', () => { if (!ready) throw new Error('no rooms') })
+        const hotel = () => ctx.step('hotel', async () => { await Bun.sleep(150); if (!ready) throw new Error('no rooms') })
         await Promise.all([hotel(), flight()])
       },
     })
     const { id } = await runAsTenant(tenant, () => startWorkflow(trip, {}))
     await advance()
-    const booked = async () => Number((await getPool()`select count(*) as steps from fellow_workflow_steps where workflow_id = ${id} and status = 'completed'`)[0].steps)
-    for (let wait = 0; wait < 100 && (await booked()) < 3; wait++) await Bun.sleep(10)
+    expect((await getWorkflow(id)).steps.map(({ step }) => step)).toEqual(['flight', 'seat', 'meal'])
     await runAsTenant(tenant, () => cancelWorkflow(id))
     ready = true
     await advance()
@@ -588,12 +590,177 @@ describe.skipIf(!enabled)('durable workflows', () => {
     expect(did.sort()).toEqual(['flight', 'meal', 'seat'])
   })
 
-  test('one that asks for more attempts than its job has fails with the last of them', async () => {
+  test('one that asks for more attempts than its job has fails with the last of them, and always ends', async () => {
     const stubborn = defineWorkflow({ name: 'ops.stubborn.try', version: 1, input: z.object({}), maxAttempts: 40, run: () => { throw new Error('no') } })
-    const { id } = await runAsTenant(tenant, () => startWorkflow(stubborn, {}))
-    await getPool()`update fellow_jobs set attempts = 24 where name = 'fellow.workflow.run' and payload->>'workflowId' = ${id}`
+    const after = async (attempts: number) => {
+      const { id } = await runAsTenant(tenant, () => startWorkflow(stubborn, {}))
+      await getPool()`update fellow_jobs set attempts = ${attempts} where name = 'fellow.workflow.run' and payload->>'workflowId' = ${id}`
+      await advance()
+      return await getWorkflow(id)
+    }
+    expect(await after(23)).toMatchObject({ status: 'failed', error: 'Error: no' })
+    expect(await after(24)).toMatchObject({ status: 'failed', error: 'FellowError: Its worker stopped before the end, and not only once: 24 attempts of 24. A step may be what stops it.' })
+  })
+
+  test('undoing after the last attempt has attempts of its own, and does not forget why', async () => {
+    const did: string[] = []
+    let away = 2
+    const paid = defineWorkflow({
+      name: 'ops.paid.once',
+      version: 1,
+      input: z.object({}),
+      maxAttempts: 1,
+      async run(ctx) {
+        await ctx.step('charge', () => 'C1', { compensate: () => { if (away-- > 0) throw new Error('the bank is away'); did.push('refund') } })
+        await ctx.step('ship', () => { did.push('ship'); throw new Error('no truck') })
+      },
+    })
+    const { id } = await runAsTenant(tenant, () => startWorkflow(paid, {}))
     await advance()
-    expect(await getWorkflow(id)).toMatchObject({ status: 'failed', error: 'Error: no' })
+    await advance()
+    expect([await getWorkflow(id), did]).toMatchObject([{ status: 'running', error: 'Error: no truck' }, ['ship']])
+    await advance()
+    expect([await getWorkflow(id), did]).toMatchObject([{ status: 'failed', error: 'Error: no truck' }, ['ship', 'refund']])
+  })
+
+  test('what the code does not get to again cannot be undone, and is said by name', async () => {
+    const changed = defineWorkflow({ name: 'ops.changed.code', version: 1, input: z.object({}), run: (ctx) => ctx.waitForSignal('never') })
+    const { id } = await runAsTenant(tenant, () => startWorkflow(changed, {}))
+    await getPool()`insert into fellow_workflow_steps (workflow_id, step, kind, status, finished_at) values (${id}, 'charge', 'step', 'completed', now())`
+    await runAsTenant(tenant, () => cancelWorkflow(id))
+    holding.replay = 0.2
+    await advance()
+    holding.replay = 10
+    expect(await getWorkflow(id)).toMatchObject({ status: 'cancelled', error: 'not undone, as the code did not get to them again: charge' })
+  })
+
+  describe('one run at a time', () => {
+    const did: string[] = []
+    let gate = Promise.withResolvers<void>()
+    let begun = Promise.withResolvers<void>()
+    const convert = defineWorkflow({
+      name: 'ops.video.convert',
+      version: 1,
+      input: z.object({}),
+      maxAttempts: 2,
+      async run(ctx) {
+        await ctx.step('convert', async () => { did.push('convert'); begun.resolve(); await gate.promise }, { compensate: () => void did.push('undo convert') })
+        await ctx.step('deliver', () => void did.push('deliver'))
+      },
+    })
+    /** Starts it, and returns when its first step is running. */
+    const converting = async (definition: WorkflowDefinition<z.ZodObject> = convert) => {
+      did.length = 0
+      gate = Promise.withResolvers()
+      begun = Promise.withResolvers()
+      const { id } = await runAsTenant(tenant, () => startWorkflow(definition, {}))
+      const run = runJobs()
+      await begun.promise
+      return { id, run }
+    }
+    const jobsOf = async (id: string) => await getPool()`select status, attempts, locked_by from fellow_jobs where name = 'fellow.workflow.run' and payload->>'workflowId' = ${id} and status <> 'completed' order by id`
+    const usual = { ...holding }
+    beforeAll(() => void Object.assign(holding, { lease: 0.6, pulse: 0.15 }))
+    afterAll(() => void Object.assign(holding, usual))
+
+    test('a step may take longer than the workflow is held for, and who comes meanwhile loses no attempt', async () => {
+      const { id, run } = await converting()
+      for (let i = 0; i < 4; i++) {
+        await Bun.sleep(300)
+        await runAsTenant(tenant, () => signalWorkflow(id, `news ${i}`)) // it brings a job for the workflow
+        await advance()
+      }
+      expect(await jobsOf(id)).toEqual([{ status: 'running', attempts: 1, locked_by: expect.any(String) }, ...Array(4).fill({ status: 'pending', attempts: 0, locked_by: null })])
+      gate.resolve()
+      await run
+      await advance()
+      expect((await getWorkflow(id)).status).toBe('completed')
+      expect(did).toEqual(['convert', 'deliver'])
+      expect(await jobsOf(id)).toEqual([])
+    })
+
+    test('a worker that was lost is still that after waiting', async () => {
+      const { id, run } = await converting()
+      await getPool()`insert into fellow_jobs (name, queue, payload, envelope, tenant_id, status, attempts, max_attempts, locked_by, locked_until) select name, queue, payload, envelope, tenant_id, 'running', 3, max_attempts, 'gone', now() - interval '1 second' from fellow_jobs where payload->>'workflowId' = ${id}`
+      await advance()
+      expect((await jobsOf(id))[1]).toEqual({ status: 'running', attempts: 3, locked_by: null })
+      gate.resolve()
+      await run
+    })
+
+    test('a run that lost its workflow writes nothing more and begins nothing more', async () => {
+      const { id, run } = await converting()
+      await getPool()`update fellow_workflows set locked_until = now() + interval '1 hour' where id = ${id}` // another run has it
+      gate.resolve()
+      await run
+      expect((await getWorkflow(id)).steps).toEqual([])
+      expect(did).toEqual(['convert'])
+      expect(await jobsOf(id)).toEqual([{ status: 'pending', attempts: 0, locked_by: null }])
+      await getPool()`update fellow_workflows set locked_until = null where id = ${id}`
+      await advance()
+      expect((await getWorkflow(id)).status).toBe('completed')
+      expect(did).toEqual(['convert', 'convert', 'deliver'])
+
+      const both = await converting() // another worker has the job too
+      await getPool()`update fellow_workflows set locked_until = now() + interval '1 hour' where id = ${both.id}`
+      await getPool()`update fellow_jobs set locked_by = 'another', attempts = 2 where payload->>'workflowId' = ${both.id}`
+      gate.resolve()
+      await both.run
+      expect(await jobsOf(both.id)).toEqual([{ status: 'running', attempts: 2, locked_by: 'another' }])
+      await getPool()`delete from fellow_jobs where payload->>'workflowId' = ${both.id}`
+    })
+
+    test('a cancellation, or the timeout, that comes while a step runs lets nothing else begin', async () => {
+      const last = defineWorkflow({ name: 'ops.video.last', version: 1, input: z.object({}), maxAttempts: 1, run: (ctx) => ctx.step('convert', async () => { did.push('convert'); begun.resolve(); await gate.promise }, { compensate: () => void did.push('undo convert') }) })
+      for (const definition of [convert, last]) {
+        const cancelled = await converting(definition)
+        await runAsTenant(tenant, () => cancelWorkflow(cancelled.id))
+        gate.resolve()
+        await cancelled.run
+        await advance()
+        expect((await getWorkflow(cancelled.id)).status).toBe('cancelled')
+        expect(did).toEqual(['convert', 'undo convert'])
+      }
+
+      const late = await converting(defineWorkflow({ ...convert, name: 'ops.video.late', timeout: 0.5 }))
+      await Bun.sleep(600)
+      gate.resolve()
+      await late.run
+      await advance()
+      expect(await getWorkflow(late.id)).toMatchObject({ status: 'failed', error: 'FellowError: Workflow exceeded its timeout.' })
+      expect(did).toEqual(['convert', 'undo convert'])
+    })
+
+    test('what the other branches are running is kept when one of them waits or fails', async () => {
+      let fails = true
+      const trip = defineWorkflow({
+        name: 'ops.trip.branches',
+        version: 1,
+        input: z.object({ waits: z.boolean() }),
+        async run(ctx, { waits }) {
+          const flight = async () => {
+            for (const name of ['flight', 'seat']) await ctx.step(name, async () => { did.push(name); await Bun.sleep(100) })
+          }
+          await Promise.all([waits ? ctx.waitForSignal('approval') : ctx.step('hotel', () => { if (fails) throw new Error('no rooms') }), flight()])
+        },
+      })
+      did.length = 0
+      const waiting = await runAsTenant(tenant, () => startWorkflow(trip, { waits: true }))
+      await advance()
+      expect((await getWorkflow(waiting.id)).status).toBe('waiting')
+      expect(did).toEqual(['flight', 'seat'])
+      await runAsTenant(tenant, () => signalWorkflow(waiting.id, 'approval'))
+      await advance()
+      expect((await getWorkflow(waiting.id)).status).toBe('completed')
+
+      const failing = await runAsTenant(tenant, () => startWorkflow(trip, { waits: false }))
+      await advance()
+      expect(did.splice(0)).toEqual(['flight', 'seat', 'flight']) // what was running ended, and nothing else began
+      fails = false
+      await advance()
+      expect((await getWorkflow(failing.id)).status).toBe('completed')
+      expect(did).toEqual(['seat'])
+    })
   })
 })
 

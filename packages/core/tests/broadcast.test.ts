@@ -316,6 +316,26 @@ describe('server lifecycle', () => {
     }
   })
 
+  test('a stream whose subscriptions do not all open breaks, and gives back the ones that did', async () => {
+    defineChannel({ name: 'live.halls', access: 'public', authorize: () => true })
+    let active = 0
+    configureBroadcast({
+      publish: async () => {},
+      async subscribe(topic) {
+        if (topic.includes('live.halls')) throw new Error('the server is away')
+        active++
+        return async () => void active--
+      },
+    })
+    try {
+      const response = await eventStreamHandler(new Request('http://fellow.test/__fellow/events?channel=live.lobby&channel=live.halls'))
+      await expect(response.text()).rejects.toThrow('the server is away')
+      expect(active).toBe(0)
+    } finally {
+      configureBroadcast(memoryTransport())
+    }
+  })
+
   test('server.idleTimeout reaches the Bun server of each request, only when it is set', async () => {
     const seen: number[] = []
     const request = Object.assign(new Request('http://fellow.test/'), { runtime: { bun: { server: { timeout: (_: Request, seconds: number) => void seen.push(seconds) } } } })

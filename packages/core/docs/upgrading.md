@@ -45,6 +45,8 @@ Nothing to change in the code.
   end. `fellow doctor` counts it among the dead jobs, and `fellow queue:retry <id>` gives it new attempts.
 - **A workflow with a `timeout` now undoes its steps when it passes it,** and wakes up for that. The ones that were already
   waiting do so at their next signal or wake-up.
+- **A step that never returns now holds its workflow for as long as its process lives.** It was begun again next to itself
+  every five minutes. Give what a step waits for a limit (`fellow docs operations`, Workflows).
 - **Look at the jobs that send or fetch.** With the default, five attempts are over in about a minute. `work: 'delivery'` goes
   on for an hour (`fellow docs operations`).
 
