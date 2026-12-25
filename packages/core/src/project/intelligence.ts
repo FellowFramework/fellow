@@ -83,8 +83,13 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
           ? 'vue'
           : 'none'
 
+  // What only exists on PostgreSQL says there is one, before the first migration too.
+  const usesDatabase =
+    modules.some((m) => m.jobs.length + m.workflows.length + m.schedules.length > 0) ||
+    /\btenancy\s*:|\bmoduleActivation\s*:\s*true|\bdatabaseChannel\b|\bpostgresStore\b/.test(appTs) ||
+    /\bFELLOW_CACHE\s*=\s*postgres\b/.test(envExample)
   const database: StackAnswers['database'] =
-    hasMigrations || hasAccounts || hasTenantTables || /\bDATABASE_URL\b/.test(envExample)
+    hasMigrations || hasAccounts || hasTenantTables || usesDatabase || /\bDATABASE_URL\b/.test(envExample)
       ? 'postgres'
       : 'none'
 
@@ -96,7 +101,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
   const auth: StackAnswers['auth'] =
     /\bcreateOidcClient\b|\bOIDC_ISSUER\b/.test(`${allCode}\n${envExample}`)
       ? 'oidc'
-      : hasAccounts || /\bloginPath\s*:/.test(appTs)
+      : hasAccounts || (database === 'postgres' && /\bloginPath\s*:/.test(appTs)) // the sessions of Fellow live in the database
         ? 'sessions'
         : hasProtectedRoutes || /\b(?:jwksBearer|userinfoBearer|apiKeyBearer)\b|\bbearer\s*:/.test(appTs)
           ? 'bearer'

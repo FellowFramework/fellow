@@ -299,3 +299,20 @@ test('renderInstructionFiles emits lean, stack-tailored files per selected assis
   const noneBp = planStack({ answers: { projectName: 'bare', kind: 'api', database: 'none', assistants: [] }, useDefaults: true }).blueprint!
   expect(renderInstructionFiles(noneBp)).toEqual([])
 })
+
+test('what only exists on PostgreSQL implies it, so the map of an application without migrations yet can be drawn', () => {
+  const root = join(import.meta.dir, `.tmp-stack-implied-${process.pid}`)
+  mkdirSync(root, { recursive: true })
+  try {
+    writeFileSync(join(root, 'package.json'), '{"name":"implied","type":"module"}')
+    for (const settings of [`tenancy: { reserved: ['www'] }`, 'moduleActivation: true', 'cache: postgresStore()']) {
+      writeFileSync(join(root, 'app.ts'), `export default defineApp({ ${settings} })\n`)
+      expect([settings, detectStackFromRoot(root).blueprint?.answers.database]).toEqual([settings, 'postgres'])
+    }
+    // A login page alone does not: the application may keep who is there in a cookie of its own.
+    writeFileSync(join(root, 'app.ts'), "export default defineApp({ loginPath: '/login' })\n")
+    expect(detectStackFromRoot(root).blueprint?.answers).toMatchObject({ database: 'none', auth: 'none' })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
