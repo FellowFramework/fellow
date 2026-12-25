@@ -316,7 +316,8 @@ create index fellow_cache_expires_idx on fellow_cache (expires_at) where expires
 -- with the plain quotes and dashes of a keyboard in the place of the ones a word processor writes.
 -- fellow_fold gives the comparable form of a text; fellow_search_text joins the fields of a row in it, up to 600
 -- characters, because an index entry has a limit; fellow_words turns what was typed into one pattern per word, escaped
--- after folding, which is when a full-width % becomes a plain one.
+-- after folding, which is when a full-width % becomes a plain one. A database that went back to an earlier copy still has
+-- them, and runs this again.
 do $do$
 declare
   version int := current_setting('server_version_num');
@@ -326,7 +327,7 @@ begin
     return;
   end if;
   execute format($fn$
-    create function fellow_fold(value text) returns text
+    create or replace function fellow_fold(value text) returns text
       language sql immutable strict parallel safe
       return btrim(regexp_replace(%s(regexp_replace(normalize(
         case when value ~ '[\u0060\u00ad\u00b0\u00b4\u200b-\u200d\u2010-\u2014\u2018-\u201e\u2032\u2212\ufeff]' then
@@ -341,12 +342,12 @@ begin
     else array['lower', 'default']
   end);
   execute $fn$
-    create function fellow_search_text(variadic fields text[]) returns text
+    create or replace function fellow_search_text(variadic fields text[]) returns text
       language sql immutable strict parallel safe
       return left(fellow_fold(left(array_to_string(fields, ' '), 600)), 600) collate "C"
   $fn$;
   execute $fn$
-    create function fellow_words(value text) returns text[]
+    create or replace function fellow_words(value text) returns text[]
       language sql immutable strict parallel safe
       return array(
         select '%' || regexp_replace(word, '([\\%_])', '\\\1', 'g') || '%'

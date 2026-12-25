@@ -100,7 +100,7 @@ class Suspend {
  */
 class Over extends Error {
   constructor() {
-    super('This run of the workflow has ended, and one of its branches was still going. When nobody waits for that branch, `await` it or put it in `Promise.all`.')
+    super('This run of the workflow begins nothing more. When Bun prints this, nobody waits for the branch that got it: `await` it, or put it in `Promise.all`.')
   }
 }
 /** Another run took the workflow over, because this one gave no sign of life in time: it writes nothing more. */

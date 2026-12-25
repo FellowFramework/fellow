@@ -91,6 +91,13 @@ describe.skipIf(!process.env.DATABASE_URL)('search in the database', () => {
     await closeDb()
   })
 
+  test('a database that went back to a copy of before migrates again, with the functions still there', async () => {
+    await getPool()`delete from fellow_migrations where module = 'fellow' and name = '0011_search'`
+    const { applied } = await migrate({ ...(await loadProject(root)), modules: [] })
+    expect(applied.map(({ name }) => name)).toEqual(['0011_search'])
+    expect(await value('fellow_fold($1)', 'Já')).toBe('ja')
+  })
+
   test('a text is compared without accents, capital letters, ligatures or full-width forms', async () => {
     expect(await value('fellow_fold($1)', 'João CONCEIÇÃO ﬁm №5 ＡＢＣ')).toBe('joao conceicao fim no5 abc')
     expect(await value('fellow_fold($1)', 'Joa\u0303o')).toBe('joao')
