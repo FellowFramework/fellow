@@ -61,6 +61,22 @@ describe.skipIf(!enabled)('operations commands', () => {
     expect(result.diagnostics[0]!.id).toBe('FW-DIAG-001')
   })
 
+  test('diagnose says what to do with a job whose worker was lost', async () => {
+    const { closeDb, getPool } = await import('@fellowframework/core')
+    const [job] = (await getPool()`
+      insert into fellow_jobs (name, queue, payload, status, attempts, max_attempts, last_error)
+      values ('records.charge', 'ops-diagnose', '{}', 'dead', 2, 1, 'FellowError: Its worker stopped before the end, and a job declared once does not run again on its own.')
+      returning id`) as { id: string }[]
+    try {
+      const { result } = await fellow(example, 'diagnose', String(job!.id))
+      expect(result.data.causes).toHaveLength(1)
+      expect(result.data.causes[0].next).toContain('fellow queue:retry')
+    } finally {
+      await getPool()`delete from fellow_jobs where id = ${job!.id}`
+      await closeDb()
+    }
+  })
+
   test('backups: the RLS-bound role is refused, schema backups verify, tampering is caught, restore needs approval', async () => {
     const out = join(scratch, 'backups')
     if (!process.env.FELLOW_BACKUP_DATABASE_URL) {

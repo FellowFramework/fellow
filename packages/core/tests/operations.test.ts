@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { z } from 'zod'
 import {
   cancelWorkflow,
@@ -144,23 +144,31 @@ describe.skipIf(!enabled)('jobs', () => {
       defineJob({ ...base, name: 'ops.work.delivery', work: 'delivery' }),
       defineJob({ ...base, name: 'ops.work.collection', work: 'collection' }),
       defineJob({ ...base, name: 'ops.work.patient', work: 'delivery', maxAttempts: 3, backoff: 1000, timeout: 600 }),
+      defineJob({ ...base, name: 'ops.work.short', work: 'collection', maxBackoff: 60 }),
     ]) await dispatch(job, {})
+    const timers = spyOn(globalThis, 'setTimeout')
     await runJobs({ queues: ['ops-work'] })
+    const limits = timers.mock.calls.map(([, ms]) => ms)
+    timers.mockRestore()
+    expect(limits).toEqual(expect.arrayContaining([300_000, 60_000, 900_000, 600_000]))
     const rows = (await getPool()`select name, status, max_attempts as attempts, extract(epoch from run_at - now())::float8 as wait from fellow_jobs where queue like '%ops-work' order by name`) as { name: string; status: string; attempts: number; wait: number }[]
-    expect(rows.map(({ name, status, attempts }) => [name, status, attempts])).toEqual([['ops.work.collection', 'pending', 4], ['ops.work.delivery', 'pending', 8], ['ops.work.patient', 'pending', 3], ['ops.work.plain', 'pending', 5]])
+    expect(rows.map(({ name, status, attempts }) => [name, status, attempts])).toEqual([['ops.work.collection', 'pending', 4], ['ops.work.delivery', 'pending', 8], ['ops.work.patient', 'pending', 3], ['ops.work.plain', 'pending', 5], ['ops.work.short', 'pending', 4]])
     // The wait is drawn within a fifth of the base, so that jobs that failed together do not come back together.
-    for (const [index, base] of [300, 30, 1000, 5].entries()) {
+    for (const [index, base] of [300, 30, 1000, 5, 60].entries()) {
       expect(rows[index]!.wait).toBeGreaterThan(base * 0.8 - 2)
       expect(rows[index]!.wait).toBeLessThan(base * 1.2 + 1)
     }
-    expect(seen).toEqual({ 'ops.work.collection': 930, 'ops.work.delivery': 330, 'ops.work.patient': 630, 'ops.work.plain': 330 })
-    expect(() => defineJob({ ...base, name: 'ops.work.contradiction', work: 'once', maxAttempts: 3 })).toThrow('is declared `once`, which is a single attempt')
+    expect(seen).toEqual({ 'ops.work.collection': 930, 'ops.work.delivery': 330, 'ops.work.patient': 630, 'ops.work.plain': 330, 'ops.work.short': 930 })
+    for (const numbers of [{ maxAttempts: 3 }, { backoff: 60 }, { maxBackoff: 60 }]) {
+      expect(() => defineJob({ ...base, name: 'ops.work.contradiction', work: 'once', ...numbers })).toThrow('is declared `once`, which is a single attempt')
+    }
   })
 
   /** What a worker that was killed leaves behind. */
   const lose = (id: string | null, attempts: number) => getPool()`update fellow_jobs set status = 'running', attempts = ${attempts}, locked_by = 'gone', locked_until = now() - interval '1 second' where id = ${id}`
 
   test('a job declared `once` never runs again on its own, not even when its worker is lost', async () => {
+    const [{ started }] = (await getPool()`select now() as started`) as [{ started: Date }]
     let ran = 0
     const job = defineJob({ name: 'ops.charge.create', queue: 'ops-once', work: 'once', payload: z.object({ fails: z.boolean() }), handler: ({ fails }) => {
       ran++
@@ -170,21 +178,29 @@ describe.skipIf(!enabled)('jobs', () => {
     expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, dead: 1 })
     expect(ran).toBe(1)
 
+    // Queued by a release in which it was not declared `once` yet.
+    const before = await dispatch(job, { fails: true })
+    await getPool()`update fellow_jobs set max_attempts = 5 where id = ${before.id}`
+    expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, dead: 1 })
+    expect(ran).toBe(2)
+    await getPool()`delete from fellow_jobs where id = ${before.id}`
+
     const lost = await dispatch(job, { fails: false })
     await lose(lost.id, 1)
     expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, dead: 1 })
-    expect(ran).toBe(1)
+    expect(ran).toBe(2)
     const dead = await listJobs({ status: 'dead', name: 'ops.charge.create' })
     expect(dead.map((row) => [row.id, row.last_error])).toEqual([
       [lost.id!, 'FellowError: Its worker stopped before the end, and a job declared `once` does not run again on its own.'],
       [failed.id!, 'Error: refused by the bank'],
     ])
-    expect((await listErrorGroups()).filter((group) => group.route === 'job:ops.charge.create')).toHaveLength(2)
+    const groups = (await listErrorGroups()).filter((group) => group.route === 'job:ops.charge.create' && new Date(group.last_seen) >= started)
+    expect(groups).toHaveLength(2)
 
     // A person decides that it may.
     expect(await retryJob(lost.id!)).toBe(true)
     expect(await runJobs({ queues: ['ops-once'] })).toMatchObject({ processed: 1, completed: 1 })
-    expect(ran).toBe(2)
+    expect(ran).toBe(3)
   })
 
   test('a job that stops its worker every time is given up after its attempts, and one more', async () => {
