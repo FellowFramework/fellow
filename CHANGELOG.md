@@ -9,8 +9,8 @@ release, created by the `release` workflow when the version reaches `main`.
 
 ### Added
 
-- **`app.checkContracts()`.** Input the contract accepts never answers 5xx and the answer matches `output`; input it refuses answers 4xx without running the handler; so do callers without a login, a permission or a tenant; a repeated `Idempotency-Key` gets the first answer. Every field is tried at its limits, then 25 drawn inputs look for combinations. A failure prints the smallest input that shows it, the error the answer hides and how to repeat that one case. It needs fast-check, an optional development dependency.
-- **`fellow make:contracts <module>`** writes the test. On the reference application it sends 183 accepted inputs to six routes in under two seconds.
+- **`app.checkContracts()`.** Input the contract accepts never answers 5xx and the answer matches `output`; input it refuses answers 4xx without running the handler; so do callers without a login, a permission or a tenant; a repeated `Idempotency-Key` gets the first answer. Every field is tried at its limits, in an input the route takes, then 25 drawn inputs look for combinations. A failure prints the input, the error the answer hides and how to repeat that one case. It needs fast-check, an optional development dependency.
+- **`fellow make:contracts <module>`** writes the test. On the reference application it sends 202 accepted inputs to six routes in under two seconds.
 - **The report says what it did not verify, and why:** a route that only answered 404 because no row was in the state it needs, one that calls an outside service (no `fetch` leaves the computer while the check runs), one whose input cannot be drawn.
 - **The Evidence Report counts both checks.** It has what `fellow check` read from the system and the contracts, and lists each changed route whose contract no test verified.
 - **Ids with a type of their own.** `make:entity` and `make:resource` write `documentId = z.uuid().brand<'records.document'>()`: the id of one entity does not compile in the place of another's. `make:route` uses it for the entity its path names.

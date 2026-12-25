@@ -73,7 +73,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
 - **Architecture Validator**: 64 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
 - **`fellow check` reads the whole system**: each query against the PostgreSQL catalog, and each route without a tenant followed to the tables under row-level security ([ADR 0050](packages/core/docs/adr/0050-check-reads-the-whole-system.md)).
-- **Contracts checked with drawn values** (`fellow make:contracts`): every route called with values nobody chose, compared with its contract, and the smallest input that breaks it ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)).
+- **Contracts checked with drawn values** (`fellow make:contracts`): every route called with values nobody chose, compared with its contract, and the input that breaks it ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)).
 - **Project Intelligence** and **OpenAPI 3.2.1** generated from the code (`fellow openapi` and opt-in `GET /__fellow/openapi.json`), with no second source of truth.
 - **CLI for people and agents**: `--json` on every command, stable exit codes, `--dry-run`, idempotent generators that show the plan before writing.
 - **Vertical-slice generators**: `make:resource` creates the entity, a migration with RLS, service, routes, permissions and tests (including negative authorization and cross-tenant tests).

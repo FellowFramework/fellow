@@ -26,8 +26,11 @@ test has its own tenant.
    - who may not call (nobody, without the permission, without a tenant) gets 4xx, and the handler does not run;
    - a repeated `Idempotency-Key` gets the first answer, and the handler does not run again.
 2. **The limits of every field are always tried; draws come on top.** Shortest and longest text, quotes, accents and
-   markup, the ends of a number, an empty list, each choice, `null`, a field left out: one at a time, over the plainest
-   input. Then 25 drawn inputs, which find the combinations nobody lists. A limit must not depend on luck.
+   markup, the ends of a number, an empty list, each choice, `null`, a field left out: one at a time. Then 25 drawn
+   inputs, which find the combinations nobody lists. A limit must not depend on luck, so the rest of the input is one the
+   route takes, without anything the contract can do without: a drawn input has optional ids that point to nothing, and a
+   route that answers 404 to one of them never looks at the limit. A limit the route refuses for a reason of its own (a
+   name already in use) is put in up to four other inputs.
 3. **The contract is the judge of its own inputs.** Values are built from its JSON Schema, and the contract filters them:
    what a refinement refuses is not sent as accepted. When it accepts none of the values (a check digit), the report says
    which field, and the test gives a value for it.
@@ -39,8 +42,9 @@ test has its own tenant.
    a route that needed one is reported as not verified. Drawn e-mails and URLs are under `.example`. A route that says, on
    purpose, that something is missing (502 to 504, or its own configuration) is not verified either: it is true of the
    computer the tests run on, and says nothing about the input.
-6. **It fails the test, shows the smallest input and repeats it.** The message has the input, the error behind the 5xx and
-   the text that repeats only that case (`replay`).
+6. **It fails the test, shows the input and repeats it.** The message has the input, the error behind the 5xx and the text
+   that repeats only that case (`replay`). The input is easy to read: a limit comes with nothing the contract can do
+   without, and a drawn case is reduced to the smallest one that still fails.
 7. **What was not verified is said:** routes left out, inputs that cannot be drawn, routes no case reached, and routes that
    only refused. A check made of 404s proves nothing: the answer that matters was never compared with `output`.
 8. **fast-check is an optional peer dependency.** It draws, shrinks and repeats. Production never loads it, so an
@@ -55,8 +59,8 @@ test has its own tenant.
 
 - **A ready-made bridge from the schema to fast-check.** None of the published ones supports Zod 4 with fast-check 5, and
   Fellow accepts any Standard Schema library. JSON Schema is what they have in common.
-- **Drawing without fast-check.** The drawing is the easy half. Finding the smallest input and repeating it are what make
-  a failure useful.
+- **Drawing without fast-check.** The drawing is the easy half. Reducing what it found, and repeating it, are what make a
+  failure useful.
 - **Running it inside `fellow check` for every route.** It writes to the database and runs handlers. That belongs in a
   test the application owns, with its own rows.
 - **Failing on a domain error the contract does not declare.** It is noted in `undeclared`. Most applications declare few of

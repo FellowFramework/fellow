@@ -1,6 +1,6 @@
 // Runs the routes of an app with values nobody chose and compares every answer with the contract (ADR 0051).
 import { appendFileSync } from 'node:fs'
-import { arbitraryOf, brokenVariants, edgeVariants, Unsupported, type Arbitrary, type FastCheck, type JsonSchema, type RunDetails } from './arbitraries'
+import { arbitraryOf, brokenVariants, edgesOf, plainest, Unsupported, type Arbitrary, type FastCheck, type JsonSchema, type RunDetails } from './arbitraries'
 import type { Identity } from './context'
 import { pauseErrorRecording } from './error-groups'
 import { FellowError } from './errors'
@@ -115,10 +115,15 @@ const MAX_REFUSED = 60
 export const patience = { route: 30_000, answer: 10_000 }
 
 class Broken extends Error {
+  /** The case that shows it, by the name that repeats it. */
+  at = ''
   constructor(readonly failure: Omit<ContractFailure, 'route' | 'replay'>) {
     super(failure.message)
   }
 }
+
+/** The time of a route is over. */
+class Late extends Error {}
 
 /** Nothing more can be asked of the route: why. */
 class Silent extends Error {}
@@ -129,7 +134,7 @@ class Silent extends Error {}
  */
 const mark = (name: string) => `\u0001seed:${name}\u0001`
 const MARK = /^\u0001seed:(.+)\u0001$/s
-const marked = (input: Input): boolean => JSON.stringify(input).includes('\\u0001seed:')
+const marked = (value: unknown): boolean => JSON.stringify(value)?.includes('\\u0001seed:') ?? false
 
 /** `value` with the values of `seed` in the place of their marks. */
 function filled(value: unknown, rows: Record<string, unknown>): unknown {
@@ -202,8 +207,8 @@ const inUrl = (value: unknown): Record<string, string> =>
 
 const pathNames = (path: string) => [...path.matchAll(/:([^/]+)/g)].map((match) => match[1]!)
 
-function inputOf(fc: FastCheck, contract: RouteContract, values: Record<string, unknown>, bodies: Record<string, unknown>, always: boolean): Arbitrary<Input> {
-  const part = (schema: Schema | undefined): Arbitrary<unknown> => (schema ? arbitraryOf(fc, toJsonSchema(schema, 'input'), { values, always }) : fc.constant(undefined))
+function inputOf(fc: FastCheck, contract: RouteContract, values: Record<string, unknown>, bodies: Record<string, unknown>, plain: boolean): Arbitrary<Input> {
+  const part = (schema: Schema | undefined): Arbitrary<unknown> => (schema ? arbitraryOf(fc, toJsonSchema(schema, 'input'), { values, plain }) : fc.constant(undefined))
   const names = pathNames(contract.path)
   const params = contract.input?.params ? part(contract.input.params) : fc.constant(Object.fromEntries(names.map((name) => [name, values[name] ?? 'x'])))
   const body = Object.hasOwn(bodies, contract.id) ? fc.constant(bodies[contract.id]) : part(contract.input?.body)
@@ -214,21 +219,25 @@ function inputOf(fc: FastCheck, contract: RouteContract, values: Record<string, 
   }))
 }
 
-/** `base` with one field at a time at each of its limits. */
-function atTheLimits(contract: RouteContract, base: Input, values: Record<string, unknown>): Input[] {
-  const found = new Map<string, Input>()
-  for (const source of ['params', 'query', 'body'] as const) {
+/** The changes that put one field at a time of `base` at each of its limits. */
+function atTheLimits(contract: RouteContract, base: Input, values: Record<string, unknown>, others: Input[]): ((input: Input) => Input)[] {
+  return (['params', 'query', 'body'] as const).flatMap((source) => {
     const schema = contract.input?.[source]
-    if (!schema || base[source] instanceof FormData) continue
-    for (const variant of edgeVariants(toJsonSchema(schema, 'input'), base[source], values)) {
-      const input: Input = { ...base, [source]: source === 'body' ? sent(variant) : inUrl(variant) }
-      found.set(JSON.stringify(input), input)
-    }
-  }
-  return [...found.values()]
+    if (!schema || base[source] instanceof FormData) return []
+    const edges = edgesOf(toJsonSchema(schema, 'input'), base[source], values, others.map((other) => other[source]))
+    return edges.map((edge) => (input: Input): Input => ({ ...input, [source]: source === 'body' ? sent(edge(input[source])) : inUrl(edge(input[source])) }))
+  })
 }
 
 const size = (input: Input) => JSON.stringify(input).length
+
+const unique = <T extends { input: Input }>(items: T[]): T[] => [...new Map(items.map((item) => [JSON.stringify(item.input), item])).values()]
+
+/** An input to put limits in, and how it was made of a drawn one: others made the same way are likely to be taken too. */
+interface Start {
+  input: Input
+  make: (drawn: Input) => Input
+}
 
 /** Why no drawn value is accepted: the first thing the contract says about one of them. */
 function reasonOf(contract: RouteContract, input: Input): string {
@@ -286,7 +295,7 @@ function judge(contract: RouteContract, outcome: Outcome): Pick<ContractFailure,
 
 export async function checkContracts(host: ContractsHost, options: ContractsOptions = {}): Promise<ContractsReport> {
   const fc = await loadFastCheck(host.root)
-  const [replayRoute, replaySeed, replayPath] = options.replay ? options.replay.split(' ') : []
+  const [replayRoute, replaySeed, replayCase] = options.replay ? options.replay.split(' ') : []
   const seed = replaySeed ? Number(replaySeed) : crypto.getRandomValues(new Int32Array(1))[0]!
   const cases = options.cases ?? 25
   const selected = [...host.routes.values()]
@@ -354,6 +363,9 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
     }
     const inFull = (input: Input): Input => ({ ...input, params: inUrl(filled(input.params, rows)), query: inUrl(filled(input.query, rows)), ...(input.body !== undefined && { body: filled(input.body, rows) }) })
     const allowed = (input: Input) => accepted(contract, inFull(input))
+    /** `input` without what the contract can do without: what is changed in it is then all there is to look at. */
+    const bare = (input: Input): Input =>
+      (['query', 'body'] as const).reduce((least, source) => (least[source] === undefined ? least : { ...least, [source]: plainest(least[source], (value) => allowed({ ...least, [source]: value }), marked) }), input)
     if (contract.flag) await host.enable(contract.flag, tenant)
 
     const entry: ContractsReport['checked'][number] = { route: contract.id, cases: 0, reached: 0, drawnAccepted: 0, answers: {}, access: {}, refused: 0 }
@@ -403,7 +415,8 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
 
     try {
       let drawn: Arbitrary<Input> | undefined
-      let limits: Input[] = []
+      let everyday: Input[] = []
+      let starts: Start[] = []
       let sample: Input = { params: Object.fromEntries(pathNames(contract.path).map((name) => [name, marks[name] ?? 'x'])), query: {} }
       try {
         const raw = inputOf(fc, contract, marks, options.bodies ?? {}, false)
@@ -414,21 +427,24 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
           unverified(`none of ${DRAWN} drawn inputs is accepted (${reasonOf(contract, inFull(tries[0]!))}): give a value for that field in \`seed\`, or the whole body in \`bodies\``)
         } else {
           drawn = raw.filter(allowed)
-          // The plainest input that points to the rows that exist: what is changed in it is then all there is to look at.
-          const plain = (await fc.sample(inputOf(fc, contract, marks, options.bodies ?? {}, true), { numRuns: DRAWN, seed })).filter(allowed)
-          sample = (plain.length > 0 ? plain : good).reduce((least, input) => (size(input) < size(least) ? input : least))
-          limits = atTheLimits(contract, sample, marks).filter(allowed)
+          everyday = (await fc.sample(inputOf(fc, contract, marks, options.bodies ?? {}, true), { numRuns: DRAWN, seed })).filter(allowed)
+          if (everyday.length === 0) everyday = good
+          const least = everyday.reduce((least, input) => (size(input) < size(least) ? input : least))
+          // The plainest first. A route may ask for more than its contract says, so the last ones keep their optional fields.
+          const asDrawn = (input: Input) => input
+          starts = unique([...[least, ...everyday.slice(0, 5)].map((input) => ({ input: bare(input), make: bare })), ...everyday.slice(5, 9).map((input) => ({ input, make: asDrawn }))])
+          sample = starts[0]!.input
         }
       } catch (cause) {
         if (!(cause instanceof Unsupported)) throw cause
         unverified(`its input cannot be drawn (${cause.message}): give the body in \`bodies\``)
       }
 
-      if (!replayPath) {
+      if (!replayCase) {
         await access(sample)
         if (drawn) await refusedInput(sample)
       }
-      if (drawn) await acceptedInput(drawn, limits)
+      if (drawn) await acceptedInput(drawn, starts, everyday)
     } catch (cause) {
       if (!(cause instanceof Silent)) throw cause
       unverified(cause.message)
@@ -487,14 +503,28 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
       }
     }
 
-    async function acceptedInput(arbitrary: Arbitrary<Input>, limits: Input[]): Promise<void> {
+    /** One field of `start` at a time at each of its limits, and other inputs with the same limit. */
+    function limitsOver({ input: start, make }: Start, everyday: Input[]): { input: Input; others: () => Input[] }[] {
+      const limits = atTheLimits(contract, start, marks, everyday).map((limit, index) => ({
+        input: limit(start),
+        // Each limit has other inputs of its own, so a name that must be unique is a new one each time.
+        others: () => {
+          const others = [0, 1, 2, 3].map((turn) => limit(make(everyday[(4 * index + turn) % everyday.length]!))).filter(allowed)
+          return unique([limit(start), ...others].map((input) => ({ input }))).slice(1).map(({ input }) => input)
+        },
+      }))
+      return unique(limits.filter(({ input }) => allowed(input)))
+    }
+
+    async function acceptedInput(arbitrary: Arbitrary<Input>, starts: Start[], everyday: Input[]): Promise<void> {
       const elsewhere = new Set<string>()
       let failing = false
       let unknownCaller = false
       let missing: string | undefined
-      // Without input there is nothing to vary: the second time only says whether the first one changed the answer.
-      const runs = Object.values(contract.input ?? {}).some(Boolean) || pathNames(contract.path).length > 0 ? limits.length + cases : Math.min(2, cases)
-      const property = fc.property(arbitrary, async (drawnInput) => {
+      const until = performance.now() + patience.route
+
+      /** Sends one input and judges the answer. Says whether the route took the input. */
+      const taken = async (drawnInput: Input): Promise<boolean> => {
         const input = await ready(drawnInput)
         const identity = contract.access === 'public' ? null : caller
         const key = crypto.randomUUID()
@@ -511,35 +541,86 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
         if (code && (status < 500 || unavailable(outcome)) && !OF_FELLOW.test(code) && !contract.errors?.includes(code) && !report.undeclared.some((known) => known.route === contract.id && known.code === code)) {
           report.undeclared.push({ route: contract.id, status, code })
         }
-        if (status >= 500 && refersToCaller(outcome.cause, caller)) return void (unknownCaller = true)
+        if (status >= 500 && refersToCaller(outcome.cause, caller)) {
+          unknownCaller = true
+          return true
+        }
         const problem = judge(contract, outcome)
         if (problem) {
           failing = true
           throw new Broken({ ...problem, ...facts(input, outcome) })
         }
-        if (!repeatable || outcome.status >= 400) return
+        if (status >= 400) return status >= 500
+        if (!repeatable) return true
         const again = await send(input, identity, key)
         if (again.reached > 0 || again.status !== outcome.status || !Bun.deepEquals(again.body, outcome.body)) {
           failing = true
           throw new Broken({ rule: 'idempotency', message: again.reached > 0 ? 'ran again for a repeated Idempotency-Key' : 'answers a repeated Idempotency-Key differently', ...facts(input, again) })
         }
-      })
-      let details: RunDetails<[Input]> | undefined
-      await fc.assert(property, {
-        numRuns: runs,
-        examples: limits.map((input) => [input]),
-        seed,
-        ...(replayPath && { path: replayPath, endOnFailure: true }),
-        noDefaultPlugins: true,
-        plugins: [fc.interruptAfterTimeLimit(patience.route), () => ({ onAllRunsComplete: (result: RunDetails<[Input]>) => void (details = result) })],
-      })
-      if (details?.failed) {
-        const cause = details.errorInstance
-        if (!(cause instanceof Broken)) throw cause
-        fail({ ...cause.failure, replay: `${contract.id} ${details.seed} ${details.counterexamplePath ?? '0'}` })
-      } else if (details?.interrupted) {
-        unverified(`${patience.route / 1000} s were enough for ${entry.cases} of ${runs} cases only`)
-      } else if (unknownCaller) {
+        return true
+      }
+      /** Runs a case that is not drawn. Its name repeats it. */
+      const run = async (name: string, input: Input): Promise<boolean> => {
+        if (performance.now() > until) throw new Late()
+        try {
+          return await taken(input)
+        } catch (cause) {
+          if (cause instanceof Broken) cause.at = name
+          throw cause
+        }
+      }
+      const limits = async () => {
+        // A limit says something of the route when the rest of the input is one the route takes.
+        let found: number | undefined
+        for (const [index, { input }] of starts.entries()) {
+          if (!(await run(`start:${index}`, input))) continue
+          found = index
+          break
+        }
+        for (const [index, { input, others }] of limitsOver(starts[found ?? 0]!, everyday).entries()) {
+          if ((await run(`limit:${found ?? 0}.${index}.0`, input)) || found === undefined) continue
+          // It takes other inputs and refused this one (a name already in use), so the limit was not tried yet.
+          for (const [turn, other] of others().entries()) if (await run(`limit:${found}.${index}.${turn + 1}`, other)) break
+        }
+      }
+      const draws = async (path?: string) => {
+        let details: RunDetails<[Input]> | undefined
+        await fc.assert(fc.property(arbitrary, async (input) => void (await taken(input))), {
+          numRuns: cases,
+          seed,
+          ...(path && { path, endOnFailure: true }),
+          noDefaultPlugins: true,
+          plugins: [fc.interruptAfterTimeLimit(Math.max(1, until - performance.now())), () => ({ onAllRunsComplete: (result: RunDetails<[Input]>) => void (details = result) })],
+        })
+        if (details?.errorInstance instanceof Broken) details.errorInstance.at = `draw:${details.counterexamplePath}`
+        if (details?.failed) throw details.errorInstance
+        if (details?.interrupted) throw new Late()
+      }
+      const repeat = async (name: string) => {
+        const [kind, place] = [name.slice(0, name.indexOf(':')), name.slice(name.indexOf(':') + 1)]
+        if (kind === 'draw') return await draws(place)
+        const [start = -1, limit = -1, turn = -1] = place.split('.').map(Number)
+        const chosen = kind === 'limit' && starts[start] ? limitsOver(starts[start], everyday)[limit] : undefined
+        const input = kind === 'limit' ? chosen && [chosen.input, ...chosen.others()][turn] : starts[start]?.input
+        if (!input) throw new FellowError('testing.case_gone', `${contract.id} has no case "${name}" any more: its contract changed. Run the check without \`replay\`.`)
+        await run(name, input)
+      }
+      try {
+        if (Object.values(contract.input ?? {}).every((schema) => !schema) && pathNames(contract.path).length === 0) {
+          // Without input there is nothing to vary: the second time only says whether the first one changed the answer.
+          for (let time = 0; time < Math.min(2, cases); time++) await run('start:0', starts[0]!.input)
+        } else if (replayCase) {
+          await repeat(replayCase)
+        } else {
+          await limits()
+          if (cases > 0) await draws()
+        }
+      } catch (cause) {
+        if (cause instanceof Broken) return void fail({ ...cause.failure, replay: `${contract.id} ${seed} ${cause.at}` })
+        if (cause instanceof Late) return void unverified(`${patience.route / 1000} s were enough for ${entry.cases} cases only`)
+        throw cause
+      }
+      if (unknownCaller) {
         unverified('it stores who called, and that user does not exist: return the `subject` of one in `identity`')
       } else if (elsewhere.size > 0) {
         unverified(`calls ${[...elsewhere].sort().join(', ')}, and the check lets no \`fetch\` leave this computer: replace \`fetch\` in the test to say what it answers`)

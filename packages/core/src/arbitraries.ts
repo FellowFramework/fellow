@@ -70,8 +70,8 @@ function referred(root: JsonSchema, reference: string): JsonSchema {
 export interface ArbitraryOptions {
   /** Values by property name, for what a schema cannot say: the id of a row that exists, a number with check digits. */
   values?: Record<string, unknown>
-  /** Use `values` every time, and not only most of the time. */
-  always?: boolean
+  /** Everyday values, to start from: `values` every time, and no text or date that only a limit has. */
+  plain?: boolean
 }
 
 /** Values that satisfy `root`, as far as JSON Schema can say. Throws `Unsupported` with the reason. */
@@ -84,6 +84,7 @@ export function arbitraryOf(fc: FastCheck, root: JsonSchema, options: ArbitraryO
   /** Text as people and attackers write it: plain, accented, emoji, control characters, and exactly as long as allowed. */
   const text = ({ minLength = 0, maxLength }: Bounds): Arbitrary<string> => {
     const bounds = { minLength, ...(maxLength !== undefined && { maxLength }) }
+    if (options.plain) return fc.string(bounds)
     // Without a limit in the contract, 300 characters say whether the column has one.
     const longest = Math.max(minLength, Math.min(maxLength ?? 300, 10_000))
     return fc.oneof<string>(
@@ -96,11 +97,11 @@ export function arbitraryOf(fc: FastCheck, root: JsonSchema, options: ArbitraryO
 
   // Names under `.example` belong to nobody (RFC 2606): no message or request made with them reaches a stranger.
   const word = fc.stringMatching(/^[a-z][a-z0-9]{0,9}$/)
-  const dates = () =>
-    fc.oneof<Date>(
-      { weight: 4, arbitrary: fc.date({ min: new Date('1990-01-01T00:00:00Z'), max: new Date('2060-12-31T23:59:59Z'), noInvalidDate: true }) },
-      { weight: 1, arbitrary: fc.date({ min: new Date('0001-01-01T00:00:00Z'), max: new Date('9999-12-31T23:59:59Z'), noInvalidDate: true }) },
-    )
+  const dates = () => {
+    const usual = fc.date({ min: new Date('1990-01-01T00:00:00Z'), max: new Date('2060-12-31T23:59:59Z'), noInvalidDate: true })
+    if (options.plain) return usual
+    return fc.oneof<Date>({ weight: 4, arbitrary: usual }, { weight: 1, arbitrary: fc.date({ min: new Date('0001-01-01T00:00:00Z'), max: new Date('9999-12-31T23:59:59Z'), noInvalidDate: true }) })
+  }
   const formats: Record<string, () => Arbitrary<string>> = {
     uuid: () => fc.uuid(),
     email: () => fc.tuple<[string, string]>(word, word).map(([name, host]) => `${name}@${host}.example`),
@@ -156,7 +157,7 @@ export function arbitraryOf(fc: FastCheck, root: JsonSchema, options: ArbitraryO
   const named = (name: string, build: () => Arbitrary<unknown>): Arbitrary<unknown> => {
     if (!Object.hasOwn(values, name)) return build()
     const given = fc.constant(values[name])
-    if (options.always) return given
+    if (options.plain) return given
     try {
       // Mostly the row that exists, sometimes one that does not: both are answers of the contract.
       return fc.oneof<unknown>({ weight: 4, arbitrary: given }, { weight: 1, arbitrary: build() })
@@ -270,6 +271,9 @@ const LONGEST = 10_000
 /** What people type that code forgets: quotes, accents, markup, the wildcards of `like`, an emoji. */
 const AWKWARD = `O'Neill "ção" <b>&amp;</b> 100%_\\ 🙂`
 
+/** What a pattern takes and the next step may not: a day that does not exist, an hour past midnight, a number no column holds. */
+const LOOKALIKES = ['2023-02-30', '30/02/2023', '24:60', '0', '9'.repeat(10), '9'.repeat(20)]
+
 /** The limits of one value: where handlers fail most, and too rare to wait for by chance. */
 function limitsOf(root: JsonSchema, schema: JsonSchema, depth = 0): unknown[] {
   if (depth > DEPTH || typeof schema !== 'object') return []
@@ -282,7 +286,8 @@ function limitsOf(root: JsonSchema, schema: JsonSchema, depth = 0): unknown[] {
     case 'string': {
       if (schema.format === 'date') return ['0001-01-01', '2024-02-29', '9999-12-31']
       if (schema.format === 'date-time') return ['0001-01-01T00:00:00.000Z', '9999-12-31T23:59:59.999Z']
-      if (schema.format || schema.pattern || schema.allOf || schema.contentEncoding) return []
+      if (schema.format || schema.contentEncoding) return []
+      if (schema.pattern || schema.allOf) return LOOKALIKES
       const least: number = schema.minLength ?? 0
       const most: number = Math.max(least, Math.min(schema.maxLength ?? 300, LONGEST))
       return ['x'.repeat(least), ' '.repeat(Math.max(least, 1)), 'x'.repeat(most), ...[AWKWARD, 'a\u0000b'].map((text) => text.padEnd(least, 'x').slice(0, most))]
@@ -301,29 +306,86 @@ function limitsOf(root: JsonSchema, schema: JsonSchema, depth = 0): unknown[] {
   }
 }
 
-/** `value` with one field at a time at each of its limits, or left out. The contract still has to accept each one. */
-export function edgeVariants(root: JsonSchema, value: unknown, given: Record<string, unknown> = {}): unknown[] {
-  const vary = (schema: JsonSchema, current: unknown, depth: number): unknown[] => {
+/** A change to a value: one field at one of its limits, or left out. */
+export type Edge = (value: unknown) => unknown
+
+const present = (value: unknown): boolean => value !== undefined && value !== null
+
+/** Whether a value is of this member of a union, by the constants that tell the members apart. */
+const isMember = (option: JsonSchema, value: unknown): boolean =>
+  present(value) && Object.entries((option.properties ?? {}) as Record<string, JsonSchema>).every(([name, property]) => !('const' in property) || (value as Record<string, unknown>)[name] === property.const)
+
+/**
+ * The changes that put one field at a time at each of its limits. The contract still has to accept each one. `others` are
+ * accepted values: the parts `value` does without (an optional object, an empty list) come from them, to have their limits too.
+ */
+export function edgesOf(root: JsonSchema, value: unknown, given: Record<string, unknown> = {}, others: unknown[] = []): Edge[] {
+  const inside = (schema: JsonSchema, current: unknown, known: unknown[], depth: number): Edge[] => {
     if (depth > DEPTH || typeof schema !== 'object') return []
-    if (schema.$ref) return vary(referred(root, schema.$ref), current, depth + 1)
+    if (schema.$ref) return inside(referred(root, schema.$ref), current, known, depth + 1)
+    const options = schema.anyOf ?? schema.oneOf
+    if (options) {
+      return options.flatMap((option: JsonSchema): Edge[] => {
+        const members = [current, ...known].filter((other) => isMember(option, other))
+        return inside(option, members[0], members, depth + 1).map((change) => (now) => change(isMember(option, now) ? now : members[0]))
+      })
+    }
+    if (schema.allOf && !schema.properties) return schema.allOf.flatMap((part: JsonSchema) => inside(part, current, known, depth + 1))
     if (schema.properties && current && typeof current === 'object' && !Array.isArray(current)) {
-      const fields = current as Record<string, unknown>
       const required = new Set<string>(schema.required ?? [])
-      return Object.entries(schema.properties as Record<string, JsonSchema>).flatMap(([name, property]) => {
+      return Object.entries(schema.properties as Record<string, JsonSchema>).flatMap(([name, property]): Edge[] => {
         if (Object.hasOwn(given, name)) return []
-        const { [name]: _, ...rest } = fields
+        const found = known.map((other) => (other as Record<string, unknown> | null | undefined)?.[name]).filter(present)
+        const held = (current as Record<string, unknown>)[name]
+        const part = present(held) ? held : found[0]
+        const set = (change: Edge): Edge => (fields) => {
+          const now = (fields ?? {}) as Record<string, unknown>
+          return { ...now, [name]: change(present(now[name]) ? now[name] : part) }
+        }
         return [
-          ...(Object.hasOwn(fields, name) && !required.has(name) ? [rest] : []),
-          ...[...limitsOf(root, property), ...vary(property, fields[name], depth + 1)].map((other) => ({ ...fields, [name]: other })),
+          ...(Object.hasOwn(current, name) && !required.has(name) ? [(fields: unknown) => without(fields as Record<string, unknown>, name)] : []),
+          ...limitsOf(root, property).map((limit) => set(() => limit)),
+          ...inside(property, part, found, depth + 1).map(set),
         ]
       })
     }
-    if (schema.items && Array.isArray(current) && current.length > 0) {
-      return [...limitsOf(root, schema.items), ...vary(schema.items, current[0], depth + 1)].map((item) => [item, ...current.slice(1)])
+    if (schema.items && Array.isArray(current)) {
+      const lists = [current, ...known].filter((list): list is unknown[] => Array.isArray(list) && list.length > 0)
+      const [first] = lists
+      if (!first) return []
+      const set = (change: Edge): Edge => (list) => {
+        const now = Array.isArray(list) && list.length > 0 ? list : first
+        return [change(now[0]), ...now.slice(1)]
+      }
+      return [...limitsOf(root, schema.items).map((limit) => set(() => limit)), ...inside(schema.items, first[0], lists.flat(), depth + 1).map(set)]
     }
     return []
   }
-  return root.properties ? vary(root, value, 0) : [...limitsOf(root, root), ...vary(root, value, 0)]
+  return [...limitsOf(root, root).map((limit): Edge => () => limit), ...inside(root, value, others, 0)]
+}
+
+function without(fields: Record<string, unknown>, name: string): Record<string, unknown> {
+  const { [name]: _, ...rest } = fields
+  return rest
+}
+
+/**
+ * `value` with nothing `accepts` can do without: each field left out, `null` or an empty list, one at a time and in depth.
+ * What `keep` says yes to stays. A drawn value has optional fields by chance, and one of them may be all a route looks at.
+ */
+export function plainest(value: unknown, accepts: (value: unknown) => boolean, keep: (value: unknown) => boolean): unknown {
+  if (!value || typeof value !== 'object' || value instanceof FormData) return value
+  if (Array.isArray(value)) {
+    if (!keep(value) && accepts([])) return []
+    return value.reduce<unknown[]>((list, item, index) => list.with(index, plainest(item, (next) => accepts(list.with(index, next)), keep)), value)
+  }
+  return Object.entries(value).reduce<Record<string, unknown>>((fields, [name, item]) => {
+    if (!keep(item)) {
+      if (accepts(without(fields, name))) return without(fields, name)
+      if (accepts({ ...fields, [name]: null })) return { ...fields, [name]: null }
+    }
+    return { ...fields, [name]: plainest(item, (next) => accepts({ ...fields, [name]: next }), keep) }
+  }, value as Record<string, unknown>)
 }
 
 /** `value` with one thing wrong at a time: a property missing, a property of another type, not even an object. */
@@ -333,10 +395,7 @@ export function brokenVariants(schema: JsonSchema, value: unknown): { what: stri
   const variants = [null, [], 'not an object'].map((other): { what: string; value: unknown } => ({ what: `${JSON.stringify(other)} instead of an object`, value: other }))
   const fields = value as Record<string, unknown>
   for (const name of Object.keys(schema.properties ?? fields)) {
-    if (Object.hasOwn(fields, name)) {
-      const { [name]: _, ...rest } = fields
-      variants.push({ what: `without ${name}`, value: rest })
-    }
+    if (Object.hasOwn(fields, name)) variants.push({ what: `without ${name}`, value: without(fields, name) })
     for (const other of wrong) variants.push({ what: `${name} as ${JSON.stringify(other)}`, value: { ...fields, [name]: other } })
   }
   return variants

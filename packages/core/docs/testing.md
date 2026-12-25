@@ -88,20 +88,24 @@ test('the routes of records keep their contracts', async () => {
 | The same `Idempotency-Key` twice (`idempotent: true`) | The first answer, and the handler does not run again |
 
 Every field is tried at its limits, one at a time: empty, blank, as long as allowed, with quotes, accents and markup, the
-ends of a number, each choice, `null`, left out. Then 25 drawn inputs look for the combinations nobody lists. A failure
-prints the smallest input that shows it, the error the answer hides and the text that repeats only that case. This one
-comes from a service that trims the title, under a contract that accepts a blank one:
+ends of a number, each choice, `null`, left out, a day that does not exist where a pattern lets it through. The rest of
+the input is the plainest one the route takes. When the route refuses a limit for a reason of its own, such as a name
+already in use, the limit goes into other inputs. Then 25 drawn inputs look for the combinations nobody lists.
+
+A failure prints the input that shows it, with nothing the contract can do without, the error the answer hides and the
+text that repeats only that case. This one comes from a service that trims the title, under a contract that accepts a
+blank one:
 
 ```
 2 of 6 route(s) do not keep their contract:
 - records.documents.create the answer does not match `output`
-    body: {"title":" ","status":"."}
+    body: {"title":" ","status":"%"}
     cause: title: Too small: expected string to have >=1 characters
-    repeat this case: replay: 'records.documents.create -2115749600 1'
+    repeat this case: replay: 'records.documents.create -1455425243 limit:0.1.0'
 - records.documents.list the answer does not match `output`
     query: {"limit":"100"}
-    cause: items.28.title: Too small: expected string to have >=1 characters
-    repeat this case: replay: 'records.documents.list -2115749600 1'
+    cause: items.29.title: Too small: expected string to have >=1 characters
+    repeat this case: replay: 'records.documents.list -1455425243 limit:0.1.0'
 ```
 
 The second failure is what users see: one blank title, and the list answers 500 to everybody from then on.

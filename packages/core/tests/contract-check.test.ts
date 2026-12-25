@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import * as fastCheck from 'fast-check'
 import { closeDb, defineRoute, executeRoute, sql, z } from '../src/index'
-import { arbitraryOf, type FastCheck } from '../src/arbitraries'
+import { arbitraryOf, edgesOf, plainest, type FastCheck } from '../src/arbitraries'
 import { checkContracts, patience, type ContractsHost } from '../src/contract-check'
 import { createTestApp, testIdentity, type CallOptions, type ContractFailure, type ContractsReport, type TestApp } from '../src/testing'
 import type { RouteContract } from '../src/route'
@@ -62,6 +62,85 @@ describe('values from a contract', () => {
     expect(given).toBeLessThan(200)
   })
 
+  test('an input to start from has the given values, plain text and dates of these times', async () => {
+    const schema = z.object({ id: z.uuid(), text: z.string().max(50), day: z.iso.date() })
+    const drawn = (await fc.sample(arbitraryOf(fc, toJsonSchema(schema, 'input'), { values: { id: 'given' }, plain: true }), { numRuns: 300, seed: 7 })) as { id: string; text: string; day: string }[]
+    expect(drawn.every(({ id }) => id === 'given')).toBe(true)
+    expect(drawn.every(({ text }) => /^[ -~]{0,20}$/.test(text))).toBe(true)
+    expect(drawn.every(({ day }) => day >= '1990' && day < '2061')).toBe(true)
+  })
+
+  /** What one change at a time makes of `value`, without the ones the contract refuses. */
+  const limits = (schema: z.ZodType, value: unknown, others: unknown[] = [], given = {}) =>
+    edgesOf(toJsonSchema(schema, 'input'), value, given, others)
+      .map((change) => change(value))
+      .filter((other) => validate(schema, other).ok)
+
+  test('each field is put at its limits, one at a time', () => {
+    const schema = z.object({ size: z.number().int().min(1).max(9), note: z.string().max(3).optional(), id: z.string() })
+    expect(limits(schema, { size: 5, note: 'ab', id: 'mine' }, [], { id: 'mine' })).toEqual([
+      { size: 1, note: 'ab', id: 'mine' },
+      { size: 1, note: 'ab', id: 'mine' },
+      { size: 9, note: 'ab', id: 'mine' },
+      { size: 5, id: 'mine' },
+      ...['', ' ', 'xxx', "O'N", 'a\u0000b'].map((note) => ({ size: 5, note, id: 'mine' })),
+    ])
+  })
+
+  test('what the value does without has its limits too, in the parts of another value', () => {
+    const address = z.object({ city: z.string().max(2), zip: z.string().regex(/^\d+$/) })
+    const schema = z.object({ address: address.nullable().optional(), place: z.object({ name: z.string().max(1) }).optional(), tags: z.array(z.object({ name: z.string().min(1).max(1) })) })
+    const known = [{ address: null, tags: [] }, { address: { city: 'ab', zip: '1' }, place: { name: 'p' }, tags: [{ name: 'k' }, { name: 'l' }] }]
+    const found = limits(schema, { tags: [] }, known)
+    expect(found).toContainEqual({ place: { name: '' }, tags: [] })
+    expect(found).toContainEqual({ address: { city: '', zip: '1' }, tags: [] })
+    expect(found).toContainEqual({ address: null, tags: [] })
+    expect(found).toContainEqual({ tags: [{ name: ' ' }, { name: 'l' }] })
+    expect(limits(schema, { tags: [] }).every((value) => !(value as { address?: object }).address)).toBe(true)
+    // The change keeps what the input it is put in already has.
+    const other = { address: { city: 'cd', zip: '9' }, tags: [{ name: 'm' }, { name: 'n' }] }
+    const changed = edgesOf(toJsonSchema(schema, 'input'), { tags: [] }, {}, known).map((change) => change(other))
+    expect(changed).toContainEqual({ ...other, address: { city: '', zip: '9' } })
+    expect(changed).toContainEqual({ ...other, tags: [{ name: ' ' }, { name: 'n' }] })
+    // Text with a pattern has the lookalikes the pattern takes.
+    expect(limits(z.object({ number: z.string().regex(/^\d{1,12}$/) }), { number: '7' })).toEqual([{ number: '0' }, { number: '9999999999' }])
+    // A body does not have to be an object.
+    expect(limits(z.string().max(2), 'ab')).toContain('')
+    expect(limits(z.array(z.number().int().min(4).max(5)), [4, 4])).toContainEqual([5, 4])
+  })
+
+  test('every member of a union has its limits, and so has each side of an intersection', () => {
+    const union = z.discriminatedUnion('kind', [z.object({ kind: z.literal('a'), text: z.string().max(1) }), z.object({ kind: z.literal('b'), size: z.number().int().min(2).max(3) })])
+    const found = limits(union, { kind: 'a', text: 'k' }, [{ kind: 'b', size: 2 }])
+    expect(found).toContainEqual({ kind: 'a', text: '' })
+    expect(found).toContainEqual({ kind: 'b', size: 3 })
+    const both = z.intersection(z.object({ text: z.string().max(1) }), z.object({ size: z.number().int().min(2).max(3) }))
+    expect(limits(both, { text: 'k', size: 2 })).toContainEqual({ text: 'k', size: 3 })
+    expect(limits(both, { text: 'k', size: 2 })).toContainEqual({ text: '', size: 2 })
+    // Zod joins the two sides, and another library may leave them apart.
+    const apart = { allOf: [{ type: 'object', properties: { text: { type: 'string' } } }, { type: 'object', properties: { size: { type: 'integer', maximum: 3 } } }] }
+    expect(edgesOf(apart, { text: 'k', size: 2 }).map((change) => change({ text: 'k', size: 2 }))).toContainEqual({ text: 'k', size: 3 })
+  })
+
+  test('the plainest value has only what the contract asks for, and what must stay', () => {
+    const schema = z.object({
+      name: z.string(),
+      note: z.string().optional(),
+      boss: z.uuid().nullable(),
+      tags: z.array(z.string()),
+      lines: z.array(z.object({ product: z.string(), note: z.string().optional() })).min(1),
+      inner: z.object({ kept: z.string(), left: z.number().optional() }),
+      row: z.string().optional(),
+      rows: z.array(z.string()),
+    })
+    const drawn = { name: 'k', note: 'x', boss: crypto.randomUUID(), tags: ['a'], lines: [{ product: 'p', note: 'n' }], inner: { kept: 'k', left: 1 }, row: 'mine', rows: ['mine'] }
+    expect(plainest(drawn, (value) => validate(schema, value).ok, (value) => JSON.stringify(value).includes('mine'))).toEqual({ name: 'k', boss: null, tags: [], lines: [{ product: 'p' }], inner: { kept: 'k' }, row: 'mine', rows: ['mine'] })
+    // One of the two is asked for: the last one stays.
+    const either = z.object({ mail: z.string().optional(), phone: z.string().optional() }).refine((value) => value.mail ?? value.phone)
+    expect(plainest({ mail: 'm', phone: 'p' }, (value) => validate(either, value).ok, () => false)).toEqual({ phone: 'p' })
+    expect(plainest(['a'], () => false, () => false)).toEqual(['a'])
+  })
+
   test('a file cannot be drawn, and the reason says so', () => {
     expect(() => arbitraryOf(fc, toJsonSchema(z.object({ photo: z.file() }), 'input'))).toThrow('photo: takes a file')
   })
@@ -71,16 +150,32 @@ describe('values from a contract', () => {
 const DEFECTS: Record<string, { rule: ContractFailure['rule']; says: string; code: string }> = {
   'empty-text': { rule: 'accepted-input', says: 'undefined', code: `method: 'POST', input: { body: z.object({ title: z.string() }) }, output: z.object({ initial: z.string() }), handler: ({ input }) => ({ initial: input.body.title[0]!.toUpperCase() })` },
   output: { rule: 'output', says: 'average', code: `method: 'POST', input: { body: z.object({ values: z.array(z.number().int().min(0).max(9)).max(5) }) }, output: z.object({ average: z.number() }), handler: ({ input }) => ({ average: input.body.values.reduce((sum, value) => sum + value, 0) / input.body.values.length })` },
-  // Only a draw finds it, so repeating it takes the path and not only the seed.
-  rare: { rule: 'accepted-input', says: 'unlucky', code: `method: 'POST', input: { body: z.object({ turn: z.number().int().min(0).max(1000) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { if (input.body.turn % 3 === 2) throw new Error('unlucky'); return { ok: true } }` },
+  // Only a draw has other alphabets, so repeating it takes the path and not only the seed.
+  rare: { rule: 'accepted-input', says: 'unlucky', code: `method: 'POST', input: { body: z.object({ text: z.string().max(10) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const { text } = input.body; if (/[^\\x00-\\x7f]/.test(text) && !text.startsWith("O'Neill")) throw new Error('unlucky'); return { ok: true } }` },
   // A row that does not exist, named by the input and not by the caller: the route owes an answer.
   foreign: { rule: 'accepted-input', says: 'department_id', code: `method: 'POST', input: { body: z.object({ department_id: z.uuid() }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { throw Object.assign(new Error('violates foreign key constraint'), { errno: '23503', detail: 'Key (department_id)=(' + input.body.department_id + ') is not present in table "departments".' }) }` },
   // Nothing is missing on this computer: the query is too slow for this input.
   slow: { rule: 'accepted-input', says: 'exceeded', code: `method: 'POST', input: { body: z.object({ text: z.string() }) }, output: z.object({ ok: z.boolean() }), handler: () => { throw new FellowError('db.timeout', 'The database query exceeded 5000ms and was canceled.', { status: 503 }) }` },
+  // Any of the optional ids answers 404 before the blank name is looked at, and a drawn input has half of them.
+  crowded: { rule: 'accepted-input', says: 'blank name', code: `method: 'PATCH', input: { body: z.object({ name: z.string().min(1).max(50).optional(), ...Object.fromEntries('abcdefghijklmn'.split('').map((letter) => [letter + '_id', z.uuid().nullable().optional()])) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const { name, ...ids } = input.body; if (Object.values(ids).some(Boolean)) throw errors.notFound('route.not_found', 'Not found.'); if (name?.trim() === '') throw new Error('blank name'); return { ok: true } }` },
+  // The first case takes the name, and the limits of the note come after it.
+  taken: { rule: 'accepted-input', says: 'quoted note', code: `method: 'POST', errors: ['fwcon.taken'], input: { body: z.object({ name: z.string().min(1).max(40), note: z.string().max(20) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const names = ((globalThis as any).fwconNames ??= new Set()); if (names.has(input.body.name)) throw errors.conflict('fwcon.taken', 'In use.'); if (input.body.note.includes("O'Neill")) throw new Error('quoted note'); names.add(input.body.name); return { ok: true } }` },
+  // The pattern says what a date looks like, and not that the day exists. One of these years comes once in 300 draws.
+  day: { rule: 'accepted-input', says: 'no such day', code: `method: 'POST', errors: ['fwcon.far'], input: { body: z.object({ day: z.string().regex(/^\\d{4}-\\d{2}-\\d{2}$/) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const [year, month, day] = input.body.day.split('-').map(Number) as [number, number, number]; if (year < 2000 || year > 2030) throw errors.conflict('fwcon.far', 'Not these years.'); if (new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) throw new Error('no such day'); return { ok: true } }` },
+  // The plainest input has no address, and the limit is in one.
+  nested: { rule: 'accepted-input', says: 'no city', code: `method: 'POST', input: { body: z.object({ address: z.object({ street: z.string().max(30), city: z.string().max(30) }).optional() }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { if (input.body.address?.city === '') throw new Error('no city'); return { ok: true } }` },
+  // Empty is not a code, so the plainest input is refused, and every limit put in it would be too. With an id, it is a 404.
+  coded: { rule: 'accepted-input', says: 'quoted note', code: `method: 'POST', errors: ['fwcon.taken', 'fwcon.code'], input: { body: z.object({ code: z.string().max(9), name: z.string().min(1).max(40), note: z.string().max(20), ...Object.fromEntries('abcdefghijkl'.split('').map((letter) => [letter + '_id', z.uuid().optional()])) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const { code, name, note, ...ids } = input.body; if (Object.values(ids).some(Boolean)) throw errors.notFound('route.not_found', 'Not found.'); if (!code) throw errors.conflict('fwcon.code', 'Not a code.'); const names = ((globalThis as any).fwconNames ??= new Set()); if (names.has(name)) throw errors.conflict('fwcon.taken', 'In use.'); if (note.includes("O'Neill")) throw new Error('quoted note'); names.add(name); return { ok: true } }` },
+  // The route asks for one of the four, and its contract does not say so: with only what the contract asks for, it refuses all.
+  either: { rule: 'accepted-input', says: 'quoted note', code: `method: 'POST', errors: ['fwcon.taken', 'fwcon.unreachable'], input: { body: z.object({ mail: z.string().optional(), phone: z.string().optional(), post: z.string().optional(), door: z.string().optional(), name: z.string().min(1).max(40), note: z.string().max(20) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const { name, note, ...ways } = input.body; if (Object.values(ways).every((way) => way === undefined)) throw errors.conflict('fwcon.unreachable', 'How to reach you?'); const names = ((globalThis as any).fwconNames ??= new Set()); if (names.has(name)) throw errors.conflict('fwcon.taken', 'In use.'); if (note.includes("O'Neill")) throw new Error('quoted note'); names.add(name); return { ok: true } }` },
   'schema-throws': { rule: 'accepted-input', says: 'JSON', code: `method: 'POST', input: { body: z.object({ filter: z.string().transform((text) => JSON.parse(text)) }) }, output: z.object({ ok: z.boolean() }), handler: () => ({ ok: true })` },
 }
 const GOOD: Record<string, string> = {
+  // Refuses everything, for a reason that is not in the contract.
+  closed: `method: 'POST', errors: ['fwcon.closed'], input: { body: z.object(Object.fromEntries('abcdefgh'.split('').map((letter) => [letter, z.string().max(9)]))) }, output: z.object({ ok: z.boolean() }), handler: () => { throw errors.conflict('fwcon.closed', 'Closed.') }`,
   declared: `method: 'POST', errors: ['fwcon.busy'], input: { body: z.object({ size: z.number().int().min(0).max(10) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { if (input.body.size > 3) throw errors.conflict('fwcon.busy', 'Busy.'); return { ok: true } }`,
+  named: `method: 'POST', errors: ['fwcon.taken'], input: { body: z.object({ name: z.string().min(1).max(40), note: z.string().max(20) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { const names = ((globalThis as any).fwconNames ??= new Set()); if (names.has(input.body.name)) throw errors.conflict('fwcon.taken', 'In use.'); names.add(input.body.name); return { ok: true } }`,
+  picky: `method: 'POST', errors: ['fwcon.quote'], input: { body: z.object({ word: z.string().max(9) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { if (/['\\u0000]/.test(input.body.word)) throw errors.conflict('fwcon.quote', 'Without quotes.'); return { ok: true } }`,
   undeclared: `method: 'POST', input: { body: z.object({ size: z.number().int().min(0).max(10) }) }, output: z.object({ ok: z.boolean() }), handler: ({ input }) => { if (input.body.size > 3) throw errors.conflict('fwcon.busy', 'Busy.'); return { ok: true } }`,
   // An empty segment is another path: it never arrives here.
   slug: `method: 'GET', path: '/api/fwcon/slug/:slug', input: { params: z.object({ slug: z.string() }) }, output: z.object({ first: z.string() }), handler: ({ input }) => ({ first: input.params.slug[0]!.toUpperCase() })`,
@@ -95,12 +190,14 @@ const GOOD: Record<string, string> = {
 const route = (name: string, code: string, extra = "access: 'public', tenant: 'none'") =>
   `import { defineRoute, errors, FellowError, rateLimit, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'fwcon.${name}', ${code.includes(' path: ') ? '' : `path: '/api/fwcon/${name}', `}${extra}, ${code} })\n`
 
-const memory = globalThis as { fwconRows?: Set<string>; fwconWaiting?: Set<string>; fwconServer?: string }
+const memory = globalThis as { fwconRows?: Set<string>; fwconWaiting?: Set<string>; fwconNames?: Set<string>; fwconServer?: string }
 /** The rows of the fixture, in memory: created for each route, and again after a case that changed them. */
 const seed = async (_tenant: string, name: string) => {
   const id = crypto.randomUUID()
   ;(memory.fwconRows ??= new Set()).add(id)
   if (name === 'fwcon.approve') (memory.fwconWaiting ??= new Set()).add(id)
+  // Each check has a tenant of its own, without the names of the one before.
+  if (['fwcon.taken', 'fwcon.coded', 'fwcon.either', 'fwcon.named'].includes(name)) memory.fwconNames = new Set()
   return { id }
 }
 
@@ -155,7 +252,7 @@ describe('app.checkContracts', () => {
     expect(Object.fromEntries(report.failures.map((failure) => [failure.route.slice(6), failure.rule]))).toEqual(Object.fromEntries(Object.entries(DEFECTS).map(([name, { rule }]) => [name, rule])))
     for (const failure of report.failures) {
       expect(`${failure.message} ${failure.cause}`).toContain(DEFECTS[failure.route.slice(6)]!.says)
-      const again = await app.checkContracts({ replay: failure.replay, reportOnly: true })
+      const again = await app.checkContracts({ replay: failure.replay, reportOnly: true, seed })
       expect(again.checked).toHaveLength(1)
       expect(again.checked[0]!.cases).toBe(1)
       expect(again.failures).toMatchObject([{ route: failure.route, rule: failure.rule, input: failure.input }])
@@ -170,9 +267,25 @@ describe('app.checkContracts', () => {
   }, 60_000)
 
   test('the limits of a field are always tried, whatever is drawn', async () => {
+    const found = ['coded', 'crowded', 'day', 'either', 'empty-text', 'nested', 'taken']
+    // The same fifteen draws each time: a test of what does not depend on luck must not depend on it either.
+    using draw = spyOn(crypto, 'getRandomValues')
     for (let run = 0; run < 15; run++) {
-      const report = await app.checkContracts({ module: 'fwcon', reportOnly: true, cases: 1, skip: [...Object.keys(DEFECTS).filter((name) => name !== 'empty-text'), 'stream'].map((name) => `fwcon.${name}`) })
-      expect(report.failures).toMatchObject([{ route: 'fwcon.empty-text', input: { body: { title: '' } } }])
+      draw.mockImplementation(<T extends ArrayBufferView | null>(array: T): T => Object.assign(array as T & object, { 0: run }))
+      const report = await app.checkContracts({ module: 'fwcon', reportOnly: true, cases: 1, seed, skip: [...Object.keys(DEFECTS).filter((name) => !found.includes(name)), 'stream'].map((name) => `fwcon.${name}`) })
+      expect(report.failures).toMatchObject([
+        { route: 'fwcon.coded', input: { body: { note: expect.stringContaining("O'Neill") } } },
+        { route: 'fwcon.crowded', input: { body: { name: ' ' } } },
+        { route: 'fwcon.day', input: { body: { day: '2023-02-30' } } },
+        { route: 'fwcon.either', input: { body: { note: expect.stringContaining("O'Neill") } } },
+        { route: 'fwcon.empty-text', input: { body: { title: '' } } },
+        { route: 'fwcon.nested', input: { body: { address: { city: '' } } } },
+        { route: 'fwcon.taken', input: { body: { note: expect.stringContaining("O'Neill") } } },
+      ])
+      // Nothing else is in the input that fails: the blank name is all there is to look at.
+      expect(report.failures[1]!.input).toEqual({ body: { name: ' ' } })
+      // The name was taken by the first case, so the note was put in another input. The text that repeats it says which.
+      expect(report.failures[6]!.replay).toMatch(/^fwcon\.taken \d+ limit:0\.\d+\.[1234]$/)
       // 0 to 10 in the contract: both ends, and not only what a draw happens to give.
       expect(Object.keys(report.checked.find(({ route }) => route === 'fwcon.declared')!.answers).sort()).toEqual(['200', '409 fwcon.busy'])
     }
@@ -181,7 +294,7 @@ describe('app.checkContracts', () => {
   test('says what it did not check, and why', async () => {
     const report = await app.checkContracts({ module: 'fwcon', reportOnly: true, seed, skip: ['fwcon.query'] })
     const reasons = Object.fromEntries(report.notVerified.map(({ route, reason }) => [route.slice(6), reason]))
-    expect(Object.keys(reasons).sort()).toEqual(['author', 'browser', 'digits', ...(process.env.DATABASE_URL ? [] : ['flagged']), 'key-only', 'mailer', 'outside', 'outside-wrapped', 'photo', 'query', 'settings', 'signed', 'stream'])
+    expect(Object.keys(reasons).sort()).toEqual(['author', 'browser', 'closed', 'digits', ...(process.env.DATABASE_URL ? [] : ['flagged']), 'key-only', 'mailer', 'outside', 'outside-wrapped', 'photo', 'query', 'settings', 'signed', 'stream'])
     // The route stores who called. That user does not exist here, which is not the fault of the route.
     expect(reasons.author).toContain('return the `subject` of one in `identity`')
     expect(reasons.digits).toContain('body.document: Invalid document.')
@@ -200,8 +313,17 @@ describe('app.checkContracts', () => {
     expect(checked('signed')).toBeUndefined()
     // The rate limit would have answered 429 from the third call on. Without input, two calls say all there is.
     expect(checked('limited')).toMatchObject({ cases: 2, reached: 2, answers: { 200: 2 } })
-    expect(checked('guarded')).toMatchObject({ access: { anonymous: 401, withoutPermission: 403, withoutTenant: 403 }, reached: 25 })
+    expect(checked('guarded')).toMatchObject({ access: { anonymous: 401, withoutPermission: 403, withoutTenant: 403 }, reached: 26 })
     expect(checked('declared')!.refused).toBeGreaterThan(5)
+    // 10 inputs to start from, 5 limits of each of the 8 fields and 25 drawn ones: where nothing is taken, a limit is tried once.
+    expect(Object.keys(checked('closed')!.answers)).toEqual(['409 fwcon.closed'])
+    expect(checked('closed')!.cases).toBeLessThanOrEqual(75)
+    // 1 to start from, 5 limits of the name, 5 of the note, each again with a name nobody has, and 25 drawn ones.
+    expect(checked('named')!.cases).toBeLessThanOrEqual(43)
+    // There is no other input to put a limit in when the field is all there is.
+    expect(checked('picky')!.cases).toBeLessThanOrEqual(33)
+    // Another input does not bring the mail server up.
+    expect(checked('mailer')!.cases).toBeLessThanOrEqual(31)
     // An error the contract does not declare is noted, and fails nothing yet.
     expect(report.undeclared).toEqual([
       { route: 'fwcon.browser', status: 403, code: 'fwcon.other_origin' },
@@ -243,8 +365,8 @@ describe('app.checkContracts', () => {
   test('a route that never succeeds is not verified', async () => {
     const report = await app.checkContracts({ replay: undefined, module: 'fwcon', reportOnly: true, seed: async () => ({ id: crypto.randomUUID() }) })
     const reason = (name: string) => report.notVerified.find(({ route }) => route === `fwcon.${name}`)?.reason
-    expect(reason('approve')).toBe('no case succeeded (25 × 409 fwcon.not_waiting), so its answer was never compared with `output`: create what it needs in `seed`, which receives the route id')
-    expect(reason('remove')).toContain('25 × 404 route.not_found')
+    expect(reason('approve')).toBe('no case succeeded (26 × 409 fwcon.not_waiting), so its answer was never compared with `output`: create what it needs in `seed`, which receives the route id')
+    expect(reason('remove')).toContain('26 × 404 route.not_found')
   }, 60_000)
 
   test('a seed that repeats unique values says so', async () => {
@@ -264,7 +386,7 @@ describe('app.checkContracts', () => {
     const form = new FormData()
     form.set('photo', new File(['x'], 'photo.png', { type: 'image/png' }))
     const withForm = await app.checkContracts({ module: 'fwcon', reportOnly: true, bodies: { 'fwcon.photo': form }, skip: ['fwcon.stream'] })
-    expect(withForm.checked.find((entry) => entry.route === 'fwcon.photo')).toMatchObject({ answers: { 200: 25 } })
+    expect(withForm.checked.find((entry) => entry.route === 'fwcon.photo')).toMatchObject({ answers: { 200: 26 } })
   }, 60_000)
 
   test('a caller and headers given by the test reach what the made up ones did not', async () => {
@@ -310,7 +432,9 @@ describe('app.checkContracts', () => {
 
   test('a module without routes, or a replay of a route that is gone, is an error', async () => {
     await expect(app.checkContracts({ module: 'other' })).rejects.toThrow('no route to check in module "other"')
-    await expect(app.checkContracts({ replay: 'fwcon.gone 1 0' })).rejects.toThrow('no route "fwcon.gone"')
+    await expect(app.checkContracts({ replay: 'fwcon.gone 1 start:0' })).rejects.toThrow('no route "fwcon.gone"')
+    // The contract has fewer fields than when the text was printed.
+    for (const name of ['limit:0.99.0', 'limit:0.0.9', 'limit:99.0.0', 'start:99', 'other']) await expect(app.checkContracts({ replay: `fwcon.declared 1 ${name}` })).rejects.toThrow('any more: its contract changed')
   })
 })
 
@@ -405,17 +529,31 @@ describe('what only a broken pipeline does', () => {
   test('a route nobody reaches, and one there was no time to finish', async () => {
     const closed = await check((call) => ({ status: good(call) === 200 ? 403 : good(call), body: { error: { code: 'fwcon.closed' } } }))
     expect(closed.notVerified).toEqual([{ route: 'fwcon.broken', reason: `no case reached the handler (${closed.checked[0]!.cases} × 403 fwcon.closed)` }])
-    patience.route = 60
-    try {
+    /** Checks a route that takes longer than there is, in the case of this number. */
+    const slowAt = async (slow: number) => {
       const again = repeated()
-      const { notVerified, failures } = await check(async (call, run) => {
+      let taken = 0
+      const { notVerified, failures, checked } = await check(async (call, run) => {
         if (good(call) !== 200) return { status: good(call) }
-        await Bun.sleep(25)
-        if (!again(call)) run()
+        if (!again(call)) {
+          run()
+          if (++taken === slow) await Bun.sleep(1.4 * patience.route)
+        }
         return { status: 200, body: { ok: true } }
       })
       expect(failures).toEqual([])
-      expect(notVerified.map(({ reason }) => reason)).toEqual([expect.stringMatching(/^0\.06 s were enough for \d of \d+ cases only$/)])
+      return { reasons: notVerified.map(({ reason }) => reason), cases: checked[0]!.cases }
+    }
+    const all = await slowAt(0)
+    expect(all.reasons).toEqual([])
+    patience.route = 500
+    try {
+      // One of the limits, and one of the drawn inputs, which come last.
+      for (const slow of [2, all.cases - 3]) {
+        const { reasons, cases } = await slowAt(slow)
+        expect(reasons).toEqual([`0.5 s were enough for ${cases} cases only`])
+        expect([slow - 1, slow]).toContain(cases)
+      }
     } finally {
       patience.route = 30_000
     }
@@ -427,7 +565,7 @@ describe.skipIf(!process.env.DATABASE_URL)('with module activation', () => {
     const active = await createTestApp({ root: dir, moduleActivation: true })
     try {
       const report = await active.checkContracts({ module: 'fwcon', reportOnly: true, skip: [...Object.keys(DEFECTS), 'stream'].map((name) => `fwcon.${name}`) })
-      expect(report.checked.find(({ route }) => route === 'fwcon.guarded')).toMatchObject({ answers: { 200: 25 } })
+      expect(report.checked.find(({ route }) => route === 'fwcon.guarded')).toMatchObject({ answers: { 200: 26 } })
       const isolation = await active.checkIsolation({ module: 'fwcon', seed: async () => ({}) })
       expect(isolation.checked).toMatchObject([{ route: 'fwcon.guarded', status: 200 }])
       // `app.activate` still refuses what was not contracted: a test may be about exactly that.
