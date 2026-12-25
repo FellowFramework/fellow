@@ -313,6 +313,8 @@ let rows: ReturnType<typeof compare> = []
 let failure: unknown
 try {
   const token = await seed(versions[0]!)
+  // The other version has tables of its own, and its server writes in them.
+  for (const target of versions.slice(1)) fellow(target, 'migrate')
   for (let round = 0; round < Number(values.rounds); round++) {
     // Kept apart until every version went through the round: half a round would favour one of them.
     const measured = new Map<Version, Record<string, number>>()

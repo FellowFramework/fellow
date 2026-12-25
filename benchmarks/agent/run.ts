@@ -137,7 +137,7 @@ for (const task of tasks) {
     } else {
       const prompt = join(dir, '.fellow', 'bench-prompt.md')
       mkdirSync(dirname(prompt), { recursive: true })
-      writeFileSync(prompt, `${task.request}\n\nWork in this Fellow application. Read AGENTS.md first. When you finish, the task must be verified: run \`bun fellow check --tests\`, and report with \`bun fellow task:evidence\`.\n`)
+      writeFileSync(prompt, `${task.request}\n\nWork in this Fellow application. Read the instructions at its root first (CLAUDE.md or AGENTS.md). When you finish, the task must be verified: run \`bun fellow check --tests\`, and report with \`bun fellow task:evidence\`.\n`)
       const command = values.agent!.replaceAll('{prompt}', prompt).replaceAll('{dir}', dir)
       const run = await exec(['bash', '-c', command], dir, { ...appEnv, FELLOW_INVOKER: 'agent' }, task.timeoutSeconds * 1000)
       writeFileSync(join(dir, '.fellow', 'bench-agent.log'), `${run.stdout}\n--- stderr ---\n${run.stderr}`)
