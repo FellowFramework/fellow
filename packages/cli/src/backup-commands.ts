@@ -14,11 +14,25 @@ async function sha256File(path: string): Promise<string> {
 }
 
 const failed = (message: string, suggestion: string, exitCode: number = EXIT.FAILED): CommandResult => ({ exitCode, diagnostics: [{ id: 'FW-BACKUP-001', severity: 'error', rule: 'backup', message, suggestion }] })
-const firstLine = (text: string) => text.trim().split('\n')[0]!
+const INSTALL = 'Install the PostgreSQL client tools (pg_dump, pg_restore, psql).'
+/** The line of a tool that says what went wrong, which may come after warnings. */
+const reason = (stderr: string) => {
+  const lines = stderr.trim().split('\n')
+  return lines.find((line) => /\berror?\b/i.test(line)) ?? lines[0]!
+}
 
-async function runTool(command: string[], env: Record<string, string> = {}): Promise<{ code: number; stdout: string; stderr: string }> {
+interface Ran {
+  code: number
+  stdout: string
+  stderr: string
+}
+
+/** The tools speak English whatever the language of the machine: some of their messages decide what comes next. */
+const environment = (env: Record<string, string> = {}) => ({ ...process.env, LC_ALL: 'C', ...env })
+
+async function runTool(command: string[], env: Record<string, string> = {}, input?: ReadableStream<Uint8Array>): Promise<Ran> {
   try {
-    const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, ...env } })
+    const child = Bun.spawn(command, { stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'pipe', env: environment(env) })
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
     return { code: await child.exited, stdout, stderr }
   } catch (cause) {
@@ -33,6 +47,9 @@ function connection(url: string): { address: string; env: Record<string, string>
   address.password = ''
   return { address: address.href, env: password ? { PGPASSWORD: password } : {} }
 }
+
+/** What to do about an archive that pg_restore does not read. */
+const unreadable = ({ code, stderr }: Ran) => (code === 127 ? INSTALL : stderr.includes('unsupported version') ? 'Newer client tools made it: use those here, or newer ones.' : 'Use another backup.')
 
 /** Backups need a role that sees every tenant's rows: the application role must not (RLS). */
 const backupUrl = () => process.env.FELLOW_BACKUP_DATABASE_URL || process.env.DATABASE_URL
@@ -51,8 +68,9 @@ async function dump(file: string, schemaOnly = false): Promise<CommandResult | n
   const { address, env } = connection(backupUrl()!)
   const result = await runTool(['pg_dump', '--format=custom', '--no-owner', '--exclude-table-data=*.fellow_cache', ...(schemaOnly ? ['--schema-only'] : []), '--file', file, address], env)
   if (result.code === 0) return null
-  const message = `pg_dump failed: ${firstLine(result.stderr)}`
-  return result.code === 127 ? failed(message, 'Install the PostgreSQL client tools (pg_dump, pg_restore).', EXIT.ENVIRONMENT) : failed(message, 'Check the role and the connection string.')
+  const message = `pg_dump failed: ${reason(result.stderr)}`
+  if (result.code === 127) return failed(message, INSTALL, EXIT.ENVIRONMENT)
+  return failed(message, result.stderr.includes('version mismatch') ? 'This pg_dump is older than the server: install the client tools of its version, or newer.' : 'Check the role and the connection string.')
 }
 
 async function writeManifest(context: CommandContext, file: string, schemaOnly: boolean) {
@@ -93,7 +111,7 @@ async function hold(): Promise<SQL | null> {
  */
 async function unusable(path: string, file: string): Promise<CommandResult | null> {
   const whole = await runTool(['pg_restore', `--file=${devNull}`, path])
-  if (whole.code !== 0) return failed(`pg_restore cannot read the copy: ${firstLine(whole.stderr)}`, 'Look at the disk where the copies are written.')
+  if (whole.code !== 0) return failed(`pg_restore cannot read the copy: ${reason(whole.stderr)}`, 'Look at the disk where the copies are written.')
   const own = await runTool(['pg_restore', '--data-only', '--table=fellow_backups', '--file=-', path])
   if (own.stdout.includes(file)) return null
   return failed('The copy does not have the record made just before it.', 'Point FELLOW_BACKUP_DATABASE_URL to the database of DATABASE_URL: it leads to another one, or to a replica that is behind.')
@@ -227,6 +245,37 @@ function entriesOf(listing: string): { extensions: string[]; own: string[] } {
   }
 }
 
+/** From 17 on, pg_restore begins with this, and a server before 17 does not have it. */
+const SETTING = 'SET transaction_timeout = 0;\n'
+
+/** What pg_restore would do, by psql, without SETTING: the same commands, in one transaction. */
+async function throughPsql(restore: string[], address: string, env: Record<string, string>): Promise<Ran> {
+  const source = Bun.spawn(restore, { stdout: 'pipe', stderr: 'pipe', env: environment() })
+  const complaint = new Response(source.stderr).text()
+  // Looked for at the start only: after it comes the data, which passes as it is.
+  let start: Buffer | null = Buffer.alloc(0)
+  const commands = source.stdout.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, out) {
+        if (!start) return out.enqueue(chunk)
+        start = Buffer.concat([start, chunk])
+        const at = start.indexOf(SETTING)
+        if (at < 0 && start.length < 65_536) return
+        out.enqueue(at < 0 ? start : Buffer.concat([start.subarray(0, at), start.subarray(at + SETTING.length)]))
+        start = null
+      },
+      flush(out) {
+        if (start) out.enqueue(start)
+      },
+    }),
+  )
+  const result = await runTool(['psql', '--no-psqlrc', '--quiet', '--set=ON_ERROR_STOP=1', '--dbname', address], env, commands)
+  if (result.code !== 0) source.kill()
+  const code = await source.exited
+  // An archive that ends half way never says COMMIT, and psql finds nothing wrong with that.
+  return result.code !== 0 || code === 0 ? result : { ...result, code, stderr: await complaint }
+}
+
 export const backupCommands: Command[] = [
   {
     name: 'backup',
@@ -292,7 +341,7 @@ export const backupCommands: Command[] = [
       if (!manifest) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'warning', rule: 'backup-manifest', message: 'No manifest next to the backup; the checksum cannot be compared.', suggestion: 'Keep the .json manifest written by `fellow backup` with the dump.' })
       else if (manifest.sha256 !== sha256) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-manifest', message: 'The backup does not match the checksum in its manifest: it is corrupted or was changed.', suggestion: 'Use another backup.' })
       const listing = await runTool(['pg_restore', '--list', file])
-      if (listing.code !== 0) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-readable', message: `pg_restore cannot read the archive: ${firstLine(listing.stderr)}`, suggestion: 'Use another backup.' })
+      if (listing.code !== 0) diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-readable', message: `pg_restore cannot read the archive: ${reason(listing.stderr)}`, suggestion: unreadable(listing) })
       const tables = listing.stdout.split('\n').filter((line) => / TABLE DATA /.test(line)).length
       const objects = listing.stdout.split('\n').filter((line) => line && !line.startsWith(';')).length
       const bad = diagnostics.some((d) => d.severity === 'error')
@@ -319,18 +368,20 @@ export const backupCommands: Command[] = [
       if (!url) return failed('DATABASE_URL is not set.', 'Set it to the role that runs `fellow migrate`, which owns the tables.', EXIT.ENVIRONMENT)
       const { address, env } = connection(url)
       const listing = await runTool(['pg_restore', '--list', file])
-      if (listing.code !== 0) return failed(`pg_restore cannot read the archive: ${firstLine(listing.stderr)}`, 'Use another backup.', listing.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED)
+      if (listing.code !== 0) return failed(`pg_restore cannot read the archive: ${reason(listing.stderr)}`, unreadable(listing), listing.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED)
       const { extensions, own } = entriesOf(listing.stdout)
       const scratch = mkdtempSync(join(tmpdir(), 'fellow-restore-'))
       /** Null when it worked. */
       const restore = async (entries: string[], options: string[], suggestion: string) => {
         const list = join(scratch, 'entries')
         writeFileSync(list, entries.join('\n'))
-        const { code, stderr } = await runTool(['pg_restore', ...options, '--no-owner', '--single-transaction', `--use-list=${list}`, '--dbname', address, file], env)
-        if (code === 0) return null
-        // From 17 on it sets `transaction_timeout`, which a server before 17 does not have.
-        const newer = stderr.includes('unrecognized configuration parameter')
-        return failed(`pg_restore failed (nothing was changed): ${firstLine(stderr)}`, newer ? 'This pg_restore is newer than the server. Use the PostgreSQL client tools in the version of the server.' : suggestion)
+        const to = (...target: string[]) => ['pg_restore', ...options, '--no-owner', '--single-transaction', `--use-list=${list}`, ...target, file]
+        let result = await runTool(to('--dbname', address), env)
+        // Only the name: the rest of the message is in the language of the server.
+        if (result.stderr.includes('transaction_timeout')) result = await throughPsql(to('--file=-'), address, env)
+        if (result.code === 0) return null
+        const message = `The restore failed, and no data was changed: ${reason(result.stderr)}`
+        return result.code === 127 ? failed(message, INSTALL, EXIT.ENVIRONMENT) : failed(message, suggestion)
       }
       try {
         // Without --clean: one that is missing is created, and one that is there is not touched.

@@ -26,6 +26,7 @@ Backup, alerts and cost are declared in `app.ts` and compared with what happens 
 ### Fixed
 
 - **`fellow restore` gives the tables back to the application.** They came back owned by the role of `FELLOW_BACKUP_DATABASE_URL`, and the application could not read them. It restores with the role of `DATABASE_URL`, and leaves the extensions that are installed, with their tables, as they are: dropping PostGIS or `vector` takes the administrator who installed it.
+- **`fellow restore` works with client tools newer than the server.** From 17 on, `pg_restore` begins with a setting that a server before 17 refuses, so a copy could be made and not put back.
 - **`fellow backup` and `fellow restore` no longer put the password of the database in the arguments** of `pg_dump` and `pg_restore`, which every user of the machine could read while they ran.
 
 ## 1.0.0-beta.4 (2026-12-25)

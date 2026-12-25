@@ -70,9 +70,10 @@ add a line for any other directory your modules import from.
 
 If your application has no database, migrations or background worker, the runtime stage only needs `.output/aot/` (no Bun runtime required for the web executable). If you rely on OpenTelemetry (`startTelemetry()`), build with `bun fellow build --profile production`, copy `.output`, and use `CMD ["bun", ".output/server/index.mjs"]`.
 
-`fellow backup` and `fellow restore` call `pg_dump` and `pg_restore`, which the Bun image does not have. Add them to the runtime
-stage, in the major version of your server: `pg_dump` refuses a server newer than itself, and `pg_restore` from 17 on does
-not restore into a server before 17. Debian's own package may be of another version.
+`fellow backup` and `fellow restore` call the client tools of PostgreSQL (`pg_dump`, `pg_restore`, `psql`), which the Bun image
+does not have. Add them to the runtime stage, in the major version of your server or a newer one: `pg_dump` refuses a server
+newer than itself, and Debian's own package may be older than your PostgreSQL. Tools older than the ones that made a copy may
+not read it.
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-common ca-certificates \
