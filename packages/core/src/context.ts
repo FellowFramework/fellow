@@ -40,14 +40,27 @@ export interface ExecutionContext {
   session?: SessionInfo
 }
 
-const storage = new AsyncLocalStorage<ExecutionContext>()
+interface Running {
+  context: ExecutionContext
+  /** Transactions this work was called from and does not belong to. */
+  outer: number
+}
+
+const storage = new AsyncLocalStorage<Running>()
 
 export function runWithContext<T>(context: ExecutionContext, fn: () => T): T {
-  return storage.run(context, fn)
+  const caller = storage.getStore()
+  return storage.run({ context, outer: (caller?.outer ?? 0) + (caller?.context.tx && caller.context.tx !== context.tx ? 1 : 0) }, fn)
 }
 
 export function getContext(): ExecutionContext | undefined {
-  return storage.getStore()
+  return storage.getStore()?.context
+}
+
+/** @internal Transactions open around this code, its own among them: each keeps a connection until it ends (see `getPool`). */
+export function openTransactions(): number {
+  const running = storage.getStore()
+  return running ? running.outer + (running.context.tx ? 1 : 0) : 0
 }
 
 /**
@@ -55,20 +68,20 @@ export function getContext(): ExecutionContext | undefined {
  * The caller is responsible for having validated the tenant.
  */
 export function runAsTenant<T>(tenantId: string, fn: () => T, identity: Identity | null = null): T {
-  const parent = storage.getStore()
-  return storage.run({ requestId: parent?.requestId ?? crypto.randomUUID(), identity, tenantId }, fn)
+  const parent = getContext()
+  return runWithContext({ requestId: parent?.requestId ?? crypto.randomUUID(), identity, tenantId }, fn)
 }
 
 /** Returns the validated tenant id of the current execution or throws `tenant.required`. */
 export function useTenant(): string {
-  const tenantId = storage.getStore()?.tenantId
+  const tenantId = getContext()?.tenantId
   if (!tenantId) throw errors.tenantRequired()
   return tenantId
 }
 
 /** Returns the authenticated identity of the current execution or throws `auth.unauthenticated`. */
 export function useIdentity(): Identity {
-  const identity = storage.getStore()?.identity
+  const identity = getContext()?.identity
   if (!identity) throw errors.unauthenticated()
   return identity
 }
@@ -82,7 +95,7 @@ export function hasPermission(identity: Identity, permission: string): boolean {
 
 /** Appends a header to the current HTTP response. No-op outside a request. */
 export function appendResponseHeader(name: string, value: string): void {
-  storage.getStore()?.responseHeaders?.append(name, value)
+  getContext()?.responseHeaders?.append(name, value)
 }
 
 /**
@@ -90,7 +103,7 @@ export function appendResponseHeader(name: string, value: string): void {
  * Pairs naturally with `output: z.null()` (e.g. OIDC login/callback routes).
  */
 export function redirect(location: string, status: 301 | 302 | 303 | 307 | 308 = 302): null {
-  const store = storage.getStore()
+  const store = getContext()
   if (store) {
     store.responseHeaders?.set('location', location)
     store.redirectStatus = status
@@ -113,7 +126,7 @@ export interface ContextEnvelope {
 }
 
 export function captureContext(): ContextEnvelope {
-  const context = storage.getStore()
+  const context = getContext()
   return {
     tenantId: context?.tenantId ?? context?.identity?.tenantId ?? null,
     subject: context?.identity?.subject ?? null,
@@ -140,5 +153,5 @@ export function setRoleExpander(fn: (envelope: ContextEnvelope) => Identity): vo
  * `resolveIdentity` rebuilds them (normally from the roles, with the current role definitions).
  */
 export function runWithEnvelope<T>(envelope: ContextEnvelope, fn: () => T, resolveIdentity: (envelope: ContextEnvelope) => Identity | null = envelopeIdentity): T {
-  return storage.run({ requestId: envelope.requestId, tenantId: envelope.tenantId, identity: resolveIdentity(envelope) }, fn)
+  return runWithContext({ requestId: envelope.requestId, tenantId: envelope.tenantId, identity: resolveIdentity(envelope) }, fn)
 }

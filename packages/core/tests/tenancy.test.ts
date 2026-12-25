@@ -31,6 +31,7 @@ import {
   setFlag,
   signToken,
   suspendTenant,
+  transaction,
   activateTenant,
   updateTenant,
   verifyAuditChain,
@@ -145,6 +146,25 @@ describe.skipIf(!enabled)('audit log', () => {
     await expect(asTenant(tenantA, `update fellow_audit_log set actor = 'eve'`)).rejects.toThrow(/append-only/)
     await expect(asTenant(tenantA, 'delete from fellow_audit_log')).rejects.toThrow(/append-only/)
   })
+
+  test('is written from inside more transactions than the pool has connections, and none waits for another for ever', async () => {
+    const max = process.env.FELLOW_DB_POOL_MAX
+    await closeDb()
+    process.env.FELLOW_DB_POOL_MAX = '1'
+    resetEnv()
+    try {
+      // Two transactions that keep their connection, one inside the other, and the entry written apart from both.
+      const one = () => runAsTenant(tenantA, () => transaction(() => runAsTenant(tenantA, () => transaction(() => audit('notes.note.read', { actor: 'ana' })))))
+      const all = Promise.all(Array.from({ length: 5 }, one))
+      expect(await Promise.race([all.then(() => 'ended'), Bun.sleep(8000).then(() => 'waiting')])).toBe('ended')
+      expect((await runAsTenant(tenantA, () => listAudit())).filter((entry) => entry.action === 'notes.note.read')).toHaveLength(5)
+    } finally {
+      await closeDb()
+      if (max === undefined) delete process.env.FELLOW_DB_POOL_MAX
+      else process.env.FELLOW_DB_POOL_MAX = max
+      resetEnv()
+    }
+  }, 15_000)
 
   test('tampering that bypasses the trigger is detected by the chain', async () => {
     await runAsTenant(tenantB, () => audit('notes.note.create', { actor: 'bob' }))

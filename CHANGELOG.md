@@ -19,6 +19,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 
 ### Fixed
 
+- **Many transactions that write to the audit log at the same time do not stop the process.** `audit()` and `runAsTenant()` write apart from the transaction that calls them, on a second connection. As many of those transactions as the pool has connections (`FELLOW_DB_POOL_MAX`, 10) waited for each other for ever, and every request after them too. What runs apart from a transaction now has up to 4 connections of its own.
 - **A job that stops its worker every time is given up.** It was taken over again without end. It now goes to the dead state after its attempts and one more, with the reason.
 - **A job whose worker was lost waits its own timeout to be taken over,** and not the longest one among all jobs.
 - **The cache in memory lets go of what expired.** An entry only left when somebody read it again, and nobody reads the counter of a rate limit whose window ended. A process with 1,000 visitors per minute on such a route kept 340 MB after a day.

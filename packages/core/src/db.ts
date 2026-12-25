@@ -1,6 +1,6 @@
 import { SQL } from 'bun'
 import { getEnv, requireEnv } from './config'
-import { getContext, runWithContext } from './context'
+import { getContext, openTransactions, runWithContext } from './context'
 import { FellowError } from './errors'
 import { log } from './logger'
 import { instruments } from './telemetry'
@@ -58,19 +58,29 @@ function withQueryTimeout<T>(
   })
 }
 
-let pool: SQL | undefined
+/** The shared pool, and one for what runs inside a transaction and apart from it, by how many transactions are around it. */
+let pools: SQL[] = []
+const DEEPEST = 3
+const APART_MAX = 4
 
-/** Returns the shared connection pool, creating it on first use. Prefer `sql` and `transaction`. */
+/**
+ * Returns the shared connection pool, creating it on first use. Prefer `sql` and `transaction`.
+ *
+ * Inside a transaction it is another one, of at most four connections: `audit()` and `runAsTenant()` write apart from the
+ * transaction that calls them, which keeps its connection while it waits for them. From a single pool, as many
+ * transactions as it has connections would wait for each other for ever.
+ */
 export function getPool(): SQL {
-  pool ??= new SQL({ url: requireEnv('DATABASE_URL'), max: getEnv().FELLOW_DB_POOL_MAX })
-  return pool
+  const depth = Math.min(openTransactions(), DEEPEST)
+  const max = getEnv().FELLOW_DB_POOL_MAX
+  return (pools[depth] ??= new SQL({ url: requireEnv('DATABASE_URL'), ...(depth === 0 ? { max } : { max: Math.min(max, APART_MAX), idleTimeout: 30 }) }))
 }
 
-/** Closes the pool. `timeout` is how many seconds running queries have to finish (default: Bun's, 0). */
+/** Closes the connections. `timeout` is how many seconds running queries have to finish (default: Bun's, 0). */
 export async function closeDb(options?: { timeout?: number }): Promise<void> {
-  const current = pool
-  pool = undefined
-  await current?.close(options)
+  const open = pools
+  pools = []
+  await Promise.all(open.map((pool) => pool.close(options)))
 }
 
 async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> {

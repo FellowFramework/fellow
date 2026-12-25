@@ -117,6 +117,8 @@ async function spawnCapture(root: string, command: string[], env: Record<string,
 
 /** Connections each test process needs to work: one for a transaction, one outside it, one to listen, one spare. */
 const MIN_POOL = 4
+/** And one apart from the pool, for what a transaction has written outside it (`audit`). */
+const APART = 1
 const DEFAULT_POOL = 10
 
 /**
@@ -125,9 +127,9 @@ const DEFAULT_POOL = 10
  */
 export function parallelPlan(requested: number, freeConnections: number): { workers: number; pool: number } {
   // A tenth stays free for whoever else uses the server.
-  const usable = Math.max(MIN_POOL, Math.floor(freeConnections * 0.9))
-  const workers = Math.max(1, Math.min(requested, Math.floor(usable / MIN_POOL)))
-  return { workers, pool: Math.min(DEFAULT_POOL, Math.floor(usable / workers)) }
+  const usable = Math.max(MIN_POOL + APART, Math.floor(freeConnections * 0.9))
+  const workers = Math.max(1, Math.min(requested, Math.floor(usable / (MIN_POOL + APART))))
+  return { workers, pool: Math.min(DEFAULT_POOL, Math.floor(usable / workers) - APART) }
 }
 
 async function freeConnections(): Promise<number> {

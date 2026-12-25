@@ -704,13 +704,13 @@ describe('test orchestrator', () => {
 
   test('a parallel run shares out the connections PostgreSQL has free', () => {
     // 20 cores against a default server: 20 pools of 10 would ask for 200 of 97.
-    expect(parallelPlan(20, 97)).toEqual({ workers: 20, pool: 4 })
+    expect(parallelPlan(20, 97)).toEqual({ workers: 17, pool: 4 })
     expect(parallelPlan(4, 97)).toEqual({ workers: 4, pool: 10 })
-    expect(parallelPlan(20, 30)).toEqual({ workers: 6, pool: 4 })
+    expect(parallelPlan(20, 30)).toEqual({ workers: 5, pool: 4 })
     expect(parallelPlan(20, 0)).toEqual({ workers: 1, pool: 4 })
     for (const free of [10, 47, 97, 500]) for (const cores of [1, 8, 64]) {
       const { workers, pool } = parallelPlan(cores, free)
-      expect(workers * pool).toBeLessThanOrEqual(free)
+      expect(workers * (pool + 1)).toBeLessThanOrEqual(free)
     }
   })
 

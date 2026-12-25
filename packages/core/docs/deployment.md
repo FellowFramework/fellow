@@ -115,6 +115,7 @@ query waits for a free connection: with every connection busy, requests queue un
 
 Each process opens its pool (`FELLOW_DB_POOL_MAX`, default 10), one connection to listen for notifications (a worker
 always; a web process once a browser subscribes to a channel) and, with `FELLOW_CACHE=postgres`, up to 4 for the cache.
+What a transaction writes apart from itself, such as `audit()`, uses up to 4 more, closed after 30 seconds without use.
 Keep the sum over all processes below PostgreSQL's `max_connections` (default 100).
 
 ## Caching

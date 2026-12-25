@@ -70,7 +70,7 @@ Validated on first use. `fellow doctor` reports problems, in these variables and
 
 - `DATABASE_URL`: PostgreSQL URL. The role must not be SUPERUSER or BYPASSRLS.
 - `FELLOW_SECRET`: at least 32 characters; signs access tokens.
-- `FELLOW_DB_POOL_MAX`: pool size, default 10.
+- `FELLOW_DB_POOL_MAX`: pool size, default 10. The other connections of a process: `fellow docs deployment`, Connections.
 - `FELLOW_DB_QUERY_TIMEOUT_MS`: optional query timeout in milliseconds (default `0`, disabled). When set, timed-out
   queries are canceled with Bun 1.5's `query.cancel()` (without dropping the connection) and fail with HTTP 503
   `db.timeout`. Readiness checks (`dbHealth()`) default to a 3 000 ms timeout.
