@@ -44,7 +44,7 @@ A single `AGENTS.md` file loads unconditionally on every turn (`always_on`), dil
 | OpenAI Codex (and universal standard) | `AGENTS.md` | Permanent project instructions |
 | Gemini CLI / Antigravity | `GEMINI.md` | Permanent project instructions |
 
-Files stay deliberately short (under ~35 lines) following modern context-engineering rules: exact runtime/stack facts, operational commands, progressive disclosure pointers (`fellow intel --json`, `fellow context --pack --json`, `fellow docs`, `fellow mcp`, `.agents/`), and human approval boundaries — never repeating rules that `fellow check` enforces mechanically. When multiple assistants are selected, one canonical file holds the body and the others include it using each tool's native include syntax (`@AGENTS.md`, or `@[Project Instructions](CLAUDE.md)` in `GEMINI.md` when `AGENTS.md` is not generated).
+Files stay deliberately short (under ~35 lines) following modern context-engineering rules: exact runtime/stack facts, operational commands, progressive disclosure pointers (`fellow intel --json`, `fellow context --pack`, `fellow docs`, `fellow mcp`, `.agents/`), and human approval boundaries — never repeating rules that `fellow check` enforces mechanically. When multiple assistants are selected, one canonical file holds the body and the others include it using each tool's native include syntax (`@AGENTS.md`, or `@[Project Instructions](CLAUDE.md)` in `GEMINI.md` when `AGENTS.md` is not generated).
 
 ## Task plan
 

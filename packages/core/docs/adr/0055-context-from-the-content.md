@@ -31,7 +31,8 @@ The reasons were plain to see in the packs:
 4. **From each file, the places that have the words.** Three lines around each, the best places first. The first file takes at most
    10% of the tokens, and from the fifth on at most 5%. Around twenty files fit, instead of six.
 5. **Tests and documentation are named, and not shown.** The instructions of the project are left out.
-6. **One ranking for everything.** The list of `fellow context` (code first, then tests, then documentation), the pack and the first context of `fellow task:new` come from it.
+6. **One ranking for everything.** The list of `fellow context`, the pack and the first context of `fellow task:new` come from it. In the list the
+   code comes first; one result in ten is a test and one a section of documentation, and more only where there is little code on the subject.
 7. **What is counted is what is sent.** `usedTokens` counts names, line numbers and, with `--json`, the escapes. Without `--json` the same
    tokens carry more code, and the instructions of new projects ask for it that way.
 
@@ -48,8 +49,8 @@ move the result:
 | Search the words, read around each match | 39% | 21% | 35% |
 | **Pack from 1.0.0-beta.7** | **74%** | **53%** | **34%** |
 
-To show 74% of the files, the plain search needs about 42,000 tokens. The list of `fellow context`, without excerpts, went from 8% to 37% of the files
-in its first ten results (measured on the 85). The search takes a tenth of a second on applications of up to 380 routes, as before.
+To show 74% of the files, the plain search needs about 42,000 tokens. The list of `fellow context`, without excerpts, went from 8% to 41% of the files
+in its first ten results (measured on the 85). It would be 47% with no place for tests and documentation: that is what naming them costs. The search takes a tenth of a second on applications of up to 380 routes, as before.
 
 **It finds the files, and does not replace reading them.** In the exact lines it ties with the plain search: an agent still opens the
 files it will change. Whether a whole task costs less with it was not measured here: that takes real agents doing the same work with and

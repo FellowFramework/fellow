@@ -142,13 +142,13 @@ function bestOf(unit: Ranked, worth: Map<string, number>): SearchItem {
   return unit.items.reduce((best, item) => (value(item) > value(best) ? item : best))
 }
 
-/** The best results for a request: the code first, and then at most one in five from the tests and one in five from the documentation. */
+/** The best results for a request: the code first, and then one in ten from the tests and one in ten from the documentation. */
 export function search(items: SearchItem[], query: string, limit = 10): SearchResult[] {
   const { ranked, worth } = rank(items, query)
   const groups: [code: Ranked[], tests: Ranked[], docs: Ranked[]] = [[], [], []]
   for (const unit of ranked) groups[DOCS.has(unit.items[0]!.kind) ? 2 : unit.items[0]!.kind === 'test' ? 1 : 0].push(unit)
   const [code, tests, docs] = groups
-  const some = Math.ceil(limit / 5)
+  const some = Math.floor(limit / 10)
   // Where there is little code on the subject, the others take its place.
   const forDocs = Math.min(docs.length, Math.max(some, limit - code.length - Math.min(some, tests.length)))
   const forTests = Math.min(tests.length, Math.max(some, limit - code.length - forDocs))
