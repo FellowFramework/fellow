@@ -5,6 +5,7 @@ import { join, relative } from 'node:path'
 import { fileDigest, readApprovals, recordApproval, restoreDigest } from '../src/agent/approvals'
 import { hashContent } from '../src/agent/snapshot'
 import { hold } from '../src/backup-commands'
+import { placeOf, withoutPassword } from '../src/database-address'
 import { renderSheet, type OperationsSheet } from '../src/operations-sheet'
 
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -17,11 +18,11 @@ const OPERATIONS = `{ backup: { every: '24h', keep: '30d' }, alerts: { to: ['ops
 const appFile = (operations: string, boot = 'configureNotifications({ mail: memoryChannel() })') =>
   writeFileSync(join(app, 'app.ts'), `import { configureNotifications, defineApp, memoryChannel, smtpChannel } from '@fellowframework/core'\nvoid [configureNotifications, memoryChannel, smtpChannel]\nexport default defineApp({\n  operations: ${operations},\n  boot() {\n    ${boot}\n  },\n})\n`)
 
-function start(args: string[], env: Record<string, string | undefined> = {}) {
-  return Bun.spawn(['bun', '--no-env-file', bin, ...args, '--cwd', app], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, FELLOW_NO_LOG: '1', ...env } })
+function start(args: string[], env: Record<string, string | undefined> = {}, preload: string[] = []) {
+  return Bun.spawn(['bun', '--no-env-file', ...preload, bin, ...args, '--cwd', app], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, FELLOW_NO_LOG: '1', ...env } })
 }
-async function fellow(args: string[], env: Record<string, string | undefined> = {}) {
-  const child = start([...args, '--json'], env)
+async function fellow(args: string[], env: Record<string, string | undefined> = {}, preload: string[] = []) {
+  const child = start([...args, '--json'], env, preload)
   const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
   const exitCode = await child.exited
   return { exitCode, stderr, result: JSON.parse(stdout) as { ok: boolean; data: any; diagnostics: { id: string; severity: string; message: string; suggestion?: string; line?: number }[] } }
@@ -37,6 +38,7 @@ function pathWith(scripts: Record<string, string>, only = false): string {
 const NOWHERE = 'postgres://city:x@127.0.0.1:1/none'
 /** What a person does with `fellow approve backup.restore`. */
 const approveRestore = (file: string, database = NOWHERE) => recordApproval(app, { action: 'backup.restore', target: file, digest: restoreDigest(app, file, database)!, approvedBy: 'test', approvedAt: new Date().toISOString() })
+const approvalsOf = (file: string) => readApprovals(app).filter((approval) => approval.target === file).length
 const ids = (diagnostics: { id: string }[]) => diagnostics.map((diagnostic) => diagnostic.id).filter((id) => id.startsWith('FW-OPS'))
 
 beforeAll(() => {
@@ -205,10 +207,20 @@ test('the password goes to pg_dump in the environment, and in no argument', asyn
   expect(result.diagnostics[0]!.message).toMatch(/^pg_dump failed: p@ss\/word in the environment, and --format=custom .* postgres:\/\/copies@127\.0\.0\.1:1\/none$/)
 })
 
-test('restore creates the extensions that are missing, and touches neither the others nor the tables that are theirs', async () => {
+test.skipIf(!enabled)('restore creates the extensions that are missing, and touches neither the others nor the schemas and tables that are theirs', async () => {
+  const database = process.env.DATABASE_URL!
   const listing = {
     '; Archive created at 2027-03-13': 'own',
+    '6; 2615 8 SCHEMA - city maps city': 'home',
+    '88; 0 0 COMMENT - SCHEMA "city maps" city': 'home',
+    '7; 2615 9 SCHEMA - information_schema postgres': null,
+    '89; 0 0 ACL - SCHEMA information_schema postgres': null,
+    '5; 2615 2200 SCHEMA - public city': 'own',
+    '87; 0 0 ACL - SCHEMA public city': 'own',
+    '8; 2615 7 SCHEMA - city city': 'own',
     '2; 3079 10 EXTENSION - postgis ': 'extension',
+    '3; 3079 9 EXTENSION - pg_cron ': 'extension',
+    '4; 3079 6 EXTENSION - citext ': 'extension',
     '90; 0 0 COMMENT - EXTENSION postgis ': null,
     '14; 1259 11 TABLE public notes_drafts city': 'own',
     '15; 1259 12 SEQUENCE public notes_drafts_id_seq city': 'own',
@@ -224,19 +236,22 @@ test('restore creates the extensions that are missing, and touches neither the o
   const calls = join(app, 'by-hand.calls')
   writeFileSync(join(app, file), Object.keys(listing).join('\n'))
   const temporary = mkdtempSync(join(app, 'tmp-'))
+  // What pg_restore says of the three: one goes to a schema that is not there, one to a schema that is, and one to public.
+  const creation = `case "$*" in *--file=-*) printf 'CREATE EXTENSION IF NOT EXISTS %s;\\n' 'postgis WITH SCHEMA "city maps"' 'pg_cron WITH SCHEMA information_schema' 'citext WITH SCHEMA public'; exit;; esac`
   const restore = (list: string, end = '', theirs = ':') => {
     writeFileSync(calls, '')
-    approveRestore(file)
+    approveRestore(file, database)
     const PATH = pathWith({ pg_restore: `if [ "$1" = --list ]; then ${list}; fi
 if [ "$1" = --data-only ]; then cat "\${2#--use-list=}" > ${calls}.theirs; ${theirs}; exit; fi
+${creation}
 for argument; do case "$argument" in --use-list=*|--dbname) ;; --*) printf '%s ' "$argument";; esac; done >> ${calls}
 for argument; do case "$argument" in --use-list=*) echo; cat "\${argument#--use-list=}"; echo;; esac; done >> ${calls}
 ${end}` })
-    return fellow(['restore', file], { DATABASE_URL: NOWHERE, PATH, TMPDIR: temporary })
+    return fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH, TMPDIR: temporary })
   }
   const { exitCode, result } = await restore('exec cat "$2"')
   expect([exitCode, result.diagnostics]).toEqual([0, []])
-  expect(readFileSync(calls, 'utf8').trimEnd().split('\n')).toEqual(['--no-owner --single-transaction ', ...lines('extension'), '--clean --if-exists --no-owner --single-transaction ', ...lines('own')])
+  expect(readFileSync(calls, 'utf8').trimEnd().split('\n')).toEqual(['--no-owner --single-transaction ', ...lines('home'), ...lines('extension'), '--clean --if-exists --no-owner --single-transaction ', ...lines('own')])
   expect(readdirSync(temporary)).toEqual([])
 
   // Rows somebody added to a table of an extension are said, and only when there are some.
@@ -252,6 +267,7 @@ ${end}` })
   expect(refused.exitCode).toBe(1)
   expect(refused.result.diagnostics).toMatchObject([{ message: 'The restore failed, and no data was changed: ERROR: permission denied to create extension "postgis"', suggestion: expect.stringContaining('install the extensions') }])
   expect(readFileSync(calls, 'utf8')).not.toContain('--clean')
+  expect(approvalsOf(file)).toBe(1) // nothing was replaced, so it still serves
 
   const unreadable = await restore(`echo 'pg_restore: error: input file does not appear to be a valid archive' >&2; exit 1`)
   expect([unreadable.exitCode, unreadable.result.diagnostics[0]!.message]).toEqual([1, 'pg_restore cannot read the archive: pg_restore: error: input file does not appear to be a valid archive'])
@@ -266,38 +282,103 @@ test('a copy of the schema alone would leave the database without its rows, and 
   expect([exitCode, result.diagnostics[0]!.message]).toEqual([1, 'The copy has the tables without their rows: restoring it would empty the database.'])
   expect(existsSync(join(app, 'schema-only.ran'))).toBe(false)
   // One without tables has no rows to lose.
+  if (!enabled) return
   writeFileSync(join(app, file), '30; 1255 10 FUNCTION public fold(text) city')
-  approveRestore(file)
-  expect((await fellow(['restore', file], { DATABASE_URL: NOWHERE, PATH: pathWith({ pg_restore: '[ "$1" = --list ] && exec cat "$2"\nexit 0' }) })).exitCode).toBe(0)
+  approveRestore(file, process.env.DATABASE_URL)
+  expect((await fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: '[ "$1" = --list ] && exec cat "$2"\nexit 0' }) })).exitCode).toBe(0)
 })
 
-test('an approval to restore is for one copy, one database and one time', async () => {
+test('an address is shown whole, without its passwords, and only they may change after the approval', async () => {
+  const file = 'address.dump'
+  writeFileSync(join(app, file), 'archive')
+  const socket = (instance: string) => `postgres://city:x@localhost/records?host=/cloudsql/acme:region:${instance}`
+  expect(placeOf(socket('staging'))).toBe('"records" at localhost:5432?host=/cloudsql/acme:region:staging')
+  expect(placeOf('postgres://city:x@db.test:6432/records')).toBe('"records" at db.test:6432')
+  expect(placeOf('postgres://db.test/records?user=city&password=secret&sslpassword=secret&sslmode=require')).toBe('"records" at db.test:5432?user=city&password=***&sslpassword=***&sslmode=require')
+  expect(withoutPassword('postgres://city:secret@db.test/records?password=secret&options=-c%20role=city')).toBe('postgres://city@db.test/records?options=-c%20role=city')
+
+  const digest = (url: string) => restoreDigest(app, file, url)
+  expect(digest('postgres://city:y@localhost/records?host=/cloudsql/acme:region:staging')).toBe(digest(socket('staging')))
+  const all = [socket('staging'), socket('production'), 'postgres://city:x@localhost/records', 'postgres://other:x@localhost/records', 'postgres://city:x@localhost:6432/records', 'postgres://city:x@localhost/other']
+  expect(new Set(all.map(digest)).size).toBe(all.length)
+})
+
+test('a restore that nobody approved for this database is refused before anything is asked of it', async () => {
   const file = 'approved.dump'
   writeFileSync(join(app, file), '14; 1259 11 TABLE public notes_drafts city\n91; 0 11 TABLE DATA public notes_drafts city')
   const PATH = pathWith({ pg_restore: '[ "$1" = --list ] && exec cat "$2"\nexit 0' })
-  const restore = async (url: string) => {
-    const { exitCode, result } = await fellow(['restore', file], { DATABASE_URL: url, PATH })
-    return [exitCode, result.diagnostics[0]?.id ?? result.data.database]
+  const restore = async (url: string | undefined) => {
+    const { exitCode, result } = await fellow(['restore', file], { DATABASE_URL: url, FELLOW_BACKUP_DATABASE_URL: staging, PATH })
+    return [exitCode, result.diagnostics[0]!.id, result.diagnostics[0]!.message]
   }
   const staging = 'postgres://city:x@staging.test/records'
-  expect(await restore(NOWHERE)).toEqual([1, 'FW-APPROVAL-001'])
   // The credential of the copies never says where to write.
-  const nowhere = await fellow(['restore', file], { DATABASE_URL: undefined, FELLOW_BACKUP_DATABASE_URL: staging, PATH })
-  expect([nowhere.exitCode, nowhere.result.diagnostics[0]!.message]).toEqual([3, 'DATABASE_URL is not set.'])
+  expect(await restore(undefined)).toEqual([3, 'FW-BACKUP-001', 'DATABASE_URL is not set.'])
   approveRestore(file, staging)
-  // The address of the user and the password do not matter: the database does.
-  expect(await restore(NOWHERE)).toEqual([1, 'FW-APPROVAL-001'])
-  expect(await restore('postgres://other:y@staging.test:5432/records')).toEqual([0, '"records" at staging.test:5432'])
-  expect(await restore(staging)).toEqual([1, 'FW-APPROVAL-001'])
+  expect(await restore(NOWHERE)).toEqual([1, 'FW-APPROVAL-001', expect.any(String)])
   // Nor does it stay for a file that changed.
-  approveRestore(file, staging)
   appendFileSync(join(app, file), '\n')
-  expect(await restore(staging)).toEqual([1, 'FW-APPROVAL-001'])
   // It is asked for with the name of what will be replaced.
-  const asked = (await fellow(['restore', file], { DATABASE_URL: staging, PATH })).result.diagnostics[0]!
-  expect(asked.message).toStartWith(`Restoring "${file}" replaces the data of the database "records" at staging.test:5432 and needs a human approval`)
-  expect(asked.message + asked.suggestion).not.toContain('city:x')
+  expect(await restore(staging)).toEqual([1, 'FW-APPROVAL-001', `Restoring "${file}" replaces the data of the database "records" at staging.test:5432 and needs a human approval, which is for this copy, this database and one time.`])
+  // One that does not answer changes nothing, and keeps its approval.
+  approveRestore(file, NOWHERE)
+  expect(await restore(NOWHERE)).toEqual([3, 'FW-BACKUP-001', expect.stringContaining('The database "none" at 127.0.0.1:1 did not answer: ')])
+  expect(approvalsOf(file)).toBe(1)
 })
+
+test.skipIf(!enabled)('an approval to restore serves one time, whatever happens to whoever uses it', async () => {
+  const database = process.env.DATABASE_URL!
+  const file = 'one-time.dump'
+  const replaced = join(app, 'one-time.replaced')
+  writeFileSync(join(app, file), '14; 1259 11 TABLE public notes_drafts city\n91; 0 11 TABLE DATA public notes_drafts city')
+  const restore = (then: string, before = ':') => start(['restore', file, '--json'], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: `if [ "$1" = --list ]; then ${before}; exec cat "$2"; fi\n${then}` }) })
+  const said = async (child: ReturnType<typeof start>) => (JSON.parse(await new Response(child.stdout).text()) as { diagnostics: { message: string }[] }).diagnostics[0]?.message
+  const times = () => (existsSync(replaced) ? readFileSync(replaced, 'utf8').length : 0)
+
+  // Killed when the database was already replaced.
+  approveRestore(file, database)
+  await restore(`printf 1 >> ${replaced}; kill -9 $PPID`).exited
+  expect([times(), approvalsOf(file)]).toEqual([1, 0])
+
+  // One that began before the approval was used finds that it was.
+  approveRestore(file, database)
+  const began = join(app, 'one-time.began')
+  const slow = restore(`printf 1 >> ${replaced}`, `touch ${began}; sleep 2`)
+  while (!existsSync(began)) await Bun.sleep(20)
+  expect(await restore(`printf 1 >> ${replaced}`).exited).toBe(0)
+  expect(await said(slow)).toContain('needs a human approval')
+  expect([times(), approvalsOf(file)]).toEqual([2, 0])
+
+  // One that has its own approval does not run beside another.
+  approveRestore(file, database)
+  const running = restore(`printf 1 >> ${replaced}; sleep 3`)
+  while (times() < 3) await Bun.sleep(20)
+  approveRestore(file, database)
+  expect(await said(restore(`printf 1 >> ${replaced}`))).toStartWith('Another `fellow restore` is replacing the data of the database ')
+  expect([await running.exited, times(), approvalsOf(file)]).toEqual([0, 3, 1])
+
+  // An error undoes the transaction, and the approval stays. A tool that was killed says nothing of it.
+  approveRestore(file, database)
+  expect(await said(restore("echo 'ERROR: must be owner of table notes_drafts' >&2; exit 1"))).toStartWith('The restore failed, and no data was changed: ')
+  expect(approvalsOf(file)).toBe(1)
+  expect(await said(restore("echo 'pg_restore: error: could not commit database transaction: server closed the connection' >&2; exit 1"))).toStartWith('The restore was interrupted, and may have replaced the data: ')
+  expect(approvalsOf(file)).toBe(0)
+  approveRestore(file, database)
+  expect(await said(restore('kill -9 $$'))).toStartWith('The restore was interrupted, and may have replaced the data: ')
+  expect(approvalsOf(file)).toBe(0)
+
+  // Where it cannot be taken out, it is not used. Root writes anywhere.
+  if (process.getuid!() === 0) return
+  approveRestore(file, database)
+  const approvals = join(app, '.fellow/approvals.json')
+  chmodSync(approvals, 0o444)
+  try {
+    expect(await said(restore(`printf 1 >> ${replaced}`))).toStartWith('The approval could not be taken out of .fellow/approvals.json')
+    expect(times()).toBe(3)
+  } finally {
+    chmodSync(approvals, 0o644)
+  }
+}, 30_000)
 
 test('approve says which database, and when it cannot record the answer it does not ask', async () => {
   const file = 'to-approve.dump'
@@ -353,7 +434,7 @@ test('the digest of a file read in pieces is the one of the whole file', () => {
   expect(fileDigest(app, 'missing.dump')).toBeNull()
 })
 
-test('client tools newer than the server restore too: psql does it, without the setting that server does not have', async () => {
+test.skipIf(!enabled)('client tools newer than the server restore too: psql does it, without the setting that server does not have', async () => {
   const file = 'newer-tools.dump'
   const [script, received] = [join(app, 'newer-tools.sql'), join(app, 'newer-tools.received')]
   writeFileSync(join(app, file), 'archive')
@@ -361,14 +442,15 @@ test('client tools newer than the server restore too: psql does it, without the 
   const [before, after] = ['BEGIN;\nSET lock_timeout = 0;\n', `SET row_security = off;\nCOPY public.notes_drafts (body) FROM stdin;\n${setting}ção\n${'draft\n'.repeat(50_000)}\\.\nCOMMIT;\n`]
   writeFileSync(script, `${before}${setting}${after}`)
   const pg_restore = `case "$*" in --list*) echo '14; 1259 11 TABLE public notes_drafts city'; echo '91; 0 11 TABLE DATA public notes_drafts city'; exit;; *--dbname*) echo 'pg_restore: error: could not execute query: ERREUR:  paramètre de configuration « transaction_timeout » non reconnu' >&2; exit 1;; esac`
+  const database = process.env.DATABASE_URL!
   const restore = (psql: string, write = `cat ${script}`) => {
-    approveRestore(file)
-    return fellow(['restore', file], { DATABASE_URL: 'postgres://city:secret@127.0.0.1:1/none', PATH: pathWith({ pg_restore: `${pg_restore}\n${write}`, psql }) })
+    approveRestore(file, database)
+    return fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: `${pg_restore}\n${write}`, psql }) })
   }
 
   const { exitCode, result } = await restore(`echo "$PGPASSWORD $*" > ${received}.how; cat > ${received}`)
   expect([exitCode, result.diagnostics]).toEqual([0, []])
-  expect(readFileSync(`${received}.how`, 'utf8')).toBe('secret --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --dbname postgres://city@127.0.0.1:1/none\n')
+  expect(readFileSync(`${received}.how`, 'utf8')).toBe(`${decodeURIComponent(new URL(database).password)} --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --dbname ${withoutPassword(database)}\n`)
   // Only the first: a row that says the same is data.
   expect(readFileSync(received, 'utf8') === `${before}${after}`).toBe(true)
   // It may come cut in two, and may not be there.
@@ -386,8 +468,8 @@ test('client tools newer than the server restore too: psql does it, without the 
   expect([half.exitCode, half.result.diagnostics[0]!.message]).toEqual([1, 'The restore failed, and no data was changed: pg_restore: error: could not read from input file: end of file'])
 
   // Without psql it says so, and does not wait for whoever goes on writing.
-  approveRestore(file)
-  const alone = await fellow(['restore', file], { DATABASE_URL: NOWHERE, PATH: pathWith({ pg_restore: `${pg_restore}\nwhile :; do echo draft; done` }, true) })
+  approveRestore(file, database)
+  const alone = await fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: `${pg_restore}\nwhile :; do echo draft; done` }, true) })
   expect([alone.exitCode, alone.result.diagnostics[0]!.suggestion]).toEqual([3, 'Install the PostgreSQL client tools (pg_dump, pg_restore, psql).'])
 }, 30_000)
 
@@ -421,10 +503,18 @@ test('a copy that failed leaves no file, and one that worked is for its owner on
   expect(statSync(join(directory, result.data.file)).mode & 0o777).toBe(0o600)
   // Nobody asked for this one to be deleted in time.
   expect(JSON.parse(readFileSync(join(directory, `${result.data.file}.json`), 'utf8'))).not.toHaveProperty('due')
+
+  // It has the data of every tenant: it does not stay either when what comes after pg_dump fails, here the manifest.
+  rmSync(directory, { recursive: true })
+  const unwritten = await fellow(['backup', '--schema-only', '--out', directory], { DATABASE_URL: NOWHERE, PATH: pathWith({ pg_dump: `for argument; do [ "$before" = --file ] && echo rows > "$argument" && mkdir "\${argument%.partial}.json"; before=$argument; done` }) })
+  expect([unwritten.exitCode, unwritten.result.diagnostics[0]!.message]).toEqual([1, expect.stringContaining('The copy could not be kept: ')])
+  expect(readdirSync(directory)).toEqual([expect.stringMatching(/\.dump\.json$/)]) // the directory that was in its place
 })
 
 describe.skipIf(!enabled)('with a database', () => {
   let sql: SQL
+  /** What the copies of this database say of who made them. */
+  let databaseId: string
   const out = join(app, 'backups')
   const rows = async (): Promise<{ file: string; bytes: number | null; verified: boolean; removed: boolean; finished: boolean; error: string | null }[]> => [
     ...(await sql`select file, bytes::int as bytes, verified_at is not null as verified, removed_at is not null as removed, finished_at is not null as finished, error from fellow_backups order by id`),
@@ -445,7 +535,7 @@ describe.skipIf(!enabled)('with a database', () => {
     const file = named(hoursAgo)
     mkdirSync(out, { recursive: true })
     writeFileSync(join(out, file), 'dump')
-    writeFileSync(join(out, `${file}.json`), JSON.stringify({ file, bytes: 4, sha256: 'abc', schemaOnly: false, due: true, ...manifest }))
+    writeFileSync(join(out, `${file}.json`), JSON.stringify({ file, bytes: 4, sha256: 'abc', schemaOnly: false, due: true, databaseId, ...manifest }))
     await insert(file, hoursAgo)
     return file
   }
@@ -453,6 +543,7 @@ describe.skipIf(!enabled)('with a database', () => {
 
   beforeAll(async () => {
     sql = new SQL(process.env.DATABASE_URL!, { max: 2 })
+    databaseId = (await sql`select system_identifier || '/' || (select oid from pg_database where datname = current_database()) as id from pg_control_system()`)[0].id
     await clean()
   })
   beforeEach(clean)
@@ -474,12 +565,21 @@ describe.skipIf(!enabled)('with a database', () => {
     appFile(OPERATIONS, "if (process.env.SMTP_URL) configureNotifications({ mail: smtpChannel({ url: process.env.SMTP_URL, from: 'a@x.test' }) })")
     expect((await fellow(['doctor'], production)).exitCode).not.toBe(0)
     expect(await checks()).toMatchObject({ backup: expect.stringContaining('fail: The newest verified copy'), alerts: 'fail: Alerts for ops@x.test would not be sent: the mail channel is not configured.' })
-    // An application whose worker does not look at them says so: a deploy may be about to start its first one.
+    // An application whose worker does not look at them says so: a deploy may be about to start its first one, for three hours.
     appFile(OPERATIONS)
     await sql`update fellow_workers set watched_at = null`
-    expect((await checks()).alerts).toBe('warn: No worker has looked at the conditions yet: nobody would be told.')
+    const installed = (hoursAgo: number) => sql`update fellow_migrations set applied_at = now() - make_interval(secs => ${hoursAgo * 3600}) where module = 'fellow' and name = '0012_operations'`
+    const [{ at }] = (await sql`select applied_at as at from fellow_migrations where module = 'fellow' and name = '0012_operations'`) as [{ at: Date }]
+    try {
+      await installed(2.9)
+      expect((await checks()).alerts).toBe('warn: No worker has looked at the conditions yet: nobody would be told.')
+      await installed(3.1)
+      expect((await checks()).alerts).toBe('fail: No worker has looked at the conditions yet: nobody would be told.')
+    } finally {
+      await sql`update fellow_migrations set applied_at = ${at} where module = 'fellow' and name = '0012_operations'`
+    }
     await watchedAt(4 * 3600)
-    await sql`insert into fellow_alerts (name, title, detail, action, pending) values ('queue:mail', 'Queue "mail" is waiting', '', '', '{}')`
+    await sql`insert into fellow_alerts (name, title, detail, action) values ('queue:mail', 'Queue "mail" is waiting', '', '')`
     expect((await checks()).alerts).toMatch(/^fail: No worker looks at the conditions since \S+ \S+ UTC: nobody would be told\. 1 open: Queue "mail" is waiting/)
     // Nobody copies the database of a developer.
     expect((await checks({ NODE_ENV: 'development' })).alerts).toStartWith('warn: 1 open')
@@ -505,6 +605,11 @@ describe.skipIf(!enabled)('with a database', () => {
     await insert('a.dump', 5)
     expect((await fellow(['work', '--once', '--queue', 'declared-ring'], { NODE_ENV: 'production' })).exitCode).toBe(0)
     expect((await fellow(['ops:sheet'])).result.data.seen.worker.watchedSeconds).toBeLessThan(20)
+    // Also with nothing declared: alerts declared later do not have to wait for a worker to look.
+    appFile('{}', '')
+    await sql`update fellow_workers set watched_at = null`
+    expect((await fellow(['work', '--once', '--queue', 'declared-ring'], { NODE_ENV: 'production' })).exitCode).toBe(0)
+    expect([...(await sql`select watched_at is not null as watched from fellow_workers`)]).toEqual([{ watched: true }])
   }, 30_000)
 
   test('the sheet counts as isolated only the tables that are', async () => {
@@ -547,6 +652,20 @@ describe.skipIf(!enabled)('with a database', () => {
     expect((await restore('')).exitCode).toBe(0)
     expect(readFileSync(calls, 'utf8')).toContain(other.host)
     expect(await checked('')).toBeUndefined()
+
+    // The same database with another role, which would own what is restored: only what creates tables minds.
+    if (!copies) return
+    rmSync(calls)
+    const entersAs = async (address: string) => {
+      const client = new SQL(address, { max: 1 })
+      const [{ role }] = (await client`select current_user as role`) as [{ role: string }]
+      await client.close()
+      return role
+    }
+    const another = await restore(process.env.FELLOW_BACKUP_DATABASE_URL!)
+    expect([another.exitCode, another.result.diagnostics[0]!.message]).toEqual([3, `DATABASE_DIRECT_URL enters with the role "${await entersAs(process.env.FELLOW_BACKUP_DATABASE_URL!)}", and DATABASE_URL with "${await entersAs(url)}": the tables would belong to the first, and the application could not read them.`])
+    expect([existsSync(calls), approvalsOf(file)]).toEqual([false, 1])
+    expect(await checked(process.env.FELLOW_BACKUP_DATABASE_URL!)).toBe('ok')
   }, 30_000)
 
   test('the lock is asked for again when its connection ends, also after another process had it', async () => {
@@ -581,6 +700,40 @@ describe.skipIf(!enabled)('with a database', () => {
     await after!.release()
   }, 30_000)
 
+  test('the lock is let go of when its connection stops answering', async () => {
+    let silent = false
+    const { port: target } = new URL(process.env.DATABASE_URL!)
+    const network = Bun.listen<{ up?: { write(data: Uint8Array): number; end(): void }; early: Uint8Array[] }>({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        open(down) {
+          down.data = { early: [] }
+          const { hostname } = new URL(process.env.DATABASE_URL!)
+          void Bun.connect({ hostname, port: Number(target || 5432), socket: { open: (up) => void ((down.data.up = up), down.data.early.forEach((data) => up.write(data))), data: (_, data) => void (silent || down.write(data)) } })
+        },
+        data: (down, data) => void (silent || (down.data.up ? down.data.up.write(data) : down.data.early.push(new Uint8Array(data)))),
+        close: (down) => down.data.up?.end(),
+      },
+    })
+    const through = new URL(process.env.DATABASE_URL!)
+    through.host = `127.0.0.1:${network.port}`
+    const direct = process.env.DATABASE_DIRECT_URL
+    process.env.DATABASE_DIRECT_URL = through.href
+    try {
+      const lock = (await hold(20))!
+      silent = true
+      await Bun.sleep(100) // it was asked for again, and has no answer
+      const started = performance.now()
+      await lock.release()
+      expect(performance.now() - started).toBeLessThan(8000)
+    } finally {
+      if (direct === undefined) delete process.env.DATABASE_DIRECT_URL
+      else process.env.DATABASE_DIRECT_URL = direct
+      network.stop(true)
+    }
+  }, 30_000)
+
   test('an SMTP server that never answers holds neither the queue nor the worker', async () => {
     let connections = 0
     const silent = Bun.listen({ hostname: '127.0.0.1', port: 0, socket: { open: () => void connections++, data() {} } })
@@ -595,7 +748,7 @@ describe.skipIf(!enabled)('with a database', () => {
         if (performance.now() - started > 10_000) throw new Error('The job waited for the mail server.')
         await Bun.sleep(50)
       }
-      expect((await sql`select pending, notified_at from fellow_alerts where name = 'backup'`)[0]).toEqual({ pending: ['ops@x.test'], notified_at: null })
+      expect((await sql`select told, notified_at from fellow_alerts where name = 'backup'`)[0]).toEqual({ told: [], notified_at: null })
       // It did look at the conditions, whatever became of the message.
       expect([...(await sql`select watched_at is not null as watched from fellow_workers`)]).toEqual([{ watched: true }])
     } finally {
@@ -635,7 +788,7 @@ describe.skipIf(!enabled)('with a database', () => {
       const file = join(out, result.data.file)
       expect(readdirSync(out).sort()).toEqual([result.data.file, `${result.data.file}.json`])
       expect(await rows()).toEqual([{ file: result.data.file, bytes: result.data.bytes, verified: true, removed: false, finished: true, error: null }])
-      expect(JSON.parse(readFileSync(`${file}.json`, 'utf8'))).toMatchObject({ file: result.data.file, sha256: result.data.sha256, schemaOnly: false, due: true })
+      expect(JSON.parse(readFileSync(`${file}.json`, 'utf8'))).toMatchObject({ file: result.data.file, sha256: result.data.sha256, schemaOnly: false, due: true, databaseId })
       expect((await fellow(['backup:verify', file])).exitCode).toBe(0)
 
       const again = await due()
@@ -716,15 +869,78 @@ describe.skipIf(!enabled)('with a database', () => {
 
     test('an old copy that cannot be deleted is said, and tried again', async () => {
       // A directory in its place: rm refuses it.
+      await leave(29 * 24)
       const old = await leave(31 * 24)
       rmSync(join(out, old))
       mkdirSync(join(out, old))
-      writeFileSync(join(out, `${old}.json`), JSON.stringify({ due: true, bytes: statSync(join(out, old)).size }))
+      writeFileSync(join(out, `${old}.json`), JSON.stringify({ due: true, databaseId, bytes: statSync(join(out, old)).size }))
       const { exitCode, result } = await due()
       expect(exitCode).toBe(1)
-      expect(result.data).toMatchObject({ due: true, removed: [], lost: [], kept: 2 })
+      expect(result.data).toMatchObject({ due: true, removed: [], lost: [], kept: 3 })
       expect(result.diagnostics.map((diagnostic) => diagnostic.message)).toEqual([`Older than 30d, and could not be deleted from ${out}: ${old}.`])
-      expect(await rows()).toMatchObject([{ file: old, removed: false }, { verified: true, removed: false }])
+      expect(await rows()).toMatchObject([{ removed: false }, { file: old, removed: false }, { verified: true, removed: false }])
+    }, 60_000)
+
+    test('a clock that is wrong deletes nothing: the copy is made with the date of the database, and it is said', async () => {
+      const files = [await leave(20 * 24), await leave(2 * 24)]
+      const shifted = join(app, 'shifted.ts')
+      writeFileSync(shifted, `const now = Date.now\nconst ahead = ${40 * 24 * 3_600_000}\nglobalThis.Date = class extends Date {\n  constructor(...given: []) {\n    super(...((given.length ? given : [now() + ahead]) as []))\n  }\n  static override now = () => now() + ahead\n} as DateConstructor\n`)
+      const { exitCode, result } = await fellow(['backup', '--due', '--out', out], {}, ['--preload', shifted])
+      expect(exitCode).toBe(1)
+      expect(result.diagnostics).toMatchObject([{ id: 'FW-BACKUP-002', severity: 'error', message: expect.stringMatching(/^It is \S+ \S+ UTC on this machine and \S+ \S+ UTC in the database, so no copy was deleted/) }])
+      expect(result.data).toMatchObject({ due: true, removed: [], lost: [], kept: 3 })
+      expect(readdirSync(out).filter((name) => name.endsWith('.dump')).sort()).toEqual([...files, result.data.file].sort())
+      expect(Math.abs(Date.parse(result.data.file.slice(7, 17)) - Date.now())).toBeLessThan(2 * 24 * 3_600_000)
+      expect((await fellow(['backup', '--due', '--out', out], {}, ['--preload', shifted])).result.data.due).toBe(false)
+
+      // The clock of a machine that has both jumps for the two: every earlier copy is suddenly old.
+      await clean()
+      const old = [await leave(42 * 24), await leave(41 * 24)]
+      const jumped = await due()
+      expect([jumped.exitCode, jumped.result.data.removed, jumped.result.data.kept]).toEqual([1, [], 3])
+      expect(jumped.result.diagnostics).toMatchObject([{ id: 'FW-BACKUP-002', severity: 'error', message: expect.stringContaining('Every earlier copy is older than 30d, and none was deleted') }])
+      // A day later there is one that is not.
+      for (const name of [jumped.result.data.file, `${jumped.result.data.file}.json`]) rmSync(join(out, name))
+      await sql`delete from fellow_backups where file = ${jumped.result.data.file}`
+      await leave(25)
+      const next = await due()
+      expect([next.exitCode, next.result.data.removed, next.result.data.kept]).toEqual([0, old, 2])
+    }, 60_000)
+
+    test('the copies of another database are its own, also for one that was restored from them', async () => {
+      // The table came in the copy that was restored, and the directory is the one where the other goes on writing.
+      const other = { databaseId: '7000000000000000000/16384' }
+      const old = await leave(31 * 24, other)
+      const recent = await leave(1, other)
+      const elsewhere = named(5)
+      await insert(elsewhere, 5)
+      await sql`update fellow_backups set database_id = ${other.databaseId}`
+      // The copy that was restored, as its record was when it was being made.
+      await sql`update fellow_backups set verified_at = null, finished_at = null where file = ${recent}`
+      const own = [await leave(33 * 24), await leave(29 * 24)]
+
+      const { exitCode, result } = await due()
+      expect(result.diagnostics).toEqual([])
+      expect(exitCode).toBe(0)
+      expect(result.data).toMatchObject({ due: true, removed: [own[0]], lost: [], others: 2, kept: 2 })
+      expect(readdirSync(out)).toEqual(expect.arrayContaining([old, recent, `${old}.json`, `${recent}.json`]))
+      const leftAt = async () => [...(await sql`select removed_at from fellow_backups where database_id = ${other.databaseId} order by id`)]
+      const first = await leftAt()
+      const again = await due()
+      expect([again.exitCode, again.result.data.due, again.result.data.last.file, again.result.data.others]).toEqual([0, false, result.data.file, 2])
+      expect(await leftAt()).toEqual(first) // recorded once
+      expect((await rows()).map(({ file, removed }) => [file, removed])).toEqual([[old, true], [recent, true], [elsewhere, true], [own[0], true], [own[1], false], [result.data.file, false]])
+      expect([...(await sql`select 1 from fellow_alerts`)]).toEqual([])
+      const child = start(['backup', '--due', '--out', out])
+      expect(await new Response(child.stdout).text()).toContain('2 in the directory are copies of another database, and it is for that one, or a person, to delete them.')
+    }, 60_000)
+
+    test('a copy whose record goes away while it is made, as in a restore, is recorded again', async () => {
+      const verifying = `${Bun.which('pg_restore')} "$@"; code=$?\ncase "$*" in *--table=fellow_backups*) ${Bun.which('psql')} --quiet --no-psqlrc ${process.env.DATABASE_URL} -c 'delete from fellow_backups' >&2;; esac\nexit $code`
+      const { exitCode, result } = await due({ PATH: pathWith({ pg_restore: verifying }) })
+      expect([exitCode, result.diagnostics]).toEqual([0, []])
+      expect(await rows()).toEqual([{ file: result.data.file, bytes: result.data.bytes, verified: true, removed: false, finished: true, error: null }])
+      expect((await due()).result.data).toMatchObject({ due: false, last: { file: result.data.file } })
     }, 60_000)
 
     test('a copy that is no longer there stops counting, another is made at once, and people are told', async () => {
@@ -737,7 +953,7 @@ describe.skipIf(!enabled)('with a database', () => {
       expect(second.exitCode).toBe(1)
       expect(second.result.data).toMatchObject({ due: true, lost: [first.result.data.file], kept: 1 })
       expect(second.result.diagnostics).toMatchObject([{ id: 'FW-BACKUP-002', severity: 'error', message: expect.stringContaining(`A verified copy is no longer in ${out}`) }])
-      expect(await sql`select name, pending from fellow_alerts`).toEqual([{ name: 'backup:lost', pending: ['ops@x.test'] }])
+      expect([...(await sql`select name, told from fellow_alerts`)]).toEqual([{ name: 'backup:lost', told: [] }])
       const third = await due()
       expect([third.exitCode, third.result.data.due, third.result.data.lost]).toEqual([0, false, []]) // said once
 
@@ -751,6 +967,14 @@ describe.skipIf(!enabled)('with a database', () => {
       appendFileSync(join(out, second.result.data.file), 'x')
       const changed = await due()
       expect([changed.exitCode, changed.result.data.due, changed.result.data.lost]).toEqual([1, false, [second.result.data.file]])
+
+      // One that could not be told is told by the next call.
+      const missing = named(3)
+      await insert(missing, 3)
+      await sql`alter table fellow_alerts rename to fellow_alerts_away`
+      expect((await due()).exitCode).not.toBe(0)
+      await sql`alter table fellow_alerts_away rename to fellow_alerts`
+      expect((await due()).result.data.lost).toEqual([missing])
     }, 60_000)
 
     test('a disk that is full, or a directory that cannot be written, is a failure that is recorded', async () => {
@@ -785,7 +1009,7 @@ describe.skipIf(!enabled)('with a database', () => {
     test('what is restored belongs to the application, which goes on reading it', async () => {
       const copy = await due()
       const file = relative(app, join(out, copy.result.data.file))
-      await sql`insert into fellow_alerts (name, title, detail, action, pending) values ('after the copy', '', '', '', '{}')`
+      await sql`insert into fellow_alerts (name, title, detail, action) values ('after the copy', '', '', '')`
       expect((await fellow(['restore', file])).result.diagnostics.map((diagnostic) => diagnostic.id)).toEqual(['FW-APPROVAL-001'])
       approveRestore(file, process.env.DATABASE_URL)
       const { exitCode, result } = await fellow(['restore', file])
@@ -794,6 +1018,33 @@ describe.skipIf(!enabled)('with a database', () => {
       expect([...(await sql`select name from fellow_alerts`)]).toEqual([])
       expect([...(await sql`select distinct tableowner = current_user as own from pg_tables where schemaname = current_schema()`)]).toEqual([{ own: true }])
       expect([...(await sql`select count(*)::int as unforced from pg_class where relrowsecurity and not relforcerowsecurity and relnamespace = current_schema()::regnamespace`)]).toEqual([{ unforced: 0 }])
+    }, 60_000)
+
+    test('an extension in a schema of its own comes back, whether or not the schema is there', async () => {
+      await sql`create schema "text types"`
+      try {
+        await sql`create extension citext with schema "text types"`
+        await sql`comment on schema "text types" is 'where the extensions are'`
+        await sql`create table notes_words (id int primary key, word "text types".citext)`
+        await sql`insert into notes_words values (1, 'Casa')`
+        const file = relative(app, join(out, (await due()).result.data.file))
+        const restored = async () => {
+          approveRestore(file, process.env.DATABASE_URL)
+          const { result } = await fellow(['restore', file])
+          expect(result.diagnostics).toEqual([])
+          return [...(await sql`select word from notes_words`)]
+        }
+        // Over the one in use, where the application created both, and again when they are missing.
+        await sql`delete from notes_words`
+        expect(await restored()).toEqual([{ word: 'Casa' }])
+        await sql`drop table notes_words`
+        await sql`drop schema "text types" cascade`
+        expect(await restored()).toEqual([{ word: 'Casa' }])
+        expect((await sql`select obj_description('"text types"'::regnamespace) as said`)[0]).toEqual({ said: 'where the extensions are' })
+      } finally {
+        await sql`drop table if exists notes_words`
+        await sql`drop schema if exists "text types" cascade`
+      }
     }, 60_000)
 
     test('a copy that was cut short does not count', async () => {

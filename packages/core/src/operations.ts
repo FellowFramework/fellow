@@ -36,21 +36,24 @@ export interface BackupState {
 /** A daily cron that starts a second earlier than the day before must not skip a day. */
 const slack = (every: number) => Math.min(every / 20, 30 * 60_000)
 
+/** The day this database could first have a copy recorded, or a worker that looks at it: what never happened is late from then. */
+export async function operationsSince(): Promise<Date> {
+  const [installed] = (await getPool()`select applied_at as at from fellow_migrations where module = 'fellow' and name = '0012_operations'`) as { at: Date }[]
+  return installed?.at ?? new Date()
+}
+
 export async function backupState(operations: Operations): Promise<BackupState> {
   const pool = getPool()
-  // One made while a clock was ahead is a copy, and says nothing about when the next is due.
-  const soon = new Date(Date.now() + 5 * 60_000)
+  // One made while the clock was ahead is a copy, and says nothing about when the next is due.
   const newest = (verified: boolean) => pool`
     select file, bytes::float8 as bytes, sha256, started_at as "startedAt", verified_at as "verifiedAt", error from fellow_backups
-    where not ${verified} or (verified_at is not null and removed_at is null and started_at < ${soon}) order by id desc limit 1` as unknown as Promise<BackupCopy[]>
+    where not ${verified} or (verified_at is not null and removed_at is null and started_at < now() + interval '5 minutes') order by id desc limit 1` as unknown as Promise<BackupCopy[]>
   const [[last], [attempt], [{ kept }]] = (await Promise.all([
     newest(true),
     newest(false),
     pool`select count(*)::int as kept from fellow_backups where verified_at is not null and removed_at is null`,
   ])) as [BackupCopy[], BackupCopy[], [{ kept: number }]]
-  // With no copy yet, the time counts from the day this database could have one.
-  const [installed] = last ? [] : ((await pool`select applied_at as at from fellow_migrations where module = 'fellow' and name = '0012_operations'`) as { at: Date }[])
-  const from = (last?.startedAt ?? installed?.at ?? new Date()).getTime()
+  const from = (last?.startedAt ?? (await operationsSince())).getTime()
   const every = durationMs(operations.backup!.every)
   const limit = operations.alerts?.when.backupOlderThan
   return {
@@ -128,41 +131,49 @@ async function conditions(operations: Operations): Promise<Alert[]> {
  * Opens an episode, or keeps the open one going. It is over when the condition was not seen for three hours, so a queue
  * that goes in and out of its limit, or `fellow work --once` called by an hourly cron, does not send one e-mail each time.
  */
-export async function openAlert(alert: Alert, to: readonly string[]): Promise<void> {
+export async function openAlert(alert: Alert): Promise<void> {
   await getPool()`
-    insert into fellow_alerts as kept (name, title, detail, action, pending) values (${alert.name}, ${alert.title}, ${alert.detail}, ${alert.action}, ${[...to]}::text[])
+    insert into fellow_alerts as kept (name, title, detail, action) values (${alert.name}, ${alert.title}, ${alert.detail}, ${alert.action})
     on conflict (name) do update set
       title = excluded.title, detail = excluded.detail, action = excluded.action, seen_at = now(),
       started_at = case when kept.seen_at < now() - interval '3 hours' then now() else kept.started_at end,
-      pending = case when kept.seen_at < now() - interval '3 hours' then excluded.pending else kept.pending end,
+      told = case when kept.seen_at < now() - interval '3 hours' then '{}' else kept.told end,
       attempts = case when kept.seen_at < now() - interval '3 hours' then 0 else kept.attempts end,
       next_attempt_at = case when kept.seen_at < now() - interval '3 hours' then now() else kept.next_attempt_at end`
 }
 
-/** An SMTP server that accepts the connection and never answers holds a message for this long, and nothing else. */
+/** The worker goes on after this long: an SMTP server may take minutes to accept a message, or never answer. */
 const SENDING = 30_000
-/** The messages this process has on their way, by episode and address: a server may take minutes to accept one. */
-const sending = new Set<string>()
+/** While a message has no answer nobody sends it again, for this many minutes: longer than the channel itself waits. */
+const UNANSWERED = 15
 /** The attempts of the first day. After it, an address that is refused is tried once a day. */
 const FIRST_DAY = 28
 
 /**
- * Sends what is open and not yet told. A process takes an episode by moving its next attempt ahead, in one short update:
- * with several workers one of them sends it, and if that one dies, or the mail server is down, another tries again, later
- * each time. An address leaves the list when the channel took its message.
+ * Sends what is open to who was not told: the addresses app.ts declares now, so one that was wrong is corrected there. A
+ * process takes an episode by moving its next attempt ahead, in one short update: with several workers one of them sends
+ * it, and if that one dies another tries again. A refusal is tried again sooner, and later each time. An episode that is
+ * over goes on only while nobody at all was told.
  */
-async function sendAlerts(application: string): Promise<void> {
+async function sendAlerts(application: string, to: string[], wait: number): Promise<void> {
   const taken = (await getPool()`
-    update fellow_alerts set attempts = attempts + 1,
-      next_attempt_at = now() + case when attempts < ${FIRST_DAY} then make_interval(mins => least(60, power(2, least(attempts, 6) + 1))::int) else interval '1 day' end
-    where name in (select name from fellow_alerts where cardinality(pending) > 0 and next_attempt_at <= now() order by started_at limit 20 for update skip locked)
-    returning name, title, detail, action, started_at, seen_at, pending`) as (Alert & { started_at: Date; seen_at: Date; pending: string[] })[]
+    update fellow_alerts as kept set attempts = attempts + 1, next_attempt_at = now() + greatest(due.pause, make_interval(mins => ${UNANSWERED}))
+    from (
+      select name, case when attempts < ${FIRST_DAY} then make_interval(mins => least(60, power(2, least(attempts, 6) + 1))::int) else interval '1 day' end as pause
+      from fellow_alerts
+      where next_attempt_at <= now() and not told @> ${to}::text[] and (told = '{}' or seen_at > now() - interval '3 hours')
+      order by started_at limit 20 for update skip locked
+    ) as due
+    where kept.name = due.name
+    returning kept.name, title, detail, action, started_at, seen_at, told, extract(epoch from due.pause)::int as pause`) as (Alert & { started_at: Date; seen_at: Date; told: string[]; pause: number })[]
   await Promise.all(
-    taken.map(async ({ name, title, detail, action, started_at, seen_at, pending }) => {
+    taken.map(async ({ name, title, detail, action, started_at, seen_at, told, pause }) => {
       // The log has it too, for whoever watches the logs, and when there is no way to send.
       log.error('operations.alert', { alert: name, title, detail, action, since: started_at.toISOString() })
+      const again = () => getPool()`update fellow_alerts set next_attempt_at = now() + make_interval(secs => ${pause}) where name = ${name}`
       if (!channelConfigured('mail')) {
         log.warn('operations.alert_not_sent', { alert: name, reason: 'The mail channel is not configured.', hint: 'Set it with configureNotifications({ mail: smtpChannel(...) }) in the boot of app.ts.' })
+        await again()
         return
       }
       const message = {
@@ -170,20 +181,17 @@ async function sendAlerts(application: string): Promise<void> {
         text: [detail, `First seen: ${when(started_at)}. Last seen: ${when(seen_at)}.`, action, `Sent once by \`fellow work\` of ${application}, for what \`operations.alerts\` declares in app.ts.`].join('\n\n'),
       }
       const alert = { name: 'fellow.operations.alert', payload: z.object({ subject: z.string(), text: z.string() }), channels: { mail: (mail: { subject: string; text: string }) => mail } }
-      await Promise.all(
-        pending.map(async (address) => {
-          const own = `${name} ${address}`
-          if (sending.has(own)) return
-          sending.add(own)
-          // Nobody waits longer than SENDING for it, and it counts whenever it is accepted.
-          const told = notify({ subject: address, email: address }, alert, message)
-            .then(([result]) => result!.ok && getPool()`update fellow_alerts set pending = array_remove(pending, ${address}), notified_at = now() where name = ${name}`)
-            .catch((cause) => log.warn('operations.alert_not_recorded', { alert: name, error: cause }))
-            .finally(() => sending.delete(own))
-          let timer: Timer | undefined
-          await Promise.race([told, new Promise((resolve) => (timer = setTimeout(resolve, SENDING)))]).finally(() => clearTimeout(timer))
-        }),
-      )
+      const send = async (address: string) => {
+        const [result] = await notify({ subject: address, email: address }, alert, message)
+        if (result!.ok) await getPool()`update fellow_alerts set told = array_append(told, ${address}), notified_at = now() where name = ${name}`
+        return result!.ok
+      }
+      // It counts whenever it is accepted, whoever waits for it.
+      const answered = Promise.all(to.filter((address) => !told.includes(address)).map(send))
+        .then((accepted) => (accepted.includes(false) ? again() : undefined))
+        .catch((cause) => log.warn('operations.alert_not_recorded', { alert: name, error: cause }))
+      let timer: Timer | undefined
+      await Promise.race([answered, new Promise((resolve) => (timer = setTimeout(resolve, wait)))]).finally(() => clearTimeout(timer))
     }),
   )
 }
@@ -191,21 +199,25 @@ async function sendAlerts(application: string): Promise<void> {
 let saidOff = false
 
 /**
- * What `fellow work` does every minute with `operations.alerts`, and that `worker` did it. It never throws. Outside
- * production it looks at nothing: nobody copies the database of a developer, whose `.env` may have the real mail server.
+ * What `fellow work` does every minute with `operations.alerts`, and that `worker` did it, also when nothing is declared:
+ * alerts declared later have who looks. It never throws. Outside production it looks at nothing: nobody copies the
+ * database of a developer, whose `.env` may have the real mail server. With `last`, nobody comes after it in this process:
+ * it waits for the answer of the mail server.
  */
-export async function watchOperations(application: string, worker?: string): Promise<void> {
+export async function watchOperations(application: string, worker?: string, { last = false } = {}): Promise<void> {
   const operations = getApp().operations
-  if (!operations?.alerts) return
   if (!isProduction()) {
-    if (!saidOff) log.info('operations.alerts_off', { reason: 'NODE_ENV is not "production".' })
-    saidOff = true
+    if (operations?.alerts && !saidOff) {
+      log.info('operations.alerts_off', { reason: 'NODE_ENV is not "production".' })
+      saidOff = true
+    }
     return
   }
   try {
-    for (const alert of await conditions(operations)) await openAlert(alert, operations.alerts.to)
+    if (operations?.alerts) for (const alert of await conditions(operations)) await openAlert(alert)
     if (worker) await getPool()`update fellow_workers set watched_at = now() where id = ${worker}`
-    await sendAlerts(application)
+    if (!operations?.alerts) return
+    await sendAlerts(application, [...new Set(operations.alerts.to)], last ? UNANSWERED * 60_000 : SENDING)
     await getPool()`delete from fellow_requests where minute < now() - interval '1 day'`
   } catch (cause) {
     log.error('operations.watch_failed', { error: cause })
@@ -307,15 +319,11 @@ export async function spend(budget: QuotaDefinition, tenantId: string, amount: n
   const tenant = (await getTenant(tenantId).catch(() => null))?.slug ?? tenantId
   const usd = (micro: number) => `US$ ${(micro / 1_000_000).toFixed(2)}`
   log.warn('ai.budget_reached', { tenant, period, spent: usd(total), ceiling: usd(limit) })
-  const alerts = getApp().operations?.alerts
-  if (!alerts) return
-  await openAlert(
-    {
-      name: `budget:${tenantId}:${period}`,
-      title: `Tenant "${tenant}" reached its AI ceiling`,
-      detail: `Its AI runs cost ${usd(total)} in ${period} (ceiling: ${usd(limit)}). New ones are refused with 429 until the month ends (UTC).`,
-      action: 'Raise `operations.budget.ai` in app.ts for every tenant, or the limit `ai.cost.microusd` of this one.',
-    },
-    alerts.to,
-  )
+  if (!getApp().operations?.alerts) return
+  await openAlert({
+    name: `budget:${tenantId}:${period}`,
+    title: `Tenant "${tenant}" reached its AI ceiling`,
+    detail: `Its AI runs cost ${usd(total)} in ${period} (ceiling: ${usd(limit)}). New ones are refused with 429 until the month ends (UTC).`,
+    action: 'Raise `operations.budget.ai` in app.ts for every tenant, or the limit `ai.cost.microusd` of this one.',
+  })
 }

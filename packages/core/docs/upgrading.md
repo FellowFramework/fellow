@@ -36,7 +36,8 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
 Nothing to change in the code.
 
 - **To have copies, alerts or a ceiling on AI,** declare `operations` in `app.ts` (`fellow docs operations`, "Operations in
-  app.ts"). Without it nothing changes.
+  app.ts"). Without it nothing changes. For `alerts`, have a worker of this version in production: `fellow doctor` fails when
+  none has looked at their conditions three hours after `fellow migrate`.
 - **A cron that already calls `fellow backup`** can call `fellow backup --due`, which verifies each copy and deletes the old ones.
   It starts its own count: what was made before is neither counted nor deleted.
 - **`fellow restore` writes in the database of `DATABASE_URL`, with the role in it,** which has to be the one that runs
@@ -45,7 +46,8 @@ Nothing to change in the code.
   gives them back.
 - **Approve a restore again.** The approval is now for one copy, one database and one time, and the ones given before do not
   count.
-- **`DATABASE_DIRECT_URL` has to lead to the database of `DATABASE_URL`.** `fellow doctor` now fails when it does not.
+- **`DATABASE_DIRECT_URL` has to lead to the database of `DATABASE_URL`.** `fellow doctor` now fails when it does not, and
+  `fellow restore` also refuses one that enters with another role.
 - **An image that runs `fellow approve` or destructive migrations** needs `.fellow/`, which its user may write in: the
   `Dockerfile` in `fellow docs deployment` has the two lines.
 - **`fellow_workers` keeps the worker that stopped,** until another one starts. A query of yours that counts live workers

@@ -207,8 +207,8 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       for (let attempt = 0; attempt < 7; attempt++) {
         await watchOperations('records')
         await watchOperations('records') // not before its time
-        const [row] = (await getPool()`select pending, extract(epoch from next_attempt_at - now())::float8 as wait from fellow_alerts`) as { pending: string[]; wait: number }[]
-        expect(row!.pending).toEqual(['b@x.test'])
+        const [row] = (await getPool()`select told, extract(epoch from next_attempt_at - now())::float8 as wait from fellow_alerts`) as { told: string[]; wait: number }[]
+        expect(row!.told).toEqual(['a@x.test'])
         waits.push(Math.round(row!.wait / 60))
         await getPool()`update fellow_alerts set next_attempt_at = now()`
       }
@@ -238,26 +238,58 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       await copy(27)
       const real = globalThis.setTimeout
       const timers = spyOn(globalThis, 'setTimeout').mockImplementation(((work: () => void, ms: number) => real(work, ms === 30_000 ? 5 : ms)) as typeof setTimeout)
-      const row = async () => (await getPool()`select pending, notified_at is not null as told from fellow_alerts`)[0]
+      const row = async () => (await getPool()`select told, notified_at is not null as notified, round(extract(epoch from next_attempt_at - now()) / 60)::int as wait from fellow_alerts`)[0]
       try {
+        // Nobody tries again while it has no answer, whichever process asks.
         await watchOperations('records')
-        await getPool()`update fellow_alerts set next_attempt_at = now()`
-        await watchOperations('records') // it is still on its way
-        expect(await row()).toEqual({ pending: ['ops@x.test'], told: false })
+        await watchOperations('records')
+        expect(await row()).toEqual({ told: [], notified: false, wait: 15 })
         expect(sent).toHaveLength(1)
         accepted[0]!()
-        while (!(await row()).told) await Bun.sleep(5)
-        expect(await row()).toEqual({ pending: [], told: true })
-
-        // The next episode is another message.
-        await getPool()`update fellow_alerts set seen_at = now() - interval '4 hours'`
+        while (!(await row()).notified) await Bun.sleep(5)
+        await getPool()`update fellow_alerts set next_attempt_at = now()`
         await watchOperations('records')
-        expect(sent).toHaveLength(2)
+        expect(await row()).toMatchObject({ told: ['ops@x.test'], notified: true })
+        expect(sent).toHaveLength(1)
+
+        // The next episode is another message. `fellow work --once` has nobody after it, and waits for the answer.
+        await getPool()`update fellow_alerts set seen_at = now() - interval '4 hours'`
+        const once = watchOperations('records', 'once', { last: true })
+        while (sent.length < 2) await Bun.sleep(5)
+        await Bun.sleep(50)
+        expect(await row()).toMatchObject({ told: [] })
         accepted[1]!()
-        while ((await row()).pending.length > 0) await Bun.sleep(5)
+        await once
+        expect(await row()).toMatchObject({ told: ['ops@x.test'] })
       } finally {
         timers.mockRestore()
       }
+    })
+
+    test('who is told is who app.ts names now, of what is not over', async () => {
+      configureNotifications({
+        mail: {
+          send: async (delivery) => {
+            if (delivery.recipient.email === 'wrong@x.test') throw new Error('550 no such user')
+            sent.push(delivery)
+          },
+        },
+      })
+      registerApp({ operations: alerts({ backupOlderThan: '26h' }, ['wrong@x.test']) })
+      await copy(27)
+      await watchOperations('records')
+      const tomorrow = async (to: string[], seen = 'now()') => {
+        registerApp({ operations: alerts({ errorRate: 0.5 }, to) })
+        await getPool().unsafe(`update fellow_alerts set next_attempt_at = now(), seen_at = ${seen}`)
+        await watchOperations('records')
+        return messages().map((message) => message.to)
+      }
+      // The address is corrected after the condition ended: nobody had been told.
+      expect(await tomorrow(['ops@x.test'], "now() - interval '4 hours'")).toEqual(['ops@x.test'])
+      // Another one is added: it gets what is open, and not what is over.
+      expect(await tomorrow(['ops@x.test', 'late@x.test'], "now() - interval '4 hours'")).toEqual(['ops@x.test'])
+      expect(await tomorrow(['ops@x.test', 'late@x.test'])).toEqual(['ops@x.test', 'late@x.test'])
+      expect(await tomorrow(['late@x.test'])).toEqual(['ops@x.test', 'late@x.test'])
     })
 
     test('that somebody looks at the conditions is recorded, and stays when the worker is another', async () => {
@@ -268,6 +300,12 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       try {
         while ((await getPool()`select 1 from fellow_workers where id = ${first.id}`).length === 0) await Bun.sleep(20)
         expect(await seconds()).toBeNull()
+        // Also with nothing declared: alerts declared later find who looks.
+        registerApp({})
+        await watchOperations('records', first.id)
+        expect(await seconds()).toBeLessThan(5)
+        expect(lines.filter((line) => line.includes('operations.watch_failed'))).toEqual([])
+        await getPool()`update fellow_workers set watched_at = null`
         registerApp({ operations: alerts({ backupOlderThan: '26h' }) })
         await copy(27)
         // It counts when the conditions were looked at, whether or not the message could leave.
@@ -312,6 +350,7 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       expect(lines.some((line) => line.includes('operations.alert_not_sent'))).toBe(true)
       expect(lines.some((line) => line.includes('notification.failed'))).toBe(false)
       expect((await operationsState(alerts({}))).alerts[0]!.notifiedAt).toBeNull()
+      expect([...(await getPool()`select round(extract(epoch from next_attempt_at - now()) / 60)::int as wait from fellow_alerts`)]).toEqual([{ wait: 2 }])
       configureNotifications({ mail: { send: async (delivery) => void sent.push(delivery) } })
       await getPool()`update fellow_alerts set next_attempt_at = now()`
       await watchOperations('records')
@@ -424,7 +463,7 @@ describe.skipIf(!enabled)('operations that are declared', () => {
     })
 
     test('episodes that ended long ago are deleted with the other records', async () => {
-      await getPool()`insert into fellow_alerts (name, title, detail, action, pending, seen_at) values ('old', '', '', '', '{}', now() - interval '33 days'), ('month', '', '', '', '{}', now() - interval '31 days')`
+      await getPool()`insert into fellow_alerts (name, title, detail, action, seen_at) values ('old', '', '', '', now() - interval '33 days'), ('month', '', '', '', now() - interval '31 days')`
       const results = await applyRetention([], { operationsDays: 7, tenantIds: [] })
       expect(results.find((result) => result.table === 'fellow_alerts')).toMatchObject({ days: 32, rows: 1 })
       expect(await getPool()`select name from fellow_alerts`).toEqual([{ name: 'month' }])
@@ -487,8 +526,8 @@ describe.skipIf(!enabled)('operations that are declared', () => {
     registerApp({ operations: { ...alerts({ queueWaiting: '15m' }), budget: { ai: { perTenantMonthlyUsd: 200 } } } })
     const [one, two] = [crypto.randomUUID(), crypto.randomUUID()]
     await getPool()`
-      insert into fellow_alerts (name, title, detail, action, pending) select 'budget:' || id || ':' || to_char(now() at time zone 'utc', 'YYYY-MM'), 'Tenant ' || id, '', '', '{}'::text[] from unnest(${[one, two]}::uuid[]) as id
-      union all select 'queue:mail', 'Queue "mail" is waiting', '', '', '{}'`
+      insert into fellow_alerts (name, title, detail, action) select 'budget:' || id || ':' || to_char(now() at time zone 'utc', 'YYYY-MM'), 'Tenant ' || id, '', '' from unnest(${[one, two]}::uuid[]) as id
+      union all select 'queue:mail', 'Queue "mail" is waiting', '', ''`
     const shown = async (tenantId: string | null) => (await collectOpsSnapshot({ subject: 'ops', tenantId, permissions: ['fellow.ops.view'] })).operations!.state!.alerts.map((alert) => alert.title).sort()
     expect(await shown(one)).toEqual(['Queue "mail" is waiting', `Tenant ${one}`])
     expect(await shown(null)).toEqual(['Queue "mail" is waiting', ...[one, two].map((id) => `Tenant ${id}`).sort()])

@@ -10,11 +10,11 @@ Backup, alerts and cost are declared in `app.ts` and compared with what happens 
 ### Added
 
 - **`operations` in `defineApp`:** how often the database is copied and for how long the copies are kept, who is told when something stops, and how much AI may cost each tenant in a month. The boot refuses a declaration that cannot be followed.
-- **`fellow backup --due`** makes a copy when the declaration says it is time, reads it from beginning to end, checks that it is of this database and of now, records it, and deletes the ones it made that are past their time. The server's cron calls it as often as it likes.
+- **`fellow backup --due`** makes a copy when the declaration says it is time, reads it from beginning to end, checks that it is of this database and of now, records it, and deletes the ones it made that are past their time. The server's cron calls it as often as it likes. A clock that is wrong does not make it delete them, and a database restored from a copy leaves the ones of the original.
 - **Alerts by e-mail from `fellow work`,** in production: no recent verified copy, a job that waits too long, too many requests failing. One message per episode and address. A mail server that does not answer holds neither the queue nor the worker.
 - **A monthly ceiling on the cost of AI** by tenant, counted from what the providers report. Past it, new runs answer 429 before the provider is called.
 - **`fellow ops:sheet`** writes the operations sheet, in English or Brazilian Portuguese: what runs, what is copied, who is told, what is deleted and what is isolated, declared beside seen. The dashboard has the same comparison.
-- **`fellow doctor` fails in production** when the copy is late, when the alerts would reach nobody, or when no worker looks at their conditions. It also fails when `DATABASE_DIRECT_URL` leads to another database.
+- **`fellow doctor` fails in production** when the copy is late, when the alerts would reach nobody, or when no worker has looked at their conditions for three hours, counted from `fellow migrate` when none ever did. It also fails when `DATABASE_DIRECT_URL` leads to another database.
 - **FW-OPS-001, FW-OPS-002 and FW-OPS-003:** a declaration that cannot be followed, alerts that nothing sends, a backup whose credential nobody is told to set.
 - **`worker.silentSeconds` in `/__fellow/ready`:** how long ago a worker last gave a sign of life, for the monitor outside.
 
@@ -26,11 +26,11 @@ Backup, alerts and cost are declared in `app.ts` and compared with what happens 
 ### Fixed
 
 - **`fellow restore` writes in the database of `DATABASE_URL`, and in no other.** With `FELLOW_BACKUP_DATABASE_URL` set it wrote in that one: when that role may write, a rehearsal that changed only `DATABASE_URL` replaced the database in use. It names the database before it begins, in the approval and in its answer.
-- **An approval to restore is for one copy, one database and one time.** It stayed valid for whatever database the environment had later.
+- **An approval to restore is for one copy, one database and one time.** It stayed valid for whatever database the environment had later. It is used up before the first write, and comes back only when nothing changed.
 - **`fellow restore` refuses a copy of the schema alone,** which emptied the database and said that all was well. It also says which rows it left out, when somebody added some to a table of an extension.
 - **`fellow approve` takes a copy of any size.** It read the whole file into memory, and stopped at about 4 GB. Where it cannot write the approval, as in an image whose user does not own `.fellow/`, it says so before it asks.
 - **What `fellow backup` writes is readable only by its owner,** and a copy that fails leaves no file.
-- **`fellow restore` gives the tables back to the application.** They came back owned by the role of `FELLOW_BACKUP_DATABASE_URL`, and the application could not read them. It restores with the role of `DATABASE_URL`, and leaves the extensions that are installed, with their tables, as they are: dropping PostGIS or `vector` takes the administrator who installed it.
+- **`fellow restore` gives the tables back to the application.** They came back owned by the role of `FELLOW_BACKUP_DATABASE_URL`, and the application could not read them. It restores with the role of `DATABASE_URL`, refuses a `DATABASE_DIRECT_URL` with another one, and leaves the extensions that are installed, with their schemas and tables, as they are: dropping PostGIS or `vector` takes the administrator who installed it.
 - **`fellow restore` works with client tools newer than the server.** From 17 on, `pg_restore` begins with a setting that a server before 17 refuses, so a copy could be made and not put back.
 - **`fellow backup` and `fellow restore` no longer put the password of the database in the arguments** of `pg_dump` and `pg_restore`, which every user of the machine could read while they ran.
 

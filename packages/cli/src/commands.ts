@@ -3,7 +3,7 @@ import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { fileDigest, findApproval } from './agent/approvals'
 import { directProblem } from './database-address'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
@@ -104,6 +104,8 @@ async function operationsChecks(root: string): Promise<Check[]> {
     const problem = await bootProject(root).then(() => (channelConfigured('mail') ? null : 'the mail channel is not configured'), (cause: Error) => `the application did not boot here (${cause.message})`)
     // An episode is over after three hours without being seen: whoever looks less often than that tells it again each time.
     const { watchedSeconds } = state.worker
+    // One that never looked is late from the day it could: the first deploy asks before the first worker is there.
+    const unwatchedSeconds = watchedSeconds ?? (Date.now() - (await operationsSince()).getTime()) / 1000
     const watched = !isProduction() || (watchedSeconds !== null && watchedSeconds < 3 * 3600)
     const open = state.alerts.length > 0 ? `${state.alerts.length} open: ${state.alerts.map((alert) => `${alert.title} (last seen ${at(alert.seenAt)}${alert.notifiedAt ? '' : ', nobody was told yet'})`).join('; ')}.` : null
     checks.push(
@@ -112,7 +114,7 @@ async function operationsChecks(root: string): Promise<Check[]> {
         : !watched
           ? {
               name: 'alerts',
-              status: watchedSeconds === null ? 'warn' : 'fail',
+              status: unwatchedSeconds < 3 * 3600 ? 'warn' : 'fail',
               message: [watchedSeconds === null ? 'No worker has looked at the conditions yet: nobody would be told.' : `No worker looks at the conditions since ${at(new Date(Date.now() - watchedSeconds * 1000))}: nobody would be told.`, ...(open ? [open] : [])].join(' '),
               suggestion: 'Run `fellow work` with NODE_ENV=production and without --no-scheduler, or `fellow work --once` every hour.',
             }

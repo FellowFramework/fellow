@@ -17,8 +17,9 @@ whoever reads the code, person or agent, cannot see any of it.
 1. **`operations` in `defineApp` has three parts: `backup`, `alerts` and `budget`.** Each is optional, and nothing changes
    for an application that declares none.
 2. **What is declared is compared with what is seen.** The boot and `fellow check` refuse a declaration that cannot be
-   followed. `fellow doctor` fails when the copy is late, when the alerts would reach nobody or when nobody looks at their
-   conditions. The dashboard and `fellow ops:sheet` show both sides.
+   followed. `fellow doctor` fails when the copy is late, when the alerts would reach nobody or when nobody has looked at
+   their conditions for three hours. A database that just got these tables has three hours for its first worker: a deploy
+   may ask before it starts one. The dashboard and `fellow ops:sheet` show both sides.
 3. **Only production is judged.** Nobody copies the database of a developer, and an `.env` may have the real mail server:
    outside production `fellow work` sends nothing, and `fellow doctor` only warns.
 4. **Changing it is up to a person.** In a task of an agent, a change to `operations` asks for an approval, like the rest of
@@ -38,6 +39,11 @@ whoever reads the code, person or agent, cannot see any of it.
 - **The directory decides what is old, and not the table.** The application can write in the table, and a database that was
   restored has the one of another day. With the date in the name of the file and the manifest beside it, neither a defect of
   the application nor whoever took it over makes the cron delete a good copy.
+- **A copy belongs to the database that made it.** The manifest has the number PostgreSQL gives to each server and the one of
+  the database in it, or the address where the role may not read the first. A database restored from a copy has the table of
+  the original, and may have its directory: it deletes nothing of it, and does not say that its copies were lost.
+- **A clock alone never empties the directory.** The dates are by the clock of the database. When the machine does not agree
+  with it, or when every earlier copy would go at once, the copy is made, none is deleted, and the command fails and says why.
 - **A copy that was verified is never deleted because something failed after it.** The database may go away at that moment, which
   is when the copy is needed. The next call finds the file and records it.
 - **Each call looks for the copies it recorded.** One that is no longer there, or has another size, stops counting: another is
@@ -48,8 +54,9 @@ whoever reads the code, person or agent, cannot see any of it.
 
 - **The target is `DATABASE_URL`, and nothing else is taken in its place.** A rehearsal sets that variable by hand while `.env`
   still has the others, and replacing the database in use is the worst that can come of it. `DATABASE_DIRECT_URL` is for
-  the same database without the pooler, so it is used after both are asked which database they are.
-- **Who approves sees the name of the database,** and approves one copy, over that database, one time.
+  the same database without the pooler, so it is used after both are asked which database they are, and with which role.
+- **Who approves sees the name of the database,** and approves one copy, over that database, one time. The approval is used up
+  before the first write: a restore that was killed may have replaced everything, and a person looks before the next one.
 
 ### Alerts
 
@@ -59,8 +66,11 @@ whoever reads the code, person or agent, cannot see any of it.
 - **One e-mail per episode.** It is over after three hours without the condition. Whoever gets sixty messages an hour
   creates a filter for them.
 - **"Sent" is what the mail server accepted, address by address.** The others are tried again, at longer and longer waits, up
-  to one hour, and once a day after the first day. Sending never holds the queue: a mail server that does not answer is one
-  of the reasons for an alert.
+  to one hour, and once a day after the first day. One that has no answer yet waits for 15 minutes, or a slow server would
+  get the same message many times. Sending never holds the queue: a mail server that does not answer is one of the reasons
+  for an alert.
+- **Who is told is who `app.ts` names now.** The database keeps who was told, and not who should be: a wrong address is
+  corrected in the code, like the rest.
 - **Whoever looks at the conditions leaves a record of it.** A worker without `NODE_ENV=production`, or with `--no-scheduler`,
   looks at nothing. An alert that never comes and an alert that nobody would send are the same silence.
 - **The web process counts its answers in memory and adds them to a row per minute.** Counting in the database at each
@@ -94,6 +104,7 @@ whoever reads the code, person or agent, cannot see any of it.
 ## Honest limits
 
 - When the whole machine stops, nobody in it can tell. A monitor outside has to look at `/__fellow/ready`.
+- A server cloned from its disk, as with a snapshot, has the number of the original. Its copies need another directory.
 - A copy on the same disk does not survive the disk. Restoring one from time to time is still the only proof.
 - A provider that does not report the cost is not counted, and the log says so once. An interrupted stream is usually not
   reported either.

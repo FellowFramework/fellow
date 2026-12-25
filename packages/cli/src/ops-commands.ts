@@ -220,7 +220,7 @@ export const opsCommands: Command[] = [
           }
           await workedOnce(queues)
           // After the queue was emptied: a job that waited for this run is not a queue that nobody serves.
-          if (scheduler) await watchOperations(applicationName(context.root), 'once')
+          if (scheduler) await watchOperations(applicationName(context.root), 'once', { last: true })
           return { data: { queues, scheduled, retention, resumed, ...totals }, text: `Processed ${totals.processed} job(s): ${totals.completed} completed, ${totals.retried} retried, ${totals.dead} dead. Scheduled ${scheduled}${retention ? ' and the daily retention' : ''}, resumed ${resumed} workflow(s).` }
         }
         let lastMinute = -1

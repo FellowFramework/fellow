@@ -1,11 +1,11 @@
 import { SQL } from 'bun'
-import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { devNull, tmpdir } from 'node:os'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, dbHealth, getPool, type Diagnostic } from '@fellowframework/core'
 import { backupState, declaredOperations, durationMs, invalidOperations, loadProject, migrationStatus, openAlert, type Operations } from '@fellowframework/core/project'
-import { findApproval, restoreDigest, useUpApproval } from './agent/approvals'
-import { directProblem, placeOf } from './database-address'
+import { findApproval, recordApproval, restoreDigest, useUpApproval, type Approval } from './agent/approvals'
+import { databaseId, directProblem, placeOf } from './database-address'
 import { EXIT, UsageError, paint, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 async function sha256File(path: string): Promise<string> {
@@ -81,14 +81,18 @@ interface Manifest {
   schemaOnly: boolean
   /** `--due` made it, and deletes it in time. */
   due?: true
+  /** With `due`: the database that made it, and the only one that deletes it. */
+  databaseId?: string
   database: string
   migrations: number | null
   fellow: string
   createdAt: string
 }
 
+type Kind = Pick<Manifest, 'schemaOnly' | 'due' | 'databaseId'>
+
 /** Writes beside `path` what is known of the copy, which is still in `partial`: a copy with its own name has its manifest. */
-async function writeManifest(context: CommandContext, partial: string, path: string, kind: Pick<Manifest, 'schemaOnly' | 'due'>): Promise<Manifest> {
+async function writeManifest(context: CommandContext, partial: string, path: string, kind: Kind): Promise<Manifest> {
   const migrations = await loadProject(context.root).then(migrationStatus).then((states) => states.filter((s) => s.status === 'applied').length).catch(() => null)
   const manifest: Manifest = {
     file: basename(path),
@@ -117,23 +121,29 @@ function madeAt(name: string): Date | null {
 const minute = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 /**
- * One copy at a time, also when the cron calls again before a long one ends. The lock belongs to a connection of its own,
- * and leaves with the process, however it ends. It is asked for again every `pulse` milliseconds: a firewall or the server
- * closes a connection that says nothing for the hours a copy may take. If another process gets it in between, that one
- * discards the unfinished file of this one, which then fails.
+ * One copy at a time, also when the cron calls again before a long one ends, and with another `key` one restore. The lock
+ * belongs to a connection of its own, and leaves with the process, however it ends. It is asked for again every `pulse`
+ * milliseconds: a firewall or the server closes a connection that says nothing for the hours a copy may take. If another
+ * process gets it in between, that one discards the unfinished file of this one, which then fails.
  */
-export async function hold(pulse = 20_000): Promise<{ release(): Promise<void> } | null> {
-  const client = new SQL({ url: process.env.DATABASE_DIRECT_URL || process.env.DATABASE_URL!, max: 1, idleTimeout: 0, maxLifetime: 0 })
-  const take = async () => ((await client`select pg_try_advisory_lock(hashtext('fellow_backups')) as held`) as { held: boolean }[])[0]!.held
-  if (!(await take())) {
-    await client.close()
+export async function hold(pulse = 20_000, key = 'fellow_backups'): Promise<{ release(): Promise<void> } | null> {
+  const client = new SQL({ url: process.env.DATABASE_DIRECT_URL || process.env.DATABASE_URL!, max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 10 })
+  const take = async () => ((await client`select pg_try_advisory_lock(hashtext(${key})) as held`) as { held: boolean }[])[0]!.held
+  // With a limit: on a connection that went silent, the last question never has an answer.
+  const close = () => client.close({ timeout: 5 })
+  const held = await take().catch(async (cause) => {
+    await close()
+    throw cause
+  })
+  if (!held) {
+    await close()
     return null
   }
   const timer = setInterval(() => void take().catch(() => undefined), pulse)
   return {
     async release() {
       clearInterval(timer)
-      await client.close()
+      await close()
     },
   }
 }
@@ -160,6 +170,26 @@ function discard(...paths: string[]): boolean {
   }
 }
 
+/** Makes the copy `path` with its manifest, or leaves nothing of it. `check` says why one is not good. */
+async function writeCopy(context: CommandContext, path: string, kind: Kind, check?: (partial: string) => Promise<CommandResult | null>): Promise<Manifest | CommandResult> {
+  const partial = `${path}.partial`
+  let failure: CommandResult | null
+  try {
+    mkdirSync(dirname(path), { recursive: true })
+    beginFile(partial)
+    failure = (await dump(partial, kind.schemaOnly)) ?? (check ? await check(partial) : null)
+    if (!failure) {
+      const manifest = await writeManifest(context, partial, path, kind)
+      renameSync(partial, path)
+      return manifest
+    }
+  } catch (cause) {
+    failure = failed(`The copy could not be kept: ${(cause as Error).message}`, 'Look at the disk where the copies are written.')
+  }
+  discard(partial, `${path}.json`)
+  return failure
+}
+
 /** The manifest of a copy `--due` made, when both are in `out` as it left them. */
 function intact(out: string, name: string): Manifest | null {
   try {
@@ -173,27 +203,42 @@ function intact(out: string, name: string): Manifest | null {
 interface Kept {
   id: string
   name: string
-  madeAt: Date
+  /** How long ago it was made, in milliseconds. */
+  age: number
+}
+
+interface Compared {
+  /** The copies of this database that are in the directory. */
+  there: Kept[]
+  /** The ones that disappeared before their time. Whoever tells of them records that they left. */
+  lost: Omit<Kept, 'age'>[]
+  /** How many copies in the directory another database made with `--due`. */
+  others: number
 }
 
 /**
  * Compares the copies recorded with the directory, which is what counts: the application can write in the table, and a
- * restored database has the table of another day. Corrects the table, and returns the copies that are in `out` and the
- * names of the ones that disappeared. Whoever calls it holds the lock.
+ * restored database has the table of another day, or of the database it came from, whose copies are not its own. Corrects
+ * the table. Whoever calls it holds the lock.
  */
-async function compare(out: string, keep: number): Promise<{ there: Kept[]; lost: string[] }> {
+async function compare(out: string, keep: number, now: Date, self: string): Promise<Compared> {
   const rows = (await getPool()`
-    select id, file, bytes::float8 as bytes, started_at as "startedAt", verified_at is not null as verified, removed_at is not null as removed
-    from fellow_backups where verified_at is not null or finished_at is null order by id`) as { id: string; file: string; bytes: number | null; startedAt: Date; verified: boolean; removed: boolean }[]
+    select id, file, database_id as "databaseId", bytes::float8 as bytes, started_at as "startedAt", verified_at is not null as verified, removed_at is not null as removed
+    from fellow_backups where verified_at is not null or finished_at is null order by id`) as { id: string; file: string; databaseId: string | null; bytes: number | null; startedAt: Date; verified: boolean; removed: boolean }[]
   const there: Kept[] = []
-  const lost: string[] = []
+  const lost: Compared['lost'] = []
   for (const row of rows) {
     // Only a name is taken from the table, and only one that `--due` writes: nothing else in the disk is ever touched.
     const name = basename(row.file)
     const made = madeAt(name)
+    const age = made ? now.getTime() - made.getTime() : 0
     const manifest = made && intact(out, name)
-    if (manifest) {
-      there.push({ id: row.id, name, madeAt: made })
+    if ((manifest ? manifest.databaseId : (row.databaseId ?? self)) !== self) {
+      if (row.removed) continue
+      await getPool()`
+        update fellow_backups set removed_at = now(), finished_at = coalesce(finished_at, now()), error = case when verified_at is null then 'It is a copy of another database.' end where id = ${row.id}`
+    } else if (manifest) {
+      there.push({ id: row.id, name, age })
       // It may be one whose process could not say that it was verified, or was on a disk that had not been mounted.
       if (!row.verified || row.removed || row.bytes !== manifest.bytes || row.startedAt.getTime() !== made.getTime()) {
         await getPool()`
@@ -204,22 +249,33 @@ async function compare(out: string, keep: number): Promise<{ there: Kept[]; lost
       await getPool()`update fellow_backups set finished_at = now(), error = 'The process that made it was stopped.' where id = ${row.id}`
       if (made) discard(join(out, `${name}.partial`), ...(existsSync(join(out, name)) ? [] : [join(out, `${name}.json`)]))
     } else if (!row.removed) {
-      await getPool()`update fellow_backups set removed_at = now() where id = ${row.id}`
       // An older one had left in its time, and is here because the database was restored.
-      if (!made || Date.now() - made.getTime() <= keep) lost.push(name)
+      if (age > keep) await leave(row.id)
+      else lost.push({ id: row.id, name })
     }
   }
-  return { there, lost }
+  return { there, lost, others: madeIn(out).filter(({ databaseId }) => databaseId !== self).length }
 }
 
-/** Deletes the copies made more than `keep` ago, by the date in their names. It is called after a newer one was verified. */
-async function removeOld(out: string, keep: number, copies: Kept[]): Promise<{ removed: string[]; stuck: string[] }> {
+/** The manifests of the copies `--due` made in this directory, whoever called it. None in one that cannot be read. */
+function madeIn(out: string): Manifest[] {
+  try {
+    return readdirSync(out).flatMap((name) => (madeAt(name) && intact(out, name)) || [])
+  } catch {
+    return []
+  }
+}
+
+/** Records that a copy is no longer in the directory. */
+const leave = (id: string) => getPool()`update fellow_backups set removed_at = now() where id = ${id}`
+
+/** Deletes copies, after a newer one was verified. */
+async function remove(out: string, copies: Kept[]): Promise<{ removed: string[]; stuck: string[] }> {
   const removed: string[] = []
   const stuck: string[] = []
-  for (const { id, name, madeAt } of copies) {
-    if (Date.now() - madeAt.getTime() <= keep) continue
+  for (const { id, name } of copies) {
     // Recorded first: a process that stops half way leaves a file, which the next one finds and deletes.
-    await getPool()`update fellow_backups set removed_at = now() where id = ${id}`
+    await leave(id)
     if (discard(join(out, name), join(out, `${name}.json`))) {
       removed.push(name)
       continue
@@ -244,69 +300,75 @@ async function insist(work: () => Promise<unknown>): Promise<Error | null> {
   return null
 }
 
-/** Makes the copy, verifies it and records how it ended. */
-async function copyNow(context: CommandContext, out: string): Promise<{ path: string; bytes: number; sha256: string } | CommandResult> {
-  const at = new Date()
+/** Makes the copy, verifies it and records how it ended. `at` is the time of the database, and so is the one in its name. */
+async function copyNow(context: CommandContext, out: string, at: Date, self: string): Promise<{ path: string; bytes: number; sha256: string } | CommandResult> {
   const file = fileName(at)
   const path = join(out, file)
-  const partial = `${path}.partial`
-  const [{ id }] = (await getPool()`insert into fellow_backups (file, started_at) values (${file}, ${at}) returning id`) as [{ id: string }]
-  let failure: CommandResult | null
-  let manifest: Manifest | undefined
-  try {
-    mkdirSync(out, { recursive: true })
-    beginFile(partial)
-    failure = (await dump(partial)) ?? (await unusable(partial, file))
-    if (!failure) {
-      manifest = await writeManifest(context, partial, path, { schemaOnly: false, due: true })
-      renameSync(partial, path)
-    }
-  } catch (cause) {
-    failure = failed(`The copy could not be kept: ${(cause as Error).message}`, 'Look at the disk where the copies are written.')
-  }
-  if (failure) {
-    discard(partial, `${path}.json`)
+  await getPool()`insert into fellow_backups (file, database_id, started_at) values (${file}, ${self}, ${at})`
+  const copy = await writeCopy(context, path, { schemaOnly: false, due: true, databaseId: self }, (partial) => unusable(partial, file))
+  if (!('sha256' in copy)) {
     // With the database away too, the next call finds an attempt without an end.
-    await getPool()`update fellow_backups set finished_at = now(), error = ${failure.diagnostics![0]!.message} where id = ${id}`.catch(() => undefined)
-    return failure
+    await getPool()`update fellow_backups set finished_at = now(), error = ${copy.diagnostics![0]!.message} where file = ${file}`.catch(() => undefined)
+    return copy
   }
-  // From here on it is a verified copy, whatever happens to its record.
-  const { bytes, sha256 } = manifest!
-  const unrecorded = await insist(() => getPool()`update fellow_backups set finished_at = now(), verified_at = now(), bytes = ${bytes}, sha256 = ${sha256} where id = ${id}`)
+  // From here on it is a verified copy, whatever happens to its record, which a restore in the meantime takes away.
+  const { bytes, sha256 } = copy
+  const unrecorded = await insist(async () => {
+    const recorded = (await getPool()`update fellow_backups set finished_at = now(), verified_at = now(), bytes = ${bytes}, sha256 = ${sha256}, error = null where file = ${file} returning id`) as unknown[]
+    if (recorded.length === 0) await getPool()`insert into fellow_backups (file, database_id, bytes, sha256, started_at, finished_at, verified_at) values (${file}, ${self}, ${bytes}, ${sha256}, ${at}, now(), now())`
+  })
   if (unrecorded) return failed(`The copy ${file} was made and verified, and could not be recorded: ${unrecorded.message}`, 'The copy is good, and the next `fellow backup --due` records it. See why the database was away.')
   return { path, bytes, sha256 }
 }
 
+/** Two clocks further apart than this do not agree on how old a copy is. */
+const APART = 5 * 60_000
+
 async function backupIfDue(context: CommandContext, operations: Operations): Promise<CommandResult> {
   const out = resolve(context.root, String(context.flags.out ?? 'backups'))
   const keep = durationMs(operations.backup!.keep)
-  const { there, lost } = await compare(out, keep)
+  const self = await databaseId()
+  // The clock of the database, for every machine that makes copies of it, or reads how old they are.
+  const [{ now }] = (await getPool()`select now() as now`) as [{ now: Date }]
+  const here = new Date()
+  const { there, lost: gone, others } = await compare(out, keep, now, self)
+  const lost = gone.map(({ name }) => name)
   const diagnostics: Diagnostic[] = []
+  const problem = (message: string, suggestion: string) => diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-kept', message, suggestion })
   if (lost.length > 0) {
     const message = `${lost.length === 1 ? 'A verified copy is' : `${lost.length} verified copies are`} no longer in ${out} as it was left: ${lost.join(', ')}.`
     const suggestion = 'See whether the directory outlives the container that writes in it, and who else changes it. To take copies to another machine, copy them and leave these.'
-    diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-kept', message, suggestion })
-    if (operations.alerts) await openAlert({ name: 'backup:lost', title: 'A copy of the database disappeared', detail: message, action: suggestion }, operations.alerts.to)
+    problem(message, suggestion)
+    if (operations.alerts) await openAlert({ name: 'backup:lost', title: 'A copy of the database disappeared', detail: message, action: suggestion })
+    // After it was told: a process that stops before leaves it to the next one.
+    for (const { id } of gone) await leave(id)
   }
   const state = await backupState(operations)
-  if (state.last && Date.now() < state.dueAt.getTime()) {
-    return { exitCode: diagnostics.length > 0 ? EXIT.FAILED : EXIT.OK, diagnostics, data: { due: false, last: state.last, lost, dueAt: state.dueAt }, text: `Not due: the newest verified copy is from ${minute(state.last.startedAt)}, and the next one is due from ${minute(state.dueAt)}.` }
+  const theirs = others === 0 ? '' : ` ${others} in the directory ${others === 1 ? 'is a copy' : 'are copies'} of another database, and it is for that one, or a person, to delete ${others === 1 ? 'it' : 'them'}.`
+  if (state.last && now.getTime() < state.dueAt.getTime()) {
+    return { exitCode: diagnostics.length > 0 ? EXIT.FAILED : EXIT.OK, diagnostics, data: { due: false, last: state.last, lost, others, dueAt: state.dueAt }, text: `Not due: the newest verified copy is from ${minute(state.last.startedAt)}, and the next one is due from ${minute(state.dueAt)}.${theirs}` }
   }
   const refused = await cannotCopy(false)
   if (refused) return { ...refused, diagnostics: [...diagnostics, ...refused.diagnostics!] }
-  const copy = await copyNow(context, out)
+  const copy = await copyNow(context, out, now, self)
   if (!('path' in copy)) return { ...copy, diagnostics: [...diagnostics, ...copy.diagnostics!] }
-  const { removed, stuck } = await removeOld(out, keep, there)
-  if (stuck.length > 0) {
-    diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-kept', message: `Older than ${operations.backup!.keep}, and could not be deleted from ${out}: ${stuck.join(', ')}.`, suggestion: 'Look at who owns the files. The next copy tries again.' })
+  let old = there.filter(({ age }) => age > keep)
+  if (Math.abs(now.getTime() - here.getTime()) > APART) {
+    problem(`It is ${minute(here)} on this machine and ${minute(now)} in the database, so no copy was deleted: one of the two clocks is wrong.`, 'Set the clocks. The next copy deletes the ones whose time passed.')
+    old = []
+  } else if (old.length > 0 && old.length === there.length) {
+    problem(`Every earlier copy is older than ${operations.backup!.keep}, and none was deleted: a clock that jumped looks the same.`, 'See whether the date of this machine is right, and why no copy was made for so long. The next copy deletes them.')
+    old = []
   }
+  const { removed, stuck } = await remove(out, old)
+  if (stuck.length > 0) problem(`Older than ${operations.backup!.keep}, and could not be deleted from ${out}: ${stuck.join(', ')}.`, 'Look at who owns the files. The next copy tries again.')
   const { kept, dueAt } = await backupState(operations)
   const path = relative(context.root, copy.path)
   return {
     exitCode: diagnostics.length > 0 ? EXIT.FAILED : EXIT.OK,
     diagnostics,
-    data: { due: true, file: basename(copy.path), path, bytes: copy.bytes, sha256: copy.sha256, removed, lost, kept, dueAt },
-    text: `${paint.green('Backup written and verified')} ${path} (${copy.bytes} bytes)${removed.length ? `; ${removed.length} older than ${operations.backup!.keep} deleted` : ''}. The next one is due from ${minute(dueAt)}.`,
+    data: { due: true, file: basename(copy.path), path, bytes: copy.bytes, sha256: copy.sha256, removed, lost, others, kept, dueAt },
+    text: `${paint.green('Backup written and verified')} ${path} (${copy.bytes} bytes)${removed.length ? `; ${removed.length} older than ${operations.backup!.keep} deleted` : ''}. The next one is due from ${minute(dueAt)}.${theirs}`,
   }
 }
 
@@ -328,6 +390,21 @@ function entriesOf(listing: string): { extensions: string[]; own: string[]; fore
     foreign: entries.filter((entry) => entry.kind === 'TABLE DATA' && !created.has(entry.what)).map(({ line }) => line),
     empty: entries.some(({ kind }) => kind === 'TABLE') && !entries.some(fills),
   }
+}
+
+/**
+ * The schemas an archive puts extensions in, with their entries in its listing, which does not say where an extension goes:
+ * `creation` has the commands that pg_restore would run for them. Such a schema stays as the extension does, for neither can
+ * be dropped without the other.
+ */
+function homesOf(creation: string, listing: string): { name: string; entries: string[] }[] {
+  const written = new Set([...creation.matchAll(/^CREATE EXTENSION .* WITH SCHEMA (.+);$/gm)].map((match) => match[1]!))
+  written.delete('public') // it is in every database, and pg_restore does not drop it
+  return [...written].map((identifier) => {
+    const name = identifier.startsWith('"') ? identifier.slice(1, -1).replaceAll('""', '"') : identifier
+    const starts = [`SCHEMA - ${name} `, ...['COMMENT', 'ACL', 'SECURITY LABEL'].map((kind) => `${kind} - SCHEMA ${identifier} `)]
+    return { name, entries: listing.split('\n').filter((line) => starts.some((start) => line.replace(/^\d+; \d+ \d+ /, '').startsWith(start))) }
+  })
 }
 
 /** The tables of extensions that have rows in the archive, such as a coordinate system somebody added to PostGIS. */
@@ -407,20 +484,10 @@ export const backupCommands: Command[] = [
         await closeDb()
         return refused
       }
-      const out = resolve(context.root, String(context.flags.out ?? 'backups'))
-      mkdirSync(out, { recursive: true })
-      const file = join(out, fileName(new Date(), schemaOnly))
-      const partial = `${file}.partial`
-      beginFile(partial)
-      const failure = await dump(partial, schemaOnly)
-      if (failure) {
-        discard(partial)
-        await closeDb()
-        return failure
-      }
-      const manifest = await writeManifest(context, partial, file, { schemaOnly })
-      renameSync(partial, file)
+      const file = join(resolve(context.root, String(context.flags.out ?? 'backups')), fileName(new Date(), schemaOnly))
+      const manifest = await writeCopy(context, file, { schemaOnly })
       await closeDb()
+      if (!('sha256' in manifest)) return manifest
       return { data: { ...manifest, path: relative(context.root, file) }, text: `${paint.green('Backup written')} ${relative(context.root, file)} (${manifest.bytes} bytes, sha256 ${manifest.sha256.slice(0, 16)}…)` }
     },
   },
@@ -459,52 +526,80 @@ export const backupCommands: Command[] = [
       const database = process.env.DATABASE_URL
       if (!database) return failed('DATABASE_URL is not set.', 'Set it to the role that runs `fellow migrate`, which owns the tables.', EXIT.ENVIRONMENT)
       const place = placeOf(database)
-      const problem = await directProblem()
-      if (problem) return failed(problem, 'Nothing was changed. Set both to the database to restore, or leave the direct one empty: `DATABASE_DIRECT_URL= fellow restore ...`.', EXIT.ENVIRONMENT)
-      if (!findApproval(context.root, 'backup.restore', target, restoreDigest(context.root, target, database)!)) {
-        return {
-          exitCode: EXIT.FAILED,
-          diagnostics: [{ id: 'FW-APPROVAL-001', severity: 'error', rule: 'approval-required', message: `Restoring "${target}" replaces the data of the database ${place} and needs a human approval, which is for this copy, this database and one time.`, suggestion: `Verify it with \`fellow backup:verify ${target}\`, then ask a person to run \`fellow approve backup.restore ${target}\`.`, data: { action: 'backup.restore', target, database: place } }],
-        }
+      const wrong = await directProblem({ sameRole: true })
+      if (wrong) return failed(wrong, 'Nothing was changed. Set both to the database to restore, with the role that runs `fellow migrate`, or leave the direct one empty: `DATABASE_DIRECT_URL= fellow restore ...`.', EXIT.ENVIRONMENT)
+      const digest = restoreDigest(context.root, target, database)!
+      const approved = () => findApproval(context.root, 'backup.restore', target, digest)
+      const notApproved: CommandResult = {
+        exitCode: EXIT.FAILED,
+        diagnostics: [{ id: 'FW-APPROVAL-001', severity: 'error', rule: 'approval-required', message: `Restoring "${target}" replaces the data of the database ${place} and needs a human approval, which is for this copy, this database and one time.`, suggestion: `Verify it with \`fellow backup:verify ${target}\`, then ask a person to run \`fellow approve backup.restore ${target}\`.`, data: { action: 'backup.restore', target, database: place } }],
       }
-      const url = process.env.DATABASE_DIRECT_URL || database
-      const { address, env } = connection(url)
+      if (!approved()) return notApproved
+      const { address, env } = connection(process.env.DATABASE_DIRECT_URL || database)
       const listing = await runTool(['pg_restore', '--list', file])
       if (listing.code !== 0) return failed(`pg_restore cannot read the archive: ${reason(listing.stderr)}`, unreadable(listing), listing.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED)
       const { extensions, own, foreign, empty } = entriesOf(listing.stdout)
       if (empty) return failed('The copy has the tables without their rows: restoring it would empty the database.', 'Use a complete copy. To create the tables, run `fellow migrate`.')
       const scratch = mkdtempSync(join(tmpdir(), 'fellow-restore-'))
+      const list = join(scratch, 'entries')
       let leftOut: string[] = []
+      let lock: Awaited<ReturnType<typeof hold>> = null
       /** Null when it worked. */
-      const restore = async (entries: string[], options: string[], suggestion: string) => {
-        const list = join(scratch, 'entries')
+      const restore = async (approval: Approval, entries: string[], options: string[], suggestion: string) => {
         writeFileSync(list, entries.join('\n'))
         const to = (...target: string[]) => ['pg_restore', ...options, '--no-owner', '--single-transaction', `--use-list=${list}`, ...target, file]
         let result = await runTool(to('--dbname', address), env)
         // Only the name: the rest of the message is in the language of the server.
         if (result.stderr.includes('transaction_timeout')) result = await throughPsql(to('--file=-'), address, env)
         if (result.code === 0) return null
-        const message = `The restore failed, and no data was changed: ${reason(result.stderr)}`
-        return result.code === 127 ? failed(message, INSTALL, EXIT.ENVIRONMENT) : failed(message, suggestion)
+        const { code, stderr } = result
+        // One transaction: an error undoes it. Only a tool that was killed, or that lost the server at the end, does not know.
+        const undone = !options.includes('--clean') || code === 127 || code === 3 || (code === 1 && !stderr.includes('could not commit'))
+        if (!undone) return failed(`The restore was interrupted, and may have replaced the data: ${reason(stderr) || `exit ${code}`}`, 'Look at the database first. Another restore needs another approval.')
+        try {
+          recordApproval(context.root, approval)
+        } catch {
+          // Then a person approves it again.
+        }
+        const message = `The restore failed, and no data was changed: ${reason(stderr)}`
+        return code === 127 ? failed(message, INSTALL, EXIT.ENVIRONMENT) : failed(message, suggestion)
       }
       try {
+        writeFileSync(list, extensions.join('\n'))
+        const homes = extensions.length > 0 ? homesOf((await runTool(['pg_restore', `--use-list=${list}`, '--file=-', file])).stdout, listing.stdout) : []
+        let there: string[]
+        try {
+          lock = await hold(undefined, 'fellow_restore')
+          there = ((await getPool()`select nspname as name from pg_namespace`) as { name: string }[]).map(({ name }) => name)
+        } catch (cause) {
+          return failed(`The database ${place} did not answer: ${(cause as Error).message}`, 'Nothing was changed. Check that PostgreSQL is running and DATABASE_URL is correct.', EXIT.ENVIRONMENT)
+        }
+        if (!lock) return failed(`Another \`fellow restore\` is replacing the data of the database ${place}.`, 'Nothing was changed by this one. Wait for the other to end.')
+        // Asked again now that nobody else restores, and used up before the first write: whatever happens next, it was for
+        // one time.
+        const approval = approved()
+        if (!approval) return notApproved
+        try {
+          useUpApproval(context.root, 'backup.restore', target)
+        } catch (cause) {
+          return failed(`The approval could not be taken out of .fellow/approvals.json, and would serve again: ${(cause as Error).message}`, 'Nothing was changed. Run it where that file can be written.', EXIT.ENVIRONMENT)
+        }
+        const missing = homes.filter(({ name }) => !there.includes(name)).flatMap(({ entries }) => entries)
+        const theirs = homes.flatMap(({ entries }) => entries)
         // Without --clean: one that is missing is created, and one that is there is not touched.
         const refused =
-          (extensions.length > 0 ? await restore(extensions, [], 'Have the administrator of the database install the extensions the copy uses, and try again.') : null) ??
-          (await restore(own, ['--clean', '--if-exists'], 'Restore into an empty database and point the application to it. Over the one in use, DATABASE_URL must be the role that runs `fellow migrate`, which owns the tables, and nothing newer than the copy may refer to them.'))
+          (extensions.length > 0 ? await restore(approval, [...missing, ...extensions], [], 'Have the administrator of the database install the extensions the copy uses, and try again.') : null) ??
+          (await restore(approval, own.filter((line) => !theirs.includes(line)), ['--clean', '--if-exists'], 'Restore into an empty database and point the application to it. Over the one in use, DATABASE_URL must be the role that runs `fellow migrate`, which owns the tables, and nothing newer than the copy may refer to them.'))
         if (refused) return refused
-        leftOut = await rowsOf(file, foreign, join(scratch, 'entries'))
+        leftOut = await rowsOf(file, foreign, list)
       } finally {
         rmSync(scratch, { recursive: true, force: true })
+        await lock?.release()
+        await closeDb()
       }
       const diagnostics: Diagnostic[] = []
       if (leftOut.length > 0) {
         diagnostics.push({ id: 'FW-BACKUP-001', severity: 'warning', rule: 'backup', message: `The copy also has rows of tables that belong to extensions, and they were left out: ${leftOut.join(', ')}.`, suggestion: `Have the administrator of the database add the ones that are missing: \`pg_restore --data-only --table=<name> --file=- ${target}\` shows them.` })
-      }
-      try {
-        useUpApproval(context.root, 'backup.restore', target)
-      } catch (cause) {
-        diagnostics.push({ id: 'FW-ENV-001', severity: 'warning', rule: 'environment-ready', message: `The approval was used, and could not be taken out of .fellow/approvals.json: ${(cause as Error).message}`, suggestion: 'Take it out by hand: it would let the same copy be restored again.' })
       }
       return { data: { restored: target, database: place, leftOut }, diagnostics, text: `${paint.green('Restored')} ${target} over the database ${place}. Run \`fellow doctor\`.` }
     },

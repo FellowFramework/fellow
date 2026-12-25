@@ -369,6 +369,8 @@ $do$;
 create table fellow_backups (
   id bigserial primary key,
   file text not null unique,
+  -- The database that made it: one that was restored elsewhere has the records of the one it came from.
+  database_id text,
   bytes bigint,
   sha256 text,
   started_at timestamptz not null default now(),
@@ -385,8 +387,8 @@ create table fellow_alerts (
   started_at timestamptz not null default now(),
   seen_at timestamptz not null default now(),
   notified_at timestamptz,
-  -- Addresses still to be told.
-  pending text[] not null,
+  -- Addresses that were told of this episode.
+  told text[] not null default '{}',
   attempts integer not null default 0,
   next_attempt_at timestamptz not null default now()
 );

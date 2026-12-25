@@ -107,8 +107,8 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-JOB-002 | warning | Job or event waiting in the queue whose code is gone, or whose payload the contract now refuses (*Preview*) |
 | FW-JOB-003 | warning | Workflow in progress at a version no file defines, or whose input the contract now refuses (*Preview*) |
 | FW-DIAG-001 | error | `fellow diagnose` found nothing for the id given |
-| FW-BACKUP-001 | error/warning | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure, `DATABASE_DIRECT_URL` of another database); as a warning, rows in tables of extensions that a restore left out |
-| FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read; or a copy `fellow backup --due` recorded is no longer where it was left |
+| FW-BACKUP-001 | error/warning | Backup or restore cannot run (role subject to RLS, missing tools, pg_dump/pg_restore failure, `DATABASE_DIRECT_URL` of another database or role, another restore running); as a warning, rows in tables of extensions that a restore left out |
+| FW-BACKUP-002 | error/warning | Backup does not match its manifest checksum, has no manifest, or cannot be read; or a copy `fellow backup --due` recorded is no longer where it was left, an old one could not be deleted, or none was because a clock looks wrong |
 | FW-OPS-001 | error | `operations` in `app.ts` cannot be followed, and the application does not start with it (*Preview*) |
 | FW-OPS-002 | warning | `operations.alerts` is declared and nothing in the project configures notifications (*Preview*) |
 | FW-OPS-003 | warning | `operations.backup` is declared and `.env.example` does not name `FELLOW_BACKUP_DATABASE_URL` (*Preview*) |

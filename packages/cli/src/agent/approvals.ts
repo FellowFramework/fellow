@@ -1,7 +1,7 @@
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
 import { analyzeMigration } from '@fellowframework/core/project'
-import { placeOf } from '../database-address'
+import { withoutPassword } from '../database-address'
 import type { ContractChange, Contracts, FileChanges, FileHashes } from './snapshot'
 import { contractsOf, diffContracts, diffFiles, hashContent, hashFile, hashFiles, withoutIgnored } from './snapshot'
 
@@ -103,10 +103,10 @@ export function fileDigest(root: string, path: string): string | null {
   return existsSync(file) ? hashFile(file) : null
 }
 
-/** An approval to restore is for one copy over one database: the one whoever approves reads the name of. */
+/** An approval to restore is for one copy over one database: the address whoever approves reads, whatever its password. */
 export function restoreDigest(root: string, path: string, databaseUrl: string): string | null {
   const digest = fileDigest(root, path)
-  return digest && hashContent(`${digest} over ${placeOf(databaseUrl)}`)
+  return digest && hashContent(`${digest} over ${withoutPassword(databaseUrl)}`)
 }
 
 const AUTH_FILE_PATTERN = /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/

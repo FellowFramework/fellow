@@ -401,7 +401,7 @@ Each part and each condition is optional. A duration is a whole number of minute
 | `fellow check` | Refuses the same (FW-OPS-001). Warns about alerts that nothing sends (FW-OPS-002) and about a backup whose credential `.env.example` does not name (FW-OPS-003) |
 | `fellow backup --due` | Makes, verifies and deletes the copies (see [Backups](#backups)) |
 | `fellow work` | Looks at the conditions every minute and sends the alerts |
-| `fellow doctor` | Fails when the copy is late, when the mail channel is not configured in that environment, or when no worker looked at the conditions for three hours |
+| `fellow doctor` | Fails when the copy is late, when the mail channel is not configured in that environment, or when no worker looked at the conditions for three hours. When none ever did, it warns during the first three hours after the `fellow migrate` that created these tables, and then fails |
 | `/__fellow/ops` and `fellow intel` | Show it: the dashboard, beside what was seen |
 
 **It is about production** (`NODE_ENV=production`, in the worker too). Outside it `fellow work` sends nothing, and
@@ -418,12 +418,16 @@ In a task of an agent, a change to `operations` needs a human approval, like the
   failed. `0.02` is 2%. The web processes count, and add their counts to the database once a minute.
 
 Each address gets one e-mail per episode, which is over after three hours without the condition. An address whose message was
-refused is tried again after 2, 4, 8 minutes, up to one hour, and once a day after the first day. The log always has it
-(`operations.alert`), for whoever watches the logs, and says when it could not be sent (`operations.alert_not_sent`).
+refused is tried again after 2, 4, 8 minutes, up to one hour, and once a day after the first day. Some mail servers take
+minutes to answer: while there is no answer, the message is not sent again for 15 minutes. The addresses are the ones
+`app.ts` has now: after a wrong one is corrected, the right one is told of what is open, and of what nobody was told. The log
+always has it (`operations.alert`), for whoever watches the logs, and says when it could not be sent
+(`operations.alert_not_sent`).
 
-With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call. Call it at least
-every hour. A worker started with `--no-scheduler`, or without `NODE_ENV=production`, does not look at them: each time
-somebody does is recorded, and `fellow doctor` and the sheet say when the last one was.
+With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call, which ends when
+the mail server answered. Call it at least every hour. A worker started with `--no-scheduler`, or without
+`NODE_ENV=production`, does not look at them: each time somebody does is recorded, and `fellow doctor` and the sheet say when
+the last one was. It is recorded without `alerts` too, so the deploy that declares the first ones finds a worker that looks.
 
 ### The ceiling on AI
 
@@ -491,18 +495,29 @@ The directory decides what is old, by the date in the name of each file and the 
 application can write in it, and a database that was restored has the table of another day. A copy that was verified and
 could not be recorded, because the database went away at that moment, stays, and the next call records it.
 
-It exits with 0 when the copy was made or was not due, 1 when it failed (the reason is recorded, and goes in the alert) or
-when an earlier copy disappeared or could not be deleted, and 3 when the environment is not ready. The files are readable
-only by the user who runs it.
+The dates are by the clock of the database. When the clock of the machine is more than five minutes away from it, the copy is
+made and nothing is deleted. The same happens when every earlier copy would go at once, which is how a clock that jumped looks,
+or a cron that stopped for longer than `keep`; then the next copy deletes them.
+
+Each copy says which database made it, and only that one deletes it. A staging database restored from a copy of production may
+use the same directory: it says how many copies there are of another database, and leaves them. After a restore into another
+database or another server, or a `pg_upgrade`, the copies made before are of a database that is gone: delete them by hand
+when nobody needs them.
+
+It exits with 0 when the copy was made or was not due, 1 when it failed (the reason is recorded, and goes in the alert), when
+an earlier copy disappeared or could not be deleted, or when a clock looks wrong, and 3 when the environment is not ready.
+The files are readable only by the user who runs it.
 
 ### Restoring
 
 `fellow restore` replaces the data of the database in `DATABASE_URL`, with the role in it: the one that runs `fellow migrate`,
-for whoever restores owns the tables. `DATABASE_DIRECT_URL` is used when it leads to that same database, and the command
-refuses to begin when it leads to another one.
+for whoever restores owns the tables. `DATABASE_DIRECT_URL` is used when it leads to that same database with the same role, and
+the command refuses to begin when it does not.
 
 A person approves it first. `fellow approve` shows the name of the database that will be replaced, and the approval is for
-that copy, that database and one time. It is written in `.fellow/`, so give all the commands in one shell of one container:
+that copy, that address (only the password may change) and one time. It is used up before the first write, and comes back only
+when the restore was refused and nothing changed. Two restores of one database never run together. The approval is written in
+`.fellow/`, so give all the commands in one shell of one container:
 
 ```bash
 docker run --rm -it --env-file /etc/records/app.env -v /srv/backups:/app/backups records:latest sh
@@ -511,9 +526,10 @@ bun fellow approve backup.restore backups/fellow-2026-12-03T02-00-00-000Z.dump
 bun fellow restore backups/fellow-2026-12-03T02-00-00-000Z.dump
 ```
 
-It creates the extensions that are missing, when that role may, and leaves the others, with the tables that are theirs, as
-they are. If it may not create one, have the administrator of the database install it first. Rows that somebody added to a
-table of an extension, such as a coordinate system in PostGIS, are not put back, and it says which tables have them.
+It creates the extensions that are missing, and the schemas they go in, when that role may. The others stay as they are, with
+their schemas and the tables that are theirs. If it may not create one, have the administrator of the database install it
+first. Rows that somebody added to a table of an extension, such as a coordinate system in PostGIS, are not put back, and it
+says which tables have them.
 
 Restore into an empty database, and point the application to it. Over the one in use the data is replaced too, but a table
 that a later migration created stays there, and the next `fellow migrate` stops on it. When that table refers to one in the

@@ -56,6 +56,7 @@ export { durationMs, type Operations } from '../operations-definition'
 export {
   backupState,
   openAlert,
+  operationsSince,
   operationsState,
   watchOperations,
   type BackupCopy,
