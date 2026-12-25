@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFile
 import { join, relative } from 'node:path'
 import { fileDigest, readApprovals, recordApproval, restoreDigest } from '../src/agent/approvals'
 import { hashContent } from '../src/agent/snapshot'
-import { hold } from '../src/backup-commands'
+import { hold, reserve } from '../src/backup-commands'
 import { placeOf, withoutPassword } from '../src/database-address'
 import { renderSheet, type OperationsSheet } from '../src/operations-sheet'
 
@@ -106,6 +106,29 @@ describe('fellow check', () => {
 test('fellow intel has what the application declares', async () => {
   const { result } = await fellow(['intel'], { DATABASE_URL: undefined })
   expect(result.data.operations).toMatchObject({ backup: { every: '24h', keep: '30d' }, budget: { ai: { perTenantMonthlyUsd: 200 } } })
+})
+
+test('applications that share a directory never write the same copy', () => {
+  const shared = join(mkdtempSync(join(app, 'shared-')), 'backups')
+  const at = new Date('2027-03-13T03:17:00.998Z')
+  const name = (time: string) => join(shared, `fellow-2027-03-13T03-17-${time}Z.dump`)
+  // The cron begins both in the same minute, and it may be in the same millisecond.
+  expect(reserve(shared, at)).toEqual({ path: name('00-998'), at })
+  expect(reserve(shared, at)).toEqual({ path: name('00-999'), at: new Date(at.getTime() + 1) })
+  renameSync(`${name('00-998')}.partial`, name('00-998')) // the first one ended
+  expect(reserve(shared, at).path).toBe(name('01-000'))
+  expect(readdirSync(shared).sort()).toEqual(['fellow-2027-03-13T03-17-00-998Z.dump', 'fellow-2027-03-13T03-17-00-999Z.dump.partial', 'fellow-2027-03-13T03-17-01-000Z.dump.partial'])
+  expect(statSync(`${name('01-000')}.partial`).mode & 0o777).toBe(0o600)
+  expect(reserve(shared, at, true).path).toBe(join(shared, 'fellow-2027-03-13T03-17-00-998Z-schema.dump'))
+  // Whoever writes the copy says that the directory cannot be made, or written.
+  expect(reserve(name('00-998'), at)).toEqual({ path: join(name('00-998'), 'fellow-2027-03-13T03-17-00-998Z.dump'), at })
+  if (process.getuid!() === 0) return
+  chmodSync(shared, 0o500)
+  try {
+    expect(reserve(shared, new Date(0))).toEqual({ path: join(shared, 'fellow-1970-01-01T00-00-00-000Z.dump'), at: new Date(0) })
+  } finally {
+    chmodSync(shared, 0o700)
+  }
 })
 
 describe('the operations sheet', () => {
@@ -503,6 +526,12 @@ test('a copy that failed leaves no file, and one that worked is for its owner on
   expect(statSync(join(directory, result.data.file)).mode & 0o777).toBe(0o600)
   // Nobody asked for this one to be deleted in time.
   expect(JSON.parse(readFileSync(join(directory, `${result.data.file}.json`), 'utf8'))).not.toHaveProperty('due')
+  // Two in the same millisecond.
+  const still = join(app, 'still.ts')
+  writeFileSync(still, `globalThis.Date = class extends Date {\n  constructor(...given: []) {\n    super(...((given.length ? given : [${Date.UTC(2027, 2, 13)}]) as []))\n  }\n} as DateConstructor\n`)
+  const names = []
+  for (const _ of [1, 2]) names.push((await fellow(['backup', '--schema-only', '--out', directory], { DATABASE_URL: NOWHERE, PATH: pathWith({ pg_dump: write }) }, ['--preload', still])).result.data.file)
+  expect(names).toEqual(['fellow-2027-03-13T00-00-00-000Z-schema.dump', 'fellow-2027-03-13T00-00-00-001Z-schema.dump'])
 
   // It has the data of every tenant: it does not stay either when what comes after pg_dump fails, here the manifest.
   rmSync(directory, { recursive: true })
@@ -669,7 +698,11 @@ describe.skipIf(!enabled)('with a database', () => {
   }, 30_000)
 
   test('the lock is asked for again when its connection ends, also after another process had it', async () => {
-    const holder = async () => (await sql`select pid from pg_locks where locktype = 'advisory' and granted and objid = (hashtext('fellow_backups')::bigint & 4294967295)::oid`)[0]?.pid as number | undefined
+    // The view has the locks of the whole server, and somebody may be copying another database of it.
+    const locks = (granted: boolean) => sql`
+      select pid from pg_locks where locktype = 'advisory' and granted = ${granted} and objid = (hashtext('fellow_backups')::bigint & 4294967295)::oid
+        and database = (select oid from pg_database where datname = current_database())`
+    const holder = async () => (await locks(true))[0]?.pid as number | undefined
     const lock = (await hold(20))!
     try {
       expect(await hold(20)).toBeNull()
@@ -685,7 +718,7 @@ describe.skipIf(!enabled)('with a database', () => {
       const other = new SQL(process.env.DATABASE_URL!, { max: 1 })
       const [{ pid }] = (await other`select pg_backend_pid() as pid`) as [{ pid: number }]
       const waiting = other`select pg_advisory_lock(hashtext('fellow_backups'))`.then(() => undefined)
-      while ((await sql`select 1 from pg_locks where locktype = 'advisory' and not granted`).length === 0) await Bun.sleep(10)
+      while ((await locks(false)).length === 0) await Bun.sleep(10)
       await sql`select pg_terminate_backend(${second})`
       await waiting
       await Bun.sleep(60)
@@ -889,6 +922,8 @@ describe.skipIf(!enabled)('with a database', () => {
       expect(exitCode).toBe(1)
       expect(result.diagnostics).toMatchObject([{ id: 'FW-BACKUP-002', severity: 'error', message: expect.stringMatching(/^It is \S+ \S+ UTC on this machine and \S+ \S+ UTC in the database, so no copy was deleted/) }])
       expect(result.data).toMatchObject({ due: true, removed: [], lost: [], kept: 3 })
+      const told = async () => [...(await sql`select name, title, detail, told from fellow_alerts`)]
+      expect(await told()).toEqual([{ name: 'backup:clock', title: 'No old copy of the database was deleted', detail: result.diagnostics[0]!.message, told: [] }])
       expect(readdirSync(out).filter((name) => name.endsWith('.dump')).sort()).toEqual([...files, result.data.file].sort())
       expect(Math.abs(Date.parse(result.data.file.slice(7, 17)) - Date.now())).toBeLessThan(2 * 24 * 3_600_000)
       expect((await fellow(['backup', '--due', '--out', out], {}, ['--preload', shifted])).result.data.due).toBe(false)
@@ -899,6 +934,7 @@ describe.skipIf(!enabled)('with a database', () => {
       const jumped = await due()
       expect([jumped.exitCode, jumped.result.data.removed, jumped.result.data.kept]).toEqual([1, [], 3])
       expect(jumped.result.diagnostics).toMatchObject([{ id: 'FW-BACKUP-002', severity: 'error', message: expect.stringContaining('Every earlier copy is older than 30d, and none was deleted') }])
+      expect(await told()).toMatchObject([{ name: 'backup:clock', detail: jumped.result.diagnostics[0]!.message }])
       // A day later there is one that is not.
       for (const name of [jumped.result.data.file, `${jumped.result.data.file}.json`]) rmSync(join(out, name))
       await sql`delete from fellow_backups where file = ${jumped.result.data.file}`
@@ -983,6 +1019,16 @@ describe.skipIf(!enabled)('with a database', () => {
       expect(exitCode).toBe(1)
       expect(result.diagnostics[0]!.message).toContain('The copy could not be kept:')
       expect(await rows()).toMatchObject([{ verified: false, finished: true, error: expect.stringContaining('The copy could not be kept:') }])
+
+      // The one that cannot be recorded is not begun.
+      await clean()
+      await sql`alter table fellow_backups add constraint nothing_new check (file is null) not valid`
+      try {
+        expect((await due()).exitCode).not.toBe(0)
+        expect(readdirSync(out)).toEqual([])
+      } finally {
+        await sql`alter table fellow_backups drop constraint nothing_new`
+      }
     })
 
     test('an attempt that was stopped leaves nothing behind, and two never run together', async () => {
@@ -1063,6 +1109,9 @@ describe.skipIf(!enabled)('with a database', () => {
       expect(result.diagnostics[0]!.message).toBe('The copy does not have the record made just before it.')
       expect(readdirSync(out)).toEqual([])
       expect(await rows()).toMatchObject([{ verified: false, finished: true, error: 'The copy does not have the record made just before it.' }])
+      // Not even one that made a copy with the same name.
+      const same = await due({ PATH: pathWith({ pg_restore: `${Bun.which('pg_restore')} "$@" | sed 's#${databaseId}#7000000000000000000/16384#'` }) })
+      expect(same.result.diagnostics).toMatchObject([{ message: 'The copy does not have the record made just before it.' }])
     }, 60_000)
   })
 })

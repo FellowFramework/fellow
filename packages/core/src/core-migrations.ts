@@ -366,7 +366,8 @@ $do$;
 -- fellow:global fellow_requests
 -- For \`operations\` in app.ts: the copies \`fellow backup --due\` made, the episodes \`fellow work\` saw and told, and the
 -- requests per minute that the web processes count, which are other processes than the one that reads the sum.
-create table fellow_backups (
+-- \`if not exists\`: a database that went back to an earlier copy still has them, and runs this again.
+create table if not exists fellow_backups (
   id bigserial primary key,
   file text not null unique,
   -- The database that made it: one that was restored elsewhere has the records of the one it came from.
@@ -379,7 +380,7 @@ create table fellow_backups (
   removed_at timestamptz,
   error text
 );
-create table fellow_alerts (
+create table if not exists fellow_alerts (
   name text primary key,
   title text not null,
   detail text not null,
@@ -392,14 +393,14 @@ create table fellow_alerts (
   attempts integer not null default 0,
   next_attempt_at timestamptz not null default now()
 );
-create table fellow_requests (
+create table if not exists fellow_requests (
   minute timestamptz primary key,
   requests integer not null,
   failures integer not null
 );
 -- A worker that stopped is not alive, and its last sign of life still counts for \`/__fellow/ready\`. watched_at is when it,
 -- or one before it, last looked at the conditions of the alerts.
-alter table fellow_workers add column stopped_at timestamptz, add column watched_at timestamptz;
+alter table fellow_workers add column if not exists stopped_at timestamptz, add column if not exists watched_at timestamptz;
 `,
   },
 ]

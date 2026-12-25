@@ -121,6 +121,29 @@ function madeAt(name: string): Date | null {
 const minute = (date: Date) => `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
 
 /**
+ * The first name from `at` on that no copy has: two applications may share the directory, and the minute of the cron. The
+ * unfinished file takes it, as only one process can create that.
+ */
+export function reserve(out: string, at: Date, schemaOnly = false): { path: string; at: Date } {
+  for (; ; at = new Date(at.getTime() + 1)) {
+    const path = join(out, fileName(at, schemaOnly))
+    try {
+      mkdirSync(out, { recursive: true })
+    } catch {
+      return { path, at } // whoever writes the copy finds the same problem, and says it
+    }
+    try {
+      writeFileSync(`${path}.partial`, '', { mode: 0o600, flag: 'wx' })
+    } catch (cause) {
+      if ((cause as { code?: string }).code === 'EEXIST') continue
+      return { path, at }
+    }
+    if (!existsSync(path)) return { path, at }
+    discard(`${path}.partial`)
+  }
+}
+
+/**
  * One copy at a time, also when the cron calls again before a long one ends, and with another `key` one restore. The lock
  * belongs to a connection of its own, and leaves with the process, however it ends. It is asked for again every `pulse`
  * milliseconds: a firewall or the server closes a connection that says nothing for the hours a copy may take. If another
@@ -152,11 +175,11 @@ export async function hold(pulse = 20_000, key = 'fellow_backups'): Promise<{ re
  * Reads the whole archive, and looks in it for the record written just before it was made: the copy is of this database,
  * and of now.
  */
-async function unusable(path: string, file: string): Promise<CommandResult | null> {
+async function unusable(path: string, file: string, self: string): Promise<CommandResult | null> {
   const whole = await runTool(['pg_restore', `--file=${devNull}`, path])
   if (whole.code !== 0) return failed(`pg_restore cannot read the copy: ${reason(whole.stderr)}`, 'Look at the disk where the copies are written.')
   const own = await runTool(['pg_restore', '--data-only', '--table=fellow_backups', '--file=-', path])
-  if (own.stdout.includes(file)) return null
+  if (own.stdout.includes(`${file}\t${self}\t`)) return null
   return failed('The copy does not have the record made just before it.', 'Point FELLOW_BACKUP_DATABASE_URL to the database of DATABASE_URL: it leads to another one, or to a replica that is behind.')
 }
 
@@ -300,12 +323,15 @@ async function insist(work: () => Promise<unknown>): Promise<Error | null> {
   return null
 }
 
-/** Makes the copy, verifies it and records how it ended. `at` is the time of the database, and so is the one in its name. */
-async function copyNow(context: CommandContext, out: string, at: Date, self: string): Promise<{ path: string; bytes: number; sha256: string } | CommandResult> {
-  const file = fileName(at)
-  const path = join(out, file)
-  await getPool()`insert into fellow_backups (file, database_id, started_at) values (${file}, ${self}, ${at})`
-  const copy = await writeCopy(context, path, { schemaOnly: false, due: true, databaseId: self }, (partial) => unusable(partial, file))
+/** Makes the copy, verifies it and records how it ended. `now` is the time of the database, and so is the one in its name. */
+async function copyNow(context: CommandContext, out: string, now: Date, self: string): Promise<{ path: string; bytes: number; sha256: string } | CommandResult> {
+  const { path, at } = reserve(out, now)
+  const file = basename(path)
+  await getPool()`insert into fellow_backups (file, database_id, started_at) values (${file}, ${self}, ${at})`.catch((cause) => {
+    discard(`${path}.partial`)
+    throw cause
+  })
+  const copy = await writeCopy(context, path, { schemaOnly: false, due: true, databaseId: self }, (partial) => unusable(partial, file, self))
   if (!('sha256' in copy)) {
     // With the database away too, the next call finds an attempt without an end.
     await getPool()`update fellow_backups set finished_at = now(), error = ${copy.diagnostics![0]!.message} where file = ${file}`.catch(() => undefined)
@@ -335,11 +361,14 @@ async function backupIfDue(context: CommandContext, operations: Operations): Pro
   const lost = gone.map(({ name }) => name)
   const diagnostics: Diagnostic[] = []
   const problem = (message: string, suggestion: string) => diagnostics.push({ id: 'FW-BACKUP-002', severity: 'error', rule: 'backup-kept', message, suggestion })
+  /** For whoever reads what the cron says, and for the addresses in `alerts`. */
+  const tell = async (name: string, title: string, message: string, suggestion: string) => {
+    problem(message, suggestion)
+    if (operations.alerts) await openAlert({ name, title, detail: message, action: suggestion })
+  }
   if (lost.length > 0) {
     const message = `${lost.length === 1 ? 'A verified copy is' : `${lost.length} verified copies are`} no longer in ${out} as it was left: ${lost.join(', ')}.`
-    const suggestion = 'See whether the directory outlives the container that writes in it, and who else changes it. To take copies to another machine, copy them and leave these.'
-    problem(message, suggestion)
-    if (operations.alerts) await openAlert({ name: 'backup:lost', title: 'A copy of the database disappeared', detail: message, action: suggestion })
+    await tell('backup:lost', 'A copy of the database disappeared', message, 'See whether the directory outlives the container that writes in it, and who else changes it. To take copies to another machine, copy them and leave these.')
     // After it was told: a process that stops before leaves it to the next one.
     for (const { id } of gone) await leave(id)
   }
@@ -353,11 +382,12 @@ async function backupIfDue(context: CommandContext, operations: Operations): Pro
   const copy = await copyNow(context, out, now, self)
   if (!('path' in copy)) return { ...copy, diagnostics: [...diagnostics, ...copy.diagnostics!] }
   let old = there.filter(({ age }) => age > keep)
+  const unsure = 'No old copy of the database was deleted'
   if (Math.abs(now.getTime() - here.getTime()) > APART) {
-    problem(`It is ${minute(here)} on this machine and ${minute(now)} in the database, so no copy was deleted: one of the two clocks is wrong.`, 'Set the clocks. The next copy deletes the ones whose time passed.')
+    await tell('backup:clock', unsure, `It is ${minute(here)} on this machine and ${minute(now)} in the database, so no copy was deleted: one of the two clocks is wrong.`, 'Set the clocks. The next copy deletes the ones whose time passed.')
     old = []
   } else if (old.length > 0 && old.length === there.length) {
-    problem(`Every earlier copy is older than ${operations.backup!.keep}, and none was deleted: a clock that jumped looks the same.`, 'See whether the date of this machine is right, and why no copy was made for so long. The next copy deletes them.')
+    await tell('backup:clock', unsure, `Every earlier copy is older than ${operations.backup!.keep}, and none was deleted: a clock that jumped looks the same.`, 'See whether the date of this machine is right, and why no copy was made for so long. The next copy deletes them.')
     old = []
   }
   const { removed, stuck } = await remove(out, old)
@@ -484,7 +514,7 @@ export const backupCommands: Command[] = [
         await closeDb()
         return refused
       }
-      const file = join(resolve(context.root, String(context.flags.out ?? 'backups')), fileName(new Date(), schemaOnly))
+      const { path: file } = reserve(resolve(context.root, String(context.flags.out ?? 'backups')), new Date(), schemaOnly)
       const manifest = await writeCopy(context, file, { schemaOnly })
       await closeDb()
       if (!('sha256' in manifest)) return manifest

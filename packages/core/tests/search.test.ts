@@ -91,10 +91,10 @@ describe.skipIf(!process.env.DATABASE_URL)('search in the database', () => {
     await closeDb()
   })
 
-  test('a database that went back to a copy of before migrates again, with the functions still there', async () => {
-    await getPool()`delete from fellow_migrations where module = 'fellow' and name = '0011_search'`
+  test('a database that went back to a copy of before migrates again, with what came later still there', async () => {
+    await getPool()`delete from fellow_migrations where module = 'fellow' and name >= '0011'`
     const { applied } = await migrate({ ...(await loadProject(root)), modules: [] })
-    expect(applied.map(({ name }) => name)).toEqual(['0011_search'])
+    expect(applied.map(({ name }) => name)).toEqual(['0011_search', '0012_operations'])
     expect(await value('fellow_fold($1)', 'Já')).toBe('ja')
   })
 

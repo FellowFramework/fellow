@@ -138,6 +138,7 @@ export async function openAlert(alert: Alert): Promise<void> {
       title = excluded.title, detail = excluded.detail, action = excluded.action, seen_at = now(),
       started_at = case when kept.seen_at < now() - interval '3 hours' then now() else kept.started_at end,
       told = case when kept.seen_at < now() - interval '3 hours' then '{}' else kept.told end,
+      notified_at = case when kept.seen_at < now() - interval '3 hours' then null else kept.notified_at end,
       attempts = case when kept.seen_at < now() - interval '3 hours' then 0 else kept.attempts end,
       next_attempt_at = case when kept.seen_at < now() - interval '3 hours' then now() else kept.next_attempt_at end`
 }

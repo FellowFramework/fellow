@@ -39,11 +39,15 @@ whoever reads the code, person or agent, cannot see any of it.
 - **The directory decides what is old, and not the table.** The application can write in the table, and a database that was
   restored has the one of another day. With the date in the name of the file and the manifest beside it, neither a defect of
   the application nor whoever took it over makes the cron delete a good copy.
+- **A name is taken before the copy begins.** Two applications may share the directory and the minute of the cron, and the name
+  is a date. Whoever creates the unfinished file has the name, and the other takes the next millisecond.
 - **A copy belongs to the database that made it.** The manifest has the number PostgreSQL gives to each server and the one of
   the database in it, or the address where the role may not read the first. A database restored from a copy has the table of
   the original, and may have its directory: it deletes nothing of it, and does not say that its copies were lost.
-- **A clock alone never empties the directory.** The dates are by the clock of the database. When the machine does not agree
-  with it, or when every earlier copy would go at once, the copy is made, none is deleted, and the command fails and says why.
+- **A clock that is wrong does not delete in silence.** The dates are by the clock of the database. When the machine does not
+  agree with it, or when every earlier copy would go at once, the copy is made, none is deleted, the command fails and says
+  why, and the addresses in `alerts` are told. The next copy deletes them: a cron that was away for longer than `keep` looks
+  the same as a clock that jumped, and somebody had one interval to look.
 - **A copy that was verified is never deleted because something failed after it.** The database may go away at that moment, which
   is when the copy is needed. The next call finds the file and records it.
 - **Each call looks for the copies it recorded.** One that is no longer there, or has another size, stops counting: another is

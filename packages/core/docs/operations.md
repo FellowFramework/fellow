@@ -417,6 +417,9 @@ In a task of an agent, a change to `operations` needs a human approval, like the
 - **`errorRate`:** the part of the requests of the last 15 minutes that the server answered with a 5xx, when at least five
   failed. `0.02` is 2%. The web processes count, and add their counts to the database once a minute.
 
+`fellow backup --due` tells of two more: a copy that disappeared, and old copies it did not delete because a clock looks
+wrong. The ceiling on AI is the last one.
+
 Each address gets one e-mail per episode, which is over after three hours without the condition. An address whose message was
 refused is tried again after 2, 4, 8 minutes, up to one hour, and once a day after the first day. Some mail servers take
 minutes to answer: while there is no answer, the message is not sent again for 15 minutes. The addresses are the ones
@@ -425,9 +428,10 @@ always has it (`operations.alert`), for whoever watches the logs, and says when 
 (`operations.alert_not_sent`).
 
 With `fellow work --once` in a cron, the conditions are looked at after the queue was emptied, once per call, which ends when
-the mail server answered. Call it at least every hour. A worker started with `--no-scheduler`, or without
-`NODE_ENV=production`, does not look at them: each time somebody does is recorded, and `fellow doctor` and the sheet say when
-the last one was. It is recorded without `alerts` too, so the deploy that declares the first ones finds a worker that looks.
+the mail server answered: about two minutes later when its port is blocked. Call it at least every hour. A worker started
+with `--no-scheduler`, or without `NODE_ENV=production`, does not look at them: each time somebody does is recorded, and
+`fellow doctor` and the sheet say when the last one was. It is recorded without `alerts` too, so the deploy that declares the
+first ones finds a worker that looks.
 
 ### The ceiling on AI
 
@@ -496,13 +500,15 @@ application can write in it, and a database that was restored has the table of a
 could not be recorded, because the database went away at that moment, stays, and the next call records it.
 
 The dates are by the clock of the database. When the clock of the machine is more than five minutes away from it, the copy is
-made and nothing is deleted. The same happens when every earlier copy would go at once, which is how a clock that jumped looks,
-or a cron that stopped for longer than `keep`; then the next copy deletes them.
+made, nothing is deleted and the addresses in `alerts` are told. The same happens when every earlier copy would go at once,
+which is how a clock that jumped looks, or a cron that stopped for longer than `keep`. Look at it before the next copy, which
+deletes them.
 
-Each copy says which database made it, and only that one deletes it. A staging database restored from a copy of production may
-use the same directory: it says how many copies there are of another database, and leaves them. After a restore into another
-database or another server, or a `pg_upgrade`, the copies made before are of a database that is gone: delete them by hand
-when nobody needs them.
+Each copy says which database made it, and only that one deletes it. Several applications may share the directory, and so may
+a staging database restored from a copy of production: it says how many copies there are of another database, and leaves
+them. After a restore into another database or another server, or a `pg_upgrade`, the copies made before are of a database
+that is gone: delete them by hand when nobody needs them. So are they after a change in the address, in a managed service
+that does not let a role read the number of its server.
 
 It exits with 0 when the copy was made or was not due, 1 when it failed (the reason is recorded, and goes in the alert), when
 an earlier copy disappeared or could not be deleted, or when a clock looks wrong, and 3 when the environment is not ready.
@@ -532,8 +538,8 @@ first. Rows that somebody added to a table of an extension, such as a coordinate
 says which tables have them.
 
 Restore into an empty database, and point the application to it. Over the one in use the data is replaced too, but a table
-that a later migration created stays there, and the next `fellow migrate` stops on it. When that table refers to one in the
-copy, the restore is refused whole and nothing changes.
+that a later migration created stays there, and the next `fellow migrate` stops on it unless that migration says
+`if not exists`. When that table refers to one in the copy, the restore is refused whole and nothing changes.
 
 The copies made after the one that was restored are not in its table. `--due` leaves them where they are and does not delete
 them: they have what the restored one does not. Delete them by hand when nobody needs them.

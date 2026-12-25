@@ -185,6 +185,11 @@ describe.skipIf(!enabled)('operations that are declared', () => {
       // For longer: another one.
       await getPool()`update fellow_alerts set seen_at = now() - interval '181 minutes'`
       expect((await operationsState(alerts({ backupOlderThan: '26h' }))).alerts).toEqual([])
+      configureNotifications({ mail: { send: async () => Promise.reject(new Error('421 try later')) } })
+      await watchOperations('records')
+      expect((await operationsState(alerts({ backupOlderThan: '26h' }))).alerts[0]!.notifiedAt).toBeNull() // of the one before, somebody was
+      configureNotifications({ mail: { send: async (delivery) => void sent.push(delivery) } })
+      await getPool()`update fellow_alerts set next_attempt_at = now()`
       await watchOperations('records')
       expect(sent).toHaveLength(4)
     })
