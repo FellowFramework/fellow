@@ -40,3 +40,30 @@ dropped at the end (`--keep` keeps the schema and the application for inspection
 A task is successful when every acceptance test passes and there are no architecture or type errors.
 The reference solutions are the baseline: they show the tasks are solvable with the framework's workflow, and their
 metrics (tool calls, zero correction cycles) are the floor agents are compared against.
+
+## With and without the code rules (2026-12-25)
+
+The measurement [ADR 0014](../../packages/core/docs/adr/0014-agent-first-code-principles.md) asked for, in a small form:
+Claude Code with Sonnet 5.6, the three tasks, five rounds of each side (`results/2026-12-25T13-*-sonnet-rules-*.json`). The
+side without the rules is a copy of the framework where the `FW-CODE` rules say nothing, `fellow docs principles` does not
+exist and the review skill does not point to it.
+
+| | With the rules | Without |
+|---|---|---|
+| Tasks that passed | 13 of 15 | 15 of 15 |
+| Type and architecture errors at the end | 0 | 0 |
+| Tool calls per task, median | 14 | 13 |
+| Correction cycles, all tasks | 8 | 11 |
+| Time per task, median | 41 s | 39 s |
+| Tokens written per task, median | 5,203 | 4,760 |
+
+**It says nothing about the rules, for or against them.** They never spoke. No transcript we kept (27 of 30) has an `FW-CODE`
+diagnostic or a reading of the principles, and the code written without the rules breaks none of them. Tasks of this size
+leave no room for a file that is too long or a layer too many, so the two sides ran under the same conditions, and the
+difference is chance.
+
+**What it did find is a defect of the framework.** The two failures are the same: `fellow make:route` wrote
+`body: z.object({})` for a `POST` with no field yet, the agent left it there, and a caller that sends no body got 422. Eight
+of the ten runs of that task noticed and made it optional. The generator now writes it optional.
+
+Before the release candidate, this needs tasks large enough for the rules to matter.

@@ -5,8 +5,8 @@
 
 ## Context
 
-A module already declares what a route accepts and who may call it. How to search, how many times to try an e-mail again and
-how long an answer may be reused were still written by hand, in each application.
+A module already declares what a route accepts and who may call it. How to search and how many times to try an e-mail again
+were still written by hand, in each application.
 
 They are the decisions people get wrong without noticing. A search that does not find "João" by "joao" looks like a missing
 record. An index that row-level security cannot use looks like an index. Five attempts in a row look like a retry policy.
@@ -58,6 +58,17 @@ None of them is a decision about the business: the business says "people look fo
   minutes made every other wait 15 minutes after a crash. And a job that brought its worker down was taken over again
   without end; now it is given up after its attempts and one more. The jobs that ran next to it were lost as often and would
   be given up too, so a worker takes back only one lost job at a time.
+
+## Taken out before the release: a declared cache
+
+A third intent was written with these two: `fresh: { seconds: 60, per: 'tenant' }` on a route, with Fellow choosing the key,
+the place and the moment to forget. Two reviews, one after the other, found ways for a handler to read something of the
+caller that the key did not have, and then the answer of one person reaches another. Each way had a fix, and nothing said it
+was the last one.
+
+A cache written by hand has the same risk, and there somebody chose the key. A declaration says that nobody needs to, so it
+has to be right for every handler. It moves to 1.1. The question to settle first is how a route proves what its answer
+depends on, instead of Fellow looking for what it must not depend on.
 
 ## Alternatives refused
 

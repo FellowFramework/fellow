@@ -17,7 +17,7 @@ reported by `fellow check` before they are removed.
 |---|---|---|---|
 | alpha | `1.0.0-alpha.N` | Ended with `1.0.0-alpha.60` | Anything, including breaking changes (with `fellow upgrade` codemods) |
 | **beta** | `1.0.0-beta.N` | **Active now.** Nitro 3 and Bun 1.5 are stable and pinned, and applications run in production | Fixes and additions. Nothing in the public contract below breaks |
-| rc | `1.0.0-rc.N` | Three validations, **none done yet**: a measurement with real agents, a module built and published by an external developer, a security review | Fixes only |
+| rc | `1.0.0-rc.N` | Three validations, **none complete yet**: a measurement with real agents (it has a first round, with tasks too small to decide), a module built and published by an external developer, a security review | Fixes only |
 | **stable** | **`1.0.0`** | **March 13, 2027** — zero blocking issues during the rc period | **Semantic versioning, strictly** |
 
 What the beta promises ([ADR 0049](adr/0049-beta-with-validations-to-do.md)):

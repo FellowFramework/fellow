@@ -43,3 +43,9 @@ pass-through, services reached only through other services count as reached.
 Real-agent runs of the benchmark, with and without the rules, measuring tokens, tool calls and correction cycles.
 If a rule does not reduce cost or increases correction cycles, it is relaxed or removed before 1.0.0-rc (it was
 1.0.0-beta until [ADR 0049](0049-beta-with-validations-to-do.md): the beta started without this measurement).
+
+**A first measurement (2026-12-25) does not decide it.** Three tasks, five rounds with the rules and five without: 13 of 15
+tasks passed with them and 15 of 15 without, with about the same tool calls, time and tokens. No rule spoke in any of those runs,
+and the code written without them breaks none, so the tasks were too small to tell. The rules stay as they are, and the
+condition stays open: tasks large enough for a rule to speak, before the release candidate. Numbers and method are in
+`benchmarks/agent/README.md`, in the repository.

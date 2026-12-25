@@ -1,0 +1,142 @@
+{
+  "run": "2026-12-25T13-50-03-625Z",
+  "label": "sonnet-rules-off",
+  "solver": "claude -p \"$(cat {prompt})\" --model sonnet --setting-sources project,local --strict-mcp-config --mcp-config .mcp.json --permission-mode bypassPermissions --no-session-persistence --verbose --output-format stream-json",
+  "tasks": 3,
+  "succeeded": 3,
+  "completionRate": 1,
+  "results": [
+    {
+      "task": "01-archive-document",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 37,
+      "totalSeconds": 40,
+      "acceptance": {
+        "passed": 4,
+        "total": 4,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 12,
+        "total": 12
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 13,
+      "correctionCycles": 1,
+      "firstPassTests": true,
+      "filesChanged": 5,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-allow-archiving-a-records-document-create",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "turns": 8,
+        "cost_usd": 0.2152757,
+        "seconds": 36,
+        "usage": {
+          "input_tokens": 16,
+          "output_tokens": 4570,
+          "cache_read_input_tokens": 262517,
+          "cache_creation_input_tokens": 35823
+        },
+        "models": [
+          "claude-sonnet-5-6"
+        ],
+        "subtype": "success"
+      }
+    },
+    {
+      "task": "02-document-assignee",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 62,
+      "totalSeconds": 65,
+      "acceptance": {
+        "passed": 3,
+        "total": 3,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 13,
+        "total": 13
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 24,
+      "correctionCycles": 1,
+      "firstPassTests": true,
+      "filesChanged": 9,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-records-documents-can-have-an-assignee",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "turns": 13,
+        "cost_usd": 0.3197017,
+        "seconds": 62,
+        "usage": {
+          "input_tokens": 26,
+          "output_tokens": 8532,
+          "cache_read_input_tokens": 506097,
+          "cache_creation_input_tokens": 45930
+        },
+        "models": [
+          "claude-sonnet-5-6"
+        ],
+        "subtype": "success"
+      }
+    },
+    {
+      "task": "03-status-filter",
+      "solver": "agent",
+      "solverError": null,
+      "success": true,
+      "solveSeconds": 23,
+      "totalSeconds": 26,
+      "acceptance": {
+        "passed": 1,
+        "total": 1,
+        "failed": []
+      },
+      "ownTests": {
+        "passed": 9,
+        "total": 9
+      },
+      "architectureErrors": 0,
+      "typeErrors": 0,
+      "toolCalls": 4,
+      "correctionCycles": 0,
+      "firstPassTests": true,
+      "filesChanged": 4,
+      "outOfScope": [],
+      "evidence": {
+        "task": "0001-the-document-listing-route-records-documents",
+        "status": "complete",
+        "reasons": []
+      },
+      "tokens": {
+        "turns": 6,
+        "cost_usd": 0.1372581,
+        "seconds": 22,
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 2911,
+          "cache_read_input_tokens": 153201,
+          "cache_creation_input_tokens": 23201
+        },
+        "models": [
+          "claude-sonnet-5-6"
+        ],
+        "subtype": "success"
+      }
+    }
+  ]
+}

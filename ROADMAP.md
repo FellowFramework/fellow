@@ -10,7 +10,7 @@
 
 **Fellow has been in beta since December 24, 2026.** Nitro 3 is stable, applications run in production on Fellow, and the public contract is frozen: every contract, diagnostic ID, CLI JSON schema and MCP tool that exists today keeps working. On **March 13, 2027** it locks in under strict semantic versioning.
 
-> **What the beta does not say.** Three validations are still to do, and none has been done: a measurement with real agents, a module built and published by an external author, and a security review. They are the condition to enter the release candidate ([ADR 0049](packages/core/docs/adr/0049-beta-with-validations-to-do.md)).
+> **What the beta does not say.** Three validations are the condition to enter the release candidate ([ADR 0049](packages/core/docs/adr/0049-beta-with-validations-to-do.md)), and none is complete. A module built and published by an external author and a security review have not been done. The measurement with real agents has a first round, with tasks too small to decide what it was made to decide ([results](benchmarks/agent/README.md)).
 
 ---
 
@@ -31,7 +31,7 @@ One release each, as previews. What does not fit before the release candidate mo
 
 - **`fellow check` reads the whole system** (in `beta.2`)**:** the code, the migrations and the database catalog checked against each other, from route to table, row-level security and queue.
 - **Contracts proven by generated cases** (in `beta.3`)**:** property-based tests derived from the contracts each route already declares.
-- **Declared intent** (in `beta.4`)**:** a module says that an entity is searchable, how fresh an answer must be or what kind of work a job does, and Fellow chooses the index, the cache and the retries.
+- **Declared intent** (in `beta.4`)**:** a module says that an entity is searchable or what kind of work a job does, and Fellow chooses the index and the retries. A declared cache was written too and moves to 1.1 ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md) says why).
 - **Operations next to the application:** backup, alerts and spending limits declared in `app.ts`, checked and shown by the CLI.
 
 ---
@@ -50,7 +50,7 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 
 ## Remaining before 1.0.0 Stable (March 13, 2027)
 
-- **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)). A first small run (Claude Code headless, Sonnet and Haiku, the `fellow mcp` server on and off, one run per cell) is in `benchmarks/agent/results/*-mini-*.json` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md): Claude Code defers MCP tool definitions and agents used the CLI almost exclusively. Still to come: repeated runs, other harnesses and model tiers, and Fellow's rules on and off.
+- **Real-agent benchmark suite:** publishing measured token, tool-call, and correction-cycle numbers comparing agents with and without Fellow's rules (`benchmarks/agent`, [ADR 0014](packages/core/docs/adr/0014-agent-first-code-principles.md)). A first small run (Claude Code headless, Sonnet and Haiku, the `fellow mcp` server on and off, one run per cell) is in `benchmarks/agent/results/*-mini-*.json` and [ADR 0038](packages/core/docs/adr/0038-harness-independent-guarantees-and-measured-agent-context.md): Claude Code defers MCP tool definitions and agents used the CLI almost exclusively. Five rounds with Fellow's code rules on and five with them off (Sonnet) are in [`benchmarks/agent`](benchmarks/agent/README.md): no rule spoke in any of them, so they do not say whether the rules help. Still to come: larger tasks, other harnesses and model tiers.
 - **Hosted public module registry & key revocation:** moving beyond self-hosted static/HTTP registries to an official public registry with publisher key revocation ([ADR 0011](packages/core/docs/adr/0011-registry-distribution.md)).
 - **A module from an external author:** someone outside the project builds, signs and publishes a module following only the documentation (`fellow docs publishing`).
 - **Security review:** by someone who did not write the framework.

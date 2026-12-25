@@ -62,4 +62,4 @@ add them when a task needs them.
 
 These rules are a hypothesis about agent efficiency. The agent benchmark (`benchmarks/agent`) records tool calls,
 correction cycles and out-of-scope changes per task; real-agent runs with and without the rules decide whether they
-stay as they are.
+stay as they are. The first ones (2026-12-25) do not decide it: in three small tasks no rule had anything to say.
