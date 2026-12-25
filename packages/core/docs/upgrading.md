@@ -31,6 +31,17 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.4
+
+Nothing to change in the code.
+
+- **`fellow migrate` creates three functions** in the database of the application, `fellow_fold`, `fellow_search_text` and
+  `fellow_words`. They need no extension. A database whose encoding is not UTF8 goes without them, and only the search needs
+  them.
+- **To replace a search written by hand,** run `fellow make:search <module>.<entity> --fields ...` (`fellow docs database`,
+  Search). It writes new files and does not touch your queries. The migration rewrites the table: on a large one, run it at
+  a quiet hour. If your lists read `select *`, name the columns.
+
 ## 1.0.0-beta.3
 
 Nothing to change in the code.

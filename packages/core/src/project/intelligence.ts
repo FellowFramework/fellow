@@ -312,6 +312,7 @@ export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = 
         table: definition.table,
         file,
         schema: schemaOf(definition.schema, 'output'),
+        ...(definition.search?.length && { search: [...definition.search] }),
       })),
       events: module.events.map(({ file, definition }) => ({
         name: definition.name,

@@ -12,7 +12,7 @@ src/                      Front-end entry (src/main.ts or src/main.tsx; optional
 modules/<id>/
   module.ts               Manifest: id, version, dependencies, permissions.
   public.ts               The only file other modules may import.
-  entities/<entity>.ts    Schema + table mapping (defineEntity).
+  entities/<entity>.ts    Schema, table and what people search by (defineEntity).
   services/<name>.ts      Business rules and data access.
   routes/<name>.ts        HTTP contracts (defineRoute) and page contracts (definePage). Thin: validate, authorize, call a service.
   pages/<Name>.vue|.tsx   Vue 3 or React 19 page components.

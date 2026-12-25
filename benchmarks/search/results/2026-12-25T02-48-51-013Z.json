@@ -1,0 +1,151 @@
+{
+  "at": "2026-12-25T02:48:51.013Z",
+  "bun": "1.5.0",
+  "postgres": "19.0",
+  "platform": "linux-x64",
+  "cpus": 20,
+  "tenants": 2,
+  "rowsPerTenant": 1000000,
+  "calls": 30,
+  "rows": [
+    {
+      "measure": "ilike by hand, \"conceição\"",
+      "median": 0.63,
+      "unit": "ms",
+      "p99": 0.72,
+      "found": 20
+    },
+    {
+      "measure": "ilike by hand, \"999993/2026\"",
+      "median": 2586.67,
+      "unit": "ms",
+      "p99": 4267.52,
+      "found": 1
+    },
+    {
+      "measure": "ilike by hand, \"inexistente\"",
+      "median": 2681.29,
+      "unit": "ms",
+      "p99": 2939.44,
+      "found": 0
+    },
+    {
+      "measure": "create a document, before the search",
+      "median": 2.42,
+      "unit": "ms",
+      "p99": 2.69,
+      "found": 1
+    },
+    {
+      "measure": "migration that adds the search",
+      "median": 40.33,
+      "unit": "s"
+    },
+    {
+      "measure": "create a document, with the search",
+      "median": 2.32,
+      "unit": "ms",
+      "p99": 2.65,
+      "found": 1
+    },
+    {
+      "measure": "table",
+      "median": 781.7,
+      "unit": "MB"
+    },
+    {
+      "measure": "column of the search, in the table",
+      "median": 277.07,
+      "unit": "MB"
+    },
+    {
+      "measure": "index of the search",
+      "median": 447.63,
+      "unit": "MB"
+    },
+    {
+      "measure": "words, \"conceição\"",
+      "median": 208.65,
+      "unit": "ms",
+      "p99": 230.06,
+      "found": 20
+    },
+    {
+      "measure": "words, \"gonçalves alvará\"",
+      "median": 178.53,
+      "unit": "ms",
+      "p99": 185.28,
+      "found": 20
+    },
+    {
+      "measure": "words, \"999993/2026\"",
+      "median": 166.1,
+      "unit": "ms",
+      "p99": 171.28,
+      "found": 1
+    },
+    {
+      "measure": "words, \"inexistente\"",
+      "median": 215.62,
+      "unit": "ms",
+      "p99": 225.23,
+      "found": 0
+    },
+    {
+      "measure": "start, \"licenca de c\"",
+      "median": 0.29,
+      "unit": "ms",
+      "p99": 0.48,
+      "found": 20
+    },
+    {
+      "measure": "start, \"l\"",
+      "median": 0.3,
+      "unit": "ms",
+      "p99": 0.49,
+      "found": 20
+    },
+    {
+      "measure": "words, \"conceição\", a fifth of the rows changed since",
+      "median": 221.71,
+      "unit": "ms",
+      "p99": 229.55,
+      "found": 20
+    },
+    {
+      "measure": "words, \"gonçalves alvará\", a fifth of the rows changed since",
+      "median": 194.58,
+      "unit": "ms",
+      "p99": 200.41,
+      "found": 20
+    },
+    {
+      "measure": "words, \"999993/2026\", a fifth of the rows changed since",
+      "median": 183.97,
+      "unit": "ms",
+      "p99": 191.67,
+      "found": 1
+    },
+    {
+      "measure": "words, \"inexistente\", a fifth of the rows changed since",
+      "median": 232.19,
+      "unit": "ms",
+      "p99": 238.91,
+      "found": 0
+    },
+    {
+      "measure": "start, \"licenca de c\", a fifth of the rows changed since",
+      "median": 0.24,
+      "unit": "ms",
+      "p99": 0.34,
+      "found": 20
+    },
+    {
+      "measure": "start, \"l\", a fifth of the rows changed since",
+      "median": 0.31,
+      "unit": "ms",
+      "p99": 0.38,
+      "found": 20
+    }
+  ]
+}

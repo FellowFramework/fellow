@@ -101,7 +101,7 @@ export async function contractsOf(root: string): Promise<Contracts | null> {
         contracts.page![page.id] = JSON.stringify(contract)
         contracts.access![page.id] = JSON.stringify({ access: page.access, tenant: page.tenant })
       }
-      for (const entity of module.entities) contracts.entity![entity.name] = JSON.stringify({ table: entity.table, schema: entity.schema })
+      for (const entity of module.entities) contracts.entity![entity.name] = JSON.stringify({ table: entity.table, schema: entity.schema, search: entity.search })
       for (const event of module.events) contracts.event![`${event.name}@${event.version}`] = JSON.stringify(event.payload)
       for (const [permission, description] of Object.entries(module.permissions)) contracts.permission![permission] = JSON.stringify(description)
       for (const [role, definition] of Object.entries(module.roles)) contracts.role![role] = JSON.stringify(definition)

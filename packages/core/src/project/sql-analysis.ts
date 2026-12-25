@@ -5,6 +5,8 @@ export interface MigrationAnalysis {
   tenantTables: string[]
   /** Tables explicitly marked as shared by all tenants with a `-- fellow:global <table>` comment. */
   globalTables: string[]
+  /** Tables to vacuum after the migration, with a `-- fellow:vacuum <table>` comment: `vacuum` cannot run inside one. */
+  vacuumTables: string[]
   /** Tables with row-level security both enabled and forced. */
   rlsTables: string[]
   /** Statements that destroy data or structure. */
@@ -64,7 +66,7 @@ const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
 
 /** Static analysis of a migration. Heuristic by design: it reads SQL text, it does not execute it. */
 export function analyzeMigration(source: string): MigrationAnalysis {
-  const globalTables = [...source.matchAll(/--\s*fellow:global\s+([a-z_][a-z0-9_]*)/gi)].map((match) => match[1]!.toLowerCase())
+  const marked = (mark: string) => [...source.matchAll(new RegExp(String.raw`--\s*fellow:${mark}\s+([a-z_][a-z0-9_]*)`, 'gi'))].map((match) => match[1]!.toLowerCase())
   // Structure and destructive statements are read from the whole text: a migration can call the function it creates,
   // so a `drop table` in a function body still needs approval. Only the tenant check of UPDATE and DELETE skips
   // function bodies, which run later with the tenant of the caller.
@@ -111,5 +113,5 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     }
     offset += statement.length + 1
   }
-  return { creates, tenantTables, globalTables, rlsTables: [...enabled].filter((table) => forced.has(table)), destructive, dmlTargets }
+  return { creates, tenantTables, globalTables: marked('global'), vacuumTables: marked('vacuum'), rlsTables: [...enabled].filter((table) => forced.has(table)), destructive, dmlTargets }
 }

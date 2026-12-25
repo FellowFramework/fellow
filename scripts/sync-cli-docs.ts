@@ -174,6 +174,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'make:module',
       'make:entity',
       'make:resource',
+      'make:search',
       'make:route',
       'make:migration',
       'make:event',

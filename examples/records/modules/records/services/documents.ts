@@ -12,8 +12,9 @@ export async function createDocument(input: DocumentInput): Promise<Document> {
 }
 
 export async function listDocuments(options: { limit: number; offset: number }): Promise<Document[]> {
+  // The columns by name: `*` would also bring `search_text`, which only the search uses, in every row.
   return sql<Document>`
-    select * from records_documents
+    select id, title, summary, status, created_at, updated_at from records_documents
     where tenant_id = ${useTenant()}
     order by created_at desc, id
     limit ${options.limit} offset ${options.offset}`

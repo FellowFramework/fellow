@@ -182,7 +182,7 @@ create policy tenant_isolation on ${n.table}
   ]
 }
 
-function needsModuleActivationInTest(root: string, moduleId: string): boolean {
+export function needsModuleActivationInTest(root: string, moduleId: string): boolean {
   const appPath = join(root, 'app.ts')
   const modPath = join(root, 'modules', moduleId, 'module.ts')
   if (!existsSync(appPath) || !/\bmoduleActivation\s*:\s*true\b/.test(readFileSync(appPath, 'utf8'))) return false

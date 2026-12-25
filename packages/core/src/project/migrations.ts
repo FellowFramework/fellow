@@ -1,6 +1,7 @@
 import { CORE_MIGRATIONS } from '../core-migrations'
 import { getPool } from '../db'
 import { recordInstalled } from '../lifecycle'
+import { log } from '../logger'
 import { analyzeMigration } from './sql-analysis'
 import { FellowError } from '../errors'
 import { sortModules, type DiscoveredMigration, type Project } from './discovery'
@@ -83,6 +84,8 @@ export interface MigrateResult {
   planned: MigrationState[]
   /** Module lifecycle changes (installed or upgraded versions). */
   modules: ModuleChange[]
+  /** Tables vacuumed after the migrations (`-- fellow:vacuum <table>`). */
+  vacuumed: string[]
 }
 
 /**
@@ -144,7 +147,7 @@ export async function migrate(
       { status: 409, details: { files: destructive.map((state) => state.file) } },
     )
   }
-  if (options.dryRun) return { applied: [], planned: pending, modules }
+  if (options.dryRun) return { applied: [], planned: pending, modules, vacuumed: [] }
 
   const byKey = new Map(orderedMigrations(project).map((migration) => [`${migration.module}/${migration.name}`, migration]))
   const applied: MigrationState[] = []
@@ -168,5 +171,24 @@ export async function migrate(
     applied.push({ ...state, status: 'applied' })
   }
   for (const change of modules) if (change.action !== 'unchanged') await recordInstalled(change.module, change.to)
-  return { applied, planned: [], modules }
+  return { applied, planned: [], modules, vacuumed: await vacuum(applied.flatMap((state) => byKey.get(`${state.module}/${state.name}`)!.analysis.vacuumTables)) }
+}
+
+/**
+ * Until a table that was rewritten is vacuumed, PostgreSQL does not read an index without the table, and autovacuum waits
+ * for a fifth of the rows to change. A failure leaves the application slower, and not broken: the migrations are applied.
+ */
+async function vacuum(names: string[]): Promise<string[]> {
+  if (names.length === 0) return []
+  const tables = (await getPool()`select relname as name from pg_class where relkind = 'r' and relnamespace = current_schema()::regnamespace and relname = any(${names}) order by 1`) as { name: string }[]
+  const done: string[] = []
+  for (const { name } of tables) {
+    try {
+      await getPool().unsafe(`vacuum (analyze) "${name}"`)
+      done.push(name)
+    } catch (cause) {
+      log.warn('migrations.vacuum_failed', { table: name, error: cause, hint: `Run \`vacuum (analyze) ${name}\` when the database is quiet.` })
+    }
+  }
+  return done
 }

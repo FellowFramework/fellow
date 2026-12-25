@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 113 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 114 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -1089,6 +1089,19 @@ fellow make:resource <module>.<entity> --fields title:string,notes:text? [--tabl
 - `--table <value>` — Table name instead of <module>_<English plural>, e.g. votacoes (the module prefix is added). Route paths and labels keep the English plural.
 - `--page` — Also create an index page (list + create form).
 - `--locale <value>` — UI language for generated pages: en (default), pt-BR, or es.
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:search`
+
+Search an entity by its text fields: declares `search` in the entity and writes the column and index PostgreSQL keeps, the queries, the route and its test. "joao" finds "João", under row-level security.
+
+```bash
+fellow make:search <module>.<entity> [--fields title,summary] [--permission <module>.<...>]
+```
+
+- `--fields <value>` — Text fields to search by, the one people start typing first. Default: `search` of the entity. With other fields than before, writes a migration that changes the column.
+- `--permission <value>` — A permission the module already declares in module.ts, instead of <module>.<entity>.read.
 - `--dry-run` — Show the plan without writing files.
 - `--force` — Overwrite files that differ from the generated content.
 

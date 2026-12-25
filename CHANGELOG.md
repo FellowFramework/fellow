@@ -3,6 +3,17 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.4 (unreleased)
+
+A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md)). Everything new here is *Preview*.
+
+### Added
+
+- **`search` in `defineEntity`, and `fellow make:search`.** The entity names the text fields people search by, and the command writes a stored column and its index, two queries, a route and a test. "joao" finds "João", by any word or by the beginning, under forced row-level security and without an extension. With 100 thousand rows per tenant, 20 to 25 ms by words and 0.2 ms by the beginning (`benchmarks/search`).
+- **`fellow_fold`, `fellow_search_text` and `fellow_words`** in the database, created by `fellow migrate`: text without accents, capital letters or the quotes of a word processor, to compare in any query.
+- **FW-ENTITY-003:** `fellow check` says when the database does not keep the search an entity declares.
+- **`-- fellow:vacuum <table>`** in a migration: `fellow migrate` vacuums the table after the commit, so that PostgreSQL reads its indexes without the table from the start.
+
 ## 1.0.0-beta.3 (2026-12-25)
 
 `app.checkContracts()` calls every route of a module with values nobody chose and compares each answer with the contract ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)). Everything new here is *Preview*.

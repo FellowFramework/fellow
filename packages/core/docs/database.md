@@ -123,6 +123,61 @@ uses an index for operators marked `LEAKPROOF`, and the others are applied after
 `fellow check` points out the indexes of the second kind (FW-SQL-003). In a table with few rows per tenant the search is fast
 without them; drop them in a new migration.
 
+## Search
+
+**Preview** until the release candidate ([ADR 0052](adr/0052-intent-declared.md)). An entity says which text fields people
+search by, and Fellow writes the rest:
+
+```bash
+fellow make:search records.document --fields title,summary
+fellow migrate
+```
+
+The entity gets `search: ['title', 'summary']`, the field people start typing first. The other files are a migration,
+`services/documents.search.ts`, the route `GET /api/records/documents/search?q=&match=` and its test. "joao" finds "João",
+"olho d'agua" finds "Olho d’Água", and "lei n° 5" finds "Lei nº 5".
+
+| `match` | Finds | With 100 thousand rows per tenant |
+|---|---|---|
+| `words` (default) | Every word typed, in any order and in any part of the text. The most recent first | 20 to 25 ms (0.2 s with one million): it reads all the entries of the tenant in the index |
+| `start` | What starts with the text typed, in alphabetical order, to complete a field | 0.2 ms: it goes to the place in the index |
+
+Those times are of `benchmarks/search`: 20 tenants, 2 million rows, PostgreSQL 19 on one computer. In the same table an
+`ilike '%…%'` written by hand took 0.5 ms for a word that many recent rows have and 160 ms for one that few have, because it
+reads the rows by date until it fills a page. It does not find "João" by "joao" either.
+
+- **What does not matter:** accents, capital letters, ligatures, full-width forms, repeated spaces, and the quotes and dashes
+  of a word processor. Punctuation does: "12345" does not find "12.345". `ß` is `ss` from PostgreSQL 18 on. On
+  PostgreSQL 14 to 16, a database with the locale `C` folds only the capital letters A to Z.
+- **What it is not:** a search of long texts. It looks at the first 600 characters of the fields together, does not know
+  that "licenses" is the plural of "license", and does not rank.
+- **How it works:** PostgreSQL keeps a column, `search_text`, and a btree index that starts with the tenant. `like` is not
+  `LEAKPROOF` (above), so `words` reads every entry of the tenant, from the index without the table; the comparison of
+  `start` is, so it uses the index to the end. `fellow_fold`, `fellow_search_text` and `fellow_words` are functions
+  `fellow migrate` creates with the tables of the framework, in databases whose encoding is UTF8.
+- **`select *` brings the column as well.** The contract drops it from the answer, but it was read: a list of 20 rows of the
+  reference application was 3% slower. The queries of the search name their columns; do the same in your lists.
+- **On a table that has rows,** the migration rewrites it, and it stays locked: 37 seconds for those 2 million rows. Migrate
+  at a quiet hour.
+- **To search by other fields,** run `make:search` again with `--fields`. It writes a migration that changes the column,
+  which takes PostgreSQL 17 or newer. Before that, write one that drops the column and adds it again.
+- `fellow check` says when the database does not keep what the entity declares (FW-ENTITY-003).
+
+A table without `tenant_id` takes the same column and queries, written by hand:
+
+```sql
+alter table places_cities
+  add column search_text text collate "C" generated always as (fellow_search_text(name)) stored;
+create index places_cities_search_idx on places_cities (search_text) include (id);
+-- fellow:vacuum places_cities
+```
+
+```ts
+// Every word, and then the beginning.
+await sql<City>`select id, name from places_cities where search_text like all ((select fellow_words(${text}))::text[]) order by name limit 20`
+await sql<City>`select id, name from places_cities where search_text >= fellow_fold(${text}) and search_text < fellow_fold(${text}) || chr(1114111) order by search_text limit 20`
+```
+
 ## Migrations
 
 Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one with `fellow make:migration <module> <name> [--global]`).
@@ -149,5 +204,8 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one wi
 - **Rolling `ADD COLUMN` migrations:** `sql`, `query` and outer `transaction` automatically retry PostgreSQL `0A000`
   (`cached plan must not change result type`) when an existing connection holds a cached `SELECT *` plan across a live
   schema migration; explicit column lists remain recommended in production queries.
+- **`-- fellow:vacuum <table>`** in a migration (*Preview*): after the commit, `fellow migrate` runs `vacuum (analyze)` on the
+  table. Use it when the migration rewrites a table (a stored column, another type): until a vacuum PostgreSQL does not
+  read an index without the table, and the automatic one waits for a fifth of the rows to change.
 - A module creates only tables prefixed with its id, and no other module may reference them. Generators name the
   table `<module>_<English plural>`; `--table` on `make:entity` / `make:resource` sets another (`fellow docs cli`).

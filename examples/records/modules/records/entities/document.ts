@@ -24,4 +24,4 @@ export type DocumentId = z.infer<typeof documentId>
 export type Document = z.infer<typeof documentSchema>
 export type DocumentInput = z.infer<typeof documentInputSchema>
 
-export default defineEntity({ name: 'records.document', table: 'records_documents', schema: documentSchema })
+export default defineEntity({ name: 'records.document', table: 'records_documents', schema: documentSchema, search: ['title', 'summary'] })

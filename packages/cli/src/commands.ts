@@ -564,7 +564,7 @@ export const projectCommands: Command[] = [
             `${paint.bold(module.id)}@${module.version ?? '?'}  ${paint.dim(module.dir)}`,
             ...module.routes.map((route) => `  ${route.method.padEnd(6)} ${route.path}  ${paint.dim(`${route.id} · ${accessLabel(route.access)} · tenant:${route.tenant}`)}`),
             ...module.pages.map((page) => `  PAGE   ${page.path}  ${paint.dim(`${page.id} · ${page.component} · ${accessLabel(page.access)}`)}`),
-            ...module.entities.map((entity) => `  entity ${entity.name} → ${entity.table}`),
+            ...module.entities.map((entity) => `  entity ${entity.name} → ${entity.table}${entity.search ? `, searched by ${entity.search.join(', ')}` : ''}`),
             ...module.policies.map((policy) => `  policy ${policy.name}: ${policy.abilities.join(', ')}`),
             ...Object.keys(module.roles).map((role) => `  role   ${role}`),
             ...module.events.map((event) => `  event  ${event.name}@${event.version}`),

@@ -102,6 +102,14 @@ begin
     execute format('create policy tenant_isolation on %I using (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', t);
   end loop;
 end $$;
+create table fwsys_people (id uuid primary key, tenant_id uuid not null, name varchar(80) not null, nickname varchar(80), text text);
+${RLS('fwsys_people')}
+alter table fwsys_people add column search_text text collate "C" generated always as (fellow_search_text(nickname, name, text)) stored;
+create index fwsys_people_search_idx on fwsys_people (tenant_id, search_text) include (id);
+-- fellow:global fwsys_places
+create table fwsys_places (id uuid primary key, name varchar(80) not null);
+alter table fwsys_places add column search_text text collate "C" generated always as (fellow_search_text(name)) stored;
+alter table fwsys_notes add column search_text text collate "C" generated always as (fellow_search_text(title)) stored;
 `,
   'modules/fwsys/services/notes.ts': `
 import { runAsServedTenant, sql, transaction } from '@fellowframework/core'
@@ -232,13 +240,13 @@ describe('routes that reach a tenant table', () => {
     const { code: read } = await systemCode(partial)
     expect(read!.unread.toSorted()).toEqual(['modules/fwsys/listeners/happened.ts', 'modules/fwsys/routes/inline.ts'])
     const report = await withoutDatabase(() => checkSystem(partial, read))
-    expect(report.notVerified[0]).toMatchObject({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: expect.stringContaining('2 file(s) of the modules were not read (modules/fwsys/listeners/happened.ts)') })
+    expect(report.notVerified[0]).toMatchObject({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002'], reason: expect.stringContaining('2 file(s) of the modules were not read (modules/fwsys/listeners/happened.ts)') })
   })
 
   test('a project the compiler cannot open is not verified, and nobody is accused', async () => {
     const report = await withoutDatabase(async () => checkSystem(project, null, 'TypeScript is not installed'))
     expect(report.diagnostics).toEqual([])
-    expect(report.notVerified).toContainEqual({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: 'TypeScript is not installed' })
+    expect(report.notVerified).toContainEqual({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002'], reason: 'TypeScript is not installed' })
   })
 })
 
@@ -274,6 +282,21 @@ const ENTITY = `import { defineEntity, z } from '@fellowframework/core/contracts
 export default defineEntity({ name: 'fwsys.plan', table: 'fwsys_plans', schema: z.object({ id: z.string(), headline: z.string(), size: z.number(), weight: z.number(), price: z.number(), path: z.string() }) })
 `
 
+const searched = (name: string, table: string, search: string[]) => `import { defineEntity, z } from '@fellowframework/core/contracts'
+export default defineEntity({ name: 'fwsys.${name}', table: '${table}', schema: z.object({ id: z.string(), name: z.string()${table === 'fwsys_people' ? ', nickname: z.string().nullable(), text: z.string().nullable()' : ''} }), search: ${JSON.stringify(search)} })
+`
+const SEARCHED = {
+  'modules/fwsys/entities/person.ts': searched('person', 'fwsys_people', ['nickname', 'name', 'text']),
+  'modules/fwsys/entities/person-by-name.ts': searched('person_by_name', 'fwsys_people', ['name', 'nickname', 'text']),
+  'modules/fwsys/entities/place.ts': searched('place', 'fwsys_places', ['name']),
+  'modules/fwsys/entities/note.ts': `import { defineEntity, z } from '@fellowframework/core/contracts'
+export default defineEntity({ name: 'fwsys.note', table: 'fwsys_notes', schema: z.object({ id: z.string(), title: z.string() }), search: ['title'] })
+`,
+  'modules/fwsys/entities/draft.ts': `import { defineEntity, z } from '@fellowframework/core/contracts'
+export default defineEntity({ name: 'fwsys.draft', table: 'fwsys_drafts', schema: z.object({ id: z.string() }), search: ['id'] })
+`,
+}
+
 describe.skipIf(!DATABASE_URL)('the code against the database', () => {
   let root: string
   let project: Project
@@ -281,13 +304,13 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
   let report: SystemReport
   const sql = (strings: TemplateStringsArray, ...values: unknown[]) => getPool()(strings, ...values) as unknown as Promise<Record<string, unknown>[]>
   const clean = async () => {
-    await getPool().unsafe(`drop table if exists fwsys_notes, fwsys_plans, fwsys_drafts; delete from fellow_jobs where name like 'fwsys.%' or payload->>'consumer' like 'fwsys.%'; delete from fellow_workflows where name like 'fwsys.%'; delete from fellow_migrations where module = 'fwsys'; delete from fellow_modules where id = 'fwsys'`).simple()
+    await getPool().unsafe(`drop table if exists fwsys_notes, fwsys_plans, fwsys_drafts, fwsys_people, fwsys_places; delete from fellow_jobs where name like 'fwsys.%' or payload->>'consumer' like 'fwsys.%'; delete from fellow_workflows where name like 'fwsys.%'; delete from fellow_migrations where module = 'fwsys'; delete from fellow_modules where id = 'fwsys'`).simple()
   }
   const of = (id: string) => report.diagnostics.filter((item) => item.id === id)
   const lineOf = (text: string) => QUERIES.slice(0, QUERIES.indexOf(text)).split('\n').length
 
   beforeAll(async () => {
-    root = write({ ...FILES, 'modules/fwsys/services/queries.ts': QUERIES, 'modules/fwsys/entities/plan.ts': ENTITY })
+    root = write({ ...FILES, 'modules/fwsys/services/queries.ts': QUERIES, 'modules/fwsys/entities/plan.ts': ENTITY, ...SEARCHED })
     roots.push(root)
     project = await loadProject(root)
     expect(project.diagnostics).toEqual([])
@@ -341,6 +364,21 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     expect(of('FW-ENTITY-002').map((item) => item.data)).toEqual([{ table: 'fwsys_plans', fields: ['price', 'path'] }])
   })
 
+  test('a search the database does not keep as the entity declares it is pointed out, with or without the code', async () => {
+    const expected = [
+      ['fwsys.draft', 'table "fwsys_drafts" has no column for it', 'Run `fellow make:search fwsys.draft`, which writes the migration, and then `fellow migrate`.'],
+      ['fwsys.note', 'the column of table "fwsys_notes" has no index', 'Create it in a migration: `create index on fwsys_notes (tenant_id, search_text) include (created_at, id)`.'],
+      // `name` is also part of the other name: the order is the one of the columns, not of the letters.
+      ['fwsys.person_by_name', 'the column of table "fwsys_people" was made from `nickname`, `name`, `text`', 'Run `fellow make:search fwsys.person_by_name`, which writes the migration, and then `fellow migrate`.'],
+      ['fwsys.place', 'the column of table "fwsys_places" has no index', 'Create it in a migration: `create index on fwsys_places (search_text) include (id)`.'],
+    ]
+    for (const { diagnostics } of [report, await checkSystem(project, null, 'TypeScript is not installed')]) {
+      const found = diagnostics.filter((item) => item.id === 'FW-ENTITY-003')
+      expect(found.map(({ message, suggestion }) => [/^Entity "(.+?)"/.exec(message)![1], /, and (.+)\.$/.exec(message)![1], suggestion]).sort()).toEqual(expected)
+      expect(found.every((item) => item.severity === 'warning' && item.module === 'fwsys')).toBe(true)
+    }
+  })
+
   test('the catalog knows the tables whose row-level security was enabled in a loop', () => {
     expect(report.isolated).toEqual(expect.arrayContaining(['fwsys_notes', 'fwsys_drafts']))
     expect(report.isolated).not.toContain('fwsys_plans')
@@ -386,11 +424,11 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     const check = await run('check')
     expect(check.exitCode).toBe(1)
     expect(check.data.system).toMatchObject({ queries: { refused: 3 }, notVerified: [] })
-    for (const id of ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ROUTE-013', 'FW-ENTITY-002', 'FW-JOB-002', 'FW-JOB-003']) expect(ids(check.diagnostics)).toContain(id)
+    for (const id of ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ROUTE-013', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']) expect(ids(check.diagnostics)).toContain(id)
     // The fixture has no type errors, and `fwsys_drafts` is protected in the catalog.
     expect([...ids(check.diagnostics)].filter((id) => id.startsWith('TS') || id === 'FW-MIG-003')).toEqual([])
     const untyped = await run('check', '--no-types')
-    expect(untyped.data.system.notVerified).toEqual([{ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013'], reason: 'the compiler was skipped (--no-types)' }])
+    expect(untyped.data.system.notVerified).toEqual([{ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002'], reason: 'the compiler was skipped (--no-types)' }])
     const migrated = await run('migrate')
     expect(migrated.exitCode).toBe(0)
     expect(ids(migrated.diagnostics)).toEqual(new Set(['FW-JOB-002', 'FW-JOB-003']))

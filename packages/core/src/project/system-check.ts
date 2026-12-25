@@ -89,8 +89,8 @@ export interface SystemReport {
   ms: number
 }
 
-const CODE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013']
-const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ENTITY-002', 'FW-JOB-002', 'FW-JOB-003']
+const CODE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002']
+const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']
 /** A database that answers slowly (another continent, a busy server) must not hold `fellow check` for minutes. */
 const LIMIT_MS = 15_000
 
@@ -132,13 +132,14 @@ export async function checkSystem(project: Project, code: SystemCode | null, rea
         if (code) await checkQueries(connection, code, report, add, started + LIMIT_MS)
         await checkIndexes(connection, project, code, add)
         if (code) checkEntities(project, code, schema!, add)
+        await checkSearch(connection, project, add)
         report.waiting = await checkWaiting(connection, project, add, { registeredOnly: true })
       })
     } catch (cause) {
       missing = `the database stopped answering (${(cause as Error).message})`
     }
   }
-  if (missing) report.notVerified.push({ rules: code ? DATABASE_RULES : DATABASE_RULES.slice(2), reason: missing })
+  if (missing) report.notVerified.push({ rules: code ? DATABASE_RULES : DATABASE_RULES.filter((rule) => !CODE_RULES.includes(rule)), reason: missing })
   if (code) checkTenants(code, schema ? isolationOf(schema) : isolationWritten(project), report, add)
   report.ms = Math.round(performance.now() - started)
   return report
@@ -387,6 +388,55 @@ function checkEntities(project: Project, code: SystemCode, schema: DatabaseSchem
         data: { table: definition.table, fields: absent },
       })
     }
+  }
+}
+
+/** The columns PostgreSQL keeps for `search`, compared with the fields the entities declare now. */
+async function checkSearch(connection: ReservedSQL, project: Project, add: (diagnostic: Diagnostic) => void): Promise<void> {
+  const entities = project.modules.flatMap((module) => module.entities.filter(({ definition }) => definition.search?.length).map((entity) => ({ ...entity, module: module.id })))
+  if (entities.length === 0) return
+  const kept = (await connection`
+    select t.relname as table, pg_get_expr(d.adbin, d.adrelid) as expression,
+      array(
+        select a.attname::text from pg_depend dep
+        join pg_attribute a on a.attrelid = dep.refobjid and a.attnum = dep.refobjsubid
+        where dep.refobjid = d.adrelid and dep.refobjsubid <> c.attnum
+          -- The expression depends on the columns; before PostgreSQL 15, the generated column does.
+          and ((dep.classid = 'pg_attrdef'::regclass and dep.objid = d.oid) or (dep.classid = 'pg_class'::regclass and dep.objid = d.adrelid and dep.objsubid = c.attnum))
+      ) as columns,
+      exists (
+        select 1 from pg_index ix join pg_class i on i.oid = ix.indexrelid join pg_am am on am.oid = i.relam
+        where ix.indrelid = d.adrelid and c.attnum = any(ix.indkey) and am.amname = 'btree' and ix.indisvalid
+      ) as indexed,
+      array(select attname::text from pg_attribute where attrelid = d.adrelid and not attisdropped) as every
+    from pg_attrdef d
+    join pg_attribute c on c.attrelid = d.adrelid and c.attnum = d.adnum and c.attgenerated = 's' and c.attname = 'search_text'
+    join pg_class t on t.oid = d.adrelid
+    join pg_namespace n on n.oid = t.relnamespace and n.nspname = current_schema()`) as { table: string; expression: string; columns: string[]; indexed: boolean; every: string[] }[]
+  for (const { file, definition, module } of entities) {
+    const column = kept.find((row) => row.table === definition.table)
+    // The order counts: a search by the beginning of the text looks at the first field. `::text` is a cast, not a column.
+    const place = (name: string) => column!.expression.search(new RegExp(String.raw`(?<![\w$:])${name}(?![\w$])`))
+    const fields = column?.columns.toSorted((a, b) => place(a) - place(b))
+    const declared = [...definition.search!]
+    const same = !!fields && Bun.deepEquals(fields, declared)
+    if (same && column!.indexed) continue
+    const has = (name: string) => column?.every.includes(name)
+    add({
+      id: 'FW-ENTITY-003',
+      severity: 'warning',
+      rule: 'entity-search-is-in-the-database',
+      module,
+      file,
+      message: `Entity "${definition.name}" is searched by ${list(declared)}, and ${
+        !fields ? `table "${definition.table}" has no column for it` : !same ? `the column of table "${definition.table}" was made from ${list(fields)}` : `the column of table "${definition.table}" has no index`
+      }.`,
+      suggestion:
+        same && fields
+          ? `Create it in a migration: \`create index on ${definition.table} (${has('tenant_id') ? 'tenant_id, ' : ''}search_text) include (${has('created_at') ? 'created_at, ' : ''}id)\`.`
+          : `Run \`fellow make:search ${definition.name}\`, which writes the migration, and then \`fellow migrate\`.`,
+      data: { table: definition.table, declared, column: fields ?? null },
+    })
   }
 }
 

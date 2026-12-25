@@ -54,6 +54,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-EVENT-002 | error | Event name not prefixed with the module id |
 | FW-ENTITY-001 | error | Entity table not created by a migration of its module |
 | FW-ENTITY-002 | warning | Entity field that nothing fills in: no column of that name in its table, and no query or object in the module that uses the name (*Preview*) |
+| FW-ENTITY-003 | warning | `search` of an entity that the database does not keep: no `search_text` column in its table, one made from other fields or in another order, or without an index (*Preview*) |
 | FW-SQL-001 | error | PostgreSQL refuses a query: missing table or column, wrong type, syntax, `on conflict` without a unique index (*Preview*) |
 | FW-SQL-002 | warning | The row type of a query (`sql<Row>`) promises a column the query does not return, or a type other than the one that arrives (*Preview*) |
 | FW-SQL-003 | warning | Index that row-level security leaves unused to filter: none of its operators is `LEAKPROOF` (*Preview*) |
@@ -73,7 +74,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-TEST-002 | error | A test failed |
 | FW-TEST-003 | warning | `fellow make:contracts` wrote a test that needs fast-check, which is not installed (`bun add -d fast-check`) |
 | FW-GEN-001 | error | Generator would overwrite a file with different content |
-| FW-GEN-002 | warning | Generator could not update the manifest automatically |
+| FW-GEN-002 | warning | Generator could not update a file on its own (the manifest, the entity), or left one as it is because somebody edited it; the message says what to do |
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |
 | FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript) |
 | FW-ENV-005 | error | A service became unavailable while tests ran (infrastructure failure) |
@@ -136,7 +137,7 @@ dynamically, so row-level security remains the enforcement of last resort.
 ## How the system rules work
 
 **Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003,
-FW-ROUTE-013, FW-ENTITY-002, FW-JOB-002 and FW-JOB-003 compare files with each other and with the database, in a
+FW-ROUTE-013, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002 and FW-JOB-003 compare files with each other and with the database, in a
 read-only session. Queries are prepared and planned, never run; the ones with a row type are asked for their columns with
 `limit 0`. The only rows read are the jobs, events and workflows that wait.
 
@@ -146,7 +147,7 @@ one is missing `fellow check` still passes, and says what it left out:
 ```text
 No problems found.
 Checked as a system: 12 entries without a tenant.
-Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-ENTITY-002, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
+Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
 ```
 
 With `--json` the same is in `data.system`, with the counts and `notVerified`, which also names a route, job or listener
@@ -161,5 +162,5 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   a query. Handing a function to `runAsTenant`, `runAsServedTenant`, `runWithEnvelope` or `runWithContext` opens the
   tenant for it, and so does handing it to a function of yours that does that. A table that a policy also opens to other
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
-- **FW-SQL-003** is explained in `fellow docs database`.
+- **FW-SQL-003 and FW-ENTITY-003** are explained in `fellow docs database`.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.

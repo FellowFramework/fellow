@@ -59,7 +59,10 @@ Field types: `string`, `text`, `int`, `number`, `bool`, `uuid`, `timestamp`, `st
 (object or array); `?` makes a field nullable. A route guarded by a permission the module already has:
 `make:route <module>.<resource>.<action> --permission <existing>`. A page is a component path: `make:page <module>/<Path>`.
 
-Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make:policy`, `make:event`, `make:notification`, `make:service`, `make:test`, `make:config`, `make:factory`, `make:middleware`, `make:isolation`, `make:contracts`, `make:job`, `make:workflow`, `make:schedule`, `make:channel`.
+Other generators: `make:module`, `make:entity`, `make:route`, `make:page`, `make:policy`, `make:event`, `make:notification`, `make:service`, `make:test`, `make:config`, `make:factory`, `make:middleware`, `make:search`, `make:isolation`, `make:contracts`, `make:job`, `make:workflow`, `make:schedule`, `make:channel`.
+
+People look for rows by a name or a title: run `make:search <module>.<entity> --fields <first>,<other>` instead of writing an
+`ilike`. It ignores accents and capital letters and uses an index under row-level security (`bun fellow docs database`).
 
 Slow or external work goes to a job (`dispatch` inside the transaction); multi-step processes that wait for people or time are workflows,
 with every side effect inside `ctx.step`. Handlers run at least once: make them idempotent. Read `bun fellow docs operations`.

@@ -1,0 +1,62 @@
+# ADR 0052: a module declares what it wants, and Fellow writes the how
+
+**Status:** accepted. **Preview** until the release candidate ([ADR 0049](0049-beta-with-validations-to-do.md)).
+**Date:** 2026-12-24.
+
+## Context
+
+A module already declares what a route accepts and who may call it. How to search, how many times to try an e-mail again and
+how long an answer may be reused were still written by hand, in each application.
+
+They are the decisions people get wrong without noticing. A search that does not find "João" by "joao" looks like a missing
+record. An index that row-level security cannot use looks like an index. Five attempts in a row look like a retry policy.
+None of them is a decision about the business: the business says "people look for documents by title and summary".
+
+## Decision
+
+1. **The intent is a field of a declaration that exists.** No new concept, no new file kind
+   ([ADR 0014](0014-agent-first-code-principles.md),
+   [ADR 0037](0037-agent-first-contract-completions-and-product-boundary.md)). What is written by hand keeps working
+   and keeps winning.
+2. **What Fellow decides is code or SQL the application can read.** The search is generated into the module: a migration,
+   two queries, a route and a test. Nobody has to trust a query they cannot see, and changing it needs no exception from the
+   framework.
+3. **`fellow check` compares the intent with what exists,** because a declaration nobody verifies becomes a comment.
+
+### Search
+
+`search: ['title', 'summary']` in `defineEntity`, and `fellow make:search`.
+
+- **A stored column and a btree index.** Under forced row-level security PostgreSQL only gives an index the operators marked
+  `LEAKPROOF`. The text search (`@@`), trigrams and `like` are not, so a GIN index is written on every insert and never
+  read. A comparison of ranges is, and answers "starts with" in 0.2 ms.
+- **"Every word, anywhere" reads the tenant's entries in the index.** It costs the same whatever is typed: 20 to 25 ms for
+  100 thousand rows. Without the search, a word that few rows have took 160 ms. A word that most rows have was faster, 0.5
+  ms, because the reading by date finds a page early; the constant cost is the one a person can count on.
+- **The database folds the text, in one function used on both sides.** What was typed and what is stored go through
+  `fellow_fold`. It needs no extension, which managed databases may not have and an application role cannot create.
+- **Only 600 characters.** An entry of a btree index holds 2,704 bytes, and a character takes up to four.
+- **The function does not change once released:** the column was computed with it, and every application would have to
+  rewrite its tables. That is why it already knows the quotes, dashes and spaces that come from word processors.
+- **The table is vacuumed after the migration** (`-- fellow:vacuum <table>`). Before that, the same query took 170 to 220 ms:
+  PostgreSQL does not trust an index alone on a table that was just rewritten.
+
+## Alternatives refused
+
+- **`tsvector`.** It would know plurals, one language at a time, but reads and tests every row of the tenant, and does not
+  complete what is being typed.
+- **An index on the expression, without a column.** The expression calls a function that is not `LEAKPROOF`, so row-level
+  security keeps it from the index too, and PostgreSQL does not read such an index without the table.
+- **A search service apart (Elasticsearch, Meilisearch).** Another process to run, another copy of the data, and the isolation
+  between tenants written again. Nothing stops an application from using one.
+- **Queries hidden in the framework (`search(document, text)`).** Shorter to call, and the first filter of the application
+  (status, owner, year) would need a way to describe conditions, which is an ORM.
+
+## Honest limits
+
+- Plurals, synonyms and typing mistakes are not found, and nothing is ranked.
+- The cost of `words` grows with the rows of the tenant: 0.2 s with one million (2.6 s written by hand, for a word that few
+  rows have).
+- PostgreSQL 14 to 17 fold with the rules of the database's locale. The only difference seen is `ß`, equal to `ss` from 18 on.
+- A row that is read whole brings the column: a list with `select *` was 3% slower, and as fast as before with the columns
+  by name.

@@ -309,4 +309,53 @@ create unlogged table fellow_cache (
 create index fellow_cache_expires_idx on fellow_cache (expires_at) where expires_at is not null;
 `,
   },
+  {
+    name: '0011_search',
+    // ASCII only, and the functions as text: a database that is not UTF8 reads the whole of it before it gets to the test.
+    sql: String.raw`-- Text as people type it: without accents, capital letters, ligatures, full-width forms or repeated spaces, and
+-- with the plain quotes and dashes of a keyboard in the place of the ones a word processor writes.
+-- fellow_fold gives the comparable form of a text; fellow_search_text joins the fields of a row in it, up to 600
+-- characters, because an index entry has a limit; fellow_words turns what was typed into one pattern per word, escaped
+-- after folding, which is when a full-width % becomes a plain one.
+do $do$
+declare
+  version int := current_setting('server_version_num');
+begin
+  if current_setting('server_encoding') <> 'UTF8' then
+    raise notice 'Fellow: this database is not UTF8, so it has no fellow_fold, fellow_search_text and fellow_words.';
+    return;
+  end if;
+  execute format($fn$
+    create function fellow_fold(value text) returns text
+      language sql immutable strict parallel safe
+      return btrim(regexp_replace(%s(regexp_replace(normalize(
+        case when value ~ '[\u0060\u00ad\u00b0\u00b4\u200b-\u200d\u2010-\u2014\u2018-\u201e\u2032\u2212\ufeff]' then
+          translate(value,
+            U&'\0060\00B4\2018\2019\201B\2032\201C\201D\201E\2010\2011\2012\2013\2014\2212\00B0\00AD\200B\200C\200D\FEFF',
+            U&'\0027\0027\0027\0027\0027\0027"""------\00BA')
+        else value end, nfkd),
+        '[\u0300-\u036f]', '', 'g') collate %I), '\s\s+|[\t-\r]', ' ', 'g'))
+  $fn$, variadic case
+    when version >= 180000 then array['casefold', 'pg_unicode_fast']
+    when version >= 170000 then array['lower', 'pg_c_utf8']
+    else array['lower', 'default']
+  end);
+  execute $fn$
+    create function fellow_search_text(variadic fields text[]) returns text
+      language sql immutable strict parallel safe
+      return left(fellow_fold(left(array_to_string(fields, ' '), 600)), 600) collate "C"
+  $fn$;
+  execute $fn$
+    create function fellow_words(value text) returns text[]
+      language sql immutable strict parallel safe
+      return array(
+        select '%' || regexp_replace(word, '([\\%_])', '\\\1', 'g') || '%'
+        from regexp_split_to_table(fellow_fold(value), '\s+') as word
+        where word <> ''
+      )
+  $fn$;
+end
+$do$;
+`,
+  },
 ]

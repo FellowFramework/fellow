@@ -13,6 +13,7 @@ export const routes = {
   'records.documents.list': { method: 'GET', path: '/api/records/documents' },
   'records.documents.movements': { method: 'GET', path: '/api/records/documents/:id/movements' },
   'records.documents.route': { method: 'POST', path: '/api/records/documents/:id/routing', idempotent: true },
+  'records.documents.search': { method: 'GET', path: '/api/records/documents/search' },
 } as const
 
 export type Routes = {
@@ -25,6 +26,7 @@ export type Routes = {
   'records.documents.list': Types<typeof import('../modules/records/routes/documents.list')>
   'records.documents.movements': Types<typeof import('../modules/records/routes/documents.movements')>
   'records.documents.route': Types<typeof import('../modules/records/routes/documents.route')>
+  'records.documents.search': Types<typeof import('../modules/records/routes/documents.search')>
 }
 
 export type Pages = {
