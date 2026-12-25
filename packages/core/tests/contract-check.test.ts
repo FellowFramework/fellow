@@ -318,8 +318,9 @@ describe('app.checkContracts', () => {
     // 10 inputs to start from, 5 limits of each of the 8 fields and 25 drawn ones: where nothing is taken, a limit is tried once.
     expect(Object.keys(checked('closed')!.answers)).toEqual(['409 fwcon.closed'])
     expect(checked('closed')!.cases).toBeLessThanOrEqual(75)
-    // 1 to start from, 5 limits of the name, 5 of the note, each again with a name nobody has, and 25 drawn ones.
-    expect(checked('named')!.cases).toBeLessThanOrEqual(43)
+    // 1 to start from, 5 limits of the name, 5 of the note, each again with a name nobody has, and 25 drawn ones. A drawn name
+    // may be in use too, which costs up to 4 more; going on after the first one that is taken costs 12.
+    expect(checked('named')!.cases).toBeLessThan(50)
     // There is no other input to put a limit in when the field is all there is.
     expect(checked('picky')!.cases).toBeLessThanOrEqual(33)
     // Another input does not bring the mail server up.
