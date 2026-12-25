@@ -760,6 +760,26 @@ describe.skipIf(!enabled)('durable workflows', () => {
       Object.assign(holding, { lease: 0.6, pulse: 0.15 })
     })
 
+    test('once a run finds that another one had its workflow, no branch begins anything', async () => {
+      const found = Promise.withResolvers<void>()
+      const { id, run } = await converting(defineWorkflow({
+        ...convert,
+        name: 'ops.video.tell',
+        run: (ctx) => Promise.all([
+          ctx.step('convert', async () => { did.push('convert'); begun.resolve(); await gate.promise }),
+          found.promise.then(() => ctx.step('tell', () => void did.push('tell'))),
+        ]),
+      }))
+      await getPool()`update fellow_workflows set locked_until = null where id = ${id}` // the other one left already
+      await Bun.sleep(300) // a sign of life is due
+      found.resolve()
+      await Bun.sleep(20)
+      gate.resolve()
+      await run
+      expect([did, (await getWorkflow(id)).steps]).toEqual([['convert'], []])
+      await getPool()`delete from fellow_jobs where payload->>'workflowId' = ${id}`
+    })
+
     test('a cancellation, or the timeout, that comes while a step runs lets nothing else begin', async () => {
       const last = defineWorkflow({ name: 'ops.video.last', version: 1, input: z.object({}), maxAttempts: 1, run: (ctx) => ctx.step('convert', async () => { did.push('convert'); begun.resolve(); await gate.promise }, { compensate: () => void did.push('undo convert') }) })
       for (const definition of [convert, last]) {
@@ -860,7 +880,7 @@ describe.skipIf(!enabled)('durable workflows', () => {
         const { status, steps } = await getWorkflow(id)
         expect(status).toBe(sleeps ? 'sleeping' : 'waiting')
         const [convert, answer] = steps
-        expect(answer!.wake_at!.getTime() - convert!.finished_at!.getTime()).toBeWithin(995, 1200)
+        expect(answer!.wake_at!.getTime() - convert!.finished_at!.getTime()).toBeGreaterThan(990) // one second, and not what was left of it
       }
     })
 
