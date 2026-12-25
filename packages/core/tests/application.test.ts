@@ -16,6 +16,7 @@ import {
   executeRoute,
   localDisk,
   memoryStore,
+  type CacheStore,
   postgresStore,
   closeDb,
   getPool,
@@ -61,7 +62,36 @@ beforeAll(() => {
 })
 afterAll(() => resetApp())
 
+/** Of twenty that ask at once, in two processes, one gets the value; an expired one is nobody's. */
+async function takesOnce(stores: [CacheStore, CacheStore], key: string) {
+  const [store] = stores
+  await store.set(key, 'ticket', 60)
+  const taken = await Promise.all(Array.from({ length: 20 }, (_, i) => stores[i % 2]!.take!(key)))
+  expect(taken.filter((value) => value !== null)).toEqual(['ticket'])
+  expect(await store.get(key)).toBeNull()
+  await store.set(key, 'late', 1)
+  await Bun.sleep(1100)
+  expect(await store.take!(key)).toBeNull()
+}
+
 describe('cache', () => {
+  test('a value is taken once, by one caller, also from a store of the application that has no `take`', async () => {
+    const memory = memoryStore()
+    await takesOnce([memory, memory], 'ticket')
+    const { take: _, ...own } = memoryStore()
+    for (const store of [memoryStore(), own]) {
+      configureCache(store)
+      const [a, b] = [crypto.randomUUID(), crypto.randomUUID()]
+      for (const round of [1, 2]) {
+        await runAsTenant(a, () => cache.set('ticket', { round }, 60))
+        expect(await runAsTenant(b, () => cache.take('ticket'))).toBeNull()
+        const taken = await runAsTenant(a, () => Promise.all(Array.from({ length: 10 }, () => cache.take('ticket'))))
+        expect(taken.filter(Boolean)).toEqual([{ round }])
+      }
+    }
+    configureCache(memoryStore())
+  })
+
   test('isolates keys per tenant and supports remember/increment/add', async () => {
     const a = crypto.randomUUID()
     const b = crypto.randomUUID()
@@ -87,6 +117,9 @@ describe('cache', () => {
     expect(await store.add(`${key}:l`, 'x', 5)).toBe(false)
     await store.set(`${key}:s`, 'v', 5)
     expect(await store.get(`${key}:s`)).toBe('v')
+    const other = redisStore(process.env.REDIS_URL)
+    await takesOnce([store, other], `${key}:t`)
+    await other.close?.()
     await store.close?.()
   })
 })
@@ -129,6 +162,7 @@ describe.skipIf(!process.env.DATABASE_URL)('PostgreSQL cache store', () => {
     expect(new Set(counts).size).toBe(100)
     const locks = await Promise.all(Array.from({ length: 20 }, (_, i) => (i % 2 ? a : b).add(`${key}:lock`, '1', 60)))
     expect(locks.filter(Boolean)).toHaveLength(1)
+    await takesOnce([a, b], `${key}:ticket`)
     await a.close?.()
     await b.close?.()
   })

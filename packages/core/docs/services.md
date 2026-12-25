@@ -2,7 +2,7 @@
 
 ## Cache
 
-`cache.get/set/delete/remember/increment/add` is scoped to the current tenant (`fellow:t:<tenant>:`);
+`cache.get/set/delete/remember/increment/add/take` is scoped to the current tenant (`fellow:t:<tenant>:`);
 `cache.global` is shared. The store is chosen by `FELLOW_CACHE`:
 
 | `FELLOW_CACHE` | Use it when | What it is |
@@ -12,9 +12,21 @@
 | `redis` | no database, or a volume PostgreSQL should not carry | A server that speaks the Redis protocol, at `REDIS_URL`: [Redis](https://redis.io), [Valkey](https://valkey.io) or [KiviDB](https://kividb.io) |
 
 `redis` is the name of the protocol, not a preference: Fellow uses it through `Bun.RedisClient`, and the same tests pass
-against Redis 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
+against Redis 6 and 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
 version. For atomic rate-limit counters, the Redis store uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`)
 on Redis 8.8+ / Valkey 9.2+, and falls back once to an atomic single-round-trip Lua `EVAL` on older servers.
+
+**For what is used once,** `cache.take(key)` (*Preview*) returns the value and deletes it in one step. Of all who ask at the
+same time, in any process, one gets it and the others get `null`: a login ticket, the `state` of a sign-on, a download link.
+`get` followed by `delete` would let two in.
+
+```ts
+await cache.global.set(`ticket:${ticket}`, { userId }, 60)   // the first system writes it, valid for a minute
+const login = await cache.global.take<{ userId: string }>(`ticket:${ticket}`)
+if (!login) throw errors.unauthenticated()
+```
+
+A store of your own (`configureCache`) may implement `take` too. Without it, Fellow uses `add` as a lock around the reading.
 
 Rate limits count in this store, so with several web processes in `memory` each one allows the whole limit.
 The PostgreSQL store opens up to 4 connections per process besides the pool, so a cache call inside a transaction never

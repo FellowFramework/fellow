@@ -13,6 +13,8 @@ export interface CacheStore {
   increment(key: string, ttlSeconds: number): Promise<number>
   /** Sets the key only if absent. Returns true when set (used for locks and idempotency). */
   add(key: string, value: string, ttlSeconds: number): Promise<boolean>
+  /** Reads the key and deletes it in one step. Without it, `cache.take` decides with `add` who reads. */
+  take?(key: string): Promise<string | null>
   close?(): Promise<void>
 }
 
@@ -47,6 +49,11 @@ export function memoryStore(): CacheStore {
       if (live(key)) return false
       data.set(key, { value, expires: expiry(ttl) })
       return true
+    },
+    async take(key) {
+      const value = live(key)?.value ?? null
+      data.delete(key)
+      return value
     },
   }
 }
@@ -108,17 +115,33 @@ export function postgresStore(url = requireEnv('DATABASE_URL')): CacheStore {
         returning 1`
       return rows.length > 0
     },
+    async take(key) {
+      const [row] = (await db`delete from fellow_cache where key = ${postgresKey(key)} returning value, expires_at is null or expires_at > now() as live`) as { value: string; live: boolean }[]
+      return row?.live ? row.value : null
+    },
     close: () => db.close({ timeout: 1 }),
   }
 }
 
+const REDIS_TAKE_LUA = "local v = redis.call('GET', KEYS[1]) redis.call('DEL', KEYS[1]) return v"
 const REDIS_INCREMENT_LUA = "local v = redis.call('INCR', KEYS[1]) if v == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end return v"
 
 /** Store on a server that speaks the Redis protocol (Redis, Valkey, KiviDB), through Bun's native client. */
 export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:6379'): CacheStore {
   const client = new Bun.RedisClient(url)
-  // `INCREX` requires Redis 8.8+ / Valkey 9.2+; older servers fall back once to an atomic Lua script.
-  let supportsIncrex = true
+  const missing = new Set<string>()
+  /** A command that older servers do not have, and from the first refusal on, a Lua script that does the same. */
+  const orScript = async <T>(command: string, native: () => Promise<T>, script: string, ...args: string[]): Promise<T> => {
+    if (!missing.has(command)) {
+      try {
+        return await native()
+      } catch (cause) {
+        if (!new RegExp(`unknown command.*${command}`, 'i').test(cause instanceof Error ? cause.message : String(cause))) throw cause
+        missing.add(command)
+      }
+    }
+    return client.send('EVAL', [script, '1', ...args]) as Promise<T>
+  }
   return {
     get: (key) => client.get(key),
     async set(key, value, ttl) {
@@ -130,28 +153,15 @@ export function redisStore(url = process.env.REDIS_URL ?? 'redis://localhost:637
     },
     async increment(key, ttl) {
       const seconds = String(Math.max(1, Math.ceil(ttl)))
-      if (supportsIncrex) {
-        try {
-          const result = (await (client as unknown as { increx(...args: (string | number)[]): Promise<[number | string, number | string]> }).increx(
-            key,
-            'BYINT',
-            1,
-            'EX',
-            seconds,
-            'ENX',
-          )) as [number | string, number | string]
-          return Number(result[0])
-        } catch (cause) {
-          const message = cause instanceof Error ? cause.message : String(cause)
-          if (!/unknown command.*INCREX/i.test(message)) throw cause
-          supportsIncrex = false
-        }
-      }
-      return Number(await client.send('EVAL', [REDIS_INCREMENT_LUA, '1', key, seconds]))
+      // Redis 8.8 and Valkey 9.2.
+      const increx = async () => (await (client as unknown as { increx(...args: (string | number)[]): Promise<[number | string, number | string]> }).increx(key, 'BYINT', 1, 'EX', seconds, 'ENX'))[0]
+      return Number(await orScript('INCREX', increx, REDIS_INCREMENT_LUA, key, seconds))
     },
     async add(key, value, ttl) {
       return (await client.send('SET', [key, value, 'NX', 'EX', String(ttl)])) === 'OK'
     },
+    // Redis 6.2: distributions still install 6.0.
+    take: (key) => orScript('GETDEL', () => client.getdel(key), REDIS_TAKE_LUA, key),
     async close() {
       client.close()
     },
@@ -189,6 +199,24 @@ export interface Cache {
   remember<T>(key: string, ttlSeconds: number, compute: () => Promise<T> | T): Promise<T>
   increment(key: string, ttlSeconds: number): Promise<number>
   add(key: string, value: unknown, ttlSeconds: number): Promise<boolean>
+  /**
+   * Returns the value and deletes it in one step: of all who ask, in any process, only one gets it. For what is used
+   * once, such as a login ticket or the `state` of a sign-on. *Preview.*
+   */
+  take<T>(key: string): Promise<T | null>
+}
+
+async function take(store: CacheStore, key: string): Promise<string | null> {
+  if (store.take) return store.take(key)
+  const lock = `${key}:take`
+  if (!(await store.add(lock, '1', 60))) return null
+  try {
+    const value = await store.get(key)
+    if (value !== null) await store.delete(key)
+    return value
+  } finally {
+    await store.delete(lock)
+  }
 }
 
 function facade(prefix: () => string): Cache {
@@ -209,6 +237,10 @@ function facade(prefix: () => string): Cache {
     },
     increment: (key, ttl) => getCacheStore().increment(k(key), ttl),
     add: (key, value, ttl) => getCacheStore().add(k(key), JSON.stringify(value), ttl),
+    async take<T>(key: string) {
+      const raw = await take(getCacheStore(), k(key))
+      return raw === null ? null : (JSON.parse(raw) as T)
+    },
   }
 }
 

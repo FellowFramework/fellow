@@ -14,6 +14,7 @@ A module says what it wants, and Fellow writes the how ([ADR 0052](packages/core
 - **FW-ENTITY-003:** `fellow check` says when the database does not keep the search an entity declares.
 - **`-- fellow:vacuum <table>`** in a migration: `fellow migrate` vacuums the table after the commit, so that PostgreSQL reads its indexes without the table from the start.
 - **`work` in `defineJob`:** `delivery` (e-mail, webhook), `collection` (an outside source) or `once` (expensive, or that must not happen twice) decides the attempts, the waits and the timeout. A job declared `once` does not run again on its own, not even when its worker is lost. `fellow make:job --work` writes it.
+- **`cache.take(key)`** reads a value and deletes it in one step, so that of all who ask only one gets it: for login tickets and anything else used once. In memory, PostgreSQL, Redis, Valkey and KiviDB, and in a store of the application.
 - **`fellow intel --json` lists the jobs of each module,** with the numbers they run with.
 
 ### Fixed
