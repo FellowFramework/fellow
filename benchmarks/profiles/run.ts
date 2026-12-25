@@ -87,9 +87,15 @@ function serve(command: string[], cwd: string, port: number, extra: Record<strin
   return { log, process: Bun.spawn(command, { cwd, env: { ...env, ...extra, PORT: String(port) }, stdout: 'ignore', stderr: Bun.file(log) }) }
 }
 
-async function stop(server: Server): Promise<void> {
+/** Milliseconds from the signal to the end of the process. */
+async function stop(server: Server): Promise<number> {
+  const asked = performance.now()
   server.process.kill()
   await server.process.exited
+  const took = performance.now() - asked
+  // The system goes on freeing what it used, and that would count in whatever is measured next.
+  await Bun.sleep(1000)
+  return took
 }
 
 async function answers(server: Server, url: string, started: number, expected?: string): Promise<number> {
@@ -151,6 +157,7 @@ async function measureProfile(target: Version, profile: string, token: string, r
   const start = (port: number) => serve(pinned(values['server-cpus'], command), outside, port, { NODE_ENV: 'production' })
   try {
     const starts: number[] = []
+    const stops: number[] = []
     for (let run = 0; run < STARTS; run++) {
       const port = freePort()
       const started = performance.now()
@@ -158,10 +165,11 @@ async function measureProfile(target: Version, profile: string, token: string, r
       try {
         starts.push(await answers(server, `http://127.0.0.1:${port}/__fellow/health`, started))
       } finally {
-        await stop(server)
+        stops.push(await stop(server))
       }
     }
     record('startup, ms', median(starts))
+    record('stop, ms', median(stops))
 
     const port = freePort()
     const server = start(port)
