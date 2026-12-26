@@ -3,6 +3,31 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.9 (2026-12-25)
+
+The check goes on to the screen ([ADR 0057](packages/core/docs/adr/0057-the-browser-side-is-checked-too.md)). What is new is *Preview*.
+
+### Added
+
+- **`.vue` files are type checked, script and template,** on Bun alone, through Vue's own content mapper. New projects have it; the others turn it on in three steps (`fellow docs vue`).
+- **FW-PAGE-004 compares each page with the component it shows,** and says what the component asks for and the page does not give, with the path (`items[].author.email`).
+- **`datesAsText` in `app.ts`:** the types of `api` and of the props of a page say what the browser gets, where a date is text. New projects have it. `AsJson<T>` says the same of one type.
+- **`strictForms` in `app.ts`:** `form.data` has the fields of the route's body, so a misspelt one is an error, and a number that starts empty may be empty. New projects have it.
+- **`localDateTime` and `dateTimeOf`** in `@fellowframework/vue` and `@fellowframework/react`: a date and time in the zone of the person who types it.
+- `@fellowframework/vue` has types for `popover`, `popovertarget`, `webkitdirectory`, `head-key`, `<search>`, `<fellow-ask>` and `<fellow-comments>` in templates.
+
+### Changed
+
+- **A field that started as `null` and was cleared is sent as `null`,** and not as an empty text.
+- **With SSR the component gets on the server what it gets in the browser.** A date was a `Date` on one side and a text on the other.
+
+### Fixed
+
+- **The form of `make:resource --page`:** a number with decimals was refused by the browser, a date and time was read by the server in its own zone, and an optional field that was cleared was refused.
+- **`<fellow-ask>` in a new Astro site** did not appear: the page imported the package without the element, and gave its text in an attribute that does not exist.
+- **Content mappers are found in a `tsconfig.json` with comments.**
+- **The rules of the linter in new projects** refused code that is right: an error that was caught and is thrown again.
+
 ## 1.0.0-beta.8 (2026-12-25)
 
 Mistakes that compile are said before they are merged ([ADR 0056](packages/core/docs/adr/0056-mistakes-that-compile.md)). Of thirty planted in a new project, its own check refused 8 and refuses 26. The rules are *Preview*, and all of them are warnings.
