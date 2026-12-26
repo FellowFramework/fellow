@@ -241,25 +241,44 @@ async function timed<T>(text: () => string, promise: Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * One query of a tenant, in a transaction of its own: `begin`, the tenant, the query and `commit` leave together, and the
+ * answers come together, so the network is crossed once and not four times. PostgreSQL runs them in order. When one fails
+ * the ones after it are refused and `commit` rolls back, so a query never runs without the tenant that came before it.
+ */
+function inOneTrip<T>(tenantId: string, send: (connection: Executor) => Promise<unknown>, timeoutMs: number): Promise<T[]> {
+  let active: CancelablePromise<unknown> | undefined
+  let givenUp = false
+  const run = (async () => {
+    const connection = await getPool().reserve()
+    try {
+      // Whoever asked is gone, and got its answer: nothing was sent.
+      if (givenUp) return []
+      const exec = connection as unknown as Executor
+      const statement = send(exec) as CancelablePromise<T[]>
+      active = statement
+      const answers = await Promise.allSettled([exec`begin`, exec`select set_config('app.tenant_id', ${tenantId}, true)`, statement, exec`commit`])
+      active = undefined
+      const failed = answers.find((answer) => answer.status === 'rejected')
+      if (failed) throw failed.reason
+      return (answers[2] as PromiseFulfilledResult<T[]>).value
+    } finally {
+      connection.release()
+    }
+  })() as CancelablePromise<T[]>
+  return withQueryTimeout(run, timeoutMs, () => {
+    givenUp = true
+    return active
+  })
+}
+
 function runSql<T>(strings: TemplateStringsArray, values: unknown[]): Promise<T[]> {
   const context = getContext()
   const timeoutMs = getEnv().FELLOW_DB_QUERY_TIMEOUT_MS
   if (context?.tx) return withQueryTimeout((context.tx as Executor)(strings, ...values) as CancelablePromise<T[]>, timeoutMs)
   const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return retryOnCachedPlan(() => {
-      let active: CancelablePromise<unknown> | undefined
-      const run = getPool().begin(async (tx) => {
-        const exec = tx as unknown as Executor
-        const bind = exec`select set_config('app.tenant_id', ${context.tenantId}, true)`
-        active = bind
-        await bind
-        const stmt = exec(strings, ...values)
-        active = stmt
-        return stmt
-      }) as CancelablePromise<T[]>
-      return withQueryTimeout(run, timeoutMs, () => active)
-    }, maxRetries)
+    return retryOnCachedPlan(() => inOneTrip<T>(context.tenantId!, (connection) => connection(strings, ...values), timeoutMs), maxRetries)
   }
   return retryOnCachedPlan(
     () => withQueryTimeout((getPool() as unknown as Executor)(strings, ...values) as CancelablePromise<T[]>, timeoutMs),
@@ -323,18 +342,7 @@ function runQuery<T>(text: string, values: unknown[]): Promise<T[]> {
   if (context?.tx) return withQueryTimeout((context.tx as Unsafe).unsafe(text, values) as CancelablePromise<T[]>, timeoutMs)
   const maxRetries = Math.min(Math.max(getEnv().FELLOW_DB_POOL_MAX, 2), 10)
   if (context?.tenantId) {
-    return retryOnCachedPlan(() => {
-      let active: CancelablePromise<unknown> | undefined
-      const run = getPool().begin(async (tx) => {
-        const bind = (tx as unknown as Executor)`select set_config('app.tenant_id', ${context.tenantId}, true)`
-        active = bind
-        await bind
-        const stmt = (tx as unknown as Unsafe).unsafe(text, values)
-        active = stmt
-        return stmt
-      }) as CancelablePromise<T[]>
-      return withQueryTimeout(run, timeoutMs, () => active)
-    }, maxRetries)
+    return retryOnCachedPlan(() => inOneTrip<T>(context.tenantId!, (connection) => (connection as unknown as Unsafe).unsafe(text, values), timeoutMs), maxRetries)
   }
   return retryOnCachedPlan(
     () => withQueryTimeout((getPool() as unknown as Unsafe).unsafe(text, values) as CancelablePromise<T[]>, timeoutMs),
