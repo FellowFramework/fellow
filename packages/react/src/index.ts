@@ -1,5 +1,6 @@
 export { ApiError, createClient, setCsrfSource, type CallArgs, type Client, type ClientOptions, type RouteShape, type RouteTable } from './client'
-export { clientIssues, useForm, type ClientSchema, type Form, type SetFormData } from './form'
+export { clientIssues, useForm, type ClientSchema, type Form, type FormFields, type FormInitial, type FormOptions, type SetFormData } from './form'
+export { dateTimeOf, localDateTime } from './fields'
 export { usePagination, useQuery, type QueryState } from './query'
 export { createFellowApp, useAuth, type AuthProps, type FellowReactAppOptions, type LayoutFunction, type PageComponent, type SharedProps } from './app'
 export { default as ErrorPage, type ErrorPageProps } from './Error'

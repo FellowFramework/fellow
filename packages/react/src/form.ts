@@ -1,3 +1,4 @@
+import type { AppTypes } from '@fellowframework/core/contracts'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { ApiError, type Client, type RouteShape } from './client'
 
@@ -25,12 +26,56 @@ export function clientIssues(schema: ClientSchema, value: unknown): { path: stri
   return parsed.success ? null : parsed.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }))
 }
 
-export interface SetFormData<T extends Record<string, unknown>> {
+type Empty = '' | null | undefined
+
+/** An application says that its forms are strict in `AppTypes`. The others have the types that forms always had. */
+type Chosen<Strict, Open> = AppTypes extends { strictForms: true } ? Strict : Open
+
+/** What a form may start from: each field of the contract with a value, or empty, and fields of its own. */
+export type FormInitial<Body> = Chosen<{ [K in keyof Body]: Body[K] | Empty }, Body & Record<string, unknown>>
+
+type Held<Value, Start> = Value | ('' extends Start ? '' : never) | (null extends Start ? '' | null : never) | (undefined extends Start ? '' | undefined : never)
+
+/**
+ * What a form holds: the fields of the contract with their types, and the ones `initial` adds. A field that starts empty
+ * may be empty while somebody fills it, whatever its type. When nothing is known of `initial` (a cast, or type arguments
+ * without it), the types are the ones of the contract, and other names are `unknown`.
+ */
+export type FormFields<Body, Initial> = Chosen<
+  [Initial] extends [never]
+    ? Body & Record<string, unknown>
+    : [FormInitial<Body>] extends [Initial]
+      ? Body & Record<string, unknown>
+      : Body extends unknown
+        ? { [K in keyof Body]: Held<Body[K], K extends keyof Initial ? Initial[K] : never> } & { [K in Exclude<keyof Initial, keyof Body>]: Initial[K] extends string ? string : Initial[K] }
+        : never,
+  Body & Record<string, unknown>
+>
+
+/** What the form sends: a field that started as `null` and has no text is `null`, because an input gives `''` when it is cleared. */
+export function formBody(data: object, defaults: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => {
+    const first = (defaults as Record<string, unknown>)[key]
+    if (value === '' && first === null) return [key, null]
+    return [key, isGroup(value) && isGroup(first) ? formBody(value, first) : value]
+  }))
+}
+
+/** Fields inside a field, as `address.number`. The items of a list come and go, and have no start of their own. */
+const isGroup = (value: unknown): value is object => !!value && Object.getPrototypeOf(value) === Object.prototype
+
+export interface FormOptions<Output> {
+  schema?: ClientSchema
+  params?: Record<string, string>
+  onSuccess?: (result: Output) => void
+}
+
+export interface SetFormData<T extends object> {
   <K extends keyof T>(key: K, value: T[K]): void
   (patch: Partial<T> | ((previous: T) => T)): void
 }
 
-export interface Form<T extends Record<string, unknown>, O> {
+export interface Form<T extends object, O> {
   data: T
   setData: SetFormData<T>
   errors: Record<string, string>
@@ -52,21 +97,22 @@ export interface Form<T extends Record<string, unknown>, O> {
  * React form hook bound to a typed Fellow route. Errors come from the shared schema (before submitting)
  * and from the server's `validation.failed` response, keyed by field path. Other errors land in `errors._`.
  */
-export function useForm<Routes extends Record<string, RouteShape>, K extends keyof Routes & string>(
+export function useForm<Routes extends Record<string, RouteShape>, K extends keyof Routes & string, Initial extends FormInitial<NonNullable<Routes[K]['body']>> = FormInitial<NonNullable<Routes[K]['body']>>>(
   client: Client<Routes>,
   routeId: K,
-  initial: NonNullable<Routes[K]['body']> & Record<string, unknown>,
-  options: { schema?: ClientSchema; params?: Record<string, string>; onSuccess?: (result: Routes[K]['output']) => void } = {},
-): Form<NonNullable<Routes[K]['body']> & Record<string, unknown>, Routes[K]['output']> {
-  type T = NonNullable<Routes[K]['body']> & Record<string, unknown>
-  const defaultsRef = useRef<T>(structuredClone(initial))
+  initial: Initial,
+  options?: FormOptions<Routes[K]['output']>,
+): Form<FormFields<NonNullable<Routes[K]['body']>, Initial>, Routes[K]['output']>
+export function useForm(client: Client<Record<string, RouteShape>>, routeId: string, initial: object, options: FormOptions<unknown> = {}): Form<Record<string, unknown>, unknown> {
+  type T = Record<string, unknown>
+  const defaultsRef = useRef<T>(structuredClone(initial) as T)
   const [data, setDataState] = useState<T>(() => structuredClone(defaultsRef.current))
   const dataRef = useRef<T>(data)
   dataRef.current = data
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [errorCode, setErrorCode] = useState<string | null>(null)
   const [processing, setProcessing] = useState(false)
-  const [result, setResult] = useState<Routes[K]['output'] | null>(null)
+  const [result, setResult] = useState<unknown>(null)
   const optionsRef = useRef(options)
   optionsRef.current = options
 
@@ -106,7 +152,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
       setErrorCode(null)
       return true
     }
-    const issues = clientIssues(schema, dataRef.current)
+    const issues = clientIssues(schema, formBody(dataRef.current, defaultsRef.current))
     if (!issues) {
       setErrors({})
       setErrorCode(null)
@@ -132,8 +178,8 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
       if (!validate()) return null
       setProcessing(true)
       try {
-        const output = await (client.call as (id: string, a: object) => Promise<Routes[K]['output']>)(routeId, {
-          body: dataRef.current,
+        const output = await (client.call as (id: string, args: object) => Promise<unknown>)(routeId, {
+          body: formBody(dataRef.current, defaultsRef.current),
           params: args.params ?? optionsRef.current.params,
         })
         setResult(output)

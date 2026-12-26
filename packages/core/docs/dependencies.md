@@ -19,7 +19,7 @@ reason it exists, its license, how it is updated and how Fellow would leave it.
 | openid-client | `@fellowframework/core` | OIDC sign-in | MIT | Any certified OIDC client behind `oidc.ts` |
 | `@opentelemetry/api` | `@fellowframework/core` | Neutral tracing/metrics API (no-op without an SDK) | Apache-2.0 | Removing it disables telemetry only |
 | `@modelcontextprotocol/server` (official SDK v2) | `@fellowframework/cli`, `@fellowframework/ask` (`/mcp` entry only) | MCP server for agents (`fellow mcp`) and the MCP endpoint `createMcpEndpoint` | Apache-2.0 | The tools are CLI commands; another MCP implementation |
-| TypeScript 7.1+ (`^7.1.2`) | development, in the application | Type intelligence for agents (`fellow inspect`, `fellow_types`, through `typescript/async`) and the types `bun check` reads. `fellow check` runs `bun check` (with `--runExternalCode` for `contentMappers`); `FELLOW_TYPECHECKER=tsc` runs the application's `tsc --noEmit` instead | Apache-2.0 | `bun check` alone: the checks stay, `inspect` and `fellow_types` go |
+| TypeScript 7.1 (`~7.1.2`) | development, in the application | Type intelligence for agents (`fellow inspect`, `fellow_types`, through `typescript/async`) and the types `bun check` reads. `fellow check` runs `bun check` (with `--runExternalCode` for `contentMappers`); `FELLOW_TYPECHECKER=tsc` runs the application's `tsc --noEmit` instead | Apache-2.0 | `bun check` alone: the checks stay, `inspect` and `fellow_types` go |
 
 Optional, installed by the application only when used: the OpenTelemetry SDK and exporters (`fellow docs operations`).
 

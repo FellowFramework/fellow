@@ -114,6 +114,7 @@ export {
   type MetricsSnapshot,
 } from './metrics'
 export type { AuditOption, BaseContract, ExecuteOptions, HttpMethod, RouteAccess } from './pipeline'
+export type { AppTypes, AsJson } from './as-json'
 export { defineRoute, executeRoute, type FellowRoute, type RouteContract, type RouteTypes } from './route'
 export {
   defer,

@@ -14,7 +14,7 @@ import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './ag
 import { validateAgentLayer } from './agent/layer'
 import { RISK_RULES } from './agent/risks'
 import { systemCode } from './agent/system'
-import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
+import { TYPESCRIPT_RANGE, TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
 import { EXIT, UsageError, isAstroSite, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
@@ -337,7 +337,7 @@ export const projectCommands: Command[] = [
         diagnostics,
         text: [
           renderDiagnostics(diagnostics) || paint.green('No problems found.'),
-          ...(vueFiles > 0 ? [paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s) (fellow docs vue).`)] : []),
+          ...(vueFiles > 0 ? [paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s). \`fellow docs vue\` says how to turn it on.`)] : []),
           ...systemSummary(system).map((line) => paint.dim(line)),
           ...(linted ? [paint.dim(`Linted: ${linted} files.`)] : []),
           ...(allowed.length > 0 ? [paint.dim(`Allowed in the code (${allowed.length}):\n${allowed.map(({ id, file, line, reason }) => `  ${id} ${file}:${line} ${reason}`).join('\n')}`)] : []),
@@ -395,7 +395,7 @@ export const projectCommands: Command[] = [
       checks.push(
         hasTypeApi(typescript)
           ? { name: 'typescript', status: 'ok', message: `TypeScript ${typescript} (native compiler: \`fellow check\` runs it, and \`fellow inspect\` answers from its API).` }
-          : { name: 'typescript', status: 'warn', message: typescript ? `TypeScript ${typescript}: types are checked by \`bun check\`, and \`fellow inspect\` is unavailable.` : 'TypeScript is not installed.', suggestion: 'Run `bun add -d typescript@^7.1.2`.' },
+          : { name: 'typescript', status: 'warn', message: typescript ? `TypeScript ${typescript}: types are checked by \`bun check\`, and \`fellow inspect\` is unavailable.` : 'TypeScript is not installed.', suggestion: `Run \`bun add -d typescript@${TYPESCRIPT_RANGE}\`.` },
       )
       // Fellow builds and serves without Vite (ADR 0017); a leftover Vite setup means a second, unsupported toolchain.
       const viteLeftovers = isAstro ? [] : ['vite.config.ts', 'vite.config.js', 'vite.config.mjs'].filter((file) => existsSync(join(context.root, file)))

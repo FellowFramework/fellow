@@ -20,7 +20,7 @@ test('FELLOW_MANIFEST stays in sync with core version, packages, requirements an
   // What `fellow check` says of an application: the rules of the project, and the ones that follow the code, the linter and the secrets.
   const validatorFiles = [
     ...['validator.ts', 'code-shape.ts', 'system-check.ts', 'operations.ts'].map((file) => join('core/src/project', file)),
-    ...['risks.ts', 'lint.ts', 'secrets.ts'].map((file) => join('cli/src/agent', file)),
+    ...['risks.ts', 'props.ts', 'lint.ts', 'secrets.ts'].map((file) => join('cli/src/agent', file)),
   ].map((file) => readFileSync(join(packagesDir, file), 'utf8')).join('\n')
   const ruleIds = new Set([...validatorFiles.matchAll(/id:\s*'(FW-[A-Z]+-\d{3})'/g)].map((match) => match[1]!))
   ruleIds.add('FW-ROUTE-014') // said by the test of contracts

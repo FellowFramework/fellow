@@ -1,3 +1,4 @@
+import type { AppTypes } from '@fellowframework/core/contracts'
 import { computed, reactive, ref, toRaw, type ComputedRef, type Ref } from 'vue'
 import { ApiError, type Client, type RouteShape } from './client'
 
@@ -38,7 +39,51 @@ function clonePlain(value: unknown): unknown {
   return structuredClone(raw)
 }
 
-export interface Form<T extends Record<string, unknown>, O> {
+type Empty = '' | null | undefined
+
+/** An application says that its forms are strict in `AppTypes`. The others have the types that forms always had. */
+type Chosen<Strict, Open> = AppTypes extends { strictForms: true } ? Strict : Open
+
+/** What a form may start from: each field of the contract with a value, or empty, and fields of its own. */
+export type FormInitial<Body> = Chosen<{ [K in keyof Body]: Body[K] | Empty }, Body & Record<string, unknown>>
+
+type Held<Value, Start> = Value | ('' extends Start ? '' : never) | (null extends Start ? '' | null : never) | (undefined extends Start ? '' | undefined : never)
+
+/**
+ * What a form holds: the fields of the contract with their types, and the ones `initial` adds. A field that starts empty
+ * may be empty while somebody fills it, whatever its type. When nothing is known of `initial` (a cast, or type arguments
+ * without it), the types are the ones of the contract, and other names are `unknown`.
+ */
+export type FormFields<Body, Initial> = Chosen<
+  [Initial] extends [never]
+    ? Body & Record<string, unknown>
+    : [FormInitial<Body>] extends [Initial]
+      ? Body & Record<string, unknown>
+      : Body extends unknown
+        ? { [K in keyof Body]: Held<Body[K], K extends keyof Initial ? Initial[K] : never> } & { [K in Exclude<keyof Initial, keyof Body>]: Initial[K] extends string ? string : Initial[K] }
+        : never,
+  Body & Record<string, unknown>
+>
+
+/** What the form sends: a field that started as `null` and has no text is `null`, because an input gives `''` when it is cleared. */
+export function formBody(data: object, defaults: object): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => {
+    const first = (defaults as Record<string, unknown>)[key]
+    if (value === '' && first === null) return [key, null]
+    return [key, isGroup(value) && isGroup(first) ? formBody(value, first) : value]
+  }))
+}
+
+/** Fields inside a field, as `address.number`. The items of a list come and go, and have no start of their own. */
+const isGroup = (value: unknown): value is object => !!value && Object.getPrototypeOf(value) === Object.prototype
+
+export interface FormOptions<Output> {
+  schema?: ClientSchema
+  params?: Record<string, string>
+  onSuccess?: (result: Output) => void
+}
+
+export interface Form<T extends object, O> {
   data: T
   errors: Record<string, string>
   /** Stable machine-readable error code from the last `ApiError` (e.g. `auth.forbidden`, `rate_limit.exceeded`). */
@@ -59,19 +104,19 @@ export interface Form<T extends Record<string, unknown>, O> {
  * Form bound to a route. Errors come from the shared schema (before submitting) and from the
  * server's `validation.failed` response, keyed by field path. Other errors land in `errors._`.
  */
-export function useForm<Routes extends Record<string, RouteShape>, K extends keyof Routes & string>(
+export function useForm<Routes extends Record<string, RouteShape>, K extends keyof Routes & string, Initial extends FormInitial<NonNullable<Routes[K]['body']>> = FormInitial<NonNullable<Routes[K]['body']>>>(
   client: Client<Routes>,
   routeId: K,
-  initial: NonNullable<Routes[K]['body']> & Record<string, unknown>,
-  options: { schema?: ClientSchema; params?: Record<string, string>; onSuccess?: (result: Routes[K]['output']) => void } = {},
-): Form<NonNullable<Routes[K]['body']> & Record<string, unknown>, Routes[K]['output']> {
-  type T = NonNullable<Routes[K]['body']> & Record<string, unknown>
-  const defaults = clonePlain(initial) as T
-  const data = reactive(structuredClone(defaults)) as T
+  initial: Initial,
+  options?: FormOptions<Routes[K]['output']>,
+): Form<FormFields<NonNullable<Routes[K]['body']>, Initial>, Routes[K]['output']>
+export function useForm(client: Client<Record<string, RouteShape>>, routeId: string, initial: object, options: FormOptions<unknown> = {}): Form<object, unknown> {
+  const defaults = clonePlain(initial) as Record<string, unknown>
+  const data = reactive(structuredClone(defaults))
   const errors = reactive<Record<string, string>>({})
   const errorCode = ref<string | null>(null)
   const processing = ref(false)
-  const result = ref(null) as Ref<Routes[K]['output'] | null>
+  const result = ref<unknown>(null)
   const clearErrors = () => {
     for (const key of Object.keys(errors)) delete errors[key]
     errorCode.value = null
@@ -79,7 +124,7 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
   const validate = () => {
     clearErrors()
     if (!options.schema) return true
-    const issues = clientIssues(options.schema, toRaw(data))
+    const issues = clientIssues(options.schema, formBody(toRaw(data), defaults))
     if (!issues) return true
     for (const issue of issues) errors[issue.path || '_'] ??= issue.message
     return false
@@ -101,8 +146,8 @@ export function useForm<Routes extends Record<string, RouteShape>, K extends key
       if (!validate()) return null
       processing.value = true
       try {
-        const output = await (client.call as (id: string, a: object) => Promise<Routes[K]['output']>)(routeId, {
-          body: toRaw(data),
+        const output = await (client.call as (id: string, args: object) => Promise<unknown>)(routeId, {
+          body: formBody(toRaw(data), defaults),
           params: args.params ?? options.params,
         })
         result.value = output

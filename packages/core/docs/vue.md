@@ -44,6 +44,7 @@ void createFellowApp({ pages, title: (title) => `${title} · My app` })
 | `createFellowApp` | Boot the application. Errors and unknown URLs render the built-in `fellow/Error`, or the page named by `errorPage` in `app.ts` (`fellow docs pages`) |
 | `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
 | `useForm(api, routeId, initial, { schema, onSuccess })` | Form bound to a route: validates with the server's Zod schema, maps 422 issues to fields, and exposes `errorCode` from the last `ApiError` |
+| `localDateTime(value)`, `dateTimeOf(event)` | The two ways of `<input type="datetime-local">`: an instant in the zone of the person, and what the person typed as an instant |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change: `data`, `error`, `loading`, `refresh()` |
 | `usePagination(api, routeId, { limit })` | Offset pagination over a list route that takes `limit`/`offset` and returns `{ items }` |
 | `createClient`, `ApiError` | The typed client behind `api` (`api.call(routeId, { params, query, body })` for imperative requests); `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
@@ -61,6 +62,13 @@ const list = usePagination(api, 'records.documents.list', { limit: 20 })
 const form = useForm(api, 'records.documents.create', { title: '' }, { schema: documentSchema.pick({ title: true }), onSuccess: () => list.refresh() })
 </script>
 ```
+
+With `strictForms: true` in `AppTypes` (`app.ts`, as new applications have it), the fields of `form.data` are those of the route's body and those the
+form starts from, so a misspelt one is an error. A number or a date that starts empty starts as `null`: until it is filled it may be `null` or `''`,
+which is what a browser gives when a number is cleared, and the schema refuses it on the field. A form that does not follow the body of its route says
+its own types: `useForm(api, routeId, initial as never)`. Without `strictForms`, `form.data` takes any name, as it always did.
+
+A field that started as `null` and was cleared is sent as `null`, with either.
 
 ## Showing stored files
 
@@ -84,18 +92,21 @@ S3 (`fellow docs services`).
 
 ## Type checking
 
-`fellow check` runs the application's TypeScript 7.1 over every `.ts` file: routes, services, composables and the
-generated client, so a page that calls a route with the wrong body fails where the call is written in TypeScript.
+`fellow check` runs the application's TypeScript 7.1 over the `.ts` files and, in new projects, inside the `.vue` files: the
+`<script setup>` block and the template. A misspelt field, a route that does not exist, a value of another type and a
+component that is not there are errors with their file and line.
 
-What it does not check yet: the `<script setup>` block and the template **inside `.vue` files**. `fellow check` says so
-after its result, with the number of files (`data.notTypeChecked.vue` in `--json`). TypeScript 7.1 can read
-them through a content mapper, and `@vue/content-mapper` exists, but it is an alpha (4.0.0-alpha.13 on 2026-12-17) and
-runs only on Node.js: under Bun 1.5.0 every `.vue` file still fails with `Failed to generate the virtual code` (the error
-TypeScript's synchronous API gives under Bun). Fellow runs content
-mappers with Bun and never with Node, so the Vue template does not declare it. Tried with Node, it does find errors in
-both the script and the template; when it runs on Bun, declaring it under `contentMappers` in `tsconfig.json` is all
-`fellow check` needs. Until then, keep logic in `.ts` files, where it is checked. React pages (`.tsx`) are checked in
-full today.
+TypeScript reads `.vue` files through Vue's own content mapper, `@vue/content-mapper`, and Fellow runs it with Bun: no
+Node.js. It is an alpha with a new version almost every day, so `package.json` has the exact version Fellow was tested with,
+and `fellow upgrade` raises it. To turn it on in an application made before 1.0.0-beta.9:
+
+1. `bun add -d --exact @vue/content-mapper@4.0.0-alpha.19`;
+2. in `tsconfig.json`, `"contentMappers": [{ "package": "@vue/content-mapper", "extensions": [".vue"] }]`;
+3. in `src/env.d.ts`, take out `declare module '*.vue'`: with it, a component that does not exist is not an error.
+
+Without the mapper `fellow check` says after its result how many files it left out (`data.notTypeChecked.vue` in `--json`).
+A page is also compared with the component it shows, and a date in the types can be the text the browser gets: see
+`fellow docs pages`, "The page and its component".
 
 ## Rendering and SSR with hydration
 

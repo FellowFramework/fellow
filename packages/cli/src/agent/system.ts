@@ -3,6 +3,7 @@ import type { Diagnostic } from '@fellowframework/core'
 import { isPage, type CodeEntry, type CodeQuery, type Project, type RowField, type SentAs, type SystemCode, type ValueKind } from '@fellowframework/core/project'
 import { ANSWERED_AT } from './allow'
 import { type Asking, EACH } from './origins'
+import { propsFindings } from './props'
 import { readRisks } from './risks'
 import { TypeApiUnavailable, openTypes, type AstNode, type ProjectView, type TsSymbol, type TsType, type TypeService } from './types'
 
@@ -57,7 +58,8 @@ export async function systemCode(project: Project): Promise<{ code: SystemCode |
   let types: TypeService | undefined
   try {
     types = await openTypes(project.root)
-    return { ...(await types.read((view) => readProject(view, project))), reason: '' }
+    const { code, risks } = await types.read((view) => readProject(view, project))
+    return { code, risks: [...risks, ...(await propsFindings(types, project))], reason: '' }
   } catch (cause) {
     return { code: null, risks: [], reason: cause instanceof TypeApiUnavailable ? cause.diagnostic.message.replace(/\.$/, '') : `the code could not be read (${(cause as Error).message})` }
   } finally {

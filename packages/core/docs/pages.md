@@ -18,7 +18,7 @@ export default definePage({
 ```
 
 - Props are parsed through `props`, a Zod object (partial reloads validate a subset of it): fields outside the schema never reach the browser. `input.params` and `input.query` accept any Standard Schema, as in routes.
-- `defer(fn, group?)` props load after the first paint, in a second request.
+- `defer(fn, group?)` props load after the first paint, in a second request. The component asks for them as optional (`stats?: Stats`): on the first paint they are not there.
 - Partial reloads (`router.reload({ only: ['stats'] })`) run only the requested props.
 - Every page receives `auth` (subject, name, tenant, permissions, roles), `csrfToken`, `errors` and what `app.ts`'s `share()` returns.
 - Unauthenticated visits redirect to `loginPath` (set in `app.ts`) with `?redirect=`.
@@ -37,6 +37,37 @@ export default definePage({
   (ADR 0028).
 - The page object is embedded as JSON in `<script type="application/json">`, escaped against injection.
 - A changed `version` in `app.ts` forces a full reload (409 + `X-Inertia-Location`).
+
+## The page and its component
+
+Inertia finds the component by its name, when the page is shown, so the compiler checks each of the two and never one
+against the other. `fellow check` does (*Preview*): FW-PAGE-004 says what a component asks for and its page does not give, or gives
+with another type, with the way to it.
+
+```text
+warning FW-PAGE-004 modules/records/pages/documents/Index.vue:6
+        The component asks for `documents[].owner.email` (`string`), which the page does not give. Page: modules/records/routes/documents.index.page.ts.
+```
+
+What `share()` gives, `auth`, `csrfToken`, `errors` and `navigation` are known, an optional prop is not asked for, and a page that only
+redirects shows no component. A `.vue` component is read when the application has Vue's content mapper, as new ones do (`fellow docs vue`).
+
+**A date reaches the browser as text.** Props and the output of a route travel as JSON, on the first visit with SSR too: the
+component gets `"2026-12-25T12:00:00.000Z"` where the schema says `z.date()`. New applications say so to the compiler in `app.ts` (*Preview*):
+
+```ts
+declare module '@fellowframework/core' {
+  interface AppTypes {
+    datesAsText: true
+    strictForms: true // The fields of a form: `fellow docs vue`, `fellow docs react`
+  }
+}
+```
+
+With `datesAsText`, `api.call(...)`, `useQuery` and the props of a page have `string` where the server has `Date`, and `item.created_at.getTime()` in a
+component is an error of the check, not of the person who opens the page. Where a component takes the type of an entity, ask for what
+arrives: `AsJson<Document>`, from `@fellowframework/core/contracts`. An application without the declaration keeps the types it had, and
+FW-PAGE-004 accepts there a date asked for as `Date` or as text.
 
 ## Server-side rendering with hydration (SSR)
 

@@ -25,8 +25,8 @@ ignorePatterns = ["src/fellow.gen.ts", "public/", ".output/"]
 "@typescript-eslint/no-floating-promises" = "error"
 "@typescript-eslint/no-misused-promises" = "error"
 "@typescript-eslint/no-unused-vars" = "warn"
-"@typescript-eslint/only-throw-error" = "error"
-"@typescript-eslint/prefer-promise-reject-errors" = "error"
+"@typescript-eslint/only-throw-error" = ["error", { allowThrowingUnknown = true }]
+"@typescript-eslint/prefer-promise-reject-errors" = ["error", { allowThrowingUnknown = true }]
 "@typescript-eslint/return-await" = ["error", "error-handling-correctness-only"]
 "@typescript-eslint/switch-exhaustiveness-check" = ["error", { considerDefaultExhaustiveForUnions = true }]
 `

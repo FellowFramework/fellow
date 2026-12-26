@@ -10,8 +10,8 @@ import {
   type StackBlueprint,
 } from '@fellowframework/core/stack'
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
-import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, type UiLocale } from './generators-app'
-import { TYPESCRIPT_RANGE } from './agent/types'
+import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, withAppTypes, type UiLocale } from './generators-app'
+import { TYPESCRIPT_RANGE, VUE_MAPPER } from './agent/types'
 import { FELLOW_RANGE, moduleFiles, withContracts } from './generators'
 import { ciFiles, folderInRepository } from './ci'
 import { assertIdentifier } from './names'
@@ -103,6 +103,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             '@fellowframework/build': version,
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
+            [VUE_MAPPER.package]: VUE_MAPPER.version,
             'fast-check': '^5.0.1',
             nitro: '3.0.26122300',
             typescript: TYPESCRIPT_RANGE,
@@ -131,6 +132,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             types: ['bun'],
             paths: { '~/*': ['./*'] },
           },
+          contentMappers: [{ package: VUE_MAPPER.package, extensions: ['.vue'] }],
           include: ['modules', 'src', 'app.ts'],
         },
         null,
@@ -296,12 +298,7 @@ button:disabled { opacity: 0.5; cursor: default; }
     },
     {
       path: 'src/env.d.ts',
-      content: `declare module '*.vue' {
-  import type { DefineComponent } from 'vue'
-  const component: DefineComponent<any, any, any>
-  export default component
-}
-declare module '*.css' {}
+      content: `declare module '*.css' {}
 declare module '*.scss' {}
 declare module '*.sass' {}
 `,
@@ -799,7 +796,7 @@ import { version } from 'virtual:fellow'
     <main style="max-width: 48rem; margin: 4rem auto; padding: 0 1rem; font-family: system-ui, sans-serif;">
       <h1>${name}</h1>
       <p>Astro site powered by Fellow Framework <code>{version}</code>.</p>
-      <p><a href="/docs">Read documentation</a> · <a href="/llms.txt">llms.txt</a></p>${ask ? '\n      <fellow-ask src="/llms-full.txt" placeholder="Ask about this site"></fellow-ask>\n      <script>import "@fellowframework/ask"</script>' : ''}
+      <p><a href="/docs">Read documentation</a> · <a href="/llms.txt">llms.txt</a></p>${ask ? '\n      <fellow-ask source="/llms-full.txt" placeholder="Ask about this site"></fellow-ask>\n      <script>import "@fellowframework/ask/element"</script>' : ''}
     </main>
   </body>
 </html>
@@ -1146,7 +1143,10 @@ export function templateFiles(
     ])
   }
 
-  if (template !== 'astro') add(withContracts(options.root, [...files.values()]))
+  if (template !== 'astro') {
+    add([{ path: 'app.ts', content: withAppTypes(files.get('app.ts')!.content) }])
+    add(withContracts(options.root, [...files.values()]))
+  }
   // Inside a repository, GitHub reads the workflow at the top: `fellow make:ci` writes it there, in the next steps.
   const inside = folderInRepository(options.root) !== ''
   for (const file of ciFiles(options.root, { astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [] })) {

@@ -31,6 +31,21 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.9
+
+Nothing to change in the code.
+
+- **To have `.vue` files checked,** follow the three steps of `fellow docs vue`, "Type checking". Expect true errors the first time: a name that no longer exists, a prop the page never
+  sends, a number that may be empty.
+- **FW-PAGE-004 (warning)** compares each page with its component. React pages are compared without doing anything; Vue pages once the mapper is on.
+- **To have the types of the browser say that a date is text,** declare `datesAsText` in `app.ts` (`fellow docs pages`, "The page and its component"). Then replace `Date` by `string`, or a type `T` of the
+  server by `AsJson<T>`, in what the components ask for.
+- **To have a misspelt field of a form refused,** declare `strictForms` in the same place. `form.data` then has the fields of the route's body, and the ones the form starts from: put there the fields that are only
+  of the page. One handler for all the inputs becomes `form.setData((previous) => ({ ...previous, [event.target.name]: event.target.value }))`.
+- **With SSR the component gets a date as text on the server too,** as it always did in the browser. `new Date(props.at)` works with both; a component that called a method of `Date` directly
+  worked on the server and failed in the browser.
+- **A field that started as `null` and was cleared is sent as `null`,** and not as an empty text.
+
 ## 1.0.0-beta.8
 
 Nothing to change in the code. `fellow build` refuses what it built before and answered 500 to every call: a route without `id` or `handler`, a page without `props`.

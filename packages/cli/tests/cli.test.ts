@@ -310,7 +310,7 @@ test('make:resource takes list and JSON fields: columns, schemas, form controls 
   expect(entity).toContain('refs: z.array(z.string().trim().pipe(z.uuid())).nullable().optional(),')
   expect(entity).toContain('meta: z.union([z.record(z.string(), z.json()), z.array(z.json())]),')
   const page = readFileSync(join(root, 'modules/tasks/pages/agendas/Index.vue'), 'utf8')
-  expect(page).toContain('function parseJson(text: string): unknown')
+  expect(page).toContain('function parseJson(text: string): any {')
   expect(page).toContain(".split(',')")
   expect(page).toContain('tags: [], refs: null, meta: {}')
   const factory = readFileSync(join(root, 'modules/tasks/factories/agenda.ts'), 'utf8')

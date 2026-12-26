@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 
@@ -9,8 +9,10 @@ import type { Diagnostic } from '@fellowframework/core'
  */
 
 export const TYPE_API_MINIMUM = '7.1.0'
-/** What new applications depend on, and what `fellow upgrade` raises an older TypeScript to. */
-export const TYPESCRIPT_RANGE = '^7.1.2'
+/** What new applications depend on, and what `fellow upgrade` raises an older TypeScript to. Its minor versions break. */
+export const TYPESCRIPT_RANGE = '~7.1.2'
+/** Vue's own mapper of `.vue` files for TypeScript 7.1: an alpha with a version a day, so this is the one that was tested. */
+export const VUE_MAPPER = { package: '@vue/content-mapper', version: '4.0.0-alpha.19' }
 
 /** The version of the TypeScript installed in the application, or null. */
 export function installedTypeScript(root: string): string | null {
@@ -36,27 +38,25 @@ export function typeScriptBin(root: string): string | null {
   }
 }
 
-/** True when `tsconfig.json` declares content mappers (`.vue`, `.astro` and other files TypeScript 7.1 reads through a plugin). */
-export function hasContentMappers(tsconfigPath: string): boolean {
+/** The content mappers of `tsconfig.json`: what TypeScript 7.1 reads `.vue`, `.astro` and other files through. */
+function contentMappers(tsconfigPath: string): { package?: string; extensions?: string[] }[] {
   try {
-    const raw = JSON.parse(readFileSync(tsconfigPath, 'utf8')) as { contentMappers?: unknown }
-    return Array.isArray(raw.contentMappers) && raw.contentMappers.length > 0
+    const { contentMappers: declared } = Bun.JSONC.parse(readFileSync(tsconfigPath, 'utf8')) as { contentMappers?: { package?: string; extensions?: string[] }[] }
+    return Array.isArray(declared) ? declared : []
   } catch {
-    return false
+    return []
   }
 }
+
+export const hasContentMappers = (tsconfigPath: string): boolean => contentMappers(tsconfigPath).length > 0
 
 /**
  * `.vue` files of the project that the type checker does not read: all of them, unless `tsconfig.json` declares a content
  * mapper for the extension. `fellow check` says how many, so a clean result is not taken for more than it is.
  */
 export async function uncheckedVueFiles(root: string): Promise<number> {
-  try {
-    const raw = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')) as { contentMappers?: { extensions?: string[] }[] }
-    if (raw.contentMappers?.some((mapper) => mapper.extensions?.includes('.vue'))) return 0
-  } catch {
-    // Without a readable tsconfig.json no mapper is declared.
-  }
+  // Without `extensions`, a mapper reads the ones its own package names.
+  if (contentMappers(join(root, 'tsconfig.json')).some((mapper) => mapper.extensions?.includes('.vue') ?? mapper.package === VUE_MAPPER.package)) return 0
   let count = 0
   for (const dir of ['src', 'modules']) {
     if (!existsSync(join(root, dir))) continue
@@ -67,18 +67,24 @@ export async function uncheckedVueFiles(root: string): Promise<number> {
 
 /**
  * Content mappers declare `node` as the program that runs them. Fellow never runs on Node, and a Bun-only machine has
- * none: this is a PATH whose first `node` is Bun, for the type checker alone. The link lives inside the application
- * (`node_modules/.cache/fellow/bin`), never in a shared temporary directory where another user could plant a `node`.
+ * none: this is a PATH whose first `node` is Bun, for the type checker alone, with what TypeScript's synchronous API
+ * misses in Bun (`mapper-preload.ts`). The program lives inside the application (`node_modules/.cache/fellow/bin`), never
+ * in a shared temporary directory where another user could plant a `node`.
  */
 export function pathWithBunAsNode(root: string): string | undefined {
   if (process.platform === 'win32') return process.env.PATH
   try {
     const dir = join(root, 'node_modules', '.cache', 'fellow', 'bin')
-    const link = join(dir, 'node')
+    const node = join(dir, 'node')
+    const quote = (path: string) => `'${path.replaceAll("'", `'\\''`)}'`
+    const program = `#!/bin/sh\nexec ${quote(process.execPath)} --preload ${quote(join(import.meta.dir, 'mapper-preload.ts'))} "$@"\n`
     mkdirSync(dir, { recursive: true, mode: 0o700 })
-    if (!existsSync(link) || realpathSync(link) !== realpathSync(process.execPath)) {
-      rmSync(link, { force: true })
-      symlinkSync(process.execPath, link)
+    // A link to Bun, until 1.0.0-beta.8: written through, it would be Bun itself that is written.
+    const written = lstatSync(node, { throwIfNoEntry: false })?.isFile() ? readFileSync(node, 'utf8') : null
+    if (written !== program) {
+      const fresh = `${node}.${process.pid}`
+      writeFileSync(fresh, program, { mode: 0o700 })
+      renameSync(fresh, node)
     }
     return `${dir}${delimiter}${process.env.PATH ?? ''}`
   } catch {
@@ -179,6 +185,9 @@ export interface TsSymbol {
   readonly declarations: readonly NodeHandle[]
   getDocumentationComment(checker: Checker): Promise<string>
 }
+interface TsSignature {
+  readonly declaration?: NodeHandle
+}
 interface NodeHandle {
   readonly path: string
   readonly kind: number
@@ -198,8 +207,11 @@ export interface ProjectView {
 export interface TypeService {
   check(options?: { files?: string[]; proposed?: ProposedFile[] }): Promise<TypeCheckResult>
   inspect(file: string, options?: { symbol?: string; references?: boolean; full?: boolean }): Promise<InspectResult>
-  /** Runs `work` on the project as it is on disk now. What it is given is valid only until it finishes. */
-  read<T>(work: (project: ProjectView) => Promise<T>): Promise<T>
+  /**
+   * Runs `work` on the project as it is on disk now, with `proposed` files that are written nowhere. What it is given is
+   * valid only until it finishes.
+   */
+  read<T>(work: (project: ProjectView) => Promise<T>, proposed?: ProposedFile[]): Promise<T>
   close(): Promise<void>
 }
 
@@ -257,11 +269,15 @@ interface Checker {
   getTypeAtLocation(nodes: readonly AstNode[]): Promise<readonly TsType[]>
   getTypeFromTypeNode(node: AstNode): Promise<TsType>
   getDeclaredTypeOfSymbol(symbol: TsSymbol): Promise<TsType>
-  getSignaturesOfType(type: TsType, kind: number): Promise<readonly { declaration?: NodeHandle }[]>
+  getSignaturesOfType(type: TsType, kind: number): Promise<readonly TsSignature[]>
+  getReturnTypeOfSignature(signature: TsSignature): Promise<TsType>
   getPropertiesOfType(type: TsType): Promise<readonly TsSymbol[]>
+  getIndexInfosOfType(type: TsType): Promise<readonly unknown[]>
   getNonNullableType(type: TsType): Promise<TsType>
   isTypeAssignableTo(source: TsType, target: TsType): Promise<boolean>
   isArrayLikeType(type: TsType): Promise<boolean>
+  getTypeArguments(type: TsType): Promise<readonly TsType[]>
+  getAwaitedType(type: TsType): Promise<TsType | undefined>
   getBooleanType(): Promise<TsType>
   getNumberType(): Promise<TsType>
   getBigIntType(): Promise<TsType>
@@ -295,7 +311,7 @@ export async function openTypes(root: string): Promise<TypeService> {
   if (!hasTypeApi(version)) {
     throw unavailable(
       version ? `TypeScript ${version} is installed: type intelligence needs the native compiler, ${TYPE_API_MINIMUM} or newer.` : 'TypeScript is not installed.',
-      'Run `bun add -d typescript@^7.1.2`.',
+      `Run \`bun add -d typescript@${TYPESCRIPT_RANGE}\`.`,
     )
   }
   const mappers = hasContentMappers(tsconfig)
@@ -481,9 +497,19 @@ export async function openTypes(root: string): Promise<TypeService> {
       return { file: rel(target), symbols, warm, ms: Math.round(performance.now() - started) }
     },
 
-    async read(work) {
-      const { program, checker } = projectOf((await current()).snapshot)
-      return work({ root, program, checker, ...kinds })
+    async read(work, proposed = []) {
+      const { snapshot } = await current()
+      if (proposed.length === 0) {
+        const { program, checker } = projectOf(snapshot)
+        return work({ root, program, checker, ...kinds })
+      }
+      const temporary = await snapshot.update({ fileSystem: layer(proposed.map((entry) => [abs(entry.file), entry.text])), ensurePrograms: true })
+      try {
+        const { program, checker } = projectOf(temporary)
+        return await work({ root, program, checker, ...kinds })
+      } finally {
+        await temporary.dispose().catch(() => undefined)
+      }
     },
 
     async close() {
@@ -495,7 +521,7 @@ export async function openTypes(root: string): Promise<TypeService> {
   return {
     check: (options) => inTurn(() => service.check(options)),
     inspect: (file, options) => inTurn(() => service.inspect(file, options)),
-    read: (work) => inTurn(() => service.read(work)),
+    read: (work, proposed) => inTurn(() => service.read(work, proposed)),
     close: () => inTurn(() => service.close()),
   }
 }

@@ -1,5 +1,13 @@
 import { configureNotifications, defineApp, smtpChannel } from '@fellowframework/core'
 
+// The types of the browser say what is there: a date arrives as text, and a form has the fields of its route.
+declare module '@fellowframework/core' {
+  interface AppTypes {
+    datesAsText: true
+    strictForms: true
+  }
+}
+
 // Application-level configuration: global middleware, shared page props, notification channels.
 export default defineApp({
   // Unauthenticated page visits are redirected here (see modules/accounts).

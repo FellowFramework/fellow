@@ -47,6 +47,7 @@ with context providers), `strict` (`true` by default for `<StrictMode>`) and `pr
 | `createFellowApp` | Boot React 19 over Inertia v3 (`createRoot` + CSRF sync + built-in `fellow/Error`, replaced by the page named by `errorPage` in `app.ts`, `fellow docs pages`) |
 | `useAuth()` | `auth`, `isAuthenticated`, `can(permission)` for presentation; the server authorizes again |
 | `useForm(api, routeId, initial, { schema, onSuccess })` | Form hook bound to a route: `data`, `setData`, `errors`, `errorCode`, `processing`, `submit`, validates with the shared Zod schema and maps 422 issues to fields |
+| `localDateTime(value)`, `dateTimeOf(event)` | The two ways of `<input type="datetime-local">`: an instant in the zone of the person, and what the person typed as an instant |
 | `useQuery(api, routeId, args)` | Loads a GET route and reloads when the arguments change, aborting stale requests: `data`, `error`, `loading`, `refresh()` |
 | `usePagination(api, routeId, { limit, query })` | Offset pagination over a list route returning `{ items }`: `items`, `page`, `hasPrevious`, `hasNext`, `next()`, `previous()` |
 | `createClient`, `ApiError` | The typed client behind `api`; `ApiError` has `code`, `status`, `requestId`, `fieldErrors` |
@@ -86,6 +87,14 @@ export default function Index({ title }: { title: string }) {
   )
 }
 ```
+
+With `strictForms: true` in `AppTypes` (`app.ts`, as new applications have it), the fields of `form.data` are those of the route's body and those the
+form starts from, so a misspelt one is an error. A number or a date that starts empty starts as `null`: until it is filled it may be `null` or `''`,
+which is what a browser gives when a number is cleared, and the schema refuses it on the field. One handler for all the inputs is
+`form.setData((previous) => ({ ...previous, [event.target.name]: event.target.value }))`. A form that does not follow the body of its route says its
+own types: `useForm(api, routeId, initial as never)`. Without `strictForms`, `form.data` takes any name, as it always did.
+
+A field that started as `null` and was cleared is sent as `null`, with either.
 
 ## Showing stored files
 

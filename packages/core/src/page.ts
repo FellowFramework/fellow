@@ -5,6 +5,7 @@ import { log } from './logger'
 import type { Middleware } from './middleware'
 import { runPipeline, type ExecuteOptions, type RouteAccess } from './pipeline'
 import { getApp } from './registry'
+import type { Arrived } from './as-json'
 import { csrfToken } from './session'
 import { activeModules } from './lifecycle'
 import { validate, type InferOutput, type Schema } from './validation'
@@ -71,7 +72,7 @@ export interface PageContract<
 export interface FellowPage<P = unknown, Q = unknown, S = unknown> {
   (event: { req: Request & { ip?: string }; context?: { params?: Record<string, string> } }): Promise<Response>
   contract: PageContract & { method: 'GET'; kind: 'page' }
-  readonly __types?: { params: P; query: Q; props: S extends z.ZodType ? z.output<S> : never }
+  readonly __types?: { params: P; query: Q; props: S extends z.ZodType ? Arrived<z.output<S>> : never }
 }
 
 export interface PageDocument {
@@ -334,7 +335,7 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
         ...(Object.keys(deferredProps).length && { deferredProps }),
       }
       if (inertia) return Response.json(page, { headers: { 'x-inertia': 'true', vary: 'X-Inertia' } })
-      // Deferred props are absent on a first visit: `document` and SSR see what the browser receives.
+      // Deferred props are absent on a first visit, for `document` and SSR as for the browser.
       const document = contract.document ? await contract.document({ props: parsed.value as never, request }) : undefined
       let ssr: PageSsrResult | null = null
       const ssrConfig = getApp().ssr
@@ -342,7 +343,8 @@ export function executePage(contract: FellowPage['contract'], request: Request, 
       const ssrEnabled = contract.ssr ?? globalSsrEnabled
       if (!document?.body && pageRenderer && ssrEnabled) {
         try {
-          ssr = await pageRenderer(page, request)
+          // The component runs again in the browser, on JSON: with a `Date` here and its text there, one of the two breaks.
+          ssr = await pageRenderer(JSON.parse(JSON.stringify(page)) as PageObject, request)
         } catch (cause) {
           if (typeof ssrConfig === 'object' && ssrConfig.strict) throw cause
           log.warn('page.ssr.fallback', { component: contract.component, url: pageUrl, error: cause instanceof Error ? cause.message : String(cause) })

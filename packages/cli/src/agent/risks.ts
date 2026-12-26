@@ -8,7 +8,7 @@ import type { AstNode } from './types'
  * looks for them (ADR 0056). Each rule follows a value or a call from where it starts, so it says little and has a reason.
  */
 
-export const RISK_RULES = ['FW-SQL-004', 'FW-SQL-005', 'FW-SQL-006', 'FW-SQL-007', 'FW-CODE-007', 'FW-CODE-008', 'FW-ROUTE-015']
+export const RISK_RULES = ['FW-SQL-004', 'FW-SQL-005', 'FW-SQL-006', 'FW-SQL-007', 'FW-CODE-007', 'FW-CODE-008', 'FW-ROUTE-015', 'FW-PAGE-004']
 
 export interface Reading extends Code {
   /** The function whose code has the node. */

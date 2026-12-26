@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { takeAllowed } from '../src/agent/allow'
@@ -70,6 +70,17 @@ describe('the linter inside `fellow check`', () => {
     write('modules/notes/routes/note.send.ts', route('await deliver(input.body.to)'))
     const { exitCode, data, diagnostics } = await fellow('check', '--strict')
     expect({ exitCode, linted: data.linted, diagnostics }).toEqual({ exitCode: 0, linted: 4, diagnostics: [] })
+  })
+
+  test('lets an error that was caught be thrown again, and refuses a text', async () => {
+    const file = 'modules/notes/services/deliver.ts'
+    const deliver = readFileSync(join(root, file), 'utf8')
+    write(file, `${deliver}export const retry = (run: () => Promise<number>) =>\n  run().catch((error: unknown) => (error instanceof TypeError ? run() : Promise.reject(error)))\n`)
+    const caught = (await fellow('check')).diagnostics
+    write(file, `${deliver}export const retry = (run: () => Promise<number>) => run().catch(() => Promise.reject('no answer'))\n`)
+    const text = (await fellow('check')).diagnostics
+    write(file, deliver)
+    expect({ caught, text }).toEqual({ caught: [], text: [expect.objectContaining({ id: 'FW-LINT-001', rule: '@typescript-eslint/prefer-promise-reject-errors', file })] })
   })
 
   test('never takes a linter that read nothing for code without mistakes', async () => {

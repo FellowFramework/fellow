@@ -6,7 +6,7 @@ import { detectStackFromRoot, loadProject, readPackageJson } from '@fellowframew
 import { mergeHooks, renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
-import { TYPESCRIPT_RANGE, hasTypeApi } from './agent/types'
+import { TYPESCRIPT_RANGE, VUE_MAPPER, hasTypeApi } from './agent/types'
 import { FELLOW_RANGE } from './generators'
 import { executePlan, type PlannedFile } from './plan'
 import { readLock } from './registry'
@@ -158,6 +158,12 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
       if (!range || !floor || Bun.semver.order(floor, nitro) >= 0) continue
       changed = changed.replace(`"nitro": "${range}"`, `"nitro": "${nitro}"`)
       reasons.push(`nitro ${range} → ${nitro}`)
+    }
+    const mapper = json.devDependencies?.[VUE_MAPPER.package]
+    const mapperFloor = mapper ? rangeFloor(mapper) : null
+    if (mapper && mapperFloor && Bun.semver.order(mapperFloor, VUE_MAPPER.version) < 0) {
+      changed = changed.replace(`"${VUE_MAPPER.package}": "${mapper}"`, `"${VUE_MAPPER.package}": "${VUE_MAPPER.version}"`)
+      reasons.push(`${VUE_MAPPER.package} ${mapper} → ${VUE_MAPPER.version}`)
     }
     // The minimum Bun of the application follows the framework's.
     const engine = json.engines?.bun

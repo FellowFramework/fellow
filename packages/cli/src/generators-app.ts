@@ -203,63 +203,74 @@ export function detectFrontend(root: string): PageFrontend {
   return 'vue'
 }
 
+/** What a field starts from in a form: `null` is a field with nothing in it, and is what it is again when somebody clears it. */
 function initialValue(field: Field): string {
   if (field.nullable) return 'null'
-  const values: Record<Field['type'], string> = { string: "''", text: "''", uuid: "''", timestamp: "''", int: '0', number: '0', bool: 'false', strings: '[]', uuids: '[]', json: '{}' }
+  const values: Record<Field['type'], string> = { string: "''", text: "''", uuid: "''", timestamp: 'null', int: 'null', number: 'null', bool: 'false', strings: '[]', uuids: '[]', json: '{}' }
   return values[field.type]
 }
 
+const labelOf = (field: Field) => pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
+/** Without `step` a browser refuses decimals. */
+const numberType = (field: Field) => (field.type === 'number' ? 'type="number" step="any"' : 'type="number"')
+
 function reactInputFor(field: Field): string {
-  const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
   const val = `form.data.${field.name}`
-  const control =
-    field.type === 'strings' || field.type === 'uuids'
-      ? // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
-        `<input type="text" placeholder="a, b" value={((${val} ?? []) as string[]).join(',')} onChange={(e) => form.setData('${field.name}', (e.target.value === '' ? [] : e.target.value.split(',')) as never)} />`
-      : field.type === 'json'
-        ? // Kept as text until it parses, so the schema reports invalid JSON instead of the field resetting.
-          `<textarea rows={4} value={typeof ${val} === 'string' ? ${val} : JSON.stringify(${val} ?? null)} onChange={(e) => { const text = e.target.value; let value: unknown = text; try { value = JSON.parse(text) } catch { /* Not finished yet: it goes as text. */ } form.setData('${field.name}', value as never) }} />`
-        : field.type === 'bool'
-      ? `<input type="checkbox" checked={Boolean(${val})} onChange={(e) => form.setData('${field.name}', e.target.checked as never)} />`
-      : field.type === 'text'
-        ? `<textarea rows={3} value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
-        : field.type === 'int' || field.type === 'number'
-          ? `<input type="number" value={Number(${val} ?? 0)} onChange={(e) => form.setData('${field.name}', Number(e.target.value) as never)} />`
-          : field.type === 'timestamp'
-            ? `<input type="datetime-local" value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
-            : `<input type="text" value={String(${val} ?? '')} onChange={(e) => form.setData('${field.name}', e.target.value as never)} />`
+  const text = field.nullable ? `${val} ?? ''` : val
+  const set = (value: string) => `onChange={(e) => form.setData('${field.name}', ${value})}`
+  const controls: Record<Field['type'], string> = {
+    string: `<input type="text" value={${text}} ${set('e.target.value')} />`,
+    uuid: `<input type="text" value={${text}} ${set('e.target.value')} />`,
+    text: `<textarea rows={3} value={${text}} ${set('e.target.value')} />`,
+    int: `<input ${numberType(field)} value={${val} ?? ''} ${set("e.target.value === '' ? null : Number(e.target.value)")} />`,
+    number: `<input ${numberType(field)} value={${val} ?? ''} ${set("e.target.value === '' ? null : Number(e.target.value)")} />`,
+    bool: `<input type="checkbox" checked={${field.nullable ? `${val} === true` : val}} ${set('e.target.checked')} />`,
+    timestamp: `<input type="datetime-local" value={localDateTime(${val})} ${set('dateTimeOf(e)')} />`,
+    // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
+    strings: `<input type="text" placeholder="a, b" value={(${field.nullable ? `${val} || []` : val}).join(',')} ${set("e.target.value === '' ? [] : e.target.value.split(',')")} />`,
+    uuids: `<input type="text" placeholder="a, b" value={(${field.nullable ? `${val} || []` : val}).join(',')} ${set("e.target.value === '' ? [] : e.target.value.split(',')")} />`,
+    json: `<textarea rows={4} value={typeof ${val} === 'string' ? ${val} : JSON.stringify(${val})} ${set('parseJson(e.target.value)')} />`,
+  }
   return `          <label>
-            <span>${label}</span>
-            ${control}
+            <span>${labelOf(field)}</span>
+            ${controls[field.type]}
             {form.errors.${field.name} && <small className="error">{form.errors.${field.name}}</small>}
           </label>`
 }
 
 function inputFor(field: Field): string {
   const model = `form.data.${field.name}`
-  const label = pascal(field.name).replace(/([a-z])([A-Z])/g, '$1 $2')
-  const control =
-    field.type === 'strings' || field.type === 'uuids'
-      ? // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
-        `<input :value="((${model} ?? []) as string[]).join(',')" type="text" placeholder="a, b" @input="${model} = ($event.target as HTMLInputElement).value === '' ? [] : ($event.target as HTMLInputElement).value.split(',')" />`
-      : field.type === 'json'
-        ? // Kept as text until it parses, so the schema reports invalid JSON instead of the field resetting.
-          `<textarea :value="typeof ${model} === 'string' ? ${model} : JSON.stringify(${model} ?? null)" rows="4" @input="${model} = parseJson(($event.target as HTMLTextAreaElement).value)" />`
-        : field.type === 'bool'
-      ? `<input v-model="${model}" type="checkbox" />`
-      : field.type === 'text'
-        ? `<textarea v-model="${model}" rows="3" />`
-        : field.type === 'int' || field.type === 'number'
-          ? `<input v-model.number="${model}" type="number" />`
-          : field.type === 'timestamp'
-            ? `<input v-model="${model}" type="datetime-local" />`
-            : `<input v-model="${model}" type="text" />`
+  const typed = (tag: string) => `($event.target as ${tag}).value`
+  // Split and joined on the same comma, so typing "a, b" round-trips; the schema trims each item.
+  const list = `<input :value="(${field.nullable ? `${model} || []` : model}).join(',')" type="text" placeholder="a, b" @input="${model} = ${typed('HTMLInputElement')} === '' ? [] : ${typed('HTMLInputElement')}.split(',')" />`
+  const controls: Record<Field['type'], string> = {
+    string: `<input v-model="${model}" type="text" />`,
+    uuid: `<input v-model="${model}" type="text" />`,
+    text: `<textarea v-model="${model}" rows="3" />`,
+    int: `<input v-model.number="${model}" ${numberType(field)} />`,
+    number: `<input v-model.number="${model}" ${numberType(field)} />`,
+    bool: `<input v-model="${model}" type="checkbox" />`,
+    timestamp: `<input :value="localDateTime(${model})" type="datetime-local" @input="${model} = dateTimeOf($event)" />`,
+    strings: list,
+    uuids: list,
+    json: `<textarea :value="typeof ${model} === 'string' ? ${model} : JSON.stringify(${model})" rows="4" @input="${model} = parseJson(${typed('HTMLTextAreaElement')})" />`,
+  }
   return `      <label>
-        <span>${label}</span>
-        ${control}
+        <span>${labelOf(field)}</span>
+        ${controls[field.type]}
         <small v-if="form.errors.${field.name}" class="error">{{ form.errors.${field.name} }}</small>
       </label>`
 }
+
+/** Kept as text until it parses, so the schema reports invalid JSON instead of the field losing what was typed. */
+const PARSE_JSON = `/** The value of a JSON field: what the text says once it is valid JSON, and the text itself until then, for the schema to refuse. */
+function parseJson(text: string): any {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return text
+  }
+}`
 
 /** Index page of a resource: paginated list and a create form validated by the shared schema. */
 export function resourcePageFiles(n: ResourceNames, fields: Field[], frontend: PageFrontend = 'vue', locale: UiLocale = 'en'): PlannedFile[] {
@@ -267,6 +278,8 @@ export function resourcePageFiles(n: ResourceNames, fields: Field[], frontend: P
   const route = `${n.module}.${n.entities}`
   const perm = `${n.module}.${n.entity}`
   const display = fields.find((field) => field.type === 'string')?.name ?? 'id'
+  const json = fields.some((field) => field.type === 'json')
+  const helpers = [...(fields.some((field) => field.type === 'timestamp') ? ['dateTimeOf'] : []), 'Head', ...(fields.some((field) => field.type === 'timestamp') ? ['localDateTime'] : []), 'useAuth', 'useForm', 'usePagination'].join(', ')
   const pageRoute: PlannedFile = {
     path: `modules/${n.module}/routes/${n.entities}.index.ts`,
     content: `import { definePage, z } from '@fellowframework/core'
@@ -288,10 +301,10 @@ export default definePage({
       pageRoute,
       {
         path: `modules/${n.module}/pages/${n.entities}/Index.tsx`,
-        content: `import { Head, useAuth, useForm, usePagination } from '@fellowframework/react'
+        content: `import { ${helpers} } from '@fellowframework/react'
 import { ${n.entityVar}InputSchema } from '~/modules/${n.module}/entities/${n.entity}'
 import { api } from '~/src/fellow.gen'
-
+${json ? `\n${PARSE_JSON}\n` : ''}
 export default function Index({ title }: { title: string }) {
   const { can } = useAuth()
   const list = usePagination(api, '${route}.list', { limit: 20 })
@@ -337,7 +350,7 @@ ${fields.map(reactInputFor).join('\n')}
         ) : (
           <ul className="list">
             {list.items.map((item) => (
-              <li key={item.id}>{String(item.${display})}</li>
+              <li key={item.id}>{item.${display}}</li>
             ))}
           </ul>
         )}
@@ -360,7 +373,7 @@ ${fields.map(reactInputFor).join('\n')}
     {
       path: `modules/${n.module}/pages/${n.entities}/Index.vue`,
       content: `<script setup lang="ts">
-import { Head, useAuth, useForm, usePagination } from '@fellowframework/vue'
+import { ${helpers} } from '@fellowframework/vue'
 import { ${n.entityVar}InputSchema } from '~/modules/${n.module}/entities/${n.entity}'
 import { api } from '~/src/fellow.gen'
 
@@ -379,16 +392,7 @@ const form = useForm(
       list.refresh()
     },
   },
-)${fields.some((field) => field.type === 'json') ? `
-
-/** A JSON field's text: the parsed value once it is valid JSON, the text itself until then (the schema reports it). */
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text
-  }
-}` : ''}
+)${json ? `\n\n${PARSE_JSON}` : ''}
 </script>
 
 <template>
@@ -569,6 +573,19 @@ export default defineApp({
   tenancy: { verifyStatus: true },
 })
 `
+
+const APP_TYPES = `// The types of the browser say what is there: a date arrives as text, and a form has the fields of its route.
+declare module '@fellowframework/core' {
+  interface AppTypes {
+    datesAsText: true
+    strictForms: true
+  }
+}
+
+`
+
+/** app.ts as a new application has it. */
+export const withAppTypes = (app: string) => (app.includes('interface AppTypes') ? app : app.replace(/^import .+\n\n/, (first) => first + APP_TYPES))
 
 const AUTH_APP = `import { defineApp } from '@fellowframework/core'
 
@@ -1016,8 +1033,9 @@ test('accounts.login.show never redirects outside the site', async () => {
     },
   ]
   const appPath = join(context.root, 'app.ts')
-  if (!existsSync(appPath) || [DEFAULT_APP, DEFAULT_APP_BETA_5].includes(readFileSync(appPath, 'utf8'))) files.push({ path: 'app.ts', content: AUTH_APP, intent: 'update' })
-  else if (!readFileSync(appPath, 'utf8').includes('loginPath')) {
+  const app = existsSync(appPath) ? readFileSync(appPath, 'utf8') : null
+  if (app === null || [DEFAULT_APP, DEFAULT_APP_BETA_5].includes(app.replace(APP_TYPES, ''))) files.push({ path: 'app.ts', content: app?.includes(APP_TYPES) ? withAppTypes(AUTH_APP) : AUTH_APP, intent: 'update' })
+  else if (!app.includes('loginPath')) {
     notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath was not added.', suggestion: "Add `loginPath: '/login'` to defineApp({...}) in app.ts." })
   }
   return files

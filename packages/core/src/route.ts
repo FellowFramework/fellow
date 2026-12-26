@@ -1,3 +1,4 @@
+import type { Arrived } from './as-json'
 import { validate, type InferInput, type InferOutput, type Schema } from './validation'
 import { getContext, type Identity } from './context'
 import { FellowError } from './errors'
@@ -78,7 +79,7 @@ export interface RouteTypes<P, Q, B, O> {
   params: InferIn<P>
   query: InferIn<Q>
   body: InferIn<B>
-  output: Infer<O>
+  output: Arrived<Infer<O>>
 }
 
 export interface FellowRoute<P = unknown, Q = unknown, B = unknown, O = unknown> {

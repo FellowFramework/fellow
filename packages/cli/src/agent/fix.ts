@@ -5,7 +5,7 @@ import { CLIENT_TYPES_FILE, generateClientTypes, migrationStatus, type Project }
 import type { PlannedFile } from '../plan'
 import type { CommandContext } from '../runtime'
 
-const CONTRACT_EXPORTS = new Set(['z', 'defineEntity', 'defineEvent', 'FellowError', 'ErrorBody', 'EntityDefinition', 'EventDefinition', 'FellowRoute', 'RouteTypes', 'FellowPage', 'PageObject'])
+const CONTRACT_EXPORTS = new Set(['z', 'defineEntity', 'defineEvent', 'FellowError', 'ErrorBody', 'EntityDefinition', 'EventDefinition', 'AsJson', 'FellowRoute', 'RouteTypes', 'FellowPage', 'PageObject'])
 
 export interface FixOutcome {
   diagnostic: string

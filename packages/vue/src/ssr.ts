@@ -23,7 +23,7 @@ export function createFellowSsr(options: FellowVueSsrOptions): PageRenderer {
       render: renderToString,
       title: options.title,
       resolve: async (name: string) => {
-        if (name === 'fellow/Error') return ErrorPage as DefineComponent
+        if (name === 'fellow/Error') return ErrorPage as unknown as DefineComponent
         const load = index.get(name)
         if (!load) throw new Error(`Page component "${name}" not found. Expected modules/${name.replace('/', '/pages/')}.vue`)
         const module = (await load()) as { default: DefineComponent & { layout?: unknown } }

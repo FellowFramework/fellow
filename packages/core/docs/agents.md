@@ -266,9 +266,10 @@ it. Nothing is written, and the proposal is discarded after the answer.
 | `fellow_types` inspect | 27 ms |
 
 Without TypeScript 7.1 the tool and the command answer `FW-ENV-008` and say what to install. `.astro` files
-are checked too, through a content mapper that Bun runs. `.vue` files are not (`fellow docs vue`), and `fellow check` says
-how many it left out (`data.notTypeChecked.vue` in `--json`). Decision and measurements:
-[ADR 0042](adr/0042-typescript-7-1-as-the-type-checker.md).
+and `.vue` files are checked too, script and template, through content mappers that Bun runs. An application made before
+1.0.0-beta.9 turns the one of Vue on (`fellow docs vue`); until then `fellow check` says how many files it left out
+(`data.notTypeChecked.vue` in `--json`). Decision and measurements:
+[ADR 0042](adr/0042-typescript-7-1-as-the-type-checker.md) and [ADR 0057](adr/0057-the-browser-side-is-checked-too.md).
 
 ## Context budget
 

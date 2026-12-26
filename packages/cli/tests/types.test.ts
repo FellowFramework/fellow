@@ -114,7 +114,8 @@ describe('type service', () => {
     const route = (await types.inspect('modules/records/routes/documents.create.ts')).symbols[0]!
     expect(route.kind).toBe('route')
     expect(route.shapes!.body).toContain('title: string')
-    expect(route.shapes!.output).toContain('created_at: Date')
+    // What the browser gets: the example chose `datesAsText` in app.ts.
+    expect(route.shapes!.output).toContain('created_at: string')
 
     const entity = await types.inspect('modules/records/entities/document.ts')
     expect(entity.symbols.find((symbol) => symbol.name === 'documentSchema')!.shapes!.output).toContain('id: string')

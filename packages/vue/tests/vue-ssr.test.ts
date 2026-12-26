@@ -43,3 +43,30 @@ test('createFellowSsr renders Vue 3 Inertia v3 pages with data-server-rendered a
   expect(html).toContain('Home · Fellow')
   expect(html).toContain('data-page="app"')
 })
+
+test('the component gets the same values on the server as in the browser: a date is its text', async () => {
+  const seen: unknown[] = []
+  const Record = defineComponent({
+    props: ['at', 'items'],
+    setup(props) {
+      seen.push(props.at, (props.items as { at: unknown }[])[0]!.at)
+      return () => h('time', String(props.at).slice(0, 10))
+    },
+  })
+  registerApp({ ssr: { enabled: true, strict: true } })
+  setPageRenderer(createFellowSsr({ pages: { 'home/Record': async () => ({ default: Record }) } }))
+  const at = new Date('2026-12-25T12:00:00Z')
+  const page = definePage({
+    id: 'home.record.show',
+    path: '/record',
+    component: 'home/Record',
+    props: z.object({ at: z.date(), items: z.array(z.object({ at: z.date() })) }),
+    access: 'public',
+    tenant: 'none',
+    handler: () => ({ at, items: [{ at }] }),
+  })
+  const html = await (await executePage(page.contract, new Request('http://localhost/record'))).text()
+  const inBrowser = JSON.parse(html.match(/<script data-page="app" type="application\/json">(.*?)<\/script>/s)![1]!) as { props: { at: string } }
+  expect(seen).toEqual([inBrowser.props.at, inBrowser.props.at])
+  expect(html).toContain('<time>2026-12-25</time>')
+})
