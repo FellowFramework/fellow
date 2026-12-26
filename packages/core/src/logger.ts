@@ -37,10 +37,12 @@ export const isSensitiveKey = (key: string): boolean => isExtraKey(key) || isSec
 const saysNothing = (key: string, value: unknown) =>
   (typeof value === 'boolean' || (typeof value === 'number' && /tokens$/i.test(key))) && !isExtraKey(key)
 
+/** Who sends the text may choose it, so none of these goes over a long one again from each of its letters: they have a limit, or one place to begin. */
 const SENSITIVE_VALUE = [
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // JWT
-  /\b(postgres(ql)?|redis|mysql|amqp|smtp)s?:\/\/[^:\s/]+:[^@\s]+@/g, // credentials in URLs
+  /\beyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // JWT
+  /(postgres(ql)?|redis|mysql|amqp|smtp)s?:\/\/[^:\s/]{0,256}:[^@\s]{1,4096}@/g, // credentials in URLs
+  /(?<![a-z0-9+.-])[a-z0-9+.-]+:\/\/[^@\s/?#"<>]+@/gi, // the same, of any other scheme; a token may come in the place of the user
   /\bflw_[\w-]{40,}/g, // API keys
   /\$(?:argon2(?:id|i|d)|2[abxy]|scrypt)\$[\w$,=+/.-]{20,}/g, // password hashes, under whatever name a query gives them
 ]

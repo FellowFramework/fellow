@@ -81,6 +81,24 @@ describe('logger', () => {
     configureLogger()
   })
 
+  test('the credentials of a URL are hidden, whatever its scheme and what comes before it', () => {
+    for (const url of ['redis://:pl4nted@h:6379/0', 'rediss://u:pl4nted@h', 'url_postgres://u:pl4nted@h/db', 'https://bot:pl4nted@git.example.org/x.git', 'mongodb+srv://u:pl4nted@h', 'smtp://a%40b:pl4nted@h:587', 'https://pl4nted@git.example.org/x.git', '1https://u:pl4nted@h']) {
+      expect(redact(`could not reach ${url} now`)).toEqual(expect.not.stringContaining('pl4nted'))
+    }
+    const shown = [JSON.stringify({ origin: 'https://app.example.org:8443', email: 'ana@example.org' }), '<https://example.org:8443> ana@example.org', 'http://localhost:3000/find?email=ana@example.org', 'http://[::1]:3000/@fs/a.ts', 'https://example.org/@team', 'postgres://h/db', 'at 10:30 write to ana@example.org']
+    expect(redact(shown)).toEqual(shown)
+  })
+
+  test('a long text takes its time once, whatever it is made of', () => {
+    // Going over it again from each letter, 200 thousand letters took ten seconds, and the server answered nobody meanwhile.
+    for (const part of ['a', 'aB3', 'redis://a:', 'x://a:', '-eyJaaaaaaaa', 'eyJaaaaaaaa.', 'eyJaaaaaaaa.-', 'Bearer ', '$2a$', 'flw_', '://', ':@', 'a:']) {
+      const text = part.repeat(200_000 / part.length)
+      const started = performance.now()
+      redact(text)
+      expect([part, performance.now() - started < 1500]).toEqual([part, true])
+    }
+  })
+
   test('a password hash and a key of this API are hidden by what they are, under any name and inside a text', async () => {
     const [argon2, bcrypt] = await Promise.all([Bun.password.hash('x'), Bun.password.hash('x', { algorithm: 'bcrypt', cost: 4 })])
     const key = `flw_live_${'aB3-_'.repeat(9).slice(0, 43)}`
