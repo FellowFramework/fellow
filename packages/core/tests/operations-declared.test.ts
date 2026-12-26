@@ -639,7 +639,16 @@ describe.skipIf(!enabled)('operations that are declared', () => {
 
     test('one e-mail, when many runs pass it together', async () => {
       const tenant = await tenantWith()
-      const agent = defineAgent({ id: `together-${suffix}`, provider: provider(0.004).provider })
+      // Nobody answers before the six are inside: one that asks after the ceiling was spent is refused, and rightly.
+      const { provider: inner } = provider(0.004)
+      const together = Promise.withResolvers<void>()
+      let inside = 0
+      const generate = async () => {
+        if (++inside === 6) together.resolve()
+        await together.promise
+        return inner.generate()
+      }
+      const agent = defineAgent({ id: `together-${suffix}`, provider: { ...inner, generate } })
       await declare(0.01)
       await copy(1)
       await Promise.all(Array.from({ length: 6 }, () => agent.run('hello', { tenantId: tenant.id })))
