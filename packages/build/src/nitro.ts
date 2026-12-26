@@ -1,6 +1,6 @@
 import { isIP } from 'node:net'
 import { join } from 'node:path'
-import { fellowNitro, hasSsrEnabled, prerenderRoutes, type readApplication } from '@fellowframework/core/nitro'
+import { NO_SSR, fellowNitro, prerenderRoutes, type readApplication } from '@fellowframework/core/nitro'
 import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
 
 /** The Nitro preset behaviour this version was tested against. */
@@ -40,7 +40,8 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     !options.dev && options.preset === 'static'
       ? { prerender: { routes: await prerenderRoutes(root), crawlLinks: true, failOnError: true, autoSubfolderIndex: false } }
       : {}
-  const ssrEnabled = hasSsrEnabled(root)
+  // What the server will import says it: a single page may ask for it, without `ssr` in app.ts.
+  const ssrEnabled = fellow.virtual['#fellow/ssr']() !== NO_SSR
   const bunConfig: Record<string, unknown> = {
     // The dev worker and the prerenderer of a static build run inside Bun too, but Nitro's Bun builder targets Bun
     // only for the `bun` preset, and any other target cannot import `bun` (still so in Nitro 3.0.26122300, after

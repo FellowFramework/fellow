@@ -181,17 +181,20 @@ export function hasSsrEnabled(root: string, project?: Project): boolean {
   return /\bssr\s*:\s*(?:true|\{)/.test(code) && !/\bssr\s*:\s*\{[^}]*\benabled\s*:\s*false/.test(code)
 }
 
+/** What `#fellow/ssr` is when the server draws no component. For the packages of Fellow: it is not part of the public contract. */
+export const NO_SSR = 'export default null\n'
+
 /** Generates the virtual `#fellow/ssr` module that registers the Vue 3 or React 19 SSR renderer when enabled. */
 export function ssrModuleCode(root: string, project: Project): string {
   for (const rel of ['src/ssr.tsx', 'src/ssr.ts']) {
     const abs = join(root, rel)
     if (existsSync(abs)) return `export { default } from ${JSON.stringify(abs)}\n`
   }
-  if (!hasSsrEnabled(root, project)) return 'export default null\n'
+  if (!hasSsrEnabled(root, project)) return NO_SSR
   const genFile = join(root, CLIENT_TYPES_FILE)
-  if (!existsSync(genFile)) return 'export default null\n'
+  if (!existsSync(genFile)) return NO_SSR
   const adapter = detectClientAdapter(project)
-  if (adapter === 'none') return 'export default null\n'
+  if (adapter === 'none') return NO_SSR
   const ssrPkg = adapter === 'react' ? '@fellowframework/react/ssr' : '@fellowframework/vue/ssr'
   return `import { createFellowSsr } from '${ssrPkg}'\nimport { pages } from ${JSON.stringify(genFile)}\nexport default createFellowSsr({ pages })\n`
 }

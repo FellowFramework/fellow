@@ -7,16 +7,16 @@
 // - App modules are transformed one by one and served at /_fellow/dev/@fs/<path>; Nitro proxies /_fellow/dev.
 // - A .vue edit re-renders in place (template only, state kept) or reloads that component (script edit); a CSS
 //   edit swaps the stylesheet. Any other edit reloads the page once Nitro has rebuilt the server.
-import { existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { readApplication, readRoutes, type RouteState } from '@fellowframework/core/nitro'
+import { NO_SSR, readApplication, readRoutes, type RouteState } from '@fellowframework/core/nitro'
 import { build as buildNitro, createDevServer, createNitro, prepare } from 'nitro/builder'
 import { vueDefines, writeFile } from './client'
 import { createDevRecorder, type DevRecorder } from './dev-state'
 import { appNitroConfig } from './nitro'
 import { aliasPlugin, compileSass, sassPlugin, vuePlugin } from './plugins'
 import { SHELL_FILE, hasClientEntry, readTemplate, renderShell } from './shell'
-import { compileSfc } from './vue'
+import { compileSfc, typeFiles } from './vue'
 
 export const DEV_PREFIX = '/_fellow/dev'
 const IGNORED = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'dist', 'storage', 'public'])
@@ -117,7 +117,8 @@ function showAccessNotices(logger: { info: (...args: never[]) => void }, log: (l
 }
 
 export async function startDev(root: string, options: DevOptions = {}): Promise<DevServer> {
-  root = resolve(root)
+  // Bun says where a file is, and not by which link somebody reached the project.
+  root = realpathSync(resolve(root))
   const log = options.log ?? ((line: string) => console.log(`[fellow] ${line}`))
   const port = options.port ?? 3000
   const hostname = options.hostname ?? 'localhost'
@@ -284,11 +285,14 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     const pagesChanged = listed !== pages
     pages = listed
     if (pagesChanged) await options.onPagesChanged?.()
-    const hot = modules && !pagesChanged ? batch.filter((file) => modules.isBoundary(file) && existsSync(file)) : []
+    // A component may give its types to another one, which only a reload compiles again.
+    const hot = modules && !pagesChanged ? batch.filter((file) => modules.isBoundary(file) && existsSync(file) && !typeFiles.has(file)) : []
     if (modules && hot.length > 0 && hot.length === batch.length) {
       for (const file of hot) modules.hotUpdate(file)
       return
     }
+    // Nitro watches the modules of the server, and a file that only gives a component its types is not one of them.
+    if (running && running.virtual['#fellow/ssr']() !== NO_SSR && batch.some((file) => typeFiles.has(file))) await nitro?.hooks.callHook('build:reload')
     await serverSettled(at)
     modules?.broadcast({ type: 'reload' })
     const files = batch.map((file) => relative(root, file)).join(', ')

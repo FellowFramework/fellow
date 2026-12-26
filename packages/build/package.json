@@ -29,7 +29,8 @@
   },
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./vue": "./src/vue.ts"
   },
   "files": [
     "src"

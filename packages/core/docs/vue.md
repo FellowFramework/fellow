@@ -84,6 +84,18 @@ S3 (`fellow docs services`).
 `@fellowframework/ask/element` in the page and use the tag; the build leaves `fellow-*` tags to the browser. See
 `fellow docs knowledge`.
 
+## What a component may be written with
+
+- **`<script setup>`, the Options API and `defineComponent()`,** in one file or in several, with TypeScript or without it. `fellow dev`,
+  the build and the server draw the same.
+- **`defineProps<Props>()` takes a type of another file** (*Preview*)**:** of the application (`~/src/types`, `./types`), of a module, or of a
+  package. Vue reads the file to know the props and which of them are booleans, so it has to understand what is written: an
+  interface, an object type, `extends`, an intersection, `Pick`, `Omit`, `Partial`. A type that is computed (`z.infer<typeof schema>`, a conditional type) it does not, and says so. Then write the props:
+  `defineProps<{ document: Document }>()` works with any type, because the name `document` is there.
+- **A type of a package** is found beside its JavaScript (`index.d.ts`) or where its `package.json` says (`types`). `HTMLAttributes` of Vue is a computed type: with `interface Props extends /* @vue-ignore */ HTMLAttributes`, Vue takes only the
+  props you wrote, and the rest arrives as attributes.
+- A file that Vue cannot compile is FW-PAGE-005 in `fellow check`, with its line, before anybody opens the page.
+
 ## Rules the validator enforces
 
 - Components import schemas from `@fellowframework/core/contracts` (browser-safe) or from entity files, never

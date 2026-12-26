@@ -1,7 +1,10 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
+import { whyRefused } from '../src/vue'
+import { createSSRApp } from 'vue'
+import { renderToString } from 'vue/server-renderer'
 import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, devIdleTimeout, isServableDevFile, rewriteCssUrls, startDev } from '../src/dev'
 import { appNitroConfig } from '../src/nitro'
 import { prerenderRoutes } from '@fellowframework/core/nitro'
@@ -29,16 +32,123 @@ test('compileSfc: browser, server and HMR outputs from the official compiler', (
   expect(browser.code).not.toContain('__file') // no absolute paths in production
   expect(compileSfc('/app/A.vue', SFC, { ssr: true }).code).toContain('ssrRender')
   const hot = compileSfc('/app/A.vue', SFC, { hmr: true })
-  expect(hot.code).toContain('__sfc__.render = render')
+  expect(hot.code).toContain('__sfc__.render = __sfc_render')
   expect(hot.code).toContain(`__fellowHot.vue(__sfc__, "${hot.id}", "${hot.scriptHash}")`)
   // A template-only edit keeps the script hash (re-render with state); a script edit changes it (reload).
   expect(compileSfc('/app/A.vue', SFC.replace('n {{', 'clicks {{'), { hmr: true }).scriptHash).toBe(hot.scriptHash)
   expect(compileSfc('/app/A.vue', SFC.replace('ref<number>(1)', 'ref<number>(2)'), { hmr: true }).scriptHash).not.toBe(hot.scriptHash)
 })
 
+test('compileSfc: the props of a page may have a type of another file, of a package, and of a file that changes', () => {
+  const dir = join(import.meta.dir, `.tmp-props-${process.pid}`)
+  const write = (file: string, text: string) => {
+    mkdirSync(join(dir, file, '..'), { recursive: true })
+    writeFileSync(join(dir, file), text)
+  }
+  const props = (source: string, type = 'Note', options = {}) =>
+    [...(/props: \{([\s\S]*?)\n? *\},? *\n? *setup/.exec(compileSfc(join(dir, 'modules/notes/pages/Note.vue'), `<script setup lang="ts">\nimport type { ${type.split(/\W/)[0]} } from '${source}'\ndefineProps<${type}>()\n</script>\n<template><p /></template>`, options).code)?.[1] ?? '').matchAll(/(\w+): \{/g)].map(([, name]) => name)
+  try {
+    write('package.json', '{ "name": "notes", "type": "module" }')
+    write('tsconfig.json', '{ "compilerOptions": { "paths": { "~/*": ["./*"] } } }')
+    write('modules/notes/lib/base.ts', 'export interface Base { id: string }\n')
+    write('modules/notes/lib/types.ts', "import type { Base } from './base'\nexport interface Note extends Base { title: string; tags?: string[] }\n")
+    write('node_modules/scales/package.json', '{ "name": "scales", "type": "module", "exports": { ".": { "types": "./index.d.ts", "default": "./index.js" } } }')
+    write('node_modules/scales/index.js', 'export {}\n')
+    write('node_modules/scales/index.d.ts', 'export interface Weight { grams: number }\n')
+    // Many packages have their types in a folder of their own, and say where.
+    write('node_modules/@scales/units/package.json', '{ "name": "@scales/units", "typings": "types/index.d.ts", "main": "dist/index.js" }')
+    write('node_modules/@scales/units/types/index.d.ts', "export * from './length'\n")
+    write('node_modules/@scales/units/types/length.d.ts', 'export interface Length { metres: number }\n')
+    write('node_modules/@scales/units/dist/package.json', '{ "type": "commonjs" }')
+    write('node_modules/@scales/units/dist/index.js', 'module.exports = {}\n')
+    write('node_modules/nested/package.json', '{ "name": "nested", "type": "module", "exports": { "./time": { "import": { "types": "./types/time.d.ts", "default": "./dist/time.js" } } } }')
+    write('node_modules/nested/types/time.d.ts', 'export interface Time { seconds: number }\n')
+    write('node_modules/nested/dist/time.js', 'export {}\n')
+    // One entry without its name, and the two kinds of import inside `types`.
+    write('node_modules/single/package.json', '{ "name": "single", "type": "module", "exports": { "types": { "import": "./types/index.d.ts" }, "default": "./dist/index.js" } }')
+    write('node_modules/single/types/index.d.ts', 'export interface Angle { degrees: number }\n')
+    write('node_modules/single/dist/index.js', 'export {}\n')
+    for (const options of [{}, { hmr: true }, { ssr: true }, { production: true }]) {
+      expect([options, props('@scales/units', 'Length', options), props('nested/time', 'Time', options), props('single', 'Angle', options)]).toEqual([options, ['metres'], ['seconds'], ['degrees']])
+      expect([options, props('../lib/types', 'Note', options)]).toEqual([options, ['title', 'tags', 'id']])
+      expect([options, props('~/modules/notes/lib/types', 'Note & { open: boolean }', options)]).toEqual([options, ['title', 'tags', 'id', 'open']])
+      expect([options, props('scales', 'Weight', options)]).toEqual([options, ['grams']])
+    }
+    // `~/` is the application, and not whatever folder has a file by that path.
+    write('modules/notes/lib/shared.ts', 'export interface Shared { wrong: string }\n')
+    expect(() => props('~/lib/shared', 'Shared')).toThrow('Failed to resolve import source')
+    write('lib/shared.ts', 'export interface Shared { right: string }\n')
+    expect(props('~/lib/shared', 'Shared')).toEqual(['right'])
+    // What was read of another file is read again, also after the compiler refused the component.
+    expect(() => props('../lib/types', 'Later')).toThrow('Unresolvable type')
+    write('modules/notes/lib/types.ts', 'export interface Later { at: string }\n')
+    expect(props('../lib/types', 'Later')).toEqual(['at'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('compileSfc: every kind of component draws its template, on the server and in the browser', async () => {
+  const dir = join(import.meta.dir, `.tmp-kinds-${process.pid}`)
+  const template = '<template>\n  <p>{{ title }} {{ up }}</p>\n</template>\n'
+  const kinds = {
+    setup: `<script setup lang="ts">\nconst props = defineProps<{ title: string }>()\nconst up = props.title.toUpperCase()\n</script>\n${template}`,
+    defineComponent: `<script lang="ts">\nimport { defineComponent } from 'vue'\nexport default defineComponent({ props: { title: { type: String, required: true } }, setup: (props) => ({ up: props.title.toUpperCase() as string }) })\n</script>\n${template}`,
+    options: `<script lang="ts">\n// Before \`export default\` there may be a comment that says it.\nexport default { props: { title: String }, data() { return { up: (this as unknown as { title: string }).title.toUpperCase() } } }\n</script>\n${template}`,
+    both: `<script lang="ts">\nexport const fixed = 'HELLO'\nexport default { inheritAttrs: false }\n</script>\n<script setup lang="ts">\ndefineProps<{ title: string }>()\nconst up = fixed\n</script>\n${template}`,
+    // The function that the template becomes does not take the name of another one of the file.
+    ownRender: `<script lang="ts">\nconst render = (text: string) => text.toUpperCase()\nfunction ssrRender() {}\nexport default { props: { title: String }, computed: { up(): string { return render((this as unknown as { title: string }).title) } }, methods: { ssrRender } }\n</script>\n${template}`,
+    template: template.replace('{{ title }} {{ up }}', 'hello HELLO'),
+  }
+  try {
+    mkdirSync(dir)
+    for (const [kind, source] of Object.entries(kinds)) {
+      for (const options of [{}, { production: true }, { hmr: true }]) {
+        expect([kind, options, compileSfc(join(dir, `${kind}.vue`), source, options).code.includes('"p"')]).toEqual([kind, options, true])
+      }
+      for (const production of [false, true]) {
+        const file = join(dir, `${kind}-${production}.mjs`)
+        writeFileSync(file, compileSfc(join(dir, `${kind}.vue`), source, { ssr: true, production }).code)
+        const { default: component } = (await import(file)) as { default: Parameters<typeof createSSRApp>[0] }
+        expect([kind, production, await renderToString(createSSRApp(component, kind === 'template' ? {} : { title: 'hello' }))]).toEqual([kind, production, '<p>hello HELLO</p>'])
+      }
+      // What is wrong in the template stops the build, whoever holds it.
+      expect([kind, whyRefused(join(dir, `${kind}.vue`), source.replace('</p>', '</p><p v-else>x</p>'))?.message]).toEqual([kind, 'v-else/v-else-if has no adjacent v-if or v-else-if.'])
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('whyRefused: what the compiler says, and the line', () => {
+  const page = (script: string, template: string) => `<script setup lang="ts">\n${script}\n</script>\n\n<template>\n  ${template}\n</template>\n`
+  expect(whyRefused('/app/A.vue', page('defineProps<{ title: string }>()', '<p>{{ title }}</p>'))).toBeNull()
+  expect(whyRefused('/app/A.vue', page('', '<div><span></div>'))).toEqual({ message: 'Element is missing end tag.', line: 6 })
+  expect(whyRefused('/app/A.vue', page('', '<p>{{ 1 + }}</p>'))).toMatchObject({ message: expect.stringContaining('Error parsing JavaScript expression'), line: 6 })
+  expect(whyRefused('/app/A.vue', page('export const x = 1', '<p />'))).toMatchObject({ message: expect.stringContaining('cannot contain ES module exports'), line: 2 })
+  expect(whyRefused('/app/A.vue', page('const load = () => ({ a: 1 })\ndefineProps<ReturnType<typeof load>>()', '<p />'))).toMatchObject({ message: expect.stringContaining('Unresolvable type reference'), line: 3 })
+  expect(whyRefused('/app/A.vue', page('', '<b />\n  <p v-else>x</p>'))).toEqual({ message: 'v-else/v-else-if has no adjacent v-if or v-else-if.', line: 7 })
+  // The server refuses what the browser takes, so it is asked only when it draws the page.
+  expect(whyRefused('/app/A.vue', page('', '<Teleport><p>x</p></Teleport>'))).toBeNull()
+  expect(whyRefused('/app/A.vue', page('', '<Teleport><p>x</p></Teleport>'), true)).toEqual({ message: "Missing the 'to' prop on teleport element.", line: 6 })
+  expect(whyRefused('/app/A.vue', '')).toMatchObject({ message: expect.stringContaining('At least one <template> or <script> is required') })
+  // The line has as many digits as it needs, and what the message shows as an example is not the file.
+  expect(whyRefused('/app/A.vue', page(`${'\n'.repeat(1200)}export const x = 1`, '<p />'))).toMatchObject({ line: 1202 })
+  expect(whyRefused('/app/A.vue', page("import type { Base } from './none'\ninterface Props extends Base { title: string }\ndefineProps<Props>()", '<p />'))).toEqual({ message: 'Failed to resolve extends base type.', line: 3 })
+  expect(whyRefused('/app/A.vue', page('const a = ', '<p />'))).toMatchObject({ message: expect.stringMatching(/^Unexpected token/), line: 3 })
+  for (const [css, message] of [['p { color: red; } }', 'Unexpected }'], ['p {', 'Unclosed block']] as const) {
+    expect(whyRefused('/app/A.vue', `${page('', '<p />')}\n<style scoped>\n\n${css}\n</style>\n`)).toEqual({ message, line: 11 })
+  }
+  // The build says it too, also of a component whose template is compiled apart.
+  for (const source of [page('', '<b v-else />'), page('export default {}', '<b v-else />').replace(' setup', '')]) {
+    expect(() => compileSfc('/app/A.vue', source)).toThrow('/app/A.vue:6: v-else/v-else-if has no adjacent v-if or v-else-if.')
+  }
+  expect(() => compileSfc('/app/A.vue', page('export const x = 1', '<p />'))).toThrow(/\n\/app\/A\.vue\n(?:.*\n)*2 +\| +export const x = 1\n/)
+})
+
 test('compileSfc: template-only and script-only components', () => {
-  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>').code).toContain('__sfc__.render = render')
-  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>', { ssr: true }).code).toContain('__sfc__.ssrRender = render')
+  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>').code).toContain('__sfc__.render = __sfc_render')
+  expect(compileSfc('/app/T.vue', '<template><p>hi</p></template>', { ssr: true }).code).toContain('__sfc__.ssrRender = __sfc_render')
 })
 
 test('compileSfc: vapor attribute enables inline compilation and __vapor flag in HMR mode', () => {
@@ -435,6 +545,42 @@ test('fellow dev answers other devices only when allowed, and shows the access c
   }
 }, 30_000)
 
+test('a page that asks for the server by itself is drawn there, without `ssr` in app.ts', async () => {
+  const root = join(import.meta.dir, `.tmp-ssr-alone-${process.pid}`)
+  const write = (file: string, text: string) => {
+    mkdirSync(join(root, file, '..'), { recursive: true })
+    writeFileSync(join(root, file), text)
+  }
+  let server: ReturnType<typeof Bun.spawn> | undefined
+  try {
+    write('package.json', JSON.stringify({ name: 'ssr-alone-test', private: true, type: 'module' }))
+    mkdirSync(join(root, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../vue'), join(root, 'node_modules/@fellowframework/vue'))
+    write('index.html', '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    write('src/main.ts', `import { createFellowApp } from '@fellowframework/vue'\nimport { pages } from './fellow.gen'\nvoid createFellowApp({ pages })\n`)
+    write('src/fellow.gen.ts', `export const pages = { 'home/Welcome': () => import('../modules/home/pages/Welcome.vue') }\n`)
+    write('modules/home/module.ts', `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`)
+    write(
+      'modules/home/routes/welcome.page.ts',
+      `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.welcome', path: '/', component: 'home/Welcome', props: z.object({ first: z.string() }), access: 'public', tenant: 'none', ssr: true, handler: () => ({ first: 'one' }) })\n`,
+    )
+    write('modules/home/pages/Welcome.vue', '<script lang="ts">\nexport default { props: { first: String } }\n</script>\n<template><main>{{ first }}</main></template>\n<style scoped>\nmain { color: red }\n</style>\n')
+    await buildApp(root, { logLevel: 0 })
+    const port = freePort()
+    server = Bun.spawn([process.execPath, join(root, '.output/server/index.mjs')], { env: { PATH: process.env.PATH!, PORT: String(port), NITRO_HOST: '127.0.0.1' }, stdout: 'ignore', stderr: 'ignore' })
+    let html = ''
+    for (let i = 0; i < 100 && !html; i++) {
+      html = await fetch(`http://127.0.0.1:${port}/`).then((response) => response.text(), () => '')
+      if (!html) await Bun.sleep(100)
+    }
+    expect(html).toMatch(/<main data-v-[0-9a-f]{8}>one<\/main>/)
+  } finally {
+    server?.kill()
+    await server?.exited
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
 test('fellow dev regenerates the page index when a page component is added or removed, and stops with an open event stream', async () => {
   const root = join(import.meta.dir, `.tmp-dev-pages-${process.pid}`)
   mkdirSync(join(root, 'src'), { recursive: true })
@@ -533,6 +679,70 @@ test('fellow dev regenerates the page index when a page component is added or re
     rmSync(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+test('fellow dev: a type that a page takes from another file changes, or its file is new, and so do the props in the browser and on the server', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-types-${process.pid}`)
+  const link = `${root}-link`
+  const write = (file: string, text: string) => {
+    mkdirSync(join(root, file, '..'), { recursive: true })
+    writeFileSync(join(root, file), text)
+  }
+  let dev: Awaited<ReturnType<typeof startDev>> | undefined
+  try {
+    write('package.json', JSON.stringify({ name: 'dev-types-test', private: true, type: 'module' }))
+    write('tsconfig.json', '{ "compilerOptions": { "paths": { "~/*": ["./*"] } } }')
+    mkdirSync(join(root, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '../../vue'), join(root, 'node_modules/@fellowframework/vue'))
+    write('app.ts', `import { defineApp } from '@fellowframework/core'\nexport default defineApp({ ssr: true })\n`)
+    write('index.html', '<html><head></head><body><div id="app"></div><script type="module" src="/src/main.ts"></script></body></html>')
+    write('src/main.ts', `import { createFellowApp } from '@fellowframework/vue'\nimport { pages } from './fellow.gen'\nvoid createFellowApp({ pages })\n`)
+    write('src/fellow.gen.ts', `export const pages = { 'home/Welcome': () => import('../modules/home/pages/Welcome.vue') }\n`)
+    write('modules/home/module.ts', `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '>=1.0.0-alpha.0' })\n`)
+    write(
+      'modules/home/routes/welcome.page.ts',
+      `import { definePage, z } from '@fellowframework/core'\nexport default definePage({ id: 'home.welcome', path: '/', component: 'home/Welcome', props: z.object({ first: z.string(), second: z.string() }), access: 'public', tenant: 'none', handler: () => ({ first: 'one', second: 'two' }) })\n`,
+    )
+    write('modules/home/lib/types.ts', 'export interface Welcome { first: string }\n')
+    // What is not a prop stays an attribute, and the element shows it.
+    const welcome = (from: string) => write('modules/home/pages/Welcome.vue', `<script setup lang="ts">\nimport type { Welcome } from '${from}'\nconst props = defineProps<Welcome>()\n</script>\n<template><main>{{ Object.keys(props).join('+') }}</main></template>\n`)
+    welcome('../lib/types')
+    const port = freePort()
+    // The project reached through a link: Bun answers with the real place of each file.
+    symlinkSync(root, link)
+    dev = await startDev(link, { port, hostname: '127.0.0.1', log: () => {} })
+    const page = () => fetch(`http://127.0.0.1:${port}/`).then((response) => response.text())
+    const component = () => fetch(`http://127.0.0.1:${port}${DEV_PREFIX}/@fs/modules/home/pages/Welcome.vue`)
+    const says = async (read: () => Promise<string>, text: string) => {
+      for (let i = 0; i < 200; i++) {
+        if ((await read()).includes(text)) return true
+        await Bun.sleep(50)
+      }
+      return read()
+    }
+    expect(await says(page, '>first</main>')).toBe(true)
+    expect(await (await component()).text()).not.toContain('second')
+    write('modules/home/lib/types.ts', 'export interface Welcome { first: string; second: string }\n')
+    const browser = await component()
+    expect([browser.status, browser.headers.get('cache-control'), (await browser.text()).includes('second')]).toEqual([200, 'no-store', true])
+    expect(await says(page, '>first+second</main>')).toBe(true)
+    // A file made while it runs, by the path that the modules of the application use.
+    write('modules/home/lib/greeting.ts', 'export interface Welcome { second: string }\n')
+    welcome('~/modules/home/lib/greeting')
+    expect(await says(page, '>second</main>')).toBe(true)
+    expect((await component()).status).toBe(200)
+    // A component gives its type to the page, and is not one of the parts of the page.
+    const card = (type: string) => write('modules/home/ui/Card.vue', `<script lang="ts">\nexport interface Welcome { ${type} }\n</script>\n<script setup lang="ts">\ndefineProps<Welcome>()\n</script>\n<template><p /></template>\n`)
+    card('first: string')
+    welcome('../ui/Card.vue')
+    expect(await says(page, '>first</main>')).toBe(true)
+    card('first: string; second: string')
+    expect(await says(page, '>first+second</main>')).toBe(true)
+  } finally {
+    await dev?.close()
+    rmSync(link, { force: true })
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 60_000)
 
 test('fellow dev follows a route while somebody writes it, and the others go on answering', async () => {
   const root = join(import.meta.dir, `.tmp-dev-routes-${process.pid}`)

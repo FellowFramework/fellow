@@ -9,6 +9,7 @@ import { fileDigest, findApproval } from './agent/approvals'
 import { addressHelp, connectionHelp, directProblem, ownerProblem } from './database-address'
 import { DEV_SECRET_FILE, isDevelopmentSecret } from './dev-secret'
 import { takeAllowed, type Allowed } from './agent/allow'
+import { refusedComponents } from './agent/components'
 import { lint } from './agent/lint'
 import { writtenSecrets } from './agent/secrets'
 import { codeDigest, rememberVerified } from './agent/gate'
@@ -263,13 +264,13 @@ export async function readProject(context: CommandContext, project: Project): Pr
   // yet, and every page would fail for a reason that is not in the code.
   const astro = deep && isAstro && !existsSync(join(root, '.astro', 'types.d.ts')) ? localBin(context, 'astro') : null
   if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
-  const [types, system, linter] = await Promise.all([deep ? typecheck(context) : [], systemReport(context, project), lint(root, deep)])
+  const [types, system, linter, refused] = await Promise.all([deep ? typecheck(context) : [], systemReport(context, project), lint(root, deep), deep && !isAstro ? refusedComponents(root, project) : []])
   // A module that did not load has no roles or routes to compare: its own error comes first.
   if (!hasErrors(project.diagnostics)) rules.push(...accessDiagnostics(accessState(project)))
   // The catalog shows the tables that a migration protects without writing their names.
   const isolated = new Set(system.isolated)
   const said = rules.filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
-  return { ...takeAllowed(root, [...said, ...types, ...system.diagnostics, ...linter.diagnostics, ...writtenSecrets(root)]), types, linted: linter.files, system }
+  return { ...takeAllowed(root, [...said, ...types, ...refused, ...system.diagnostics, ...linter.diagnostics, ...writtenSecrets(root)]), types, linted: linter.files, system }
 }
 
 export const projectCommands: Command[] = [

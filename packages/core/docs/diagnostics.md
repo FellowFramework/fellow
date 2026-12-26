@@ -52,6 +52,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-PAGE-002 | error | Page without props schema |
 | FW-PAGE-003 | warning | A page sets `ssr: true` and `app.ts` does not set `ssr`: every page is rendered on the server, not only that one |
 | FW-PAGE-004 | warning | The component asks for a prop its page does not give, or gives with another type. Read by the compiler: a `.vue` component needs the content mapper (`fellow docs vue`) |
+| FW-PAGE-005 | warning | A `.vue` file that Vue cannot compile, with the line and the reason: `fellow build` would stop there. Not with `--no-types` (*Preview*) |
 | FW-ROLE-001 | error | Role not prefixed with the module id |
 | FW-ROLE-002 | error | Role grants a permission declared neither by the module nor by its dependencies |
 | FW-POLICY-001 | error | Policy name not prefixed with the module id |
