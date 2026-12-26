@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { closeDb, getPool, type Diagnostic } from '@fellowframework/core'
 import { checkSystem, databaseSchemaReport, loadProject, migrate, systemMap, tenantIsolationReport, waitingWork, type Project, type SystemCode, type SystemReport } from '@fellowframework/core/project'
@@ -229,7 +229,7 @@ describe('routes that reach a tenant table', () => {
     // Without a database the migrations say which tables belong to a tenant, unless a query chose them, and the rest is said to be unverified.
     expect(report.notVerified.map((item) => item.reason)).toEqual(['DATABASE_URL is not set'])
     expect(report.isolated).toBeNull()
-    expect(report.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)
+    expect(new Set(report.diagnostics.map((item) => item.id))).toEqual(new Set(['FW-ROUTE-013', 'FW-SQL-008']))
   })
 
   test('the message names the table, the query and the way to it', async () => {
@@ -262,7 +262,8 @@ describe('routes that reach a tenant table', () => {
 
   test('a project the compiler cannot open is not verified, and nobody is accused', async () => {
     const report = await withoutDatabase(async () => checkSystem(project, null, 'TypeScript is not installed'))
-    expect(report.diagnostics).toEqual([])
+    // Of the database, only what the text of the migrations says.
+    expect(report.diagnostics.map((item) => [item.id, item.data!.constraint])).toEqual([['FW-SQL-008', 'fwsys_pages_note_id_fkey']])
     expect(report.notVerified).toContainEqual({ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002'], reason: 'TypeScript is not installed' })
   })
 })
@@ -348,9 +349,14 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
   test('is left for later while a migration is pending', async () => {
     const before = await checkSystem(project, code)
     expect(before.notVerified.map((item) => item.reason)).toEqual(['2 migration(s) are not applied to this database as written: run `fellow migrate`'])
-    expect(before.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)
+    expect(new Set(before.diagnostics.map((item) => item.id))).toEqual(new Set(['FW-ROUTE-013', 'FW-SQL-008']))
     await migrate(project)
     report = await checkSystem(project, code)
+    // What the text of the migrations said is what the catalog says, once. The text does not show the table isolated in a loop over the catalog.
+    const references = (from: SystemReport) => from.diagnostics.filter((item) => item.id === 'FW-SQL-008' && String(item.data!.table).startsWith('fwsys_')).map(({ message, file, line, data }) => [message, file, line, data!.constraint]).sort()
+    expect(references(before).map((item) => item[3])).toEqual(['fwsys_pages_note_id_fkey'])
+    expect(references(report).filter((item) => item[3] !== 'fwsys_lines_draft')).toEqual(references(before))
+    expect(references(report)).toHaveLength(2)
     expect(report.notVerified).toEqual([])
   })
 
@@ -499,6 +505,33 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     expect(ids(migrated.diagnostics)).toEqual(new Set(['FW-JOB-002', 'FW-JOB-003']))
     const intel = await run('intel', '--module', 'fwsys')
     expect(intel.data.system.find((entry: { name: string }) => entry.name === 'fwsys.count')).toMatchObject({ kind: 'job', reads: ['fwsys_notes'] })
+  }, 60_000)
+
+  test('`fellow fix` mends a reference in the migration that did not run yet, and adds none', async () => {
+    const path = join(root, 'modules/fwsys/migrations/0003_tags.sql')
+    const fix = (env: Record<string, string | undefined>) => Bun.spawnSync(['bun', bin, 'fix', '--id', 'FW-SQL-008', '--json'], { cwd: root, env: { ...process.env, FELLOW_NO_LOG: '1', ...env } })
+    const tags = `create table fwsys_tags (
+  id uuid primary key default uuidv7(),
+  tenant_id uuid not null,
+  note_id uuid not null references fwsys_notes (id) on delete cascade -- of which note
+);
+alter table fwsys_tags enable row level security, force row level security;
+create policy tenant_isolation on fwsys_tags using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+`
+    try {
+      await Bun.write(path, tags)
+      // Without a database nobody knows which migrations ran, so none is changed.
+      expect(fix({ DATABASE_URL: '' }).exitCode).toBe(3)
+      expect(await Bun.file(path).text()).toBe(tags)
+      const { data } = JSON.parse(fix({}).stdout.toString()) as { data: { outcomes: { file: string; status: string }[] } }
+      const about = (file: string) => data.outcomes.filter((item) => item.file.endsWith(file)).map((item) => item.status)
+      expect([about('0003_tags.sql'), about('0002_references.sql')]).toEqual([['fixed'], ['skipped']])
+      expect(await Bun.file(path).text()).toBe(`alter table fwsys_notes add unique (tenant_id, id);\n\n${tags.replace(' references fwsys_notes (id) on delete cascade --', ',\n  foreign key (tenant_id, note_id) references fwsys_notes (tenant_id, id) on delete cascade --')}`)
+      expect(existsSync(join(root, 'modules/fwsys/migrations/0004_references_in_tenant.sql'))).toBe(false)
+      expect((await checkSystem(await loadProject(root), null, 'no code')).diagnostics.filter((item) => item.data?.table === 'fwsys_tags')).toEqual([])
+    } finally {
+      rmSync(path, { force: true })
+    }
   }, 60_000)
 
   test('`fellow fix` writes migrations that check the rows already there', async () => {

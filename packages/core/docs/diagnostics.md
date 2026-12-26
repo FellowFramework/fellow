@@ -186,6 +186,8 @@ Checked as a system: 12 entries without a tenant.
 Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-SQL-008, FW-SQL-009, FW-SQL-010, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
 ```
 
+FW-SQL-008 still reads the text of the migrations then, so a reference that leaves the tenant is pointed out before it reaches any database. What a `do` block or a function creates is not in that text: only the database shows it, and so the rule stays in the list.
+
 With `--json` the same is in `data.system`, with the counts and `notVerified`, which also names a route, job or listener
 that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate` before `fellow check`.
 
@@ -198,7 +200,7 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   a query. Handing a function to `runAsTenant`, `runAsServedTenant`, `runWithEnvelope` or `runWithContext` opens the
   tenant for it, and so does handing it to a function of yours that does that. A table that a policy also opens to other
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
-- **FW-SQL-003, FW-SQL-008, FW-SQL-009 and FW-ENTITY-003** are explained in `fellow docs database`. `fellow fix --id FW-SQL-008` and `--id FW-SQL-009` write the migrations.
+- **FW-SQL-003, FW-SQL-008, FW-SQL-009 and FW-ENTITY-003** are explained in `fellow docs database`. `fellow fix --id FW-SQL-008` and `--id FW-SQL-009` write the migrations; the first one mends the reference in its own file when that migration did not run yet.
 - **FW-SQL-010**: a constraint added with `not valid` holds for what is written from then on. `alter table … validate constraint …`, in a migration of its own, checks the rest.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
 - **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without

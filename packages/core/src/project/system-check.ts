@@ -9,6 +9,7 @@ import { loadFile } from './files'
 import { migrationStatus, orderedMigrations } from './migrations'
 import { operationsDiagnostics } from './operations'
 import { databaseSchemaReport, type DatabaseSchemaReport, type RlsPolicySchema } from './schema'
+import { carriesTenant, inTenant, onlyItsColumns, writtenStructure } from './references'
 import { NOTHING_RAN } from './sql-analysis'
 import { columnsQuery, isSingleStatement, mainStatement, singleStatement, sqlWords, tablesIn } from './sql-shape'
 
@@ -145,6 +146,7 @@ export async function checkSystem(project: Project, code: SystemCode | null, rea
       missing = `the database stopped answering (${(cause as Error).message})`
     }
   }
+  if (missing) checkWrittenReferences(project, add)
   if (missing) report.notVerified.push({ rules: code ? DATABASE_RULES : DATABASE_RULES.filter((rule) => !CODE_RULES.includes(rule)), reason: missing })
   if (code) checkTenants(code, schema ? isolationOf(schema) : isolationWritten(project), report, add)
   report.ms = Math.round(performance.now() - started)
@@ -380,6 +382,28 @@ function written(project: Project, pattern: RegExp): Pick<Diagnostic, 'module' |
   return migration ? { module: migration.module, file: migration.file, line: migration.sql.slice(0, migration.sql.search(pattern)).split('\n').length } : {}
 }
 
+const leavesTenant = (table: string, columns: string, target: string, after: string) =>
+  `"${table}" (${columns}) may point to a row of "${target}" of another tenant: PostgreSQL looks up a foreign key without row-level security.${after.includes('on delete cascade') ? ' Deleting that row deletes this one too.' : ''}`
+
+/** The same question asked to the text of the migrations, before they run: then the answer is an edit, and not two migrations more. */
+function checkWrittenReferences(project: Project, add: (diagnostic: Diagnostic) => void): void {
+  const { read: isolated } = isolationWritten(project)
+  for (const reference of writtenStructure(orderedMigrations(project)).references) {
+    const { table, target, columns, name, after, file, line } = reference
+    if (!isolated.has(table) || !isolated.has(target) || carriesTenant(reference)) continue
+    add({
+      id: 'FW-SQL-008',
+      severity: 'warning',
+      rule: 'reference-stays-in-the-tenant',
+      file,
+      line,
+      message: leavesTenant(table, columns.join(', '), target, after),
+      suggestion: `Before this migration runs, write \`${inTenant(reference)}\` in its place, with \`unique (tenant_id, ${reference.keys.join(', ') || 'id'})\` in "${target}": \`fellow fix --id FW-SQL-008\` does it. After it ran, the same command writes new migrations.`,
+      data: { table, constraint: name, columns, references: target, written: true },
+    })
+  }
+}
+
 /**
  * Row-level security is about the rows a query reads and writes. PostgreSQL looks up the other end of a foreign key
  * without it, a view reads with the rights of its owner, and a materialized view keeps a copy that no policy covers.
@@ -404,11 +428,7 @@ async function checkStructure(connection: ReservedSQL, project: Project, add: (d
     if (row.columns.some((column, index) => column === 'tenant_id' && row.keys[index] === 'tenant_id')) continue
     const [columns, keys] = [row.columns.join(', '), row.keys.join(', ')]
     // What it does when the other row goes stays as it was. `set null` is for the column of the reference: the tenant of the row stays.
-    const after = row.definition
-      .replace(/^FOREIGN KEY \(.*?\) REFERENCES .*?\(.*?\)/, '')
-      .replace(/ MATCH FULL| NOT VALID/g, '')
-      .replace(/ ON DELETE SET (NULL|DEFAULT)(?! \()/, (all) => `${all} (${columns})`)
-      .toLowerCase()
+    const after = onlyItsColumns(row.definition.replace(/^FOREIGN KEY \(.*?\) REFERENCES .*?\(.*?\)/, '').replace(/ MATCH FULL| NOT VALID/g, '').toLowerCase(), columns)
     const key = row.ready ? null : `alter table ${row.target} add unique (tenant_id, ${keys})`
     const reference = `alter table ${row.table} drop constraint ${row.name}, add constraint ${row.name} foreign key (tenant_id, ${columns}) references ${row.target} (tenant_id, ${keys})${after}`
     add({
@@ -416,7 +436,7 @@ async function checkStructure(connection: ReservedSQL, project: Project, add: (d
       severity: 'warning',
       rule: 'reference-stays-in-the-tenant',
       ...written(project, new RegExp(String.raw`\breferences\s+(?:"?\w+"?\.)?"?${row.target}\b(?<=\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?"?${row.table}\b[^;]*)`, 'i')),
-      message: `"${row.table}" (${columns}) may point to a row of "${row.target}" of another tenant: PostgreSQL looks up a foreign key without row-level security.${after.includes('on delete cascade') ? ' Deleting that row deletes this one too.' : ''}`,
+      message: leavesTenant(row.table, columns, row.target, after),
       suggestion: `Run \`fellow fix --id FW-SQL-008\`, which writes the migrations and has PostgreSQL check the rows already there: \`${key ? `${key}; ` : ''}${reference};\`.`,
       data: { table: row.table, constraint: row.name, columns: row.columns, references: row.target, key, reference },
     })

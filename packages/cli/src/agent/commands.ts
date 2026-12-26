@@ -14,7 +14,7 @@ import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
 import { explainQuery } from './explain'
-import { planFixes } from './fix'
+import { pendingMigrations, planFixes } from './fix'
 import { codeDigest, rememberVerified } from './gate'
 import {
   evaluatePreToolHook,
@@ -245,7 +245,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       options: [
         { name: 'dry-run', type: 'boolean', description: 'Show the fixes without writing files.' },
         { name: 'no-types', type: 'boolean', description: 'Skip the type checker, which says what import is missing: one is written when only one place exports the name.' },
-        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which take a new migration, are fixed only when asked for by it, and need the database.' },
+        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which change migrations, are fixed only when asked for by it, and need the database.' },
       ],
       mutates: true,
       async run(context) {
@@ -259,7 +259,9 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         if (WRITES_MIGRATIONS.has(String(context.flags.id))) {
           const report = await checkSystem(project, null).finally(() => closeDb())
           const missing = report.notVerified.find(({ rules }) => rules.includes(String(context.flags.id)))
-          if (missing) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `${context.flags.id} is read from the database, and ${missing.reason}.`, suggestion: 'Run `fellow doctor`.' }] }
+          // What the text of the migrations says is mended there, when the database tells which of them did not run.
+          const written = report.diagnostics.some(({ id, data }) => id === context.flags.id && data?.written) && (await pendingMigrations(project))
+          if (missing && !written) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `${context.flags.id} is read from the database, and ${missing.reason}.`, suggestion: 'Run `fellow doctor`.' }] }
           diagnostics.push(...takeAllowed(context.root, report.diagnostics).diagnostics)
         }
         if (context.flags.id) diagnostics = diagnostics.filter((d) => d.id === context.flags.id)

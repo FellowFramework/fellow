@@ -774,6 +774,7 @@ test('${id} rejects anonymous and unauthorized callers', async () => {
 `
         : `-- Migration: ${normalized} (${module})
 -- Tenant tables must declare tenant_id uuid not null, enable + force row level security, and create a tenant_isolation policy.
+-- A reference to a table of a tenant carries the tenant: foreign key (tenant_id, x_id) references x (tenant_id, id), with unique (tenant_id, id) there.
 -- Note: migrations run without app.tenant_id; backfill rows on RLS tables via a job using listTenants() + runAsTenant().
 
 `

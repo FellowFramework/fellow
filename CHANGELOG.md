@@ -3,6 +3,20 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.19 (2026-12-26)
+
+A reference to another tenant is found while it is still one line of a migration.
+
+### Changed
+
+- **FW-SQL-008 reads the text of the migrations too** (*Preview*): a foreign key that may point to a row of another tenant is pointed out before the migration runs, and without a database. It needed a database with the migration applied.
+- **`fellow fix --id FW-SQL-008` mends the reference in its own file** when that migration did not run yet, with the unique key that it needs. For one that ran, it writes new migrations, as before.
+- **`fellow make:migration` says how a reference to a table of a tenant is written.**
+
+### Fixed
+
+- **The rules that Fellow writes for Claude Code did not say it.** Those of the other agents taught how to write a reference that stays in the tenant, a view that respects row-level security, and what PostgreSQL 19 has; now the three are in both.
+
 ## 1.0.0-beta.18 (2026-12-26)
 
 Tests run as what ships, and the compiler makes the edits that an agent made one by one

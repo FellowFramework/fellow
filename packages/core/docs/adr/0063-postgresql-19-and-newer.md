@@ -36,6 +36,12 @@ Reading what is new in PostgreSQL for what it gives to isolation, we tried the o
 - `uuidv7()` tells when a row was made. The documentation says so beside the example.
 - Measured on one computer, with writes going to disk, 3 million rows: the index of the ids 25% smaller. The time to insert varied more between rounds than between the two kinds of id, so nothing is said of speed.
 
+## Completed in 1.0.0-beta.19
+
+FW-SQL-008 asked only the catalog, so the answer came after the migration had run, when the correction already took two migrations and a lock. Applications had written dozens of such references by hand, and all of them could have been one line. The rule now also reads the text of the migrations when the
+database does not have them yet, and `fellow fix` mends the reference in the file. Compared with the catalogs of four applications, the text gave the same 158 foreign keys, and none too many. When the database has every migration, the catalog alone answers.
+It stays a warning: a rule of the beta does not become an error here ([ADR 0050](0050-check-reads-the-whole-system.md)).
+
 ## Alternatives
 
 - **To validate the reference in a second migration, without a lock,** as is done for a table without row-level security. It was the first version of the fix, and it validated nothing: see 2 above.

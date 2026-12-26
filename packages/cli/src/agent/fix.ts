@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { closeDb, getEnv, type Diagnostic } from '@fellowframework/core'
-import { CLIENT_TYPES_FILE, generateClientTypes, migrationStatus, type Project } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, generateClientTypes, migrationStatus, orderedMigrations, rewriteReference, type Project } from '@fellowframework/core/project'
 import type { PlannedFile } from '../plan'
 import type { CommandContext } from '../runtime'
 
@@ -30,7 +30,7 @@ const NEW = {
 }
 
 /** Migrations that have not been applied (when the database can tell). Applied migrations are never edited. */
-async function pendingMigrations(project: Project): Promise<Set<string> | null> {
+export async function pendingMigrations(project: Project): Promise<Set<string> | null> {
   try {
     if (!getEnv().DATABASE_URL) return null
     return new Set((await migrationStatus(project, { readOnly: true })).filter((state) => state.status === 'pending').map((state) => state.file))
@@ -105,6 +105,17 @@ export async function planFixes(context: CommandContext, project: Project, diagn
         break
       }
       case 'FW-SQL-008': {
+        if (diagnostic.data?.written) {
+          pending ??= await pendingMigrations(project)
+          const { table, constraint } = diagnostic.data as { table: string; constraint: string }
+          const now = orderedMigrations(project).map(({ file, sql }) => ({ file, sql: files.get(file)?.content ?? sql }))
+          const edited = rewriteReference(now, { table, name: constraint }, (file) => !!pending?.has(file))
+          for (const [file, sql] of edited ?? []) write(file, sql)
+          if (edited) fixed(`Keep ${constraint} of ${table} inside the tenant, in the migration that did not run yet.`)
+          else if (pending?.has(diagnostic.file!)) skip(`"${table}" may have rows, and PostgreSQL would check none of them: write it as \`fellow docs database\` shows.`)
+          else skip('This migration already ran. Run `fellow migrate`, and then this command again: it writes new ones.')
+          break
+        }
         const { table, constraint, references, key, reference } = (diagnostic.data ?? {}) as Record<string, string | null | undefined>
         const [module, owner] = [ownerOf(table ?? ''), ownerOf(references ?? '')]
         if (!module || !owner || !reference) {

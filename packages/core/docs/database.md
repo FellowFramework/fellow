@@ -154,7 +154,10 @@ create table records_documents (
 );
 ```
 
-`set null (folder_id)` empties only that column: without the name, it would empty `tenant_id` too. `fellow check` points out the others (FW-SQL-008, *Preview*), and `fellow fix --id FW-SQL-008` writes the migrations that change them.
+`set null (folder_id)` empties only that column: without the name, it would empty `tenant_id` too. `fellow check` points out the others (FW-SQL-008, *Preview*), and `fellow fix --id FW-SQL-008` changes them.
+
+**The best time is before the migration runs.** `fellow check` reads the reference in the text of the migration, also without a database, and `fellow fix` writes it again in the same file. After the migration ran, its file is never edited: `fellow fix` writes
+new ones, and those lock the tables while PostgreSQL checks the rows.
 
 **In a table that has rows, a new foreign key checks none of them.** `force row level security` holds for the check as well: PostgreSQL sees no rows, and calls the constraint valid. The same goes for `validate constraint`. The migrations that `fellow fix` writes take
 `force` off the two tables and put it back before they end, so a row that points to another tenant stops them, and the error says which. Do the same in the ones you write:

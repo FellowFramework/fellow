@@ -42,6 +42,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.19
+
+Nothing to change in the code. `fellow check` may say more than it said without a database, or with migrations that did not run:
+
+- **FW-SQL-008 also reads the text of the migrations,** and with `--strict` it stops there too. `fellow fix --id FW-SQL-008` mends the ones that did not run yet in their own file, and writes new migrations for the others, as before.
+- **The rules for Claude Code now teach references, views and PostgreSQL 19,** as those of the other agents did. `fellow agent:setup --claude --dry-run` shows what changes, and `--force` in its place writes it.
+
 ## 1.0.0-beta.18
 
 Nothing to change in the code. What is new comes to an application that exists when you ask for it:

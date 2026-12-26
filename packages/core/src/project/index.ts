@@ -14,6 +14,7 @@ export {
   type SourceFile,
 } from './discovery'
 export { setFiles } from './files'
+export { rewriteReference } from './references'
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 export { acceptsApiKeys, validateProject } from './validator'
 export { OPS_PERMISSION } from '../permissions'
