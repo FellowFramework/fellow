@@ -75,6 +75,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'docs:check',
       'test',
       'fix',
+      'rename',
       'simulate',
       'task:new',
       'task:check',

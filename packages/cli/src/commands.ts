@@ -18,7 +18,7 @@ import { affectedTests, contractsInWords, gitChangedFiles, runTests, type TestSu
 import { validateAgentLayer } from './agent/layer'
 import { RISK_RULES } from './agent/risks'
 import { systemCode } from './agent/system'
-import { TYPESCRIPT_RANGE, TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
+import { TYPESCRIPT_RANGE, TypeApiUnavailable, NO_NAME, NO_NAME_ADVICE, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
 import { EXIT, UsageError, isAstroSite, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
@@ -192,6 +192,7 @@ export function parseTypecheck(
     file: paths ? relative(paths.projectRoot, resolve(paths.fromCwd, match[1]!)).split('\\').join('/') : match[1]!,
     line: Number(match[2]),
     message: match[4]!,
+    ...(NO_NAME.has(match[3]!) && { suggestion: NO_NAME_ADVICE }),
   }))
   if (exitCode === 0 || diagnostics.length > 0) return diagnostics
   const output = combined.trim().split('\n').slice(0, 5).join('\n')

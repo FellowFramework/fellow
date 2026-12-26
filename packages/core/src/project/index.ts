@@ -13,6 +13,7 @@ export {
   type Project,
   type SourceFile,
 } from './discovery'
+export { setFiles } from './files'
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 export { acceptsApiKeys, validateProject } from './validator'
 export { OPS_PERMISSION } from '../permissions'

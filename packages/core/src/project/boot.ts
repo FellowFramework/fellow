@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import type { AppSetup } from '../app'
 import { FellowError } from '../errors'
 import { loadModuleListeners } from '../event'
 import { bootApp, registerApp, resetApp } from '../registry'
 import { loadProject, type Project } from './discovery'
+import { loadFile } from './files'
 
 /**
  * Boots an application outside the HTTP server (workers, schedulers, CLI operations):
@@ -19,12 +20,12 @@ export async function bootProject(root?: string): Promise<Project> {
   registerApp({ modules: project.modules.flatMap((module) => (module.manifest ? [module.manifest] : [])) })
   for (const module of project.modules) {
     await loadModuleListeners(module.id, async () => {
-      for (const file of module.runtime) await import(pathToFileURL(join(project.root, file)).href)
+      for (const file of module.runtime) await loadFile(project.root, file)
     })
   }
   const appFile = join(project.root, 'app.ts')
   if (existsSync(appFile)) {
-    const setup = (await import(pathToFileURL(appFile).href)).default
+    const setup = (await loadFile(project.root, 'app.ts')).default as AppSetup | undefined
     if (!setup || typeof setup !== 'object') throw new FellowError('project.invalid', 'app.ts must default-export defineApp({...}).')
     await bootApp(setup)
   }

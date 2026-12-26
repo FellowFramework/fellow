@@ -42,6 +42,14 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.18
+
+Nothing to change in the code. What is new comes to an application that exists when you ask for it:
+
+- **`fellow test --aot`** runs the tests as machine code, as production does. `fellow make:ci` writes the workflow with it, with a job of `bun audit`, and adds to `bunfig.toml` the rule that a version of a package waits one day. If you edited the workflow, it says so and leaves it.
+- **`fellow fix` also writes the imports that are missing.** `--no-types` keeps it as it was.
+- **Stricter options:** a new project has `erasableSyntaxOnly`, `noFallthroughCasesInSwitch` and `noImplicitOverride` in `tsconfig.json`. To have them in yours, add them: the framework compiles with all three.
+
 ## 1.0.0-beta.17
 
 Nothing to change in the code, unless one of these is yours:

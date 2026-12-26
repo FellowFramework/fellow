@@ -1,7 +1,6 @@
 import { healthHandler, readinessHandler } from './health'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import type { AppSetup } from './app'
 import type { Identity } from './context'
 import { configureBroadcast, memoryTransport } from './broadcast'
@@ -18,6 +17,7 @@ import { configureNotifications, memoryChannel, type Delivery } from './notifica
 import { OPENAPI_PATH, openApiHandler, setOpenApiDocument } from './openapi'
 import { executePage, type FellowPage } from './page'
 import { buildKnowledge, buildOpenApi, isPage, loadProject, migrate, sortModules, type DiscoveredRoute, type Project } from './project'
+import { loadFile } from './project/files'
 import { bootApp, buildIdentity, getApp, registerApp, resetApp } from './registry'
 import { executeRoute, type RouteContract } from './route'
 import { scopeQueues } from './queue'
@@ -272,11 +272,11 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   setOpenApiDocument(buildOpenApi(project, pkgInfo))
   for (const module of project.modules) {
     await loadModuleListeners(module.id, async () => {
-      for (const file of module.runtime) await import(pathToFileURL(join(project.root, file)).href)
+      for (const file of module.runtime) await loadFile(project.root, file)
     })
   }
   const appFile = join(project.root, 'app.ts')
-  if (existsSync(appFile)) await bootApp((await import(pathToFileURL(appFile).href)).default as AppSetup)
+  if (existsSync(appFile)) await bootApp((await loadFile(project.root, 'app.ts')).default as AppSetup)
   // Respect app.ts's `moduleActivation` whenever a database is configured (so tests catch missing activations
   // or missing `core: true` instead of passing in tests and returning 404 on the real server).
   // Pure DB-less unit tests without DATABASE_URL fall back to false unless the caller explicitly opts in.

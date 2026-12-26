@@ -26,7 +26,9 @@ bun fellow fix --dry-run --json
 bun fellow fix
 ```
 
-`fix` handles regenerated client types, undeclared permissions, row-level security on unapplied migrations and browser imports of server code. Everything else is reported as `skipped` with the reason.
+`fix` handles regenerated client types, undeclared permissions, row-level security on unapplied migrations and browser imports of server code, and writes an import that is missing when only one place exports the name. Everything else is reported as `skipped` with the reason.
+
+To give a name another one, `bun fellow rename <file> <name> <new-name>` changes every use, in `.vue` too, and writes nothing when a type breaks.
 
 ## 3. Fix the rest by hand
 

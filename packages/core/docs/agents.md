@@ -11,7 +11,7 @@ No AI provider is required or assumed.
 | Understand | `fellow context <terms> --pack` | The files a request is about, and the places in them that matter, within a number of tokens ([ADR 0055](adr/0055-context-from-the-content.md)) |
 | Simulate | `fellow simulate --patch <json>` | Validate proposed file edits in an isolated sandbox before touching disk (`FW-*` diagnostics, approvals, affected tests) |
 | Plan | `fellow task:new "<request>"` then `fellow task:check <id>`; for a small change, `fellow task:new "<request>" --module <id> --test "<test>"` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
-| Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
+| Change | `fellow make:*` (with `--dry-run` first), `fellow fix`, `fellow rename` | Deterministic, idempotent generators; mechanical fixes only |
 | Verify | `fellow check --tests --affected`, which an agent with hooks does not end without ([below](#before-an-agent-ends)), `fellow dev:status`, `fellow schema`, `fellow db:explain`, `fellow db:query` | Architecture, types, affected tests, live dev errors, read-only SQL debugging (disabled in production) and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
 | Report | `fellow task:evidence <id>` | Evidence Report built from verifiable facts |
 | Approve | `fellow approve <action> <target>` (a person) | High-risk actions are bound to a human decision |
@@ -290,6 +290,16 @@ bun fellow inspect modules/records/services/routing.ts --symbol moveDocument --r
 `inspect` returns every export with its kind, line, resolved type and documentation; for a route, the TypeScript shapes
 of `params`, `query`, `body` and `output` as the client sees them; for a schema, the type it produces; with `--refs`,
 each file and line that uses the symbol. Long types are shortened unless `--full`.
+
+Two changes are left to the compiler too:
+
+```bash
+bun fellow rename modules/records/entities/document.ts documentInputSchema documentEntrySchema --dry-run --json
+bun fellow fix --json
+```
+
+- **`rename`** changes every use of what a file declares, in `.vue` files too (*Preview*). A member goes by its path: `Price.cents`. The types are checked with the new name first, and when one breaks nothing is written. `mentions` in the answer is where the old name is still written as text.
+- **`fix`** writes an import that is missing, when only one place exports the name and it is not the inside of another module. `--no-types` skips it.
 
 Over MCP the same compiler stays open for the whole session (`fellow_types`), so a question after the first costs
 milliseconds. `action: "check"` with `proposed: [{ file, text }]` type checks contents that are **not written yet**

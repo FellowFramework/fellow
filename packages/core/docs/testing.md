@@ -242,3 +242,4 @@ In a new project the tables belong to a second role, which only the step of `fel
   With another `DATABASE_URL`, the `FELLOW_MIGRATE_DATABASE_URL` and `DATABASE_DIRECT_URL` of `.env` are left out: they lead to the first one.
   Exit 1 means tests failed (code); exit 3 means they could not run (environment, e.g. database unreachable).
 - `fellow check --tests`: architecture rules, the type checker (TypeScript 7.1 of the application), the comparison of the code with the database (`fellow docs diagnostics`) and tests in one command; add `--affected` during agent iteration loops to run only affected tests.
+- `--aot`, in both: compiles the tests and the code they import to machine code, as `fellow build` does, and runs that (*Preview*; experimental in Bun). What differs from the interpreter shows here, and not in production. The workflow of a new project uses it.

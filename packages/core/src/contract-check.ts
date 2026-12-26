@@ -6,6 +6,7 @@ import { pauseErrorRecording } from './error-groups'
 import { FellowError } from './errors'
 import { muteLogger } from './logger'
 import type { Middleware } from './middleware'
+import { loadPath } from './project/files'
 import { getApp, withApp } from './registry'
 import type { RouteContract } from './route'
 import type { CallOptions, CallResult } from './testing'
@@ -179,7 +180,7 @@ async function loadFastCheck(root: string): Promise<FastCheck> {
   } catch {
     throw new FellowError('testing.fast_check_missing', `app.checkContracts() draws its cases with fast-check, which is not installed. ${install}`)
   }
-  const fc = (await import(found)) as FastCheck
+  const fc = (await loadPath(found)) as unknown as FastCheck
   if (typeof fc.interruptAfterTimeLimit !== 'function') throw new FellowError('testing.fast_check_outdated', `app.checkContracts() needs fast-check 5 or newer. ${install}`)
   return fc
 }

@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import type { Diagnostic } from '../diagnostics'
 import { checkOperations, type Operations } from '../operations-definition'
 import { lineOf, type Project } from './discovery'
+import { loadFile } from './files'
 
 export interface DeclaredOperations {
   /** What app.ts declares, valid or not. Null when it declares nothing, or could not be read. */
@@ -18,7 +18,7 @@ export async function declaredOperations(root: string): Promise<DeclaredOperatio
   const file = join(root, 'app.ts')
   if (!existsSync(file)) return { operations: null, problems: [], error: null }
   try {
-    const operations = ((await import(pathToFileURL(file).href)) as { default?: { operations?: Operations } }).default?.operations
+    const operations = ((await loadFile(root, 'app.ts')) as { default?: { operations?: Operations } }).default?.operations
     return { operations: operations ?? null, problems: operations === undefined ? [] : checkOperations(operations), error: null }
   } catch (cause) {
     return { operations: null, problems: [], error: (cause as Error).message.split('\n')[0]! }

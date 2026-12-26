@@ -3,6 +3,27 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.18 (2026-12-26)
+
+Tests run as what ships, and the compiler makes the edits that an agent made one by one
+([ADR 0065](packages/core/docs/adr/0065-tests-run-compiled-and-the-compiler-edits.md)).
+
+### Added
+
+- **`fellow test --aot` and `fellow check --tests --aot`** (*Preview*): the tests and the code they import are compiled to machine code, as `fellow build` does. The workflow of a new project runs them so.
+- **`fellow rename <file> <name> <new-name>`** (*Preview*): every use changes, in `.vue` files too, and nothing is written when a type breaks.
+- **`fellow fix` writes a missing import** when only one place exports the name. `fellow check` says so beside the error.
+- **A new project waits one day for a version of a package,** and its workflow has a job with `bun audit`.
+
+### Changed
+
+- **A new project has three stricter options of TypeScript,** and so does the framework: `erasableSyntaxOnly`, `noFallthroughCasesInSwitch`, `noImplicitOverride`.
+- **Signatures and CSRF tokens are compared by the native `timingSafeEqual`.**
+
+### Fixed
+
+- **A `git` that a signal stopped was taken for one that ended without an exit code.** It is a failure.
+
 ## 1.0.0-beta.17 (2026-12-26)
 
 One trip to the database for each query, and nothing that answers beside the framework

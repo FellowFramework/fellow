@@ -1,6 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import type { Diagnostic } from '../diagnostics'
 import type { EntityDefinition } from '../entity'
 import { FellowError } from '../errors'
@@ -14,6 +13,7 @@ import type { JobDefinition } from '../queue'
 import type { RouteContract } from '../route'
 import type { ScheduleDefinition } from '../schedule'
 import type { WorkflowDefinition } from '../workflow'
+import { loadFile } from './files'
 import { analyzeMigration, migrationChecksum, type MigrationAnalysis } from './sql-analysis'
 
 export interface SourceFile {
@@ -191,7 +191,7 @@ export async function loadProject(root = findProjectRoot(), { onFile }: LoadOpti
   const load = async <T>(file: string, module: string, what: string, valid: (value: unknown) => boolean): Promise<T | null> => {
     try {
       onFile?.(file)
-      const loaded = (await import(pathToFileURL(join(root, file)).href)).default
+      const loaded = (await loadFile(root, file)).default
       if (!valid(loaded)) {
         forget(join(root, file))
         project.diagnostics.push({

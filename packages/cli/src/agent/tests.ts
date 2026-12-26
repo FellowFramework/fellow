@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { closeDb, dbHealth, getEnv, getPool, resetEnv, type Diagnostic } from '@fellowframework/core'
 import { loadProject, type Project } from '@fellowframework/core/project'
@@ -232,8 +232,26 @@ export interface RunTestsOptions {
   output?: boolean
 }
 
+/**
+ * The files that the tests load by a path made while they run, which compiled code refuses: with a constant path to each
+ * one, the compiler finds them, as the build of production does. Returns the file for `--preload`.
+ */
+function writeFileList(root: string, files: string[]): string {
+  const path = join(root, '.fellow', 'local', 'aot-files.ts')
+  const paths = [...new Set([...files, 'app.ts'])].filter((file) => existsSync(join(root, file))).sort().map((file) => [join(root, file), `../../${file}`])
+  try {
+    paths.push([Bun.resolveSync('fast-check', root), 'fast-check'])
+  } catch {
+    // Without it, the tests of contracts say what to install.
+  }
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, `// Written by \`fellow test --aot\`.\nimport { setFiles } from '@fellowframework/core/project'\n\nsetFiles({\n${paths.map(([at, from]) => `  ${JSON.stringify(at)}: () => import(${JSON.stringify(from)}),\n`).join('')}})\n`)
+  return path
+}
+
 export async function runTests(root: string, options: RunTestsOptions = {}): Promise<{ summary: TestSummary; diagnostics: Diagnostic[] }> {
-  const project = await loadProject(root)
+  const loaded = new Set<string>()
+  const project = await loadProject(root, { onFile: (file) => loaded.add(file) })
   const empty = { tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
   const testEnv = resolveTestEnv(root)
   const { problem, free } = await prepareEnvironment(project, testEnv, !!options.parallel)
@@ -256,7 +274,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
     parallel.push(`--parallel=${plan.workers}`)
     if (plan.pool !== undefined) testEnv.FELLOW_DB_POOL_MAX ??= String(plan.pool)
   }
-  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${written}`, ...(options.aot ? ['--aot'] : []), ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${written}`, ...(options.aot ? ['--aot', '--preload', writeFileList(root, [...loaded, ...project.modules.flatMap((module) => module.runtime)])] : []), ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(written) ? parseJunit(readFileSync(written, 'utf8')) : []
   if (existsSync(written)) renameSync(written, join(root, '.fellow', 'test-results.xml'))
   const { contracts, broken } = readContracts(contractsFile)

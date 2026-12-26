@@ -1,11 +1,11 @@
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import type { ReservedSQL } from 'bun'
 import type { z } from 'zod'
 import { dbHealth, getPool } from '../db'
 import type { Diagnostic } from '../diagnostics'
 import { durableConsumer, loadModuleListeners } from '../event'
 import type { Project } from './discovery'
+import { loadFile } from './files'
 import { migrationStatus, orderedMigrations } from './migrations'
 import { operationsDiagnostics } from './operations'
 import { databaseSchemaReport, type DatabaseSchemaReport, type RlsPolicySchema } from './schema'
@@ -609,7 +609,7 @@ async function checkWaiting(connection: ReservedSQL, project: Project, add: (dia
     // Listeners say their consumer's name when they load, which nothing else in this command needs.
     for (const module of project.modules) {
       await loadModuleListeners(module.id, async () => {
-        for (const file of module.listeners) await import(pathToFileURL(join(project.root, file)).href)
+        for (const file of module.listeners) await loadFile(project.root, file)
       })
     }
   }

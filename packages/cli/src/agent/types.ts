@@ -99,6 +99,11 @@ export function hasTypeApi(version: string | null): boolean {
   return major > 7 || (major === 7 && minor >= 1)
 }
 
+/** "Cannot find name", with and without a suggestion of the compiler, and the one of JSX. */
+export const NO_NAME = new Set(['TS2304', 'TS2503', 'TS2552', 'TS18004'])
+/** What `fellow check` says of one of them. */
+export const NO_NAME_ADVICE = 'Import it: `fellow fix` does when only one place exports the name.'
+
 export interface ProposedFile {
   file: string
   text: string
@@ -372,6 +377,7 @@ export async function openTypes(root: string): Promise<TypeService> {
     rule: 'type-check',
     ...(diagnostic.fileName ? { file: rel(diagnostic.fileName), line: (diagnostic.startPosition?.line ?? 0) + 1 } : {}),
     message: message(diagnostic),
+    ...(NO_NAME.has(`TS${diagnostic.code}`) && { suggestion: NO_NAME_ADVICE }),
   })
 
   const lineStarts = new Map<string, number[]>()

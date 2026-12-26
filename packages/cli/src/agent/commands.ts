@@ -32,6 +32,7 @@ import { startMcpServer } from './mcp'
 import { embeddingConfigFromEnv, hybridSearch } from './embeddings'
 import { buildPack, headOf } from './pack'
 import { search } from './rank'
+import { planImports, planRename, readsTypes } from './refactor'
 import { DOCS_DIR, buildItems } from './search'
 import { listSkills, readSkill } from './skills'
 import { simulateChanges, type SimulatedFile } from './simulate'
@@ -240,9 +241,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'fix',
       summary: 'Apply mechanical, safe fixes for diagnostics (plan first with --dry-run).',
-      usage: 'fellow fix [--dry-run] [--id FW-...]',
+      usage: 'fellow fix [--dry-run] [--no-types] [--id FW-...]',
       options: [
         { name: 'dry-run', type: 'boolean', description: 'Show the fixes without writing files.' },
+        { name: 'no-types', type: 'boolean', description: 'Skip the type checker, which says what import is missing: one is written when only one place exports the name.' },
         { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which take a new migration, are fixed only when asked for by it, and need the database.' },
       ],
       mutates: true,
@@ -262,6 +264,12 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         }
         if (context.flags.id) diagnostics = diagnostics.filter((d) => d.id === context.flags.id)
         const { files, outcomes } = await planFixes(context, project, diagnostics)
+        const wanted = context.flags.id === undefined || String(context.flags.id).startsWith('TS')
+        if (wanted && !context.flags['no-types'] && readsTypes(context.root)) {
+          const typed = await planImports(context.root, files)
+          files.push(...typed.files.filter(({ path }) => !files.some((file) => file.path === path)))
+          outcomes.push(...typed.outcomes)
+        }
         const plan = executePlan(context, files)
         const fixed = outcomes.filter((outcome) => outcome.status === 'fixed')
         return {
@@ -273,6 +281,33 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             '',
             fixed.length ? plan.text : 'Nothing to fix automatically.',
           ].join('\n'),
+        }
+      },
+    },
+    {
+      name: 'rename',
+      summary: 'Rename what a file declares, in every file that uses it (`.vue` too), through the compiler. Nothing is written when the new name breaks a type.',
+      usage: 'fellow rename <file> <name> <new-name> [--dry-run]',
+      options: [{ name: 'dry-run', type: 'boolean', description: 'Show the files that change without writing them.' }],
+      mutates: true,
+      async run(context) {
+        const [file, symbol, to] = [requireArg(context, 0, 'file').replace(/^\.\//, ''), requireArg(context, 1, 'name'), requireArg(context, 2, 'new-name')]
+        if (!existsSync(join(context.root, file))) throw new UsageError(`File not found: ${file}.`)
+        if (!/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u.test(to)) throw new UsageError(`"${to}" is not a name.`)
+        const { files, broken, left } = await planRename(context.root, file, symbol, to)
+        const data = { files: files.map(({ file: path, lines }) => ({ file: path, lines })), mentions: left }
+        if (broken.length > 0) {
+          // One name taken twice makes many errors, and the first ones say it.
+          const shown = broken.slice(0, 3).map((diagnostic) => ({ ...diagnostic, message: diagnostic.message.split('\n')[0]!.slice(0, 300) }))
+          const why = `Nothing was written: with ${to}, the types of the application have ${broken.length} new error(s).`
+          return { exitCode: EXIT.FAILED, data: { ...data, applied: false, broken: broken.length }, diagnostics: shown, text: `${renderDiagnostics(shown)}\n\n${why}` }
+        }
+        const plan = executePlan(context, files.map(({ file: path, text }) => ({ path, content: text, intent: 'update' as const })))
+        return {
+          exitCode: plan.exitCode,
+          data: { ...(plan.data as object), ...data },
+          diagnostics: plan.diagnostics,
+          text: `${plan.text}${left.length > 0 ? `\n\nStill written as text, for you to decide:\n${left.slice(0, 10).map((at) => `  ${at.file}:${at.line}`).join('\n')}${left.length > 10 ? `\n  and ${left.length - 10} more` : ''}` : ''}`,
         }
       },
     },

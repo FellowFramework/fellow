@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 123 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 124 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -165,13 +165,14 @@ fellow types
 Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).
 
 ```bash
-fellow check [--tests [--affected [--since <ref>]] [--parallel]] [--strict] [--no-types]
+fellow check [--tests [--affected [--since <ref>]] [--parallel] [--aot]] [--strict] [--no-types]
 ```
 
 - `--tests` — Also run the test suite.
 - `--affected` — With --tests, run only tests affected by git changes.
 - `--since <value>` — Git reference for --affected. Default: HEAD.
 - `--parallel` — With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.
+- `--aot` — With --tests, compile the tests and the code they import to machine code, as `fellow build` does, and run that: what differs from the interpreter shows here, and not in production (experimental in Bun).
 - `--strict` — Treat warnings as failures. New projects do, in `bun run check` and in their CI.
 - `--no-types` — Skip the type checker, and the rules that read the code through the compiler.
 
@@ -347,7 +348,7 @@ fellow docs:check [paths...] [--framework]
 Run tests with a structured report, separating code, environment and infrastructure failures.
 
 ```bash
-fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases]
+fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases] [--aot]
 ```
 
 - `--affected` — Only tests of changed modules and of modules that depend on them (git changes, or the task baseline with --task).
@@ -356,17 +357,29 @@ fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--
 - `--failed` — Rerun the test files that failed in the last run.
 - `--module <value>` — Only tests of this module.
 - `--cases` — Include every test case in the report.
+- `--aot` — Compile the tests and the code they import to machine code, as `fellow build` does, and run that: what differs from the interpreter shows here, and not in production (experimental in Bun).
 
 ### `fellow fix`
 
 Apply mechanical, safe fixes for diagnostics (plan first with --dry-run).
 
 ```bash
-fellow fix [--dry-run] [--id FW-...]
+fellow fix [--dry-run] [--no-types] [--id FW-...]
 ```
 
 - `--dry-run` — Show the fixes without writing files.
+- `--no-types` — Skip the type checker, which says what import is missing: one is written when only one place exports the name.
 - `--id <value>` — Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which take a new migration, are fixed only when asked for by it, and need the database.
+
+### `fellow rename`
+
+Rename what a file declares, in every file that uses it (`.vue` too), through the compiler. Nothing is written when the new name breaks a type.
+
+```bash
+fellow rename <file> <name> <new-name> [--dry-run]
+```
+
+- `--dry-run` — Show the files that change without writing them.
 
 ### `fellow simulate`
 
