@@ -268,8 +268,8 @@ export function arbitraryOf(fc: FastCheck, root: JsonSchema, options: ArbitraryO
 
 const LONGEST = 10_000
 
-/** What people type that code forgets: quotes, accents, markup, the wildcards of `like`, an emoji. */
-const AWKWARD = `O'Neill "ção" <b>&amp;</b> 100%_\\ 🙂`
+/** What people type that code forgets: quotes, the signs of a regular expression, accents, markup, the wildcards of `like`, an emoji. */
+const AWKWARD = `O'Neill [(*+?{ "ção" <b>&amp;</b> 100%_\\ 🙂`
 
 /** What a pattern takes and the next step may not: a day that does not exist, an hour past midnight, a number no column holds. */
 const LOOKALIKES = ['2023-02-30', '30/02/2023', '24:60', '0', '9'.repeat(10), '9'.repeat(20)]

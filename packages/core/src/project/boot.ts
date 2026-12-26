@@ -23,6 +23,10 @@ export async function bootProject(root?: string): Promise<Project> {
     })
   }
   const appFile = join(project.root, 'app.ts')
-  if (existsSync(appFile)) await bootApp((await import(pathToFileURL(appFile).href)).default)
+  if (existsSync(appFile)) {
+    const setup = (await import(pathToFileURL(appFile).href)).default
+    if (!setup || typeof setup !== 'object') throw new FellowError('project.invalid', 'app.ts must default-export defineApp({...}).')
+    await bootApp(setup)
+  }
   return project
 }

@@ -3,6 +3,7 @@ export {
   isPage,
   lineOf,
   loadProject,
+  readPackageJson,
   sortModules,
   type DiscoveredMigration,
   type DiscoveredModule,
@@ -67,3 +68,4 @@ export {
 export { isProduction } from '../config'
 export { channelConfigured } from '../notification'
 export { workedOnce } from '../queue'
+export { isSensitiveKey } from '../logger'

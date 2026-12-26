@@ -4,7 +4,7 @@ import type { Schema } from '../validation'
 import type { KnowledgeParts } from '../knowledge'
 import type { RouteAccess } from '../pipeline'
 import { toJsonSchema } from '../schema'
-import { isPage, type Project } from './discovery'
+import { isPage, readPackageJson, type Project } from './discovery'
 
 interface JsonSchema {
   type?: string | string[]
@@ -106,7 +106,7 @@ export function contractsKnowledge(project: Project): string {
       }
       if (!page) {
         lines.push(`- Returns: ${fields(contract.output, 'output')}`)
-        if (contract.errors?.length) lines.push(`- Errors: ${contract.errors.map((code) => `\`${code}\``).join(', ')}`)
+        if (contract.errors?.length) lines.push(`- Errors: ${[contract.errors].flat().map((code) => `\`${code}\``).join(', ')}`)
       }
       sections.push(lines.join('\n'))
     }
@@ -119,7 +119,7 @@ export function buildKnowledge(project: Project, options: { title?: string } = {
   let title = options.title
   if (!title) {
     try {
-      title = (JSON.parse(readFileSync(join(project.root, 'package.json'), 'utf8')) as { name?: string }).name
+      title = readPackageJson(project.root).name
     } catch {
       // no package.json: keep the default
     }

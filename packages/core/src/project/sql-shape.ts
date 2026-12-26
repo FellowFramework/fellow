@@ -15,42 +15,63 @@ export interface SqlWord {
 const NAME_START = /[A-Za-z_\u0080-\uffff]/
 const NAME_PART = /[\w$\u0080-\uffff]/
 
+/** What starts at a position and is not read as SQL, and where it ends. `body` is the text between two dollar tags. */
+export type SqlPiece = { kind: 'comment' | 'text' | 'name'; end: number; body?: undefined } | { kind: 'body'; end: number; body: [start: number, end: number] }
+
+export function pieceAt(sql: string, at: number): SqlPiece | null {
+  const char = sql[at]
+  let index = at
+  if (char === "'") {
+    const escapes = /[eE]/.test(sql[index - 1] ?? '') && !NAME_PART.test(sql[index - 2] ?? ' ')
+    index++
+    while (index < sql.length) {
+      if (escapes && sql[index] === '\\') index += 2
+      else if (sql[index] !== "'") index++
+      else if (sql[index + 1] === "'") index += 2
+      else break
+    }
+    return { kind: 'text', end: index + 1 }
+  }
+  if (char === '"') {
+    index++
+    while (index < sql.length && (sql[index] !== '"' || sql[index + 1] === '"')) index += sql[index] === '"' ? 2 : 1
+    return { kind: 'name', end: index + 1 }
+  }
+  if (char === '-' && sql[at + 1] === '-') {
+    const line = sql.indexOf('\n', at)
+    return { kind: 'comment', end: line < 0 ? sql.length : line }
+  }
+  if (char === '/' && sql[at + 1] === '*') {
+    // PostgreSQL nests block comments.
+    let open = 0
+    do {
+      const pair = sql.slice(index, index + 2)
+      if (pair === '/*') open++
+      else if (pair === '*/') open--
+      index += pair === '/*' || pair === '*/' ? 2 : 1
+    } while (open > 0 && index < sql.length)
+    return { kind: 'comment', end: index }
+  }
+  if (char === '$') {
+    const tag = /^\$(?:[A-Za-z_]\w*)?\$/.exec(sql.slice(at, at + 64))?.[0]
+    if (!tag) return null
+    const close = sql.indexOf(tag, at + tag.length)
+    const end = close < 0 ? sql.length : close
+    return { kind: 'body', end: Math.min(sql.length, end + tag.length), body: [at + tag.length, end] }
+  }
+  return null
+}
+
 export function sqlWords(sql: string): SqlWord[] {
   const found: SqlWord[] = []
   let depth = 0
   let index = 0
   while (index < sql.length) {
     const char = sql[index]!
-    const next = sql[index + 1]
-    if (char === "'") {
-      const escapes = /[eE]/.test(sql[index - 1] ?? '') && !NAME_PART.test(sql[index - 2] ?? ' ')
-      index++
-      while (index < sql.length) {
-        if (escapes && sql[index] === '\\') index += 2
-        else if (sql[index] !== "'") index++
-        else if (sql[index + 1] === "'") index += 2
-        else break
-      }
-      index++
-    } else if (char === '"') {
-      const start = index++
-      while (index < sql.length && (sql[index] !== '"' || sql[index + 1] === '"')) index += sql[index] === '"' ? 2 : 1
-      found.push({ text: sql.slice(start, ++index), start, end: index, depth })
-    } else if (char === '-' && next === '-') {
-      while (index < sql.length && sql[index] !== '\n') index++
-    } else if (char === '/' && next === '*') {
-      // PostgreSQL nests block comments.
-      let open = 0
-      do {
-        const pair = sql.slice(index, index + 2)
-        if (pair === '/*') open++
-        else if (pair === '*/') open--
-        index += pair === '/*' || pair === '*/' ? 2 : 1
-      } while (open > 0 && index < sql.length)
-    } else if (char === '$' && /^\$(?:[A-Za-z_]\w*)?\$/.test(sql.slice(index, index + 64))) {
-      const tag = /^\$(?:[A-Za-z_]\w*)?\$/.exec(sql.slice(index, index + 64))![0]
-      const close = sql.indexOf(tag, index + tag.length)
-      index = close < 0 ? sql.length : close + tag.length
+    const piece = pieceAt(sql, index)
+    if (piece) {
+      if (piece.kind === 'name') found.push({ text: sql.slice(index, piece.end), start: index, end: piece.end, depth })
+      index = piece.end
     } else if (char === '(' || char === '[') {
       depth++
       index++

@@ -4,6 +4,7 @@ import type { OpenApiOptions } from './openapi'
 import { checkOperations, type Operations } from './operations-definition'
 import type { OpsDashboardOptions } from './ops-dashboard'
 import { setRoleExpander, type Identity } from './context'
+import { FellowError } from './errors'
 import { setRedactKeys } from './logger'
 import { resolveSecurityHeaders, type Middleware, type SecurityOptions } from './middleware'
 import { moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
@@ -206,39 +207,39 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
   const { boot, ...definition } = setup
   const hour = definition.retention ? definition.retention.hour : undefined
   if (hour !== undefined && (!Number.isInteger(hour) || hour < 0 || hour > 23)) {
-    throw new Error(`Fellow: retention.hour in app.ts must be a whole UTC hour from 0 to 23, got ${hour}.`)
+    throw new FellowError('app.invalid', `retention.hour in app.ts must be a whole UTC hour from 0 to 23, got ${hour}.`)
   }
   if (definition.bearer !== undefined) {
     const list = Array.isArray(definition.bearer) ? definition.bearer : [definition.bearer]
     if (list.some((fn) => typeof fn !== 'function')) {
-      throw new Error('Fellow: bearer in app.ts must be a BearerAuthenticator function or an array of functions.')
+      throw new FellowError('app.invalid', 'bearer in app.ts must be a BearerAuthenticator function or an array of functions.')
     }
   }
   if (definition.security !== undefined) {
     resolveSecurityHeaders(definition.security)
   }
-  if (definition.session !== undefined) {
+  if (definition.session) {
     const { sameSite, ttlSeconds, partitioned } = definition.session
     if (sameSite !== undefined && sameSite !== 'Lax' && sameSite !== 'Strict' && sameSite !== 'None') {
-      throw new Error(`Fellow: session.sameSite in app.ts must be 'Lax', 'Strict' or 'None', got ${String(sameSite)}.`)
+      throw new FellowError('app.invalid', `session.sameSite in app.ts must be 'Lax', 'Strict' or 'None', got ${String(sameSite)}.`)
     }
     if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
-      throw new Error(`Fellow: session.ttlSeconds in app.ts must be a positive number, got ${String(ttlSeconds)}.`)
+      throw new FellowError('app.invalid', `session.ttlSeconds in app.ts must be a positive number, got ${String(ttlSeconds)}.`)
     }
     if (partitioned !== undefined && typeof partitioned !== 'boolean') {
-      throw new Error('Fellow: session.partitioned in app.ts must be a boolean.')
+      throw new FellowError('app.invalid', 'session.partitioned in app.ts must be a boolean.')
     }
   }
   if (definition.trailingSlash !== undefined && definition.trailingSlash !== 'ignore' && definition.trailingSlash !== 'strip' && definition.trailingSlash !== 'add') {
-    throw new Error(`Fellow: trailingSlash in app.ts must be 'ignore', 'strip' or 'add', got ${String(definition.trailingSlash)}.`)
+    throw new FellowError('app.invalid', `trailingSlash in app.ts must be 'ignore', 'strip' or 'add', got ${String(definition.trailingSlash)}.`)
   }
   if (definition.operations !== undefined) {
     const problems = checkOperations(definition.operations)
-    if (problems.length > 0) throw new Error(`Fellow: app.ts declares operations that cannot be followed. ${problems.join('. ')}.`)
+    if (problems.length > 0) throw new FellowError('app.invalid', `app.ts declares operations that cannot be followed. ${problems.join('. ')}.`)
   }
   const idleTimeout = definition.server?.idleTimeout
   if (idleTimeout !== undefined && idleTimeout !== 0 && (!Number.isInteger(idleTimeout) || idleTimeout < 10 || idleTimeout > 255)) {
-    throw new Error(`Fellow: server.idleTimeout in app.ts must be 0 (no limit) or a whole number of seconds from 10 to 255, got ${String(idleTimeout)}.`)
+    throw new FellowError('app.invalid', `server.idleTimeout in app.ts must be 0 (no limit) or a whole number of seconds from 10 to 255, got ${String(idleTimeout)}.`)
   }
   registerApp(definition)
   await boot?.()

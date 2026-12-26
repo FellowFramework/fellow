@@ -1,3 +1,5 @@
+import { pieceAt } from './sql-shape'
+
 export interface MigrationAnalysis {
   /** Tables created by the migration. */
   creates: string[]
@@ -13,6 +15,95 @@ export interface MigrationAnalysis {
   destructive: { statement: string; line: number }[]
   /** Top-level UPDATE or DELETE statements that run without setting `app.tenant_id`. */
   dmlTargets: { action: 'update' | 'delete'; table: string; line: number; statement: string }[]
+}
+
+const digest = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex')
+
+/** What identifies the file of a migration, in every version of Fellow. */
+export const migrationChecksum = (sql: string): string => digest(sql)
+/** What identifies what it does. A comment that answers a warning can come later: it changes nothing in the database. */
+export const statementsChecksum = (sql: string): string => digest(statementsOf(sql))
+
+/**
+ * Whether the file is the one that ran. Before 1.0.0-beta.8 only the digest of the whole text was kept (`statements` is
+ * null): then the text is looked for without the comments that answer a warning, in each way of taking them out.
+ */
+export function isSameMigration(sql: string, applied: { checksum: string; statements: string | null }): boolean {
+  if (migrationChecksum(sql) === applied.checksum) return true
+  if (applied.statements !== null) return statementsChecksum(sql) === applied.statements
+  const answers = commentsOf(sql).filter(({ start, end }) => /fellow:allow\s+FW-/.test(sql.slice(start, end)))
+  let left = 5000
+  const found = (index: number, text: string): boolean => {
+    if (left <= 0) return false
+    if (index < 0) return left-- > 0 && digest(text) === applied.checksum
+    // The last one is for an answer that was there when it ran.
+    return [...waysOut(sql, answers[index]!), [0, 0] as const].some(([from, to]) => found(index - 1, text.slice(0, from) + text.slice(to)))
+  }
+  return answers.length > 0 && found(answers.length - 1, sql)
+}
+
+/** What the text may have lost when somebody took this comment out: the first is how it is written most often. */
+function waysOut(sql: string, { start, end: endOfComment }: { start: number; end: number }): (readonly [from: number, to: number])[] {
+  const end = sql[endOfComment - 1] === '\r' ? endOfComment - 1 : endOfComment
+  const said = sql.slice(start, end)
+  const block = said.startsWith('/*')
+  const alone = /^(?:--|\/\*+)\s*fellow:allow/.test(said)
+  const lineStart = sql.lastIndexOf('\n', start - 1) + 1
+  /** The end of a line, and where the next one starts. */
+  const lineAt = (at: number) => {
+    const next = sql.indexOf('\n', at)
+    return next < 0 ? { end: sql.length, next: sql.length } : { end: sql[next - 1] === '\r' ? next - 1 : next, next: next + 1 }
+  }
+  // Nothing but the text says where a reason ends and the comment that was there begins, so each line is tried.
+  const ends = [{ ...lineAt(end), end }]
+  while (!block && ends.length < 7 && /^[ \t]*--(?![ \t]*fellow:)/.test(sql.slice(ends.at(-1)!.next, ends.at(-1)!.next + 200))) ends.push(lineAt(ends.at(-1)!.next))
+  if (alone && sql.slice(lineStart, start).trim() === '' && sql.slice(end, ends[0]!.next).trim() === '') {
+    const before = sql[lineStart - 2] === '\r' ? lineStart - 2 : lineStart - 1
+    return ends.flatMap(({ next }) => {
+      const blank = lineAt(next)
+      return [
+        [lineStart, next] as const,
+        // With an empty line below it, or at the end of a file that did not end with a new line.
+        ...(blank.next > next && sql.slice(next, blank.end).trim() === '' ? [[lineStart, blank.next] as const] : []),
+        ...(next === sql.length && before > 0 ? [[before, next] as const] : []),
+      ]
+    })
+  }
+  // After code, or at the end of a comment that was there.
+  const from = alone ? start : start + said.indexOf('fellow:allow')
+  let spaces = from
+  while (spaces > lineStart && /[ \t]/.test(sql[spaces - 1]!)) spaces--
+  const last = block && !alone ? [{ end: end - 2 - /\s*$/.exec(said.slice(0, -2))![0].length }] : ends
+  return last.flatMap((line) => [...new Set([spaces, from, Math.min(from, spaces + 1)])].map((at) => [at, line.end] as const))
+}
+
+function commentsOf(sql: string, offset = 0): { start: number; end: number }[] {
+  const found: { start: number; end: number }[] = []
+  for (let at = 0; at < sql.length; ) {
+    const piece = pieceAt(sql, at)
+    if (piece?.kind === 'comment') found.push({ start: offset + at, end: offset + piece.end })
+    if (piece?.kind === 'body') found.push(...commentsOf(sql.slice(...piece.body), offset + piece.body[0]))
+    at = piece?.end ?? at + 1
+  }
+  return found
+}
+
+/** What a migration does, without what people write around it: comments, and how many spaces and lines are between two words. */
+function statementsOf(sql: string): string {
+  let out = ''
+  let apart = false
+  for (let at = 0; at < sql.length; ) {
+    const piece = pieceAt(sql, at)
+    const end = piece?.end ?? at + 1
+    if (piece?.kind === 'comment' || (!piece && /[\s\uFEFF]/.test(sql[at]!))) apart = true
+    else {
+      const text = piece?.body ? sql.slice(at, piece.body[0]) + statementsOf(sql.slice(...piece.body)) + sql.slice(piece.body[1], end) : sql.slice(at, end)
+      out += apart && out ? ` ${text}` : text
+      apart = false
+    }
+    at = end
+  }
+  return out
 }
 
 function stripComments(source: string): string {

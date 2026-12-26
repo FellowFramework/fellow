@@ -1,8 +1,9 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Diagnostic } from '../diagnostics'
 import type { EntityDefinition } from '../entity'
+import { FellowError } from '../errors'
 import type { EventDefinition } from '../event'
 import type { ModuleManifest } from '../module'
 import type { ModuleConfig } from '../module-config'
@@ -13,7 +14,7 @@ import type { JobDefinition } from '../queue'
 import type { RouteContract } from '../route'
 import type { ScheduleDefinition } from '../schedule'
 import type { WorkflowDefinition } from '../workflow'
-import { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
+import { analyzeMigration, migrationChecksum, type MigrationAnalysis } from './sql-analysis'
 
 export interface SourceFile {
   /** Path relative to the project root. */
@@ -32,6 +33,55 @@ export interface DiscoveredRoute {
 export const isPage = (contract: DiscoveredRoute['contract']): contract is PageRouteContract =>
   (contract as { kind?: string }).kind === 'page'
 
+const METHODS = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'])
+
+const isSchema = (value: unknown): boolean => (typeof value === 'object' || typeof value === 'function') && value !== null && '~standard' in value
+
+/**
+ * What a contract still has to say before anything but the validator can read it. The server never answered such a route.
+ * What it serves all the same (a path without `/`, a method in lower case, no `tenant`) is not refused here.
+ */
+export function missingIn(contract: DiscoveredRoute['contract']): string[] {
+  const { id, path, method, component, access, output, props, input, handler } = contract as Partial<RouteContract & PageRouteContract>
+  const page = isPage(contract)
+  const said = {
+    id: typeof id === 'string',
+    path: typeof path === 'string',
+    method: METHODS.has(String(method).toUpperCase()),
+    component: !page || typeof component === 'string',
+    access: access === 'public' || access === 'authenticated' || typeof access?.permission === 'string',
+    // The parts the server reads. It never looked at any other one (`headers`), and a route that has it is answered.
+    ...Object.fromEntries((['params', 'query', 'body'] as const).map((part) => [`input.${part}`, !input?.[part] || isSchema(input[part])])),
+    output: page || isSchema(output),
+    props: !page || isSchema(props),
+    handler: typeof handler === 'function',
+  }
+  return Object.entries(said).flatMap(([part, there]) => (there ? [] : [part]))
+}
+
+export interface PackageJson {
+  name?: string
+  version?: string
+  description?: string
+  dependencies?: Record<string, string>
+  devDependencies?: Record<string, string>
+  engines?: { bun?: string }
+}
+
+/** package.json as Bun reads it: comments, a comma at the end and a mark at the start of the file are fine. */
+export function readPackageJson(root: string): PackageJson {
+  const text = readFileSync(join(root, 'package.json'), 'utf8')
+  let value: unknown
+  try {
+    value = Bun.JSONC.parse(text)
+  } catch (cause) {
+    // One that does not parse is an edit somebody has not finished, and not a failure of Fellow.
+    throw new FellowError('project.invalid', `package.json could not be read: ${(cause as Error).message}.`)
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new FellowError('project.invalid', 'package.json is not an object.')
+  return value
+}
+
 export interface DiscoveredMigration {
   module: string
   /** File name without extension; unique within the module. */
@@ -48,7 +98,10 @@ export interface DiscoveredModule {
   dir: string
   manifestFile: string
   manifest: ModuleManifest | null
+  /** Routes and pages whose contract is complete. */
   routes: DiscoveredRoute[]
+  /** The ones somebody is still writing. The validator says what is missing, and nothing else reads them. */
+  unfinished: (DiscoveredRoute & { missing: string[] })[]
   events: { file: string; definition: EventDefinition }[]
   entities: { file: string; definition: EntityDefinition }[]
   migrations: DiscoveredMigration[]
@@ -83,6 +136,16 @@ export interface Project {
 }
 
 const transpiler = new Bun.Transpiler({ loader: 'ts' })
+const hasName = (value: unknown): boolean => typeof (value as { name?: unknown } | null | undefined)?.name === 'string'
+
+/** Whether a file exports something as its default, however it is written (CommonJS and `export =` too). `null`: its syntax is not finished. */
+export function exportsDefault(code: string): boolean | null {
+  try {
+    return transpiler.scan(code).exports.includes('default') || /\b(?:module\.exports|exports\.default|export)\s*=/.test(code)
+  } catch {
+    return null
+  }
+}
 
 async function glob(root: string, pattern: string): Promise<string[]> {
   const files: string[] = []
@@ -102,23 +165,28 @@ export function findProjectRoot(from = process.cwd()): string {
 
 /**
  * Drops a file that did not load (or exported no contract) from Bun's module cache, so the next `loadProject` in the
- * same process reads it again: `fellow dev` analyses the project on every restart, and a file saved empty first and
- * filled in afterwards would otherwise stay broken until the process ends.
+ * same process reads it again.
  */
 function forget(file: string): void {
   delete require.cache[file]
+}
+
+export interface LoadOptions {
+  /** Called with each file before it runs. */
+  onFile?: (file: string) => void
 }
 
 /**
  * Loads a Fellow project from its source of truth: the files themselves.
  * Manifests, routes, events and entities are imported; migrations are analyzed statically.
  */
-export async function loadProject(root = findProjectRoot()): Promise<Project> {
+export async function loadProject(root = findProjectRoot(), { onFile }: LoadOptions = {}): Promise<Project> {
   root = resolve(root)
   const project: Project = { root, modules: [], diagnostics: [] }
 
   const load = async <T>(file: string, module: string, what: string, valid: (value: unknown) => boolean): Promise<T | null> => {
     try {
+      onFile?.(file)
       const loaded = (await import(pathToFileURL(join(root, file)).href)).default
       if (!valid(loaded)) {
         forget(join(root, file))
@@ -163,6 +231,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
       manifestFile,
       manifest: null,
       routes: [],
+      unfinished: [],
       events: [],
       entities: [],
       migrations: [],
@@ -196,7 +265,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
         suggestion: `Run \`fellow make:module ${id}\` or create ${manifestFile} exporting defineModule({...}).`,
       })
     } else {
-      module.manifest = await load<ModuleManifest>(manifestFile, id, 'defineModule({...})', (v) => !!v && typeof (v as ModuleManifest).id === 'string')
+      module.manifest = await load<ModuleManifest>(manifestFile, id, 'defineModule({...})', (v) => typeof (v as ModuleManifest | null)?.id === 'string' && [(v as ModuleManifest).dependencies, (v as ModuleManifest).permissions, (v as ModuleManifest).roles].every((part) => typeof part === 'object' && part !== null))
     }
 
     for (const file of await glob(root, `${dir}/**/*.ts`)) {
@@ -214,7 +283,10 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
 
     for (const file of await glob(root, `${dir}/routes/**/*.ts`)) {
       const route = await load<{ contract: DiscoveredRoute['contract'] }>(file, id, 'defineRoute({...}) or definePage({...})', (v) => typeof v === 'function' && !!(v as { contract?: unknown }).contract)
-      if (route) module.routes.push({ file, contract: route.contract })
+      if (!route) continue
+      const missing = missingIn(route.contract)
+      if (missing.length > 0) module.unfinished.push({ file, contract: route.contract, missing })
+      else module.routes.push({ file, contract: route.contract })
     }
     for (const file of await glob(root, `${dir}/events/**/*.ts`)) {
       const definition = await load<EventDefinition>(file, id, 'defineEvent({...})', (v) => !!v && typeof (v as EventDefinition).name === 'string')
@@ -234,11 +306,11 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
       module.services.push({ file, exports })
     }
     for (const file of await glob(root, `${dir}/policies/**/*.ts`)) {
-      const definition = await load<PolicyDefinition<unknown, string>>(file, id, 'definePolicy({...})', (v) => !!v && typeof (v as PolicyDefinition<unknown, string>).abilities === 'object')
+      const definition = await load<PolicyDefinition<unknown, string>>(file, id, 'definePolicy({...})', (v) => !!v && typeof (v as PolicyDefinition<unknown, string>).abilities === 'object' && (v as PolicyDefinition<unknown, string>).abilities !== null)
       if (definition) module.policies.push({ file, definition })
     }
     for (const file of await glob(root, `${dir}/notifications/**/*.ts`)) {
-      const definition = await load<NotificationDefinition<never, never>>(file, id, 'defineNotification({...})', (v) => !!v && typeof (v as { channels?: unknown }).channels === 'object')
+      const definition = await load<NotificationDefinition<never, never>>(file, id, 'defineNotification({...})', (v) => !!v && !!(v as { channels?: unknown }).channels && typeof (v as { channels?: unknown }).channels === 'object')
       if (definition) module.notifications.push({ file, definition })
     }
     if (existsSync(join(root, dir, 'config.ts'))) {
@@ -257,15 +329,15 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
     module.components = Object.keys(componentFiles).sort()
     module.listeners = await glob(root, `${dir}/listeners/**/*.ts`)
     for (const file of await glob(root, `${dir}/jobs/**/*.ts`)) {
-      const definition = await load<JobDefinition>(file, id, 'defineJob({...})', (v) => !!v && typeof (v as { handler?: unknown }).handler === 'function')
+      const definition = await load<JobDefinition>(file, id, 'defineJob({...})', (v) => hasName(v) && typeof (v as { handler?: unknown }).handler === 'function')
       if (definition) module.jobs.push({ file, name: definition.name, queue: definition.queue ?? 'default', definition })
     }
     for (const file of await glob(root, `${dir}/workflows/**/*.ts`)) {
-      const definition = await load<WorkflowDefinition>(file, id, 'defineWorkflow({...})', (v) => !!v && typeof (v as { run?: unknown }).run === 'function')
+      const definition = await load<WorkflowDefinition>(file, id, 'defineWorkflow({...})', (v) => hasName(v) && typeof (v as { run?: unknown }).run === 'function')
       if (definition) module.workflows.push({ file, name: definition.name, version: definition.version, definition })
     }
     for (const file of await glob(root, `${dir}/schedules/**/*.ts`)) {
-      const definition = await load<ScheduleDefinition>(file, id, 'defineSchedule({...})', (v) => !!v && typeof (v as { cron?: unknown }).cron === 'string')
+      const definition = await load<ScheduleDefinition>(file, id, 'defineSchedule({...})', (v) => hasName(v) && typeof (v as { cron?: unknown }).cron === 'string' && hasName((v as { job?: unknown }).job))
       if (definition) module.schedules.push({ file, name: definition.name, cron: definition.cron, job: definition.job.name, definition })
     }
     for (const file of await glob(root, `${dir}/channels/**/*.ts`)) {
@@ -287,7 +359,7 @@ export async function loadProject(root = findProjectRoot()): Promise<Project> {
         name: file.split('/').pop()!.replace(/\.sql$/, ''),
         file,
         sql,
-        checksum: new Bun.CryptoHasher('sha256').update(sql).digest('hex'),
+        checksum: migrationChecksum(sql),
         analysis: analyzeMigration(sql),
       })
     }

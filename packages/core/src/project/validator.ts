@@ -7,13 +7,47 @@ import { validateCodeShape } from './code-shape'
 
 /** Lockfiles written by Node package managers (FW-RUNTIME-001). */
 const NODE_LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
-import { isPage, lineOf, sortModules, type DiscoveredModule, type Project } from './discovery'
+import { exportsDefault, isPage, lineOf, sortModules, type DiscoveredModule, type Project } from './discovery'
 
 const MUTATING = new Set(['POST', 'PUT', 'PATCH'])
 
 /** Deprecated public APIs → replacement. Removed in the next major version. */
 export const DEPRECATED: Record<string, string> = {
   resolveIdentity: '`resolveAuth(request)`, which also resolves session cookies',
+}
+
+interface Router {
+  createRouter(): object
+  addRoute(router: object, method: string, path: string): void
+}
+let router: Router | null | undefined
+
+/** Why the server does not take an address. Its router is asked: the one that Nitro installed. */
+function refusedAddress(path: string): string | null {
+  if (router === undefined) {
+    try {
+      router = require(Bun.resolveSync('rou3', dirname(Bun.resolveSync('nitro', import.meta.dir)))) as Router
+    } catch {
+      router = null
+    }
+  }
+  try {
+    router?.addRoute(router.createRouter(), 'GET', path)
+    return null
+  } catch (cause) {
+    return (cause as Error).message.replace(/^rou3: /, '').replace(` (${path})`, '')
+  }
+}
+
+/** A Zod schema that takes whatever comes, so nobody learns from it what goes in or out. */
+function takesAnything(schema: unknown): boolean {
+  const def = (schema as { _zod?: { def: { type: string; innerType?: unknown; element?: unknown; valueType?: unknown; shape?: object; catchall?: unknown } } } | undefined)?._zod?.def
+  if (!def) return false
+  if (def.innerType) return takesAnything(def.innerType)
+  if (def.type === 'array') return takesAnything(def.element)
+  if (def.type === 'record') return takesAnything(def.valueType)
+  if (def.type === 'object') return Object.keys(def.shape ?? {}).length === 0 && takesAnything(def.catchall)
+  return def.type === 'any' || def.type === 'unknown'
 }
 
 /** Resolves an import specifier to a project-relative path when it points inside `modules/`. */
@@ -229,14 +263,33 @@ export function validateProject(project: Project): Diagnostic[] {
     }
   }
 
+  const appFile = join(project.root, 'app.ts')
+  const appCode = existsSync(appFile) ? readFileSync(appFile, 'utf8') : null
+  if (appCode !== null && exportsDefault(appCode) === false) {
+    add({ id: 'FW-LOAD-002', severity: 'error', rule: 'default-export-contract', file: 'app.ts', line: 1, message: 'File must default-export defineApp({...}).', suggestion: 'Export the value returned by defineApp({...}) as the default export: the application does not start without it.' })
+  }
+
   // ── Routes ───────────────────────────────────────────────────────────────
   const seenIds = new Map<string, string>()
   const seenPaths = new Map<string, string>()
   for (const module of project.modules) {
-    for (const { file, contract } of module.routes) {
+    for (const { file, contract, missing } of [...module.routes.map((route) => ({ ...route, missing: [] as string[] })), ...module.unfinished]) {
       const code = source(module, file)
       const at = (needle: string) => ({ module: module.id, file, line: lineOf(code, needle) })
-      const id = String(contract.id ?? '')
+      // These have rules of their own below.
+      const unsaid = missing.filter((part) => part !== 'access' && part !== 'output' && part !== 'props')
+      if (unsaid.length > 0) {
+        add({
+          ...at('defineRoute'),
+          id: 'FW-LOAD-002',
+          severity: 'error',
+          rule: 'default-export-contract',
+          message: `The contract has no ${unsaid.map((part) => `\`${part}\``).join(' and no ')}, or not a valid one.`,
+          suggestion: 'Finish the contract: until then the route does not exist for the client, the documentation and the other tools.',
+        })
+        continue
+      }
+      const id = String(contract.id)
       if (!id.startsWith(`${module.id}.`)) {
         add({
           ...at('id:'),
@@ -272,6 +325,17 @@ export function validateProject(project: Project): Diagnostic[] {
         })
       }
       seenPaths.set(key, file)
+      const refused = refusedAddress(String(contract.path))
+      if (refused) {
+        add({
+          ...at('path:'),
+          id: 'FW-ROUTE-019',
+          severity: 'error',
+          rule: 'route-path-valid',
+          message: `The server does not take the address \`${contract.path}\`: ${refused}.`,
+          suggestion: 'Write each part that changes as `:name`, such as `/api/records/documents/:id`.',
+        })
+      }
 
       const page = isPage(contract)
       if (page) {
@@ -292,7 +356,7 @@ export function validateProject(project: Project): Diagnostic[] {
             suggestion: `Create ${expectedVue} (Vue) or ${expectedReact} (React), or run \`fellow make:page ${contract.component}\`.`,
           })
         }
-        if (!contract.props) {
+        if (missing.includes('props')) {
           add({
             ...at('definePage'),
             id: 'FW-PAGE-002',
@@ -303,7 +367,7 @@ export function validateProject(project: Project): Diagnostic[] {
           })
         }
       }
-      if (!page && !(contract as RouteContract).output) {
+      if (missing.includes('output')) {
         add({
           ...at('defineRoute'),
           id: 'FW-ROUTE-004',
@@ -346,14 +410,16 @@ export function validateProject(project: Project): Diagnostic[] {
       }
       if (contract.access !== 'public' && contract.access !== 'authenticated') {
         const permission = contract.access?.permission
-        if (!permission) {
+        if (!permission || missing.includes('access')) {
           add({
             ...at('defineRoute'),
             id: 'FW-ROUTE-007',
             severity: 'error',
             rule: 'route-authorization-required',
-            message: 'Route declares no server-side authorization.',
-            suggestion: "Set `access: { permission: '...' }`, or `access: 'public'` if it is intentionally open.",
+            message: permission ? '`permission` is one permission, written as text. With anything else, whoever has it is refused.' : 'Route declares no server-side authorization.',
+            suggestion: permission
+              ? "Give the route a permission of its own, and that permission to each role that enters: `access: { permission: '...' }`."
+              : "Set `access: { permission: '...' }`, or `access: 'public'` if it is intentionally open.",
           })
         } else if (module.manifest && !(permission in module.manifest.permissions)) {
           add({
@@ -387,6 +453,25 @@ export function validateProject(project: Project): Diagnostic[] {
           suggestion: "Require a permission, or set `tenant: 'none'`.",
         })
       }
+      const route = contract as RouteContract
+      const parts: Record<string, unknown> = page
+        ? { props: contract.props }
+        : {
+            ...((route.contentType ?? 'json').toLowerCase().includes('json') && { output: route.output }),
+            ...(route.signature !== 'external' && { body: route.input?.body }),
+            query: route.input?.query,
+          }
+      for (const [part, schema] of Object.entries(parts)) {
+        if (!takesAnything(schema)) continue
+        add({
+          ...at(`${part}:`),
+          id: 'FW-ROUTE-016',
+          severity: 'warning',
+          rule: 'contract-says-the-shape',
+          message: `\`${part}\` of "${id}" takes anything, so the documentation, the client and the test of contracts learn nothing from it.`,
+          suggestion: 'Write the fields. If the shape belongs to somebody else, say whose: `// fellow:allow FW-ROUTE-016 <reason>`.',
+        })
+      }
       if (!module.tests.some((test) => test.code.includes(id))) {
         add({
           ...at('id:'),
@@ -397,6 +482,23 @@ export function validateProject(project: Project): Diagnostic[] {
           suggestion: `Add a test in ${module.dir}/tests that calls app.call('${id}', ...).`,
         })
       }
+    }
+  }
+
+  // One module with a test of its contracts says that the project wants them. A call without `module` covers every route.
+  const covered = project.modules.flatMap((module) => module.tests.flatMap(({ code }) => [...code.matchAll(/\.checkContracts\(([\s\S]{0,400})/g)].map((call) => /\bmodule:\s*['"]([^'"]+)['"]/.exec(call[1]!)?.[1])))
+  if (covered.length > 0 && !covered.includes(undefined)) {
+    for (const module of project.modules) {
+      if (covered.includes(module.id) || !module.routes.some(({ contract }) => !isPage(contract))) continue
+      add({
+        id: 'FW-TEST-004',
+        severity: 'warning',
+        rule: 'module-contracts-tested',
+        module: module.id,
+        file: module.manifestFile,
+        message: `Other modules test the contracts of their routes, and "${module.id}" does not.`,
+        suggestion: `Run \`fellow make:contracts ${module.id}\`.`,
+      })
     }
   }
 
@@ -465,8 +567,7 @@ export function validateProject(project: Project): Diagnostic[] {
   // A page with `ssr: true` registers the renderer, and without `ssr` in app.ts the global default is on: every
   // page is then rendered on the server, not only the ones that asked.
   const ssrPages = project.modules.flatMap((module) => module.routes.filter((route) => isPage(route.contract) && (route.contract as { ssr?: boolean }).ssr === true).map((route) => ({ module, route })))
-  const appFile = join(project.root, 'app.ts')
-  if (ssrPages.length > 0 && existsSync(appFile) && !/\bssr\s*:/.test(readFileSync(appFile, 'utf8')) && !existsSync(join(project.root, 'src/ssr.ts')) && !existsSync(join(project.root, 'src/ssr.tsx'))) {
+  if (ssrPages.length > 0 && appCode !== null && !/\bssr\s*:/.test(appCode) && !existsSync(join(project.root, 'src/ssr.ts')) && !existsSync(join(project.root, 'src/ssr.tsx'))) {
     const { module, route } = ssrPages[0]!
     add({
       id: 'FW-PAGE-003',

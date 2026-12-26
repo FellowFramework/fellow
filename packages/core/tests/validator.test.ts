@@ -1,6 +1,7 @@
-import { expect, test } from 'bun:test'
+import { describe, expect, test } from 'bun:test'
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isSameMigration, migrationChecksum, statementsChecksum } from '../src/project/sql-analysis'
 import { analyzeMigration, buildIntelligence, buildOpenApi, generateClientTypes, loadProject, sortModules, validateProject } from '../src/project'
 
 const root = join(import.meta.dir, 'fixtures/broken')
@@ -59,6 +60,73 @@ test('intelligence and OpenAPI are derived from the contracts and are determinis
   const operation = openapi.paths['/api/billing/invoices/{id}/pay']!.post as Record<string, unknown>
   expect(operation.operationId).toBe('payments.pay')
   expect(operation['x-fellow-permission']).toBe('billing.invoice.pay')
+})
+
+describe('a migration that ran, and what people write around it', () => {
+  const sha256 = (text: string) => new Bun.CryptoHasher('sha256').update(text).digest('hex')
+  const A = '-- fellow:allow FW-MIG-003 the list has no owner'
+  const ran = '-- The countries of the forms.\ncreate table countries (code text primary key);\nupdate countries set code = upper(code);\n'
+  const crlf = ran.replaceAll('\n', '\r\n')
+  const open = ran.trimEnd()
+  const body = "create function say() returns text language plpgsql as $$\nbegin\n  return 'a -- fellow:allow FW-MIG-003 b' || 'x';\nend $$;\n"
+  /** What ran, and the file now. */
+  const same: [what: string, before: string, now: string][] = [
+    ['above', ran, `${A}\n${ran}`],
+    ['above, with a longer reason', ran, `${A}\n-- and every tenant reads it\n${ran}`],
+    ['above another statement', ran, ran.replace('update', `${A}\n-- and every tenant reads it\nupdate`)],
+    ['above, and an empty line', ran, `${A}\n\n${ran}`],
+    ['in the comment that was there', ran, ran.replace('create', `${A}\ncreate`)],
+    ['at the end of the comment that was there', ran, ran.replace('forms.', 'forms. fellow:allow FW-MIG-003 the list has no owner')],
+    ['on the line', ran, ran.replace('upper(code);', `upper(code); ${A}`)],
+    ['on the line, going on below', ran, ran.replace('primary key);', `primary key); ${A}\n  -- and every tenant reads it`)],
+    ['on a line that ended with a space', ran.replace('key);', 'key); '), ran.replace('key);', `key); ${A}`)],
+    ['in a block, above', ran, `/* fellow:allow FW-MIG-003 the list\n   has no owner */\n${ran}`],
+    ['in a block, on the line', ran, ran.replace('upper(code);', 'upper(code); /* fellow:allow FW-MIG-003 the list has no owner */')],
+    ['at the end of a block that was there', `/* The countries. */\n${ran}`, `/* The countries. fellow:allow FW-MIG-003 the list has no owner */\n${ran}`],
+    ['Windows, above', crlf, `${A}\r\n${crlf}`],
+    ['Windows, on the line', crlf, crlf.replace('primary key);', `primary key); ${A}`)],
+    ['on the last line, without a new line at the end', open, `${open} ${A}`],
+    ['below, without a new line at the end', open, `${open}\n${A}`],
+    ['below, with a new line that was not there', open, `${open}\n${A}\n`],
+    ['two, with reasons of different lengths', ran, `${A}\n-- goes on\n${ran.replace('update', `${A}\nupdate`)}`],
+    ['two, one on the line and one above', ran, `${A}\n${ran.replace('upper(code);', `upper(code); ${A}`)}`],
+    ['inside a function', body, body.replace('begin\n', `begin\n  ${A}\n`)],
+  ]
+  test('an answer can be written later, whatever the version that ran it', () => {
+    for (const [what, before, now] of same) {
+      expect([what, isSameMigration(now, { checksum: sha256(before), statements: null })]).toEqual([what, true])
+      expect([what, isSameMigration(now, { checksum: sha256(before), statements: statementsChecksum(before) })]).toEqual([what, true])
+      // One that ran with an answer can lose it, once its statements are known.
+      expect([what, isSameMigration(before, { checksum: sha256(now), statements: statementsChecksum(now) })]).toEqual([what, true])
+    }
+    // The digest of the whole file is the one that every version wrote.
+    expect(migrationChecksum(ran)).toBe(sha256(ran))
+  })
+
+  test('a change in what it does is seen, with an answer beside it or not', () => {
+    const values = "insert into countries values ('-- fellow:allow FW-MIG-003 x'), ('one');\n"
+    const lines = "insert into countries values ('\n-- fellow:allow FW-MIG-003 x\n-- line one\n-- line two\n');\n"
+    const changed: [what: string, before: string, now: string][] = [
+      ['another function', ran, ran.replace('upper', 'lower')],
+      ['one more statement', ran, `${ran}drop table countries;\n`],
+      ['with an answer', ran, `${A}\n${ran.replace('upper', 'lower')}`],
+      ['on the line of the answer', ran, ran.replace('upper(code);', `lower(code); ${A}`)],
+      ['commented out', ran, ran.replace('update', `${A}\n-- update`)],
+      ['a value after a text that looks like an answer', values, values.replace("'one'", "'two'")],
+      ['lines of a text', lines, lines.replace('line two', 'line three')],
+      ['spaces inside a text', values, values.replace("'one'", "'one '")],
+      ['the body of a function', body, body.replace("'x'", "'y'")],
+      ['the body of a function, with an answer', body, body.replace("'x'", "'y'").replace('begin\n', `begin\n  ${A}\n`)],
+    ]
+    for (const [what, before, now] of changed) for (const statements of [null, statementsChecksum(before)]) expect([what, isSameMigration(now, { checksum: sha256(before), statements })]).toEqual([what, false])
+  })
+
+  test('any other comment can change once the statements are known, and not before', () => {
+    for (const now of [ran.replace('The countries', 'Some countries'), `-- fellow:global countries\n${ran}`, ran.replace('create', '\n\n  create'), crlf]) {
+      expect(isSameMigration(now, { checksum: sha256(ran), statements: null })).toBe(false)
+      expect(isSameMigration(now, { checksum: sha256(ran), statements: statementsChecksum(ran) })).toBe(true)
+    }
+  })
 })
 
 test('migration analysis ignores comments and finds destructive statements', () => {

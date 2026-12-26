@@ -2,7 +2,7 @@ import { CORE_MIGRATIONS } from '../core-migrations'
 import { getPool } from '../db'
 import { recordInstalled } from '../lifecycle'
 import { log } from '../logger'
-import { analyzeMigration } from './sql-analysis'
+import { analyzeMigration, isSameMigration, migrationChecksum, statementsChecksum } from './sql-analysis'
 import { FellowError } from '../errors'
 import { sortModules, type DiscoveredMigration, type Project } from './discovery'
 
@@ -30,8 +30,26 @@ async function ensureTable(): Promise<void> {
       name text not null,
       checksum text not null,
       applied_at timestamptz not null default now(),
+      statements text,
       primary key (module, name)
     )`
+}
+
+/**
+ * What the migrations that ran do, for the versions before 1.0.0-beta.8 kept only the digest of the file. From then on a
+ * comment can change in any of them.
+ */
+async function recordStatements(project: Project): Promise<void> {
+  const [found] = (await getPool()`select exists (select 1 from pg_attribute where attrelid = 'fellow_migrations'::regclass and attname = 'statements' and not attisdropped) as ok`) as { ok: boolean }[]
+  if (!found?.ok) await getPool()`alter table fellow_migrations add column if not exists statements text`
+  const without = (await getPool()`select module, name from fellow_migrations where statements is null`) as { module: string; name: string }[]
+  if (without.length === 0) return
+  const names = new Set(without.map((row) => `${row.module}/${row.name}`))
+  const known = orderedMigrations(project).filter((migration) => names.has(`${migration.module}/${migration.name}`)).map((migration) => ({ module: migration.module, name: migration.name, statements: statementsChecksum(migration.sql) }))
+  await getPool()`
+    update fellow_migrations as ran set statements = file.statements
+    from jsonb_to_recordset(${JSON.stringify(known)}::text::jsonb) as file(module text, name text, statements text)
+    where ran.module = file.module and ran.name = file.name and ran.statements is null`
 }
 
 /** Migrations in execution order: dependencies first, then by file name within each module. */
@@ -41,7 +59,7 @@ export function orderedMigrations(project: Project): DiscoveredMigration[] {
     name: migration.name,
     file: `@fellowframework/core/${migration.name}.sql`,
     sql: migration.sql,
-    checksum: new Bun.CryptoHasher('sha256').update(migration.sql).digest('hex'),
+    checksum: migrationChecksum(migration.sql),
     analysis: analyzeMigration(migration.sql),
   }))
   return [...core, ...sortModules(project.modules).ordered.flatMap((module) =>
@@ -53,19 +71,21 @@ export function orderedMigrations(project: Project): DiscoveredMigration[] {
 export async function migrationStatus(project: Project, options: { readOnly?: boolean } = {}): Promise<MigrationState[]> {
   if (!options.readOnly) await ensureTable()
   const [found] = (await getPool()`select to_regclass('fellow_migrations') is not null as ok`) as { ok: boolean }[]
-  const applied = (found?.ok ? await getPool()`select module, name, checksum from fellow_migrations` : []) as {
+  // The column of the statements arrives with the first `fellow migrate` of 1.0.0-beta.8.
+  const applied = (found?.ok ? await getPool()`select module, name, checksum, to_jsonb(ran) ->> 'statements' as statements from fellow_migrations as ran` : []) as {
     module: string
     name: string
     checksum: string
+    statements: string | null
   }[]
-  const index = new Map(applied.map((row) => [`${row.module}/${row.name}`, row.checksum]))
+  const index = new Map(applied.map((row) => [`${row.module}/${row.name}`, row]))
   return orderedMigrations(project).map((migration) => {
-    const checksum = index.get(`${migration.module}/${migration.name}`)
+    const ran = index.get(`${migration.module}/${migration.name}`)
     return {
       module: migration.module,
       name: migration.name,
       file: migration.file,
-      status: checksum === undefined ? 'pending' : checksum === migration.checksum ? 'applied' : 'changed',
+      status: ran === undefined ? 'pending' : isSameMigration(migration.sql, ran) ? 'applied' : 'changed',
       destructive: migration.analysis.destructive.length > 0,
     }
   })
@@ -133,7 +153,7 @@ export async function migrate(
   const modules = await planModuleChanges(project, options)
   const changed = states.filter((state) => state.status === 'changed')
   if (changed.length > 0) {
-    throw new FellowError('migrations.changed', 'Applied migrations were modified. Migrations are immutable once applied.', {
+    throw new FellowError('migrations.changed', 'Applied migrations were modified. Migrations are immutable once applied: put the files back, and write the change in a new one.', {
       status: 409,
       details: { files: changed.map((state) => state.file) },
     })
@@ -148,6 +168,7 @@ export async function migrate(
     )
   }
   if (options.dryRun) return { applied: [], planned: pending, modules, vacuumed: [] }
+  await recordStatements(project)
 
   const byKey = new Map(orderedMigrations(project).map((migration) => [`${migration.module}/${migration.name}`, migration]))
   const applied: MigrationState[] = []
@@ -160,7 +181,7 @@ export async function migrate(
         const already = await tx`select 1 from fellow_migrations where module = ${migration.module} and name = ${migration.name}`
         if (already.length > 0) return
         await tx.unsafe(migration.sql)
-        await tx`insert into fellow_migrations (module, name, checksum) values (${migration.module}, ${migration.name}, ${migration.checksum})`
+        await tx`insert into fellow_migrations (module, name, checksum, statements) values (${migration.module}, ${migration.name}, ${migration.checksum}, ${statementsChecksum(migration.sql)})`
       })
     } catch (cause) {
       throw new FellowError('migrations.failed', `Migration ${migration.file} failed: ${(cause as Error).message}`, {

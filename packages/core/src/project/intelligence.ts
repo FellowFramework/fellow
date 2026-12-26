@@ -17,7 +17,7 @@ import {
   type StackNotificationChannel,
   type StackOperation,
 } from '../stack'
-import { isPage, lineOf, sortModules, type Project } from './discovery'
+import { isPage, lineOf, readPackageJson, sortModules, type Project } from './discovery'
 import { jobNumbers } from '../queue'
 import type { RouteContract } from '../route'
 import { validateProject } from './validator'
@@ -51,7 +51,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
   const pkgPath = join(root, 'package.json')
   if (existsSync(pkgPath)) {
     try {
-      pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as typeof pkg
+      pkg = readPackageJson(root)
     } catch {}
   }
   const deps: Record<string, string> = { ...pkg.dependencies, ...pkg.devDependencies }
@@ -276,7 +276,7 @@ export function buildIntelligence(project: Project, diagnostics: Diagnostic[] = 
             access: contract.access,
             tenant: contract.tenant,
             status: contract.status ?? 200,
-            errors: contract.errors ?? [],
+            errors: [contract.errors ?? []].flat(),
             middleware: (contract.middleware ?? []).map((m) => m.name),
             input: {
               params: schemaOf(contract.input?.params, 'input'),

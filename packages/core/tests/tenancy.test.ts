@@ -82,11 +82,40 @@ describe('logger', () => {
   })
 
   test('redactKeys in app.ts adds field names of the application, in any language', () => {
-    expect(redact({ senha: 'x', nome: 'Ana' })).toEqual({ senha: 'x', nome: 'Ana' })
-    registerApp({ redactKeys: ['senha', 'Chave'] })
-    expect(redact({ senha: 'x', nova_senha: 'y', chavePrivada: 'k', nome: 'Ana', dentro: { SENHA: 'z' } })).toEqual({ senha: '[redacted]', nova_senha: '[redacted]', chavePrivada: '[redacted]', nome: 'Ana', dentro: { SENHA: '[redacted]' } })
+    expect(redact({ cpf: 'x', nome: 'Ana' })).toEqual({ cpf: 'x', nome: 'Ana' })
+    registerApp({ redactKeys: ['cpf', 'Convite'] })
+    expect(redact({ cpf: 'x', cpf_da_mae: 'y', conviteAceito: 'k', nome: 'Ana', dentro: { CPF: 'z' } })).toEqual({ cpf: '[redacted]', cpf_da_mae: '[redacted]', conviteAceito: '[redacted]', nome: 'Ana', dentro: { CPF: '[redacted]' } })
     registerApp({ redactKeys: [] })
-    expect(redact({ senha: 'x' })).toEqual({ senha: 'x' })
+    expect(redact({ cpf: 'x' })).toEqual({ cpf: 'x' })
+  })
+
+  test('the names of a secret in Portuguese and Spanish are hidden without saying so, and look-alikes are not', () => {
+    const hidden = ['senha', 'nova_senha', 'hashDeSenha', 'SENHA', 'hashdesenha', 'segredo', 'segredoCliente', 'contraseña', 'contrasena_nueva', 'chavePrivada', 'chave_api', 'chaveDeApi', 'clave-secreta', 'secretariaToken']
+    expect(redact(Object.fromEntries(hidden.map((key) => [key, 'x'])))).toEqual(Object.fromEntries(hidden.map((key) => [key, '[redacted]'])))
+    const shown = { desenha: 'x', resenha: 'x', chave_de_acesso_nfe: 'x', claveAcceso: 'x', palabraClave: 'x', credencial: 'x', segredoDeJustica: 'S', secretaria: 'x', secretary: 'x', passageiro: 'x', senha_alterada: true, password: false, usage: { inputTokens: 812, outputTokens: 40 } }
+    expect(redact(shown)).toEqual(shown)
+    // A number can be the secret itself, and so can text in a field of tokens.
+    expect(redact({ password: 1234, refresh_tokens: 'x' })).toEqual({ password: '[redacted]', refresh_tokens: '[redacted]' })
+  })
+
+  test('no word around the name of a secret shows it, and neither does a boolean that the application hides', () => {
+    const around = ['', 'standby', 'intercom', 'ruby', 'secretaria', 'passo', 'passageiro', 'passivo', 'compass', 'user', 'my', 'de', 'again', 'code', 'eight', 'os', 'iv', 'agem', 'engine']
+    const secrets = ['password', 'pass', 'passphrase', 'secret', 'token', 'api_key', 'credential', 'cookie', 'senha', 'segredo']
+    const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
+    const styles: ((parts: string[]) => string)[] = [
+      (parts) => parts.join('_'),
+      (parts) => parts.join('-').toUpperCase(),
+      (parts) => parts.map((part, n) => (n === 0 ? part : part.split('_').map(capital).join(''))).join(''),
+    ]
+    const names = around.flatMap((before) => around.flatMap((after) => secrets.flatMap((secret) => styles.map((style) => style([before, secret, after].filter(Boolean))))))
+    expect(names.length).toBeGreaterThan(10_000)
+    expect(names.filter((name) => redact({ [name]: 'x' }) && (redact({ [name]: 'x' }) as Record<string, string>)[name] === 'x')).toEqual([])
+    // Written together there is no word to tell apart, and it stays hidden.
+    for (const name of ['standbypassword', 'STANDBYPASSWORD', 'passagain', 'secretariapassword', 'bypassCode', 'x-vercel-protection-bypass']) expect(redact({ [name]: 'x' })).toEqual({ [name]: '[redacted]' })
+    for (const name of ['passos', 'PASSO_ATUAL', 'passo1', 'mesesPassados', 'secretáriaId', 'secretarias', 'passageiros', 'compass', 'valorPassivo']) expect(redact({ [name]: 'x' })).toEqual({ [name]: 'x' })
+    registerApp({ redactKeys: ['hiv', 'tokens_left'] })
+    expect(redact({ hiv: true, hiv_result: false, tokens_left: 3, isPassword: true })).toEqual({ hiv: '[redacted]', hiv_result: '[redacted]', tokens_left: '[redacted]', isPassword: true })
+    registerApp({ redactKeys: [] })
   })
 })
 
