@@ -34,7 +34,7 @@ bunx @fellowframework/cli@latest new my-app --template saas
 - Changes: [CHANGELOG](CHANGELOG.md)
 
 > **Save the date — Fellow Framework 1.0.0 Stable launches on March 13, 2027!**
-> The countdown is officially on. Currently on **1.0.0-beta.13**: Nitro 3 is stable and the public contract is frozen, so nothing that exists breaks on the way to **1.0.0** on **March 13, 2027** ([Roadmap](ROADMAP.md) · [what the beta promises](packages/core/docs/versioning.md)). Three validations are still to do before the release candidate; they and everything else ahead are listed under [Status](#status).
+> The countdown is officially on. Currently on **1.0.0-beta.14**: Nitro 3 is stable and the public contract is frozen, so nothing that exists breaks on the way to **1.0.0** on **March 13, 2027** ([Roadmap](ROADMAP.md) · [what the beta promises](packages/core/docs/versioning.md)). Three validations are still to do before the release candidate; they and everything else ahead are listed under [Status](#status).
 
 ## What is Fellow Framework?
 

@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.14 (unreleased)
+## 1.0.0-beta.14 (2026-12-26)
 
 What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/docs/adr/0060-what-an-agent-leaves-is-checked.md)), and an API begins with keys and
 limits ([ADR 0061](packages/core/docs/adr/0061-api-keys-from-the-terminal.md)).
