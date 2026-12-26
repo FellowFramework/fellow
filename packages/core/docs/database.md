@@ -24,6 +24,27 @@ await transaction(async () => {
 
 Values in `${}` are always bound as parameters, never interpolated.
 
+## One at a time: `lock()`
+
+Two requests that read the same rows and then write what follows from them write the same thing twice: the next number of a series, the last seat of a room. A unique index refuses the second one. `lock()` makes it wait, and then read what
+the first one wrote (*Preview*):
+
+```ts
+import { lock, sql, transaction, useTenant } from '@fellowframework/core'
+
+await transaction(async () => {
+  await lock('protocol-number')
+  const [last] = await sql<{ n: number }>`select coalesce(max(number), 0) as n from records_protocols`
+  await sql`insert into records_protocols (tenant_id, number, title) values (${useTenant()}, ${last!.n + 1}, ${title})`
+})
+```
+
+- **It holds until the transaction ends,** by commit or by an error, so there is nothing to release. Outside `transaction()` it is refused (`db.lock_without_transaction`): PostgreSQL would let go of it at once, and nobody would wait.
+- **The key is of the tenant.** Another tenant does not wait. For a table that all of them share: `lock('price-table', { allTenants: true })`.
+- To change a row that exists, `select … for update` locks only that row. `lock()` is for what is not there yet.
+- Keep the transaction short: whoever waits keeps a connection, and waits as long as it takes, or up to `FELLOW_DB_QUERY_TIMEOUT_MS` when it is set (503 `db.timeout`). More than one lock is taken always in the same order, or PostgreSQL ends one
+  of the transactions.
+
 ## pgvector and AI-native vector search
 
 Because Fellow is **AI-Agent-First**, applications often combine structured business tables, full-text search, and vector embeddings without adding a separate vector database. Using the official `pgvector/pgvector:pg19` image keeps embeddings inside PostgreSQL 19 under the exact same transactional guarantees and **forced Row-Level Security** as the rest of your data.

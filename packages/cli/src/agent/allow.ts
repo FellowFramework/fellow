@@ -18,9 +18,9 @@ type Answerable = Diagnostic & { [ANSWERED_AT]?: readonly number[] }
 
 // What reads code can be wrong, or right about something done on purpose. What a person approves (FW-APPROVAL, and
 // FW-MIG-004), what the environment lacks and what the linter says (it has comments of its own) are not answered in a comment.
-const ANSWERED = /^FW-(?:CODE|ENTITY|MIG(?!-004)|MOD|ROUTE|SECRET|SQL|TEST)-\d+$/
+const ANSWERED = /^FW-(?:ARCH|CODE|ENTITY|MIG(?!-004)|MOD|ROUTE|SECRET|SQL|TEST)-\d+$/
 /** Said of the first line, and about the whole file. */
-const WHOLE_FILE = new Set(['FW-CODE-001', 'FW-CODE-004', 'FW-CODE-006'])
+const WHOLE_FILE = new Set(['FW-CODE-001', 'FW-CODE-004', 'FW-CODE-006', 'FW-MIG-007'])
 const COMMENT = /(?:\/\/|--|#|\/?\*|<!--).*?\bfellow:allow\s+((?:FW-[A-Z]+-\d+\b[\s,]*)+)[\s:.–—-]*(.*)$/
 const START = /^\s*(?:\/\/|--|#|\/?\*+(?!\/)|<!--)\s*/
 const END = /\s*(?:\*\/|-->)?\s*$/

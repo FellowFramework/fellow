@@ -1,10 +1,11 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import { serveStdio } from '@modelcontextprotocol/server/stdio'
-import { FELLOW_VERSION, z } from '@fellowframework/core'
+import { FELLOW_VERSION, redact as hide, z } from '@fellowframework/core'
 import type { Subprocess } from 'bun'
-import type { Command } from '../runtime'
+import { EXIT, type Command } from '../runtime'
 import { listSkills, readSkill } from './skills'
 import { TypeApiUnavailable, openTypes, type TypeService } from './types'
 
@@ -27,6 +28,9 @@ const positiveNumber = (value: string | undefined, fallback: number) => {
 
 /** Credentials in URLs (`postgres://user:secret@host`) never leave the server in an error. */
 export const redact = (text: string) => text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, '$1***@')
+
+/** What the log keeps of a text: hidden first, because a cut in the middle of a credential would leave what identifies it out. */
+const hidden = (text: string, size: number) => String(hide(text)).slice(0, size)
 
 const tailOf = (text: string, size: number) => (text.length > size ? `…${text.slice(-size)}` : text)
 
@@ -54,7 +58,8 @@ interface RunOptions {
 /**
  * MCP server over stdio. Every tool maps to a CLI command with a narrow, explicit input schema.
  * Tools run the CLI in a subprocess of its own process group (stdout stays reserved for the protocol),
- * stopped on timeout or cancellation, and every call is logged to `.fellow/logs/mcp.jsonl`.
+ * stopped on timeout or cancellation, and every call is logged to `.fellow/logs/mcp.jsonl`, also the ones refused before
+ * a command runs.
  * Approvals, tokens, destructive migrations and forced overwrites are not exposed.
  */
 export async function startMcpServer(root: string, commands: Command[]): Promise<void> {
@@ -63,6 +68,40 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
   const maxChars = positiveNumber(process.env.FELLOW_MCP_MAX_CHARS, DEFAULT_MAX_CHARS)
   const running = new Set<Subprocess>()
 
+  /** The call being answered, and whether it already wrote its line in the log. */
+  const answering = new AsyncLocalStorage<{ logged: boolean }>()
+  const record = (tool: string, started: number, entry: { args: string[]; exitCode: number; stopped?: string; refused?: string }) => {
+    const call = answering.getStore()
+    if (call) call.logged = true
+    const { args, exitCode, ...rest } = entry
+    try {
+      mkdirSync(logDir, { recursive: true })
+      appendFileSync(join(logDir, 'mcp.jsonl'), `${JSON.stringify(hide({ at: new Date().toISOString(), tool, args, exitCode, ms: Math.round(performance.now() - started), ...rest }))}\n`)
+    } catch {
+      // Logging must never break a tool call.
+    }
+  }
+  type Answer = { content?: { text?: string }[] }
+  type CallHandler = (request: { params: { name: string } }, context: unknown) => Answer | Promise<Answer>
+  /** The SDK answers some calls by itself: a tool that does not exist, arguments that are not the ones of the tool. Those are calls too. */
+  const seen = (handler: CallHandler): CallHandler => (request, context) => {
+    const call = { logged: false }
+    const started = performance.now()
+    const refused = (why = '') => {
+      if (!call.logged) record(hidden(request.params.name, 100), started, { args: [], exitCode: EXIT.USAGE, refused: hidden(why, 500) })
+    }
+    return answering.run(call, async () => {
+      try {
+        const answer = await handler(request, context)
+        refused(answer.content?.[0]?.text)
+        return answer
+      } catch (cause) {
+        refused((cause as Error).message)
+        throw cause
+      }
+    })
+  }
+
   // One TypeScript compiler for the life of the server: the first call opens the project, the next ones reuse it.
   let types: Promise<TypeService> | undefined
   const inProject = z.string().min(1).refine((file) => !file.startsWith('/') && !file.split(/[\\/]/).includes('..'), 'Paths are relative to the project root and stay inside it.')
@@ -70,7 +109,9 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     const started = performance.now()
     let parsed: Record<string, unknown>
     if (input.action === 'inspect' && !input.file) {
-      parsed = { ok: false, command: 'types', exitCode: 2, data: null, diagnostics: [{ id: 'FW-CLI-001', severity: 'error', rule: 'usage', message: 'action=inspect needs `file`.' }] }
+      const message = 'action=inspect needs `file`.'
+      parsed = { ok: false, command: 'types', exitCode: EXIT.USAGE, data: null, diagnostics: [{ id: 'FW-CLI-001', severity: 'error', rule: 'usage', message }] }
+      record('fellow_types', started, { args: [input.action], exitCode: EXIT.USAGE, refused: message })
       return { content: [{ type: 'text' as const, text: JSON.stringify(parsed) }], structuredContent: parsed, isError: true }
     }
     try {
@@ -92,12 +133,8 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       const diagnostic = cause instanceof TypeApiUnavailable ? cause.diagnostic : { id: 'FW-MCP-001', severity: 'error', rule: 'mcp', message: redact((cause as Error).message) }
       parsed = { ok: false, command: 'types', exitCode: 3, data: null, diagnostics: [diagnostic] }
     }
-    try {
-      mkdirSync(logDir, { recursive: true })
-      appendFileSync(join(logDir, 'mcp.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), tool: 'fellow_types', args: [input.action, ...(input.file ? [input.file] : []), ...(input.files ?? []), ...(input.proposed ?? []).map((entry) => `proposed:${entry.file}`)], exitCode: parsed.exitCode, ms: Math.round(performance.now() - started) })}\n`)
-    } catch {
-      // Logging must never break a tool call.
-    }
+    const args = [input.action, ...(input.file ? [input.file] : []), ...(input.files ?? []), ...(input.proposed ?? []).map((entry) => `proposed:${entry.file}`)]
+    record('fellow_types', started, { args, exitCode: Number(parsed.exitCode) })
     let body = JSON.stringify(parsed)
     if (body.length > maxChars) {
       body = truncate(body, 'types', 'fellow_types', maxChars)
@@ -148,12 +185,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', onAbort)
     running.delete(child)
-    try {
-      mkdirSync(logDir, { recursive: true })
-      appendFileSync(join(logDir, 'mcp.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), tool, args, exitCode, ms: Math.round(performance.now() - started), ...(stopped ? { stopped } : {}) })}\n`)
-    } catch {
-      // Logging must never break a tool call.
-    }
+    record(tool, started, { args, exitCode, ...(stopped ? { stopped } : {}) })
 
     const command = args[0] ?? tool
     let body = stdout.trim()
@@ -169,7 +201,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
         // The CLI failed before writing its JSON result: return what it printed, without credentials.
         parsed = { ok: false, command, exitCode, data: null, diagnostics: [], output: body ? redact(tailOf(body, STDERR_TAIL)) : undefined, stderr: stderr.trim() ? redact(tailOf(stderr.trim(), STDERR_TAIL)) : undefined }
       }
-      // Compact JSON saves ~45% of context tokens across MCP responses and doubles effective maxChars capacity.
+      // Without indentation: a map or a schema takes about 45% less text, a short answer about the same.
       body = JSON.stringify(parsed)
     }
     if (body.length > maxChars) {
@@ -195,6 +227,10 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
   // One server per connection: serveStdio asks the factory once and pins that instance.
   const createServer = () => {
     const server = new McpServer({ name: 'fellow', version: FELLOW_VERSION })
+    // One place sees every call, whoever answers it.
+    const handle = server.server.setRequestHandler.bind(server.server) as (method: string, ...rest: unknown[]) => void
+    server.server.setRequestHandler = ((method: string, ...rest: unknown[]) =>
+      handle(method, ...(method === 'tools/call' ? [seen(rest[0] as CallHandler)] : rest))) as typeof server.server.setRequestHandler
 
     server.registerTool(
       'fellow_intel',
@@ -316,17 +352,18 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       'fellow_task_new',
       {
         title: 'Start a task',
-        description: 'Record a baseline and create a plan skeleton with relevant context for a business request. For a small change, pass tests (what proves it) and modules and/or files (where it stays): the plan is then complete and the next step is fellow_task_evidence.',
+        description: 'Record a baseline and create a plan skeleton with relevant context for a business request. For a small change, pass tests (what proves it) and modules, newModules (the ones it creates) and/or files (where it stays): the plan is then complete and the next step is fellow_task_evidence.',
         inputSchema: z.object({
           request: z.string().min(3),
           tests: z.array(z.string().min(1)).optional(),
           modules: z.array(z.string().min(1)).optional(),
+          newModules: z.array(z.string().min(1)).optional(),
           files: z.array(z.string().min(1)).optional(),
         }),
         annotations: writesFiles,
         ...tool,
       },
-      ({ request, tests, modules, files }, ctx) =>
+      ({ request, tests, modules, newModules, files }, ctx) =>
         // `--opt=value`: a value that starts with "-" stays a value.
         run(
           'fellow_task_new',
@@ -334,6 +371,7 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
             'task:new',
             ...(tests ?? []).map((test) => `--test=${test}`),
             ...(modules ?? []).map((module) => `--module=${module}`),
+            ...(newModules ?? []).map((module) => `--new-module=${module}`),
             ...(files ?? []).map((file) => `--file=${file}`),
           ],
           { text: [request], signal: ctx.mcpReq.signal },

@@ -142,6 +142,9 @@ describe('a warning answered in the code', () => {
   test('anywhere in the file, when the warning is about all of it', () => {
     expect(answers('const a = 1\n\n\n// fellow:allow FW-SQL-006 at most five parts\n', { line: undefined })).toEqual([{ line: 4, reason: 'at most five parts' }])
     expect(answers('const a = 1\n\n\n// fellow:allow FW-CODE-006 the seed calls it by its name\n', { id: 'FW-CODE-006', line: 1 })).toEqual([{ line: 4, reason: 'the seed calls it by its name' }])
+    // `make:migration` begins the file with a comment of its own.
+    expect(answers('-- Migration: later (notes)\n\n-- fellow:allow FW-MIG-007 it ran like this in every database\n', { id: 'FW-MIG-007', line: 1 })).toEqual([{ line: 3, reason: 'it ran like this in every database' }])
+    expect(answers('export {}\n// fellow:allow FW-ARCH-005 the other one is only read by the seed\n', { id: 'FW-ARCH-005', line: undefined })).toEqual([{ line: 2, reason: 'the other one is only read by the seed' }])
   })
 
   test('above the statement or the loop that the warning is in, however long it is', async () => {

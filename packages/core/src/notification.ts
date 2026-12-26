@@ -20,6 +20,8 @@ export interface MailAttachment {
   content: string | Uint8Array
   /** MIME type. Default: guessed from the file name. */
   contentType?: string
+  /** Shows an image inside `html` instead of beside the message: with `contentId: 'logo'`, write `<img src="cid:logo">`. */
+  contentId?: string
 }
 
 export interface MailMessage {
@@ -59,6 +61,7 @@ export function checkMailMessage(message: MailMessage): void {
   for (const attachment of message.attachments ?? []) {
     if (!attachment.filename || /[\r\n/\\]/.test(attachment.filename)) throw new FellowError('notification.invalid_mail', `Mail attachment name "${attachment.filename}" must be a file name without path or line breaks.`)
     oneLine(`attachment "${attachment.filename}" type`, attachment.contentType)
+    if (attachment.contentId !== undefined && !/^[^\s<>]+$/.test(attachment.contentId)) throw new FellowError('notification.invalid_mail', `Mail attachment "${attachment.filename}" needs a contentId without spaces, "<" or ">".`)
   }
 }
 
@@ -181,6 +184,7 @@ export function smtpChannel(options: { url: string; from: string }): Channel {
             filename: attachment.filename,
             content: typeof attachment.content === 'string' ? attachment.content : Buffer.from(attachment.content),
             ...(attachment.contentType && { contentType: attachment.contentType }),
+            ...(attachment.contentId && { cid: attachment.contentId }),
           })),
         }),
       })

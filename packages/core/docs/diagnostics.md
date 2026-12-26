@@ -27,6 +27,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-ARCH-002 | error | Use of another module without declaring the dependency |
 | FW-ARCH-003 | error | Reference to a table owned by another module |
 | FW-ARCH-004 | error | Vue or React page component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`), directly or through a value import of an application file that does; use `@fellowframework/core/contracts` or `import type` |
+| FW-ARCH-005 | warning | Two scripts, components, styles or JSON files of a folder that only upper and lower case tell apart (`score.ts` and `Score.tsx`): an import of one may load the other, or find none (*Preview*) |
 | FW-ROUTE-001 | error | Route id not prefixed with the module id |
 | FW-ROUTE-002 | error | Duplicate route id |
 | FW-ROUTE-003 | error | Duplicate method and path |
@@ -77,6 +78,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-MIG-004 | warning | Destructive statement; needs human approval to run |
 | FW-MIG-005 | warning | Table without `tenant_id` (shared across tenants). Silence it by marking the table with `-- fellow:global <table>` in the migration |
 | FW-MIG-006 | warning | `UPDATE` or `DELETE` on an RLS-enforced table in a migration without `set_config('app.tenant_id', ...)` (matches 0 rows under `FORCE ROW LEVEL SECURITY`) |
+| FW-MIG-007 | warning | A migration with only comments: `fellow migrate` leaves it out until it has a statement (*Preview*) |
 | FW-TEST-001 | warning | Route not referenced by any test |
 | FW-CODE-001 | warning | Module file longer than 400 lines |
 | FW-CODE-002 | error | Decorator in module code |
@@ -95,7 +97,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-GEN-001 | error | Generator would overwrite a file with different content |
 | FW-GEN-002 | warning | Generator could not update a file on its own (the manifest, the entity), or left one as it is because somebody edited it; the message says what to do |
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |
-| FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript, a `.fellow/` that cannot be written) |
+| FW-ENV-001..004 | error/warning | Environment not ready (tools, database, production guard, TypeScript, a `.fellow/` that cannot be written, a variable the tests need and nobody set) |
 | FW-ENV-005 | error | A service became unavailable while tests ran (infrastructure failure) |
 | FW-ENV-006 | error | The type checker exited with an error without reporting diagnostics, so types were not verified |
 | FW-ENV-007 | error | Cannot bind a local server port (`EADDRINUSE`, `EACCES` on listen, or `EADDRNOTAVAIL` in `fellow dev` or `fellow registry:serve`; exit 3) |
@@ -236,5 +238,5 @@ The warning leaves the findings, also with `--strict`. The answer is listed by `
 Report of the task that wrote it, for whoever reviews. Without a reason it answers nothing. For a warning about a whole file the comment
 may be anywhere in it. In SQL it begins with `--`, and may be added to a migration that already ran: `fellow migrate` does not count it as a change.
 
-It answers warnings about code: FW-CODE, FW-ENTITY, FW-MIG, FW-MOD, FW-ROUTE, FW-SECRET, FW-SQL and FW-TEST. An error is not answered, and neither is what
+It answers warnings about code: FW-ARCH, FW-CODE, FW-ENTITY, FW-MIG, FW-MOD, FW-ROUTE, FW-SECRET, FW-SQL and FW-TEST. An error is not answered, and neither is what
 waits for the environment. A migration that destroys data (FW-MIG-004) is answered by who approves it, with `fellow approve migration.destructive <file>`. The linter has comments of its own: `// eslint-disable-next-line <rule> -- <reason>`.

@@ -763,7 +763,7 @@ describe('test orchestrator', () => {
       rmSync(scratch, { recursive: true, force: true })
       mkdirSync(scratch, { recursive: true })
       writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'classify', type: 'module' }))
-      for (const [name, body] of Object.entries(files)) writeFileSync(join(scratch, name), `import { beforeAll, expect, test } from 'bun:test'\n${body}`)
+      for (const [name, body] of Object.entries(files)) writeFileSync(join(scratch, name), `import { afterAll, beforeAll, expect, test } from 'bun:test'\n${body}`)
       const { summary, diagnostics } = await runTests(scratch)
       return { category: summary.category, ids: diagnostics.map((diagnostic) => diagnostic.id).sort() }
     }
@@ -776,6 +776,20 @@ describe('test orchestrator', () => {
       // A service that one test could not reach does not excuse the other.
       expect(await run({ 'a.test.ts': `test('calls out', () => { throw new Error('connect ECONNREFUSED 127.0.0.1:1') })\n${wrong}` })).toEqual({ category: 'code', ids: ['FW-ENV-005', 'FW-TEST-002'] })
       expect(await run({ 'a.test.ts': wrong })).toEqual({ category: 'code', ids: ['FW-TEST-002'] })
+      // A variable nobody set: the file did not start, and closing what never opened is not another defect.
+      const unset = (name: string) => `let app: { close(): void } | undefined\nbeforeAll(() => { throw new Error('Environment variable ${name} is required.') })\nafterAll(() => app!.close())\ntest('works', () => {})\n`
+      const files = { 'a.test.ts': unset('DATABASE_URL'), 'b.test.ts': "test('is right', () => {})\n" }
+      expect(await run(files)).toEqual({ category: 'environment', ids: ['FW-ENV-002'] })
+      expect((await runTests(scratch)).diagnostics[0]!.message).toBe('A variable is not set: DATABASE_URL. Without it, these tests cannot start: a.test.ts.')
+      const both = await run({ ...files, 'b.test.ts': wrong })
+      expect([both.category, both.ids.includes('FW-TEST-002')]).toEqual(['code', true])
+      // A test that is wrong is said, also in the file where another one lacks the variable.
+      const lacks = "test('sends', () => { throw new Error('Environment variable MAIL_KEY is required.') })\n"
+      const right = { 'b.test.ts': files['b.test.ts'] }
+      expect(await run({ ...right, 'a.test.ts': `${lacks}${wrong}` })).toEqual({ category: 'code', ids: ['FW-TEST-002', 'FW-TEST-002'] })
+      expect((await run({ ...right, 'a.test.ts': `describe('with the application', () => {\n${unset('DATABASE_URL')}})\n${wrong}` })).category).toBe('code')
+      expect(await run({ ...right, 'a.test.ts': `${lacks}${lacks.replace('sends', 'sends again')}` })).toEqual({ category: 'environment', ids: ['FW-ENV-002'] })
+      expect(await run({ ...right, 'a.test.ts': "throw new Error('Environment variable MAIL_KEY is required.')\n" })).toEqual({ category: 'environment', ids: ['FW-ENV-002'] })
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }

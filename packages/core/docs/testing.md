@@ -44,7 +44,7 @@ not enough. What your tests share is yours to separate: use a random tenant (`te
 never clean up with a condition that matches the rows of another file, such as every account at `@example.test`.
 
 When PostgreSQL does run out of connections, the run is reported as `infrastructure` (`FW-ENV-005`, exit code 3), not as
-wrong code: change the environment and rerun before touching the code.
+wrong code: change the environment and rerun before touching the code. The same goes for a variable that the application asks for and nobody set, such as `DATABASE_URL`: `environment`, with its name (`FW-ENV-002`, exit code 3).
 
 ## Module activation in tests
 

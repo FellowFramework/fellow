@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import {
   FELLOW_VERSION,
+  FellowError,
   activateModule,
   closeDb,
   deactivateModule,
@@ -9,6 +10,7 @@ import {
   grantEntitlement,
   installedModules,
   listEntitlements,
+  listTenants,
   revokeEntitlement,
   setModuleStatus,
   suspendModule,
@@ -60,6 +62,41 @@ function latestPackage(dir: string, id: string, version: string): string | null 
 /** `entitlement.change`, when `approvals` in app.ts names it: a person confirms what a tenant has. Null when it may go on. */
 const confirmed = async (context: CommandContext, command: string): Promise<CommandResult | null> =>
   declaredApprovals(context.root).has('entitlement.change') ? personConfirms(context, 'entitlement.change', command, 'changes what a tenant has') : null
+
+/** A module for every tenant that does not have it. One that refuses (a dependency, an entitlement) does not stop the others. */
+async function activateForAll(context: CommandContext, id: string): Promise<CommandResult> {
+  const { manifests: all } = await manifests(context)
+  const manifest = all.find((entry) => entry.id === id)
+  if (!manifest) throw new UsageError(`Module "${id}" is not in this release.`)
+  if (manifest.core) throw new UsageError(`Module "${id}" is core: every tenant has it.`)
+  const tenants = await listTenants()
+  const status = new Map<string, string | undefined>()
+  for (const tenant of tenants) status.set(tenant.id, (await tenantModules(tenant.id)).find((row) => row.module === id)?.status)
+  const missing = tenants.filter((tenant) => !status.get(tenant.id))
+  const suspended = tenants.filter((tenant) => status.get(tenant.id) === 'suspended').map((tenant) => tenant.slug)
+  const refusal = missing.length > 0 ? await confirmed(context, `module:activate ${id} --all-tenants`) : null
+  if (refusal) return refusal
+  const activated: string[] = []
+  const refused: { tenant: string; code: string; reason: string }[] = []
+  for (const tenant of missing) {
+    try {
+      await activateModule(tenant.id, id, all)
+      activated.push(tenant.slug)
+    } catch (cause) {
+      if (!(cause instanceof FellowError)) throw cause
+      refused.push({ tenant: tenant.slug, code: cause.code, reason: cause.message })
+    }
+  }
+  return {
+    exitCode: refused.length > 0 ? EXIT.FAILED : EXIT.OK,
+    data: { module: id, tenants: tenants.length, activated, suspended, refused },
+    text: [
+      paint.green(`${id} activated for ${activated.length} of ${tenants.length} tenant(s); ${tenants.length - missing.length - suspended.length} already had it.`),
+      ...(suspended.length > 0 ? [`Suspended, left as it is: ${suspended.join(', ')}.`] : []),
+      ...refused.map(({ tenant, reason }) => paint.red(`${tenant}: ${reason}`)),
+    ].join('\n'),
+  }
+}
 
 const tenantFlag = { name: 'tenant', type: 'string' as const, description: 'Tenant slug or id.' }
 
@@ -143,13 +180,17 @@ export const moduleCommands: Command[] = [
   ),
   {
     name: 'module:activate',
-    summary: 'Activate a module for a tenant (no rebuild). Dependencies must be active and entitlements granted.',
-    usage: 'fellow module:activate <id> --tenant <tenant>',
-    options: [tenantFlag],
+    summary: 'Activate a module for a tenant, or for every one (no rebuild). Dependencies must be active and entitlements granted.',
+    usage: 'fellow module:activate <id> --tenant <tenant> | --all-tenants',
+    options: [tenantFlag, { name: 'all-tenants', type: 'boolean', description: 'Every tenant of the registry: a module that arrived with a new release. The ones that have it, or have it suspended, stay as they are; one that it was deactivated for gets it again.' }],
     mutates: true,
     run: (context) =>
       withDb(async () => {
         const id = requireArg(context, 0, 'id')
+        if (context.flags['all-tenants']) {
+          if (context.flags.tenant !== undefined) throw new UsageError('Pass --tenant or --all-tenants, not both.')
+          return activateForAll(context, id)
+        }
         const tenant = await tenantOption(context)
         const refused = await confirmed(context, `module:activate ${id} --tenant ${tenant.slug}`)
         if (refused) return refused

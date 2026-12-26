@@ -233,11 +233,13 @@ export interface PipelineHooks<C extends BaseContract> {
 export async function runPipeline<C extends BaseContract>(contract: C, request: Request, options: ExecuteOptions, hooks: PipelineHooks<C>): Promise<Response> {
   const requestId = request.headers.get('x-request-id')?.slice(0, 128) || crypto.randomUUID()
   const responseHeaders = new Headers()
-  const finalize = (response: Response) => {
+  const ownHeaders = new Headers()
+  const finalize = (response: Response, answered = true) => {
     const headers = new Headers(response.headers)
     headers.set('x-request-id', requestId)
     for (const [name, value] of Object.entries(resolveSecurityHeaders(getApp().security))) if (!headers.has(name)) headers.set(name, value)
     for (const [name, value] of responseHeaders) headers.append(name, value)
+    if (answered && response.status < 400) for (const [name, value] of ownHeaders) headers.set(name, value)
     return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
   }
 
@@ -294,7 +296,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
               : await resolveAuth(request, { ip })
         const identity = (state.identity = auth.identity)
         const tenantId = contract.tenant === 'required' ? (identity?.tenantId ?? null) : null
-        const context = { requestId, identity, tenantId, request, responseHeaders, session: 'session' in auth ? auth.session : undefined }
+        const context = { requestId, identity, tenantId, request, responseHeaders, ownHeaders, session: 'session' in auth ? auth.session : undefined }
 
         return runWithContext(context, () =>
           runMiddleware(
@@ -432,10 +434,10 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
       )
     }
     const custom = await hooks.onError?.(error, requestId)
-    if (custom) return finalize(custom)
+    if (custom) return finalize(custom, false)
     // Internal details never leave the server.
     const safe = error.status >= 500 ? new FellowError(error.code, error.message, { status: error.status }) : error
-    return finalize(Response.json(toErrorBody(safe, requestId), { status: error.status, headers: error.headers }))
+    return finalize(Response.json(toErrorBody(safe, requestId), { status: error.status, headers: error.headers }), false)
   }
   }
 }

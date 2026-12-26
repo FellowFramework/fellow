@@ -71,6 +71,16 @@ export default defineJob({ name: 'records.receipt.send', work: 'delivery', paylo
   again like in any other job.
 - `fellow make:job <module>.<name> --work delivery` writes it, and `fellow intel --json` lists every job with its numbers.
 
+**From the terminal** (*Preview*), to run now what the application would queue later:
+
+```bash
+fellow queue:dispatch records.routing.reminder --tenant <tenant> --payload '{"days":7}'
+fellow work --once               # runs it here; in production the worker that is running takes it
+```
+
+The payload is checked by the job before it goes to the queue. A job of a tenant runs with row-level security, as always; without `--tenant` it runs with none, and sees no row of a tenant.
+A suspended tenant that you name gets its job; the scheduler, and `schedule:run`, leave those out.
+
 ## Durable events
 
 Listeners are inline by default. A durable consumer is recorded with the transaction and delivered by workers,
@@ -191,6 +201,9 @@ A job without a tenant sees **no rows** of tenant tables (row-level security): w
 
 `fellow schedule:list` (and the operations dashboard) also lists `fellow.retention`, the worker's daily retention
 run described in [Retention](#retention).
+
+`fellow schedule:run <name> [--tenant <tenant>]` queues it now, as the scheduler would (*Preview*): the same payload, once for each active tenant that has the module, and never twice in the same minute. It says how many jobs it queued, how many
+were in the queue already, and how many tenants it left out because the module is not active. The function is `runSchedule(name, { tenantId })`.
 
 ## Workers
 

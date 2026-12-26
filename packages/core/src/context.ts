@@ -1,6 +1,6 @@
 import { currentTraceparent } from './telemetry'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { errors } from './errors'
+import { FellowError, errors } from './errors'
 
 export interface Identity {
   /** Stable subject identifier (user or service). */
@@ -40,6 +40,8 @@ export interface ExecutionContext {
   request?: Request
   /** Headers appended to the HTTP response (cookies, cache control). */
   responseHeaders?: Headers
+  /** Headers that take the place of the ones of the response (see `setResponseHeader`). */
+  ownHeaders?: Headers
   /** Redirect status set by `redirect()` inside a route handler. */
   redirectStatus?: 301 | 302 | 303 | 307 | 308
   /** Session attached to the request, when authenticated by cookie. */
@@ -108,9 +110,22 @@ export function assertAccess(identity: Identity | null, access: 'public' | 'auth
   } else if (!hasPermission(identity, access.permission)) throw errors.forbidden(access.permission)
 }
 
-/** Appends a header to the current HTTP response. No-op outside a request. */
+/**
+ * Appends a header to the current HTTP response: for the ones that are a list, such as `set-cookie` and `vary`. No-op outside
+ * a request.
+ */
 export function appendResponseHeader(name: string, value: string): void {
   getContext()?.responseHeaders?.append(name, value)
+}
+
+/**
+ * Sets a header of the current HTTP response, in the place of the one Fellow sends or an earlier call wrote: the
+ * `content-security-policy` or the `cache-control` of one route. It is about the answer of the handler, so an error, thrown
+ * or returned, goes out without it. No-op outside a request.
+ */
+export function setResponseHeader(name: string, value: string): void {
+  if (name.toLowerCase() === 'set-cookie') throw new FellowError('response.cookie_is_a_list', 'Setting `set-cookie` would take out the cookies already in the response, the session among them. Use appendResponseHeader().')
+  getContext()?.ownHeaders?.set(name, value)
 }
 
 /**

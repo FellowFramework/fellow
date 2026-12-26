@@ -9,6 +9,7 @@ import type { Project } from './discovery'
 import { migrationStatus, orderedMigrations } from './migrations'
 import { operationsDiagnostics } from './operations'
 import { databaseSchemaReport, type DatabaseSchemaReport, type RlsPolicySchema } from './schema'
+import { NOTHING_RAN } from './sql-analysis'
 import { columnsQuery, isSingleStatement, mainStatement, singleStatement, sqlWords, tablesIn } from './sql-shape'
 
 /** How the driver sends a value: with a type, or `inferred` by PostgreSQL from the query. `unknown`: the code does not say. */
@@ -168,13 +169,14 @@ async function databaseMissing(project: Project): Promise<string | null> {
   if (!health.ok) return `the database did not answer (${health.error})`
   try {
     const states = await migrationStatus(project, { readOnly: true })
-    const pending = states.filter((state) => state.status !== 'applied').length
+    const pending = states.filter((state) => state.status === 'pending' || state.status === 'changed').length
     if (pending > 0) return `${pending} migration(s) are not applied to this database as written: run \`fellow migrate\``
     // A module that was removed leaves its migrations and tables behind, which this code never mentions.
     const migrations = orderedMigrations(project)
     const modules = new Set(migrations.map((migration) => migration.module))
     const known = new Set(migrations.map((migration) => `${migration.module}/${migration.name}`))
-    const applied = (await getPool()`select module, name from fellow_migrations`) as { module: string; name: string }[]
+    // One that was recorded with only comments, and that somebody deleted since, made nothing.
+    const applied = (await getPool()`select module, name from fellow_migrations as ran where to_jsonb(ran) ->> 'statements' is distinct from ${NOTHING_RAN}`) as { module: string; name: string }[]
     const ahead = applied.filter((row) => modules.has(row.module) && !known.has(`${row.module}/${row.name}`))
     if (ahead.length > 0) return `the database has ${ahead.length} migration(s) this code does not have (${ahead[0]!.module}/${ahead[0]!.name})`
   } catch (cause) {

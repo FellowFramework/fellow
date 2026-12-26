@@ -233,9 +233,15 @@ export function openaiCompatibleProvider(config: {
   model: string
   timeoutMs?: number
   headers?: Record<string, string>
+  /**
+   * Other fields the provider takes, sent with every request: `{ max_tokens: 800, reasoning_effort: 'low' }`. The ones that
+   * carry the conversation (`model`, `messages`, `tools`, `stream`) are of the agent, and stay as it wrote them.
+   */
+  body?: Record<string, unknown>
 }): AiProvider {
   const endpoint = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS
+  const others = { ...config.body, tools: undefined, stream: undefined }
   return {
     name: config.name ?? 'openai-compatible',
     model: config.model,
@@ -248,6 +254,7 @@ export function openaiCompatibleProvider(config: {
           ...(config.headers ?? {}),
         },
         body: JSON.stringify({
+          ...others,
           model: config.model,
           messages: request.messages.map((m) => ({
             role: m.role,
@@ -315,6 +322,7 @@ export function openaiCompatibleProvider(config: {
           ...(config.headers ?? {}),
         },
         body: JSON.stringify({
+          ...others,
           model: config.model,
           stream: true,
           stream_options: { include_usage: true },

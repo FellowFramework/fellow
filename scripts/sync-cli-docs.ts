@@ -142,6 +142,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'work',
       'queue:status',
       'queue:list',
+      'queue:dispatch',
       'queue:retry',
       'queue:cancel',
       'workflow:list',
@@ -149,6 +150,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'workflow:signal',
       'workflow:cancel',
       'schedule:list',
+      'schedule:run',
       'errors',
       'diagnose',
       'ops:sheet',
@@ -253,7 +255,7 @@ const builtins = [
 const sections: string[] = [
   `# CLI
 
-Every command accepts \`--json\`, \`--pretty\` and \`--cwd <dir>\`. With \`--json\` the output is one compact JSON line (saving ~45% of context tokens for agents and pipelines; add \`--pretty\` for indented output):
+Every command accepts \`--json\`, \`--pretty\` and \`--cwd <dir>\`. With \`--json\` the output is one compact JSON line (up to about 45% shorter than indented, for agents and pipelines; add \`--pretty\` for indented output):
 
 \`\`\`json
 { "ok": true, "command": "check", "exitCode": 0, "data": {}, "diagnostics": [] }

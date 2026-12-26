@@ -61,6 +61,37 @@ test('tools return compact CLI JSON results and are logged', async () => {
   expect(readFileSync(log, 'utf8')).toContain('"tool":"fellow_context"')
 })
 
+test('a call that is refused before a command runs is logged with the reason, and without what it brought', async () => {
+  const file = join(root, '.fellow/logs/mcp.jsonl')
+  const lines = () => (existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { tool: string; args: string[]; exitCode: number; refused?: string }) : [])
+  const send = (name: string, args: Record<string, unknown>) => client.callTool({ name, arguments: args }).then((answer) => (answer as { isError?: boolean }).isError === true, () => true)
+  const planted = 'postgres://owner:pl4nted@db.example.org/app'
+  const first = lines().length
+  const { tools } = await client.listTools()
+  expect(tools).toHaveLength(24)
+  const withArguments = tools.filter((tool) => Object.keys(tool.inputSchema.properties ?? {}).length > 0)
+  for (const tool of withArguments) {
+    const before = lines().length
+    const wrong = Object.fromEntries(Object.keys(tool.inputSchema.properties!).map((name) => [name, { [planted]: planted }]))
+    expect([tool.name, await send(tool.name, wrong)]).toEqual([tool.name, true])
+    const [line, ...others] = lines().slice(before)
+    expect([others.length, line]).toEqual([0, expect.objectContaining({ tool: tool.name, args: [], exitCode: 2, refused: expect.stringContaining('Invalid arguments') })])
+  }
+  const before = lines().length
+  expect(await send('fellow_generate', { generator: 'make:module', args: ['probe'], options: { force: true, [planted]: planted } })).toBe(true)
+  expect(await send('fellow_approve', { id: planted })).toBe(true)
+  expect(await send('fellow_types', { action: 'inspect' })).toBe(true)
+  // What is long is cut, and never in the middle of a password: without the `@`, nothing would tell that it is one.
+  for (let length = 60; length < 100; length += 3) expect(await send(`${'x'.repeat(length)}.${planted}`, {})).toBe(true)
+  for (let length = 440; length < 480; length += 3) expect(await send('fellow_generate', { generator: 'make:module', args: ['probe'], options: { [`${'o'.repeat(length)}.${planted}`]: 'x' } })).toBe(true)
+  expect(lines().slice(before, before + 3)).toEqual([
+    expect.objectContaining({ tool: 'fellow_generate', exitCode: 2, refused: 'Option --force is not allowed here.' }),
+    expect.objectContaining({ tool: 'fellow_approve', exitCode: 2, refused: expect.stringContaining('not found') }),
+    expect.objectContaining({ tool: 'fellow_types', args: ['inspect'], exitCode: 2, refused: 'action=inspect needs `file`.' }),
+  ])
+  expect(JSON.stringify(lines().slice(first))).not.toContain('pl4nted')
+}, 30_000)
+
 test('generators only plan unless apply is set, and forced overwrites are refused', async () => {
   const plan = await call('fellow_generate', { generator: 'make:module', args: ['mcpprobe'] })
   expect(plan.body.data).toMatchObject({ applied: false, dryRun: true })

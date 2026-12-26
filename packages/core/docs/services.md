@@ -141,7 +141,7 @@ A mail renderer returns a `MailMessage`: `subject`, `text` and optionally `html`
 | `replyTo` | Where replies go, such as the person who triggered the message: `'Ana <ana@example.com>'` |
 | `from` | Sender of this message (`'Name <address>'` or an address) instead of the channel's `from`; the mail provider must accept it |
 | `headers` | Extra headers, such as `{ 'X-SES-CONFIGURATION-SET': 'tracking' }` |
-| `attachments` | `{ filename, content, contentType? }[]`; `content` is a string or bytes (`Uint8Array`) |
+| `attachments` | `{ filename, content, contentType?, contentId? }[]`; `content` is a string or bytes (`Uint8Array`). With `contentId: 'logo'` the image goes inside the message, where `html` has `<img src="cid:logo">` (*Preview*) |
 
 ```ts
 mail: (p, recipient) => ({

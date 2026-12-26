@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { z } from 'zod'
-import { appendResponseHeader, configureLogger, defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, signToken, transaction, type Identity } from '../src'
+import { appendResponseHeader, configureLogger, defineRoute, errors, executeRoute, getContext, listAudit, redirect, resetEnv, runAsTenant, setResponseHeader, signToken, transaction, type Identity } from '../src'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
 resetEnv()
@@ -51,6 +51,45 @@ test('a Response is sent by a route of another format and refused by a JSON rout
 
   const csv = await get({ contentType: 'text/csv', output: z.string(), handler: () => (appendResponseHeader('content-disposition', 'attachment; filename="a.csv"'), 'a;b') })
   expect([csv.headers.get('content-disposition'), await csv.text()]).toEqual(['attachment; filename="a.csv"', 'a;b'])
+})
+
+test('a route sets a header in place of the one that is there, and an error goes out without it', async () => {
+  const get = async (handler: () => unknown) => {
+    const response = await executeRoute(
+      defineRoute({ id: 'notes.files.show', method: 'GET', path: '/api/file', access: 'public', tenant: 'none', output: z.string(), contentType: 'text/html', handler: handler as () => string }).contract,
+      new Request('http://x/api/file'),
+      { identity: null },
+    )
+    return [response.status, ...['x-frame-options', 'cache-control', 'vary', 'set-cookie'].map((name) => response.headers.get(name))]
+  }
+  const headers = () => {
+    setResponseHeader('Cache-Control', 'no-store')
+    setResponseHeader('cache-control', 'public, max-age=60')
+    setResponseHeader('X-Frame-Options', 'DENY')
+    appendResponseHeader('vary', 'accept')
+    appendResponseHeader('vary', 'cookie')
+    appendResponseHeader('set-cookie', 'seen=1')
+    return '<p>'
+  }
+  expect(await get(() => '<p>')).toEqual([200, 'SAMEORIGIN', null, null, null])
+  expect(await get(headers)).toEqual([200, 'DENY', 'public, max-age=60', 'accept, cookie', 'seen=1'])
+  // A page that could not be made is not to be kept for a minute; the cookie is still of who asked.
+  const lost = () => {
+    headers()
+    throw errors.notFound('notes.file.not_found')
+  }
+  expect(await get(lost)).toEqual([404, 'SAMEORIGIN', null, 'accept, cookie', 'seen=1'])
+  // The same when the route returns it, as it does with the answer of another service.
+  const passedOn = (status: number) => () => (headers(), new Response('upstream', { status }))
+  expect(await get(passedOn(502))).toEqual([502, 'SAMEORIGIN', null, 'accept, cookie', 'seen=1'])
+  expect(await get(passedOn(206))).toEqual([206, 'DENY', 'public, max-age=60', 'accept, cookie', 'seen=1'])
+  configureLogger({ write: () => {} })
+  try {
+    expect((await get(() => (setResponseHeader('Set-Cookie', 'a=1'), '<p>')))[0]).toBe(500)
+  } finally {
+    configureLogger()
+  }
+  setResponseHeader('x-anything', 'outside a request nothing happens')
 })
 
 const call = (body: unknown, options: { identity?: Identity | null; headers?: Record<string, string>; url?: string } = {}) =>

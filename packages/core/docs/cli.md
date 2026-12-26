@@ -1,6 +1,6 @@
 # CLI
 
-Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the output is one compact JSON line (saving ~45% of context tokens for agents and pipelines; add `--pretty` for indented output):
+Every command accepts `--json`, `--pretty` and `--cwd <dir>`. With `--json` the output is one compact JSON line (up to about 45% shorter than indented, for agents and pipelines; add `--pretty` for indented output):
 
 ```json
 { "ok": true, "command": "check", "exitCode": 0, "data": {}, "diagnostics": [] }
@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 121 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 123 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -386,11 +386,12 @@ fellow simulate (--file <path> [--content-file <src>] | --patch <json-file>) [--
 Start a task: record a baseline and write a plan skeleton with the context relevant to the request; with --test and --module/--file, a complete plan for a small change.
 
 ```bash
-fellow task:new "<request>" [--module <id> --file <path> --test "<test name>" ...]
+fellow task:new "<request>" [--module <id> --new-module <id> --file <path> --test "<test name>" ...]
 ```
 
-- `--test <value>` _(repeatable)_ — Small change: a test that will prove it ("suite > name", part of it, a *.test.ts file, or a test directory). Repeat for more. Needs --module or --file.
+- `--test <value>` _(repeatable)_ — Small change: a test that will prove it ("suite > name", part of it, a *.test.ts file, or a test directory). Repeat for more. Needs --module, --new-module or --file.
 - `--module <value>` _(repeatable)_ — Small change: a module the change stays in. Repeat for more. Needs --test.
+- `--new-module <value>` _(repeatable)_ — Small change: a module the change creates. Repeat for more. Needs --test.
 - `--file <value>` _(repeatable)_ — Small change: a file or directory prefix outside modules included in scope (e.g. package.json, bun.lock, .agents/skills/). Repeat for more. Needs --test.
 
 ### `fellow task:check`
@@ -735,13 +736,14 @@ fellow module:disable <id>
 
 ### `fellow module:activate`
 
-Activate a module for a tenant (no rebuild). Dependencies must be active and entitlements granted.
+Activate a module for a tenant, or for every one (no rebuild). Dependencies must be active and entitlements granted.
 
 ```bash
-fellow module:activate <id> --tenant <tenant>
+fellow module:activate <id> --tenant <tenant> | --all-tenants
 ```
 
 - `--tenant <value>` — Tenant slug or id.
+- `--all-tenants` — Every tenant of the registry: a module that arrived with a new release. The ones that have it, or have it suspended, stay as they are; one that it was deactivated for gets it again.
 
 ### `fellow module:deactivate`
 
@@ -887,6 +889,17 @@ fellow queue:list [--status dead] [--name records.document.index] [--limit 50]
 - `--name <value>` — Job name.
 - `--limit <value>` — Maximum rows. Default: 50.
 
+### `fellow queue:dispatch`
+
+Queue a job now, with the payload its schema accepts.
+
+```bash
+fellow queue:dispatch <job> [--payload '{"documentId":"..."}'] [--tenant <tenant>]
+```
+
+- `--payload <value>` — Payload as JSON. Default: {}.
+- `--tenant <value>` — Tenant slug or id the job works for. Without it, the job has no tenant.
+
 ### `fellow queue:retry`
 
 Put a dead or cancelled job back in the queue, or every dead job with --dead.
@@ -952,6 +965,16 @@ List cron schedules declared by the modules with their next run (UTC).
 ```bash
 fellow schedule:list
 ```
+
+### `fellow schedule:run`
+
+Queue the job of a schedule now, as its hour does: for each active tenant that has the module, or once without a tenant.
+
+```bash
+fellow schedule:run <name> [--tenant <tenant>]
+```
+
+- `--tenant <value>` — Only this tenant (slug or id).
 
 ### `fellow errors`
 

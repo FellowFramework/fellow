@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
 import { buildIntelligence, isPage, loadProject, type Intelligence, type Project, type SystemReport } from '@fellowframework/core/project'
 import type { ProjectReading } from '../commands'
+import { assertIdentifier } from '../names'
 import { UsageError } from '../runtime'
 import { accessRequired, accessState } from './access'
 import type { Allowed } from './allow'
@@ -123,6 +124,8 @@ export interface QuickPlan {
   tests: string[]
   /** Modules the change stays in; each must exist. */
   modules: string[]
+  /** Modules the change creates. */
+  newModules?: string[]
   /** Files or directory prefixes outside modules included in the planned scope (e.g. `package.json`, `bun.lock`, `.agents/skills/`). */
   files?: string[]
 }
@@ -136,7 +139,12 @@ export async function createTask(root: string, request: string, quick?: QuickPla
   if (quick) {
     const known = new Set(intel.modules.map((module) => module.id))
     const unknown = quick.modules.filter((module) => !known.has(module))
-    if (unknown.length > 0) throw new TaskInputError(`Unknown module(s): ${unknown.join(', ')}. Modules: ${[...known].join(', ') || '(none)'}.`)
+    if (unknown.length > 0) {
+      throw new TaskInputError(`Unknown module(s): ${unknown.join(', ')}. Modules: ${[...known].join(', ') || '(none)'}. When this change creates it, say so: ${unknown.map((module) => `--new-module ${module}`).join(' ')}.`)
+    }
+    const there = (quick.newModules ?? []).filter((module) => known.has(module))
+    if (there.length > 0) throw new TaskInputError(`${there.join(', ')}: this module is there already. Pass it with --module.`)
+    for (const module of quick.newModules ?? []) assertIdentifier(module, 'Module')
     const files = quick.tests.filter((test) => isNonTestFile(root, test))
     if (files.length > 0) throw new TaskInputError(`${files.join(', ')}: not a test file \`fellow test\` runs. ${NON_TEST_FILE_HINT}`)
   }
@@ -158,7 +166,10 @@ export async function createTask(root: string, request: string, quick?: QuickPla
     requirements: [{ id: 'R1', text: quick ? request : '' }],
     ambiguities: [],
     scope: {
-      items: quick ? quick.modules.map((module) => ({ kind: 'module' as const, id: module, change: 'modify' as const })) : [],
+      items: [
+        ...(quick?.modules ?? []).map((module) => ({ kind: 'module' as const, id: module, change: 'modify' as const })),
+        ...(quick?.newModules ?? []).map((module) => ({ kind: 'module' as const, id: module, change: 'add' as const })),
+      ],
       files: quick?.files ?? [],
     },
     steps: [],

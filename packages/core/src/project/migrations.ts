@@ -4,7 +4,7 @@ import { getPool, withDatabase } from '../db'
 import { recordInstalled } from '../lifecycle'
 import { log } from '../logger'
 import { retentionOptionsFromEnv } from '../retention'
-import { analyzeMigration, isSameMigration, migrationChecksum, statementsChecksum } from './sql-analysis'
+import { analyzeMigration, hasNoStatement, isSameMigration, migrationChecksum, statementsChecksum } from './sql-analysis'
 import { FellowError } from '../errors'
 import { sortModules, type DiscoveredMigration, type Project } from './discovery'
 
@@ -12,7 +12,8 @@ export interface MigrationState {
   module: string
   name: string
   file: string
-  status: 'applied' | 'pending' | 'changed'
+  /** `empty`: it has only comments. There is nothing to run, and it is not recorded, or nobody could write it afterwards. */
+  status: 'applied' | 'pending' | 'changed' | 'empty'
   destructive: boolean
 }
 
@@ -87,7 +88,7 @@ export async function migrationStatus(project: Project, options: { readOnly?: bo
       module: migration.module,
       name: migration.name,
       file: migration.file,
-      status: ran === undefined ? 'pending' : isSameMigration(migration.sql, ran) ? 'applied' : 'changed',
+      status: ran ? (isSameMigration(migration.sql, ran) ? 'applied' : 'changed') : hasNoStatement(migration.sql) ? 'empty' : 'pending',
       destructive: migration.analysis.destructive.length > 0,
     }
   })
@@ -108,6 +109,8 @@ export interface MigrateResult {
   modules: ModuleChange[]
   /** Tables vacuumed after the migrations (`-- fellow:vacuum <table>`). */
   vacuumed: string[]
+  /** Files with only comments, left for when they have a statement. */
+  empty: string[]
 }
 
 /**
@@ -340,7 +343,8 @@ async function apply(project: Project, options: MigrateOptions, application: str
       { status: 409, details: { files: destructive.map((state) => state.file) } },
     )
   }
-  if (options.dryRun) return { applied: [], planned: pending, modules, vacuumed: [] }
+  const empty = states.filter((state) => state.status === 'empty').map((state) => state.file)
+  if (options.dryRun) return { applied: [], planned: pending, modules, vacuumed: [], empty }
   await recordStatements(project)
 
   const byKey = new Map(orderedMigrations(project).map((migration) => [`${migration.module}/${migration.name}`, migration]))
@@ -373,7 +377,7 @@ async function apply(project: Project, options: MigrateOptions, application: str
   }
   if (application && applied.length > 0) await alone((tx) => keepOwn(tx, application))
   for (const change of modules) if (change.action !== 'unchanged') await recordInstalled(change.module, change.to)
-  return { applied, planned: [], modules, vacuumed: await vacuum(applied.flatMap((state) => byKey.get(`${state.module}/${state.name}`)!.analysis.vacuumTables)) }
+  return { applied, planned: [], modules, vacuumed: await vacuum(applied.flatMap((state) => byKey.get(`${state.module}/${state.name}`)!.analysis.vacuumTables)), empty }
 }
 
 /**

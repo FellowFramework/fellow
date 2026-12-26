@@ -95,13 +95,15 @@ fellow task:new "Upgrade Fellow" --file package.json --file bun.lock --file .fel
 fellow task:evidence 0007-archived-documents-cannot-be-edited
 ```
 
+When the change makes a module, `--new-module <id>` says so (*Preview*): the plan has it as a module to add, and its files are in the scope.
+
 The plan is written complete and `task:check` passes at once: the request is requirement R1 and criterion A1, the
-tests (`--test`, repeatable) verify A1, and `--module` / `--file` (both repeatable; `--file` also accepts directory
-prefixes such as `.agents/skills/`) define the scope. `--test` requires at least one `--module` or `--file`; an unknown
+tests (`--test`, repeatable) verify A1, and `--module`, `--new-module` and `--file` (all repeatable; `--file` also accepts directory
+prefixes such as `.agents/skills/`) define the scope. `--test` requires at least one of the three; an unknown
 module, a non-test file, or a directory with no tests is refused before anything is written. Nothing is left out of the
 evidence: the same diff, contracts, migrations, architecture, types, tests and approvals as for a full plan, and the
 task is `complete` only when those tests pass. Changes outside the named modules/files are reported as out of scope, as
-always. Over MCP, `fellow_task_new` takes `tests`, `modules` and `files`. Use a full plan when the request is ambiguous,
+always. Over MCP, `fellow_task_new` takes `tests`, `modules`, `newModules` and `files`. Use a full plan when the request is ambiguous,
 touches several modules' contracts, or needs approvals
 ([ADR 0033](adr/0033-small-changes-get-a-complete-plan-from-task-new.md)).
 
@@ -256,14 +258,15 @@ exposed. Every tool runs the CLI in its own process group:
   `preview` and a `hint` on how to narrow the call;
 - when the CLI fails before writing its result, the end of its output comes back with credentials in URLs masked.
 
-Every result is the CLI's compact JSON object twice: as minified text (saving ~45% of context tokens, matching `--json` in the CLI and `createMcpEndpoint` / WebMCP in `@fellowframework/ask`), and as
+Every result is the CLI's compact JSON object twice: as minified text (about 45% shorter than the indented one for a map or a schema, less for short answers; the same as `--json` in the CLI and `createMcpEndpoint` / WebMCP in `@fellowframework/ask`), and as
 `structuredContent` for clients that read structured results. Each tool declares it in `outputSchema`: always `ok`,
 `command` and `exitCode`, then what the command returns (`data`, `diagnostics`, or `truncated` and `preview`). The
 server uses the official MCP TypeScript SDK v2; Fellow's tests drive it with clients of both SDK 1.x and 2.x
 (protocol 2025-11-25).
 
-Every call is logged to `.fellow/logs/mcp.jsonl`; every CLI command to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1`
-disables it).
+Every call is logged to `.fellow/logs/mcp.jsonl`, also the ones refused before a command runs (`refused` says why: an
+argument that is not the one of the tool, an option that agents may not use, a tool that does not exist); every CLI command
+to `.fellow/logs/cli.jsonl` (`FELLOW_NO_LOG=1` disables it).
 
 **Before a project exists: `https://fellow.run/mcp`**, a public, read-only server over Streamable HTTP, with no
 sign-in, built with `createMcpEndpoint` from `@fellowframework/ask/mcp` (an application can serve its own the same

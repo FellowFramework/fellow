@@ -494,12 +494,13 @@ export const projectCommands: Command[] = [
               const states = await migrationStatus(project, { readOnly: true })
               const pending = states.filter((state) => state.status === 'pending').length
               const changed = states.filter((state) => state.status === 'changed')
+              const empty = states.filter((state) => state.status === 'empty').length
               checks.push(
                 changed.length > 0
                   ? { name: 'migrations', status: 'fail', message: `Applied migrations were modified: ${changed.map((state) => state.file).join(', ')}`, suggestion: 'Restore the original files and add a new migration instead.' }
                   : pending > 0
                     ? { name: 'migrations', status: 'warn', message: `${pending} pending migration(s).`, suggestion: 'Run `fellow migrate`.' }
-                    : { name: 'migrations', status: 'ok', message: `${states.length} migration(s) applied.` },
+                    : { name: 'migrations', status: 'ok', message: `${states.length - empty} migration(s) applied${empty > 0 ? `, and ${empty} with only comments` : ''}.` },
               )
             } catch (cause) {
               checks.push({ name: 'migrations', status: 'fail', message: (cause as Error).message, environment: true })
@@ -608,7 +609,7 @@ export const projectCommands: Command[] = [
       if (hasErrors(project.diagnostics)) return { exitCode: EXIT.FAILED, diagnostics: project.diagnostics, text: renderDiagnostics(project.diagnostics) }
       // The same release step serves every application: one that keeps nothing in a database has nothing to do here.
       if (!process.env.DATABASE_URL && !process.env.FELLOW_MIGRATE_DATABASE_URL && detectStackFromRoot(context.root, project).blueprint.answers.database === 'none') {
-        return { data: { applied: [], planned: [], modules: [], vacuumed: [], waiting: null }, text: 'Nothing to migrate: this application has no database.' }
+        return { data: { applied: [], planned: [], modules: [], vacuumed: [], empty: [], waiting: null }, text: 'Nothing to migrate: this application has no database.' }
       }
       try {
         if (context.flags['allow-destructive'] && !context.flags['dry-run']) {
@@ -632,6 +633,7 @@ export const projectCommands: Command[] = [
           diagnostics: waiting.diagnostics,
           text: [
             list.length === 0 ? 'Nothing to migrate.' : `${context.flags['dry-run'] ? 'Would apply' : 'Applied'}:\n${list.map((state) => `  ${state.file}${state.destructive ? paint.red(' (destructive)') : ''}`).join('\n')}`,
+            ...result.empty.map((file) => paint.yellow(`Not applied, it has no statement yet: ${file}`)),
             ...result.modules.filter((change) => change.action !== 'unchanged').map((change) => `  module ${change.module}: ${change.from ?? 'new'} → ${change.to} (${change.action})`),
             ...('notVerified' in waiting ? [paint.dim(`Not verified: the waiting jobs and workflows, because ${waiting.notVerified}.`)] : waiting.diagnostics.length > 0 ? [`\n${renderDiagnostics(waiting.diagnostics)}`] : []),
           ].join('\n'),

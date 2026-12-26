@@ -268,10 +268,11 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'task:new',
       summary: 'Start a task: record a baseline and write a plan skeleton with the context relevant to the request; with --test and --module/--file, a complete plan for a small change.',
-      usage: 'fellow task:new "<request>" [--module <id> --file <path> --test "<test name>" ...]',
+      usage: 'fellow task:new "<request>" [--module <id> --new-module <id> --file <path> --test "<test name>" ...]',
       options: [
-        { name: 'test', type: 'string', multiple: true, description: 'Small change: a test that will prove it ("suite > name", part of it, a *.test.ts file, or a test directory). Repeat for more. Needs --module or --file.' },
+        { name: 'test', type: 'string', multiple: true, description: 'Small change: a test that will prove it ("suite > name", part of it, a *.test.ts file, or a test directory). Repeat for more. Needs --module, --new-module or --file.' },
         { name: 'module', type: 'string', multiple: true, description: 'Small change: a module the change stays in. Repeat for more. Needs --test.' },
+        { name: 'new-module', type: 'string', multiple: true, description: 'Small change: a module the change creates. Repeat for more. Needs --test.' },
         { name: 'file', type: 'string', multiple: true, description: 'Small change: a file or directory prefix outside modules included in scope (e.g. package.json, bun.lock, .agents/skills/). Repeat for more. Needs --test.' },
       ],
       mutates: true,
@@ -279,15 +280,15 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         const request = context.args.join(' ').trim()
         if (!request) throw new UsageError('Describe the request: fellow task:new "<request>".')
         const tests = (context.lists?.test ?? []).map((test) => test.trim()).filter(Boolean)
-        const modules = (context.lists?.module ?? []).flatMap((module) => module.split(',')).map((module) => module.trim()).filter(Boolean)
-        const files = (context.lists?.file ?? []).flatMap((file) => file.split(',')).map((file) => file.trim()).filter(Boolean)
-        const hasScope = modules.length > 0 || files.length > 0
+        const listed = (name: string) => (context.lists?.[name] ?? []).flatMap((value) => value.split(',')).map((value) => value.trim()).filter(Boolean)
+        const [modules, newModules, files] = [listed('module'), listed('new-module'), listed('file')]
+        const hasScope = modules.length + newModules.length + files.length > 0
         if ((tests.length > 0) !== hasScope) {
-          throw new UsageError('A small-change plan needs both --test (what proves it) and --module or --file (where it stays): pass both, or neither for a full plan.')
+          throw new UsageError('A small-change plan needs both --test (what proves it) and --module, --new-module or --file (where it stays): pass both, or neither for a full plan.')
         }
         let task: Awaited<ReturnType<typeof createTask>>
         try {
-          task = await createTask(context.root, request, tests.length > 0 ? { tests, modules, files } : undefined)
+          task = await createTask(context.root, request, tests.length > 0 ? { tests, modules, newModules, files } : undefined)
         } catch (cause) {
           if (cause instanceof TaskInputError) throw new UsageError(cause.message)
           throw cause

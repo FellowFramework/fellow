@@ -210,6 +210,11 @@ async function prepareEnvironment(project: Project, testEnv: Record<string, stri
   }
 }
 
+/** What a test says when the application asks for a variable that nobody set (`requireEnv`). */
+const UNSET = /^Environment variable (\w+) is required\./
+/** What Bun writes in the place of the name of a test: a `beforeAll` or an `afterAll`, and a file that does not load. */
+const OUTSIDE_A_TEST = /^\((?:unnamed|unhandled error)\)$/
+
 const EXHAUSTED_ADVICE = 'PostgreSQL ran out of connections during the run, so this result says nothing about the code. Close other clients, lower FELLOW_DB_POOL_MAX or raise max_connections, then rerun.'
 
 export interface RunTestsOptions {
@@ -259,8 +264,11 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   const exhausted = run.exitCode !== 0 && (failedCases.some((test) => EXHAUSTED.test(test.message ?? '')) || EXHAUSTED.test(run.stderr))
   const isInfrastructure = (test: TestCase) => exhausted || INFRASTRUCTURE.test(test.message ?? '')
   const infrastructure = exhausted || (failedCases.length > 0 && failedCases.every(isInfrastructure))
+  // A file that could not start for want of a variable. What fails in it outside a test, such as closing what never opened, comes from that; a test does not.
+  const unset = new Map(failedCases.flatMap((test) => (UNSET.test(test.message ?? '') ? [[test.file, UNSET.exec(test.message!)![1]!] as const] : [])))
+  const unready = unset.size > 0 && failedCases.every((test) => UNSET.test(test.message ?? '') || (unset.has(test.file) && OUTSIDE_A_TEST.test(test.name)))
   const summary: TestSummary = {
-    category: run.exitCode === 0 ? 'pass' : infrastructure ? 'infrastructure' : 'code',
+    category: run.exitCode === 0 ? 'pass' : unready ? 'environment' : infrastructure ? 'infrastructure' : 'code',
     tests: cases.length,
     failures: failedCases.length,
     skipped: cases.filter((test) => test.status === 'skip').length,
@@ -273,6 +281,8 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
   const diagnostics: Diagnostic[] =
     run.exitCode === 0
       ? []
+      : unready
+        ? [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `${new Set(unset.values()).size > 1 ? 'Variables are' : 'A variable is'} not set: ${[...new Set(unset.values())].sort().join(', ')}. Without it, these tests cannot start: ${[...unset.keys()].join(', ')}.`, suggestion: 'Set it in `.env`, or in `.env.test`. `fellow doctor` says what else is missing. This is not a code failure.' }]
       : failedCases.length > 0
         ? [...brokenContracts(project, broken), ...failedCases.filter((test) => broken.length === 0 || !BROKEN_CONTRACT.test(test.message ?? '')).map((test) => ({
             id: isInfrastructure(test) ? 'FW-ENV-005' : 'FW-TEST-002',

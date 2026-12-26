@@ -3,6 +3,42 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.15 (2026-12-26)
+
+What applications in production had solved by hand, and what went wrong in them without a word
+([ADR 0062](packages/core/docs/adr/0062-what-applications-did-by-hand.md)). Everything new here is *Preview*.
+
+### Added
+
+- **`fellow check` compiles the Vue components** (FW-PAGE-005, warning), with the compiler of the build: a tag left open, a `v-else` on its own, a prop declared twice. It says the line. Before, some of these passed the check and stopped the build.
+- **`defineProps<Props>()` takes a type of another file:** of the application, of a module or of a package (`InertiaLinkProps`). `fellow dev` follows the file of the type.
+- **`lock(key)`:** one transaction of the tenant at a time, for the next number of a series or the last seat of a room. It ends with the transaction. Outside one, it is refused.
+- **`fellow queue:dispatch <job>`** queues a job from the terminal, with the payload its schema accepts. **`fellow schedule:run <name>`** runs a schedule now, for each tenant that has the module, never twice in the same minute. The function is
+  `runSchedule()`.
+- **`fellow module:activate <id> --all-tenants`,** for a module that everybody gets. Where a person suspended it, it stays suspended.
+- **`fellow task:new … --new-module <id>`,** for a small change that makes a module.
+- **`setResponseHeader(name, value)`:** the `cache-control` or the `content-security-policy` of one route, in the place of the one that Fellow sends. If the route fails, or answers with a failure, that goes out without it.
+- **`contentId` in the attachment of a mail** puts the image inside the message. **`body` in `openaiCompatibleProvider()`** sends the other fields a provider takes, such as `max_completion_tokens` and `response_format`.
+- **FW-ARCH-005** (warning): two files of a folder that only upper and lower case tell apart, such as `score.ts` and `Score.tsx`. An import of one may load the other, or find none.
+- **FW-MIG-007** (warning): a migration with only comments.
+
+### Changed
+
+- **The log of the MCP server has also the calls it refused,** with the reason: a wrong argument, an option that is not allowed, a tool that does not exist. Secrets are hidden, as in the other logs.
+- **`fellow check --tests` and `fellow test` end with 3, and not with 1, when the tests could not start because a variable is not set.** They say which one (FW-ENV-002). It happened in a new API whose database was not there yet.
+- **`fellow migrate` leaves out a migration with only comments, and says so.** It recorded it as applied, and nobody could write it afterwards. One that an earlier version recorded stays as it was: delete it, and write another.
+
+### Fixed
+
+- **A Vue component with an ordinary `<script>`** (Options API or `defineComponent`) **came out empty in the build and on the server.** It appeared in `fellow dev`, so nobody saw it before the application was published. It was so in every version.
+- **Some errors in the template of a component without `<script setup>` were ignored,** such as a `v-else` on its own or a `v-for` without a name. Now they stop the build, as they did in the others.
+- **The build says in which line of the file a template or a style is wrong.** Of a component without `<script setup>` it said only the file, and in a style it counted from the `<style>`.
+- **`ssr: true` on a page, with no `ssr` in `app.ts`, ended the build with an internal error.**
+- **`fellow dev` kept drawing on the server with the props of before** when only the file of their types changed.
+- **`fellow dev` in a project reached through a link** did not find its modules at the start.
+- **The logs did not hide the password of an address without a user** (`redis://:secret@host`) **or of a scheme that is not a database** (`https://bot:secret@host`, `https://token@host`). `redact()` hides them, and so do the audit and the log of the MCP server. A long text made on purpose no
+  longer keeps the server busy while it is read.
+
 ## 1.0.0-beta.14 (2026-12-26)
 
 What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/docs/adr/0060-what-an-agent-leaves-is-checked.md)), and an API begins with keys and

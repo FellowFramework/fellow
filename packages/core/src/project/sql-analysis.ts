@@ -24,6 +24,19 @@ export const migrationChecksum = (sql: string): string => digest(sql)
 /** What identifies what it does. A comment that answers a warning can come later: it changes nothing in the database. */
 export const statementsChecksum = (sql: string): string => digest(statementsOf(sql))
 
+/** What was recorded of a file that had only comments when it ran, up to 1.0.0-beta.14. */
+export const NOTHING_RAN = statementsChecksum('')
+
+/** A file with only comments, and none that asks for a vacuum: somebody will still write it. A comment that nobody closed is for PostgreSQL to refuse. */
+export function hasNoStatement(sql: string): boolean {
+  for (let at = 0; at < sql.length; ) {
+    const piece = pieceAt(sql, at)
+    if (piece ? piece.kind !== 'comment' || piece.unclosed : !/[;\s]/.test(sql[at]!)) return false
+    at = piece?.end ?? at + 1
+  }
+  return analyzeMigration(sql).vacuumTables.length === 0
+}
+
 /**
  * Whether the file is the one that ran. Before 1.0.0-beta.8 only the digest of the whole text was kept (`statements` is
  * null): then the text is looked for without the comments that answer a warning, in each way of taking them out.
@@ -108,7 +121,7 @@ function statementsOf(sql: string): string {
 
 function stripComments(source: string): string {
   // Keeps line count intact so reported lines stay accurate.
-  return source.replace(/--[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ''))
+  return source.replace(/--[^\r\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ''))
 }
 
 const blank = (text: string) => text.replace(/[^\n]/g, ' ')

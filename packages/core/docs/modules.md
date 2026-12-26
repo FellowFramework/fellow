@@ -43,10 +43,13 @@ Routes, pages, entities, migrations, events, listeners, policies and tests are d
 | Installed | `fellow_modules` (version) | `fellow migrate` runs its migrations and records the version |
 | Updating / upgraded | | `fellow migrate` (policy `auto`) or `fellow module:upgrade <id>` (policy `manual`); downgrades are refused |
 | Contracted | `fellow_entitlements` | `fellow entitlement:grant <key> --tenant t [--expires]` |
-| Active per tenant | `fellow_tenant_modules` | `fellow module:activate <id> --tenant t` (no rebuild) |
+| Active per tenant | `fellow_tenant_modules` | `fellow module:activate <id> --tenant t` (no rebuild), or `--all-tenants` (*Preview*) |
 | Suspended per tenant | | `fellow module:suspend <id> --tenant t` (403 `module.suspended`) |
 | Disabled | | `fellow module:disable <id>` (all tenants) |
 | Uninstalled | | `fellow module:uninstall <id>`: no tenant may use it; needs a human approval; tables are never dropped |
+
+`module:activate <id> --all-tenants` is for a new module that everybody gets. It activates it for every tenant of the registry that does not have it, also a suspended one, and ends with 1 when some could not have it, saying which and why.
+Where a person suspended the module, it stays suspended. Where it was deactivated it comes back, because nothing is kept of that. To take a module from one tenant for good, suspend it in place of deactivating it.
 
 With `approvals: ['entitlement.change']` in `app.ts` (*Preview*), the commands that change what a tenant has ask a person first: `module:activate`,
 `module:deactivate`, `module:suspend`, `module:enable`, `module:disable`, `entitlement:grant` and `entitlement:revoke`. They ask in the

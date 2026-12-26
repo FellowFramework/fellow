@@ -20,7 +20,13 @@ import {
   runAsTenant,
   runDueSchedules,
   dispatchDailyRetention,
+  dispatch,
+  findTenant,
+  getApp,
+  getJob,
+  isModuleActive,
   runJobs,
+  runSchedule,
   signalWorkflow,
   sql,
   startWorker,
@@ -33,7 +39,8 @@ import { bootProject, buildIntelligence, loadProject, watchOperations, workedOnc
 import { search } from './agent/rank'
 import { buildItems } from './agent/search'
 import { SHEET_LANGUAGES, operationsSheet, renderSheet, type SheetLanguage } from './operations-sheet'
-import { EXIT, UsageError, applicationName, paint, requireArg, type Command, type CommandResult } from './runtime'
+import { nearestName } from './names'
+import { EXIT, UsageError, applicationName, paint, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 async function withDb(fn: () => Promise<CommandResult>): Promise<CommandResult> {
   try {
@@ -42,6 +49,32 @@ async function withDb(fn: () => Promise<CommandResult>): Promise<CommandResult> 
     await closeDb()
   }
 }
+
+const tenantFlag = (description: string) => ({ name: 'tenant', type: 'string' as const, description })
+
+async function tenantOption(context: CommandContext) {
+  if (context.flags.tenant === undefined) return null
+  const tenant = await findTenant(String(context.flags.tenant))
+  if (!tenant) throw new UsageError(`Tenant "${context.flags.tenant}" not found. Run \`fellow tenant:list\`.`)
+  return tenant
+}
+
+/** The error of a name that is not there, with the one that was probably meant. */
+const unknownName = (what: string, name: string, known: string[], list: string) => {
+  const near = nearestName(name, known)
+  return new UsageError(`No ${what} named "${name}".${near ? ` Did you mean \`${near}\`?` : ''} ${known.length > 0 ? `This application has: ${known.join(', ')}.` : `This application has none (${list}).`}`)
+}
+
+const jsonFlag = (context: CommandContext, name: string): unknown => {
+  if (context.flags[name] === undefined) return undefined
+  try {
+    return JSON.parse(String(context.flags[name]))
+  } catch {
+    throw new UsageError(`--${name} must be valid JSON.`)
+  }
+}
+
+const whoRuns = (queue = 'default') => `\`fellow work${queue === 'default' ? '' : ` --queue ${queue}`}\` runs what is queued; with \`--once\`, now and then it ends.`
 
 const JOB_STATUSES = ['pending', 'running', 'completed', 'dead', 'cancelled'] as const
 const WORKFLOW_STATUSES = ['running', 'sleeping', 'waiting', 'completed', 'failed', 'cancelled'] as const
@@ -289,6 +322,33 @@ export const opsCommands: Command[] = [
       }),
   },
   {
+    name: 'queue:dispatch',
+    summary: 'Queue a job now, with the payload its schema accepts.',
+    usage: `fellow queue:dispatch <job> [--payload '{"documentId":"..."}'] [--tenant <tenant>]`,
+    options: [
+      { name: 'payload', type: 'string', description: 'Payload as JSON. Default: {}.' },
+      tenantFlag('Tenant slug or id the job works for. Without it, the job has no tenant.'),
+    ],
+    mutates: true,
+    run: (context) =>
+      withDb(async () => {
+        const name = requireArg(context, 0, 'job')
+        const payload = jsonFlag(context, 'payload') ?? {}
+        const { modules } = await bootProject(context.root)
+        const job = getJob(name)
+        if (!job) throw unknownName('job', name, modules.flatMap(({ jobs }) => jobs.map((entry) => entry.name)).sort(), '`fellow make:job` writes one')
+        const parsed = job.payload.safeParse(payload)
+        if (!parsed.success) throw new UsageError(`The payload is not the one of ${name}: ${parsed.error.issues.map((issue) => `${issue.path.join('.') || '(payload)'}: ${issue.message}`).join('; ')}`)
+        const tenant = await tenantOption(context)
+        // The worker would refuse it, attempt after attempt.
+        if (tenant && job.module && getApp().moduleActivation && !(await isModuleActive(job.module, tenant.id))) {
+          throw new UsageError(`Module "${job.module}" is not active for ${tenant.slug}: \`fellow module:activate ${job.module} --tenant ${tenant.slug}\`.`)
+        }
+        const { id } = await dispatch(job, payload, { envelope: { tenantId: tenant?.id ?? null, subject: null, roles: [], requestId: crypto.randomUUID() } })
+        return { data: { id, job: name, queue: job.queue ?? 'default', tenant: tenant?.slug ?? null }, text: `Job ${id} queued: ${name}${tenant ? ` for ${tenant.slug}` : ', without a tenant'}. ${whoRuns(job.queue)}` }
+      }),
+  },
+  {
     name: 'queue:retry',
     summary: 'Put a dead or cancelled job back in the queue, or every dead job with --dead.',
     usage: 'fellow queue:retry <id> | --dead [--name <job>]',
@@ -383,15 +443,7 @@ export const opsCommands: Command[] = [
       withDb(async () => {
         const id = requireArg(context, 0, 'id')
         const name = requireArg(context, 1, 'signal')
-        let payload: unknown = null
-        if (context.flags.data) {
-          try {
-            payload = JSON.parse(String(context.flags.data))
-          } catch {
-            throw new UsageError('--data must be valid JSON.')
-          }
-        }
-        const result = await signalWorkflow(id, name, payload)
+        const result = await signalWorkflow(id, name, jsonFlag(context, 'data') ?? null)
         return { data: { id, signal: name, ...result }, text: result.delivered ? `Signal "${name}" delivered.` : `Signal "${name}" was already delivered.` }
       }),
   },
@@ -416,6 +468,36 @@ export const opsCommands: Command[] = [
         await bootProject(context.root)
         const schedules = listSchedules()
         return { data: { schedules }, text: schedules.map((s) => `${paint.bold(s.name.padEnd(36))} ${s.cron.padEnd(16)} → ${s.job} ${paint.dim(`next ${s.next.toISOString()} · tenants: ${s.tenants}`)}`).join('\n') || 'No schedules.' }
+      }),
+  },
+  {
+    name: 'schedule:run',
+    summary: 'Queue the job of a schedule now, as its hour does: for each active tenant that has the module, or once without a tenant.',
+    usage: 'fellow schedule:run <name> [--tenant <tenant>]',
+    options: [tenantFlag('Only this tenant (slug or id).')],
+    mutates: true,
+    run: (context) =>
+      withDb(async () => {
+        const name = requireArg(context, 0, 'name')
+        if (name === 'fellow.retention') throw new UsageError('The daily retention has a command of its own: `fellow retention:run`.')
+        await bootProject(context.root)
+        const known = listSchedules().filter((schedule) => schedule.name !== 'fellow.retention')
+        const schedule = known.find((entry) => entry.name === name)
+        if (!schedule) throw unknownName('schedule', name, known.map((entry) => entry.name).sort(), '`fellow make:schedule` writes one')
+        const tenant = await tenantOption(context)
+        if (tenant && schedule.tenants === 'none') throw new UsageError(`Schedule "${name}" runs once, without a tenant.`)
+        if (tenant && tenant.status !== 'active') throw new UsageError(`Tenant "${tenant.slug}" is ${tenant.status}: its schedules do not run.`)
+        const run = await runSchedule(name, { tenantId: tenant?.id })
+        const jobs = getJob(schedule.job)
+        const details = [
+          ...(run.already > 0 ? [`${run.already} already queued in this minute`] : []),
+          ...(run.inactive > 0 ? [`${run.inactive} tenant(s) without the module`] : []),
+          ...(run.queued + run.already + run.inactive === 0 ? ['there is no active tenant'] : []),
+        ]
+        return {
+          data: { schedule: name, job: schedule.job, queue: jobs?.queue ?? 'default', ...run },
+          text: `${run.queued} job(s) queued: ${schedule.job}${details.length > 0 ? ` (${details.join('; ')})` : ''}. ${whoRuns(jobs?.queue)}`,
+        }
       }),
   },
   {

@@ -283,6 +283,20 @@ describe('notifications', () => {
       expect(raw).toContain('filename=convite.ics')
       expect(raw).toMatch(/^To: bia@x\.test$/m)
 
+      // An image with a contentId goes inside the page of the message, and not beside it.
+      expect(raw).not.toContain('multipart/related')
+      const illustrated = (contentId: string) =>
+        defineNotification({
+          name: 'rooms.room.illustrated',
+          payload: z.object({}),
+          channels: { mail: () => ({ subject: 'Logo', text: 'Logo', html: '<img src="cid:logo">', attachments: [{ filename: 'logo.png', content: new Uint8Array([137, 80, 78, 71]), contentId }] }) },
+        })
+      await notify({ subject: 'bia', email: 'bia@x.test' }, illustrated('logo'), {})
+      expect(messages.pop()).toMatch(/multipart\/related[\s\S]*cid:logo[\s\S]*Content-I[Dd]: <logo>\s[\s\S]*/)
+      const [broken] = await notify({ subject: 'bia', email: 'bia@x.test' }, illustrated('logo>\r\nX-Other: 1'), {})
+      expect(broken).toMatchObject({ ok: false, error: expect.stringContaining('needs a contentId without spaces') })
+      expect(messages).toHaveLength(1)
+
       // A recipient with a name gets `Name <address>`; a stored name is folded onto one line and quoted when needed,
       // and the message is still delivered to the address alone.
       await notify({ subject: 'bia', email: 'bia@x.test', name: 'Silva,\r\n  Bia' }, invite, { room: 'Pauta', host: 'Ana', replyTo: 'ana@x.test' })

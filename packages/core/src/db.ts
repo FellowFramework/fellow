@@ -187,6 +187,18 @@ export async function transaction<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * One at a time: whoever calls it with the same key, in the same tenant, waits here until this transaction ends, by commit or
+ * by rollback, and then reads what it wrote. For what a row cannot protect, because it does not exist yet: the next number
+ * of a series, a check over what is about to be inserted. For a table that every tenant shares, `allTenants`.
+ */
+export async function lock(key: string, options: { allTenants?: boolean } = {}): Promise<void> {
+  const context = getContext()
+  // PostgreSQL would take it and let go of it in the same statement, and nobody would wait for anything.
+  if (!context?.tx) throw new FellowError('db.lock_without_transaction', `lock("${key}") lasts until the end of a transaction, and there is none here: call it inside transaction().`)
+  await sql`select pg_advisory_xact_lock(hashtextextended(${`fellow_lock:${options.allTenants ? '' : (context.tenantId ?? '')}:${key}`}, 0))`
+}
+
+/**
  * Runs `fn` after the current transaction commits (never if it rolls back).
  * Outside a transaction it runs immediately. Use it for side effects that must not
  * announce uncommitted data: broadcasts, cache invalidation, external calls.

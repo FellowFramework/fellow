@@ -39,6 +39,44 @@ test('reports every architecture violation of the broken fixture with stable ids
   expect(diagnostics.filter((d) => d.file?.includes('sales/migrations'))).toEqual([])
 })
 
+test('names that only the case tells apart, and a migration with only comments, are said', async () => {
+  const app = join(import.meta.dir, `.tmp-names-${process.pid}`)
+  const write = (file: string, text = 'export {}\n') => {
+    mkdirSync(join(app, file, '..'), { recursive: true })
+    writeFileSync(join(app, file), text)
+  }
+  const said = async (...ids: string[]) => validateProject(await loadProject(app)).filter(({ id }) => ids.includes(id)).map(({ id, severity, file, message }) => [id, severity, file, message]).sort()
+  try {
+    write('package.json', '{ "name": "names", "type": "module" }')
+    write('modules/games/module.ts', `export default { id: 'games', version: '0.1.0', name: 'Games', fellow: '*', dependencies: {}, permissions: {} }\n`)
+    // An import of a component says its extension, so these two are never taken one for the other.
+    write('modules/games/ui/Filters.vue', '<template><p /></template>\n')
+    write('modules/games/ui/filters.ts')
+    write('modules/games/ui/score.ts', 'export const which = "score.ts"\n')
+    write('modules/games/node_modules/other/Score.ts')
+    write('modules/games/node_modules/other/score.ts')
+    // Bun tells the names of folders apart, and reading a file from disk takes the name that was asked for.
+    write('src/forms/date.ts')
+    write('src/Forms/date.ts')
+    write('src/data/notes.txt', 'a')
+    write('src/data/Notes.txt', 'b')
+    write('modules/games/migrations/0001_games.sql', '-- Migration: games (games)\n-- fellow:global games_kinds\ncreate table games_kinds (code text primary key);\n')
+    expect(await said('FW-ARCH-005', 'FW-MIG-007')).toEqual([])
+
+    write('modules/games/ui/Score.ts', 'export const which = "Score.ts"\n')
+    write('src/lib/Money.tsx')
+    write('src/lib/money.ts')
+    write('modules/games/migrations/0002_later.sql', '-- Migration: later (games)\n/* nothing; yet */\n')
+    expect(await said('FW-ARCH-005', 'FW-MIG-007')).toEqual([
+      ['FW-ARCH-005', 'warning', 'modules/games/ui/score.ts', expect.stringContaining('from modules/games/ui/Score.ts: an import of one may load the other')],
+      ['FW-ARCH-005', 'warning', 'src/lib/money.ts', expect.stringContaining('from src/lib/Money.tsx')],
+      ['FW-MIG-007', 'warning', 'modules/games/migrations/0002_later.sql', 'This migration has only comments: there is nothing to apply.'],
+    ])
+  } finally {
+    rmSync(app, { recursive: true, force: true })
+  }
+})
+
 test('detects dependency cycles and still produces an order', async () => {
   const { cycles, ordered } = sortModules((await loadProject(root)).modules)
   expect(cycles).toHaveLength(1)

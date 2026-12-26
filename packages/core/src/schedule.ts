@@ -6,7 +6,7 @@ import { log } from './logger'
 import { enqueue, type JobDefinition } from './queue'
 import { getApp } from './registry'
 import { retentionSchedule } from './retention'
-import { listTenants } from './tenants'
+import { listTenants, type Tenant } from './tenants'
 
 type Field = Set<number>
 
@@ -119,6 +119,43 @@ export function listSchedules(): { name: string; cron: string; job: string; tena
   return [...listed, { name: 'fellow.retention', cron, job: 'fellow.retention', tenants: 'none', next: nextRun(parseCron(cron)) }]
 }
 
+/** What came of queueing a schedule: jobs queued, jobs that were already queued in this minute, tenants without the module. */
+export interface ScheduleRun {
+  queued: number
+  already: number
+  inactive: number
+}
+
+/** Queues the job of a schedule, for each of `tenants` or once without one. The minute is in the key: whoever asks, it is queued once in it. */
+async function queueSchedule(schedule: RegisteredSchedule, tenants: Tenant[], minute: number, run: ScheduleRun): Promise<void> {
+  const queue = async (tenantId: string | null) => {
+    const key = ['schedule', schedule.name, ...(tenantId ? [tenantId] : []), new Date(minute * 60_000).toISOString()].join(':')
+    const { duplicate } = await enqueue(schedule.job, schedule.payload ?? {}, { idempotencyKey: key, envelope: { tenantId, subject: null, roles: [], requestId: crypto.randomUUID() } })
+    run[duplicate ? 'already' : 'queued']++
+  }
+  if ((schedule.tenants ?? 'each') === 'none') return queue(null)
+  for (const tenant of tenants) {
+    if (getApp().moduleActivation && schedule.module && !(await activeModules(tenant.id)).includes(schedule.module)) run.inactive++
+    else await queue(tenant.id)
+  }
+}
+
+const activeTenants = async () => (await listTenants()).filter((tenant) => tenant.status === 'active')
+
+/**
+ * Queues the job of one schedule now, as its hour does: for each active tenant that has the module, or once without a tenant.
+ * Two calls in the same minute, or a call in the minute of its hour, queue it once. `fellow schedule:run` calls it. *Preview.*
+ */
+export async function runSchedule(name: string, options: { tenantId?: string } = {}): Promise<ScheduleRun> {
+  const schedule = schedules.get(name)
+  if (!schedule) throw new FellowError('schedule.unknown', `No schedule named "${name}" is registered.`, { status: 404 })
+  if (options.tenantId && schedule.tenants === 'none') throw new FellowError('schedule.without_tenant', `Schedule "${name}" runs once, without a tenant.`, { status: 409 })
+  const tenants = schedule.tenants === 'none' ? [] : (await activeTenants()).filter(({ id }) => !options.tenantId || id === options.tenantId)
+  const run: ScheduleRun = { queued: 0, already: 0, inactive: 0 }
+  await queueSchedule(schedule, tenants, Math.floor(Date.now() / 60_000), run)
+  return run
+}
+
 let lastMinute = 0
 
 /**
@@ -129,26 +166,16 @@ export async function runDueSchedules(at = new Date(), options: { force?: boolea
   const minute = Math.floor(at.getTime() / 60_000)
   if (!options.force && minute === lastMinute) return 0
   lastMinute = minute
-  const stamp = new Date(minute * 60_000).toISOString()
-  let queued = 0
   const due = [...schedules.values()].filter((schedule) => cronMatches(schedule.parsed, new Date(minute * 60_000)))
   if (due.length === 0) return 0
-  const tenants = due.some((s) => (s.tenants ?? 'each') === 'each') ? (await listTenants()).filter((t) => t.status === 'active') : []
+  const tenants = due.some((schedule) => schedule.tenants !== 'none') ? await activeTenants() : []
+  const run: ScheduleRun = { queued: 0, already: 0, inactive: 0 }
   for (const schedule of due) {
     try {
-      if ((schedule.tenants ?? 'each') === 'none') {
-        const result = await enqueue(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${stamp}`, envelope: { tenantId: null, subject: null, roles: [], requestId: crypto.randomUUID() } })
-        if (!result.duplicate) queued++
-        continue
-      }
-      for (const tenant of tenants) {
-        if (getApp().moduleActivation && schedule.module && !(await activeModules(tenant.id)).includes(schedule.module)) continue
-        const result = await enqueue(schedule.job, schedule.payload ?? {}, { idempotencyKey: `schedule:${schedule.name}:${tenant.id}:${stamp}`, envelope: { tenantId: tenant.id, subject: null, roles: [], requestId: crypto.randomUUID() } })
-        if (!result.duplicate) queued++
-      }
+      await queueSchedule(schedule, tenants, minute, run)
     } catch (cause) {
       log.error('schedule.failed', { schedule: schedule.name, error: cause })
     }
   }
-  return queued
+  return run.queued
 }

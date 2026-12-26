@@ -7,6 +7,7 @@ export {
   redirect,
   runAsTenant,
   runWithContext,
+  setResponseHeader,
   useIdentity,
   useTenant,
   type ExecutionContext,
@@ -140,7 +141,7 @@ export {
 export { defineModule, moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
 export { defineEntity, type EntityDefinition } from './entity'
 export { defineEvent, emitEvent, loadModuleListeners, onEvent, type EventDefinition } from './event'
-export { closeDb, dbHealth, getPool, query, sql, transaction, type DbHealth } from './db'
+export { closeDb, dbHealth, getPool, lock, query, sql, transaction, type DbHealth } from './db'
 export { cache, closeCache, configureCache, getCacheStore, memoryStore, postgresStore, redisStore, type Cache, type CacheStore } from './cache'
 export {
   configureStorage,
@@ -313,7 +314,7 @@ export {
   type RetentionPolicy,
   type RetentionResult,
 } from './retention'
-export { cronMatches, defineSchedule, listSchedules, nextRun, parseCron, runDueSchedules, type Cron, type ScheduleDefinition } from './schedule'
+export { cronMatches, defineSchedule, listSchedules, nextRun, parseCron, runDueSchedules, runSchedule, type Cron, type ScheduleDefinition, type ScheduleRun } from './schedule'
 export { pruneIdempotencyKeys, type IdempotencyOptions } from './idempotency'
 export { errorLocation, findErrorGroup, listErrorGroups, recordError, type ErrorGroup } from './error-groups'
 export { currentTraceparent, instruments, tracer, withRemoteParent, withSpan } from './telemetry'

@@ -16,7 +16,7 @@ const NAME_START = /[A-Za-z_\u0080-\uffff]/
 const NAME_PART = /[\w$\u0080-\uffff]/
 
 /** What starts at a position and is not read as SQL, and where it ends. `body` is the text between two dollar tags. */
-export type SqlPiece = { kind: 'comment' | 'text' | 'name'; end: number; body?: undefined } | { kind: 'body'; end: number; body: [start: number, end: number] }
+export type SqlPiece = { kind: 'comment' | 'text' | 'name'; end: number; body?: undefined; unclosed?: boolean } | { kind: 'body'; end: number; body: [start: number, end: number] }
 
 export function pieceAt(sql: string, at: number): SqlPiece | null {
   const char = sql[at]
@@ -38,8 +38,9 @@ export function pieceAt(sql: string, at: number): SqlPiece | null {
     return { kind: 'name', end: index + 1 }
   }
   if (char === '-' && sql[at + 1] === '-') {
-    const line = sql.indexOf('\n', at)
-    return { kind: 'comment', end: line < 0 ? sql.length : line }
+    // PostgreSQL ends it at either: in a file whose lines end with a carriage return alone, the next line is not of the comment.
+    const line = sql.slice(at).search(/[\r\n]/)
+    return { kind: 'comment', end: line < 0 ? sql.length : at + line }
   }
   if (char === '/' && sql[at + 1] === '*') {
     // PostgreSQL nests block comments.
@@ -50,7 +51,7 @@ export function pieceAt(sql: string, at: number): SqlPiece | null {
       else if (pair === '*/') open--
       index += pair === '/*' || pair === '*/' ? 2 : 1
     } while (open > 0 && index < sql.length)
-    return { kind: 'comment', end: index }
+    return { kind: 'comment', end: index, ...(open > 0 && { unclosed: true }) }
   }
   if (char === '$') {
     const tag = /^\$(?:[A-Za-z_]\w*)?\$/.exec(sql.slice(at, at + 64))?.[0]

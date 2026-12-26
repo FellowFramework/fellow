@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { closeDb, getPool } from '../src'
-import { loadProject, migrate, migrationStatus } from '../src/project'
+import { checkSystem, loadProject, migrate, migrationStatus } from '../src/project'
+import { migrationChecksum, statementsChecksum } from '../src/project/sql-analysis'
 
 describe.skipIf(!process.env.DATABASE_URL)('a migration that ran', () => {
   let root: string
@@ -58,5 +59,55 @@ describe.skipIf(!process.env.DATABASE_URL)('a migration that ran', () => {
     write(SQL)
     expect(readFileSync(join(root, FILE), 'utf8')).toBe(SQL)
     expect(await state()).toBe('applied')
+  })
+
+  const LATER = 'modules/fwmig/migrations/0002_more.sql'
+  const later = (text: string) => writeFileSync(join(root, LATER), text)
+  const stateOfLater = async () => (await migrationStatus(await loadProject(root))).find(({ file }) => file === LATER)!.status
+  const recorded = async () => ((await getPool()`select count(*)::int as n from fellow_migrations where module = 'fwmig' and name = '0002_more'`) as { n: number }[])[0]!.n
+
+  test('a file that nobody wrote yet is not recorded, so it can still be written', async () => {
+    const COMMENTS = '-- Migration: more (fwmig)\n/* to do; /* and more */ */\r\n;\n'
+    for (const [text, state] of [
+      [COMMENTS, 'empty'],
+      ['-- a file of another time\r-- with other ends of line\r', 'empty'],
+      // A comment that asks for a vacuum is something to do, once.
+      ['-- fellow:vacuum fwmig_kinds\n', 'pending'],
+      // PostgreSQL refuses a comment that is left open, and reads what comes after a carriage return.
+      ["/* insert into fwmig_kinds values ('b');\n", 'pending'],
+      ["-- more\rinsert into fwmig_kinds values ('b');\r", 'pending'],
+    ] as const) {
+      later(text)
+      expect([text, await stateOfLater()]).toEqual([text, state])
+    }
+    later(COMMENTS)
+    expect(await migrate(await loadProject(root), { dryRun: true })).toMatchObject({ planned: [], empty: [LATER] })
+    expect(await migrate(await loadProject(root))).toMatchObject({ applied: [], empty: [LATER] })
+    expect(await recorded()).toBe(0)
+
+    later(`${COMMENTS}insert into fwmig_kinds values ('b');\n`)
+    expect(await migrate(await loadProject(root))).toMatchObject({ applied: [{ file: LATER }], empty: [] })
+    expect(await getPool()`select code from fwmig_kinds order by 1`).toEqual([{ code: 'A' }, { code: 'b' }])
+    // It ran: from here on it is one like the others, and taking the statement out is a change.
+    later(COMMENTS)
+    expect([await recorded(), await stateOfLater()]).toEqual([1, 'changed'])
+  })
+
+  test('one that an earlier version recorded with only comments stays as it was, or is deleted', async () => {
+    const comment = '-- Migration: more (fwmig)\n'
+    await getPool()`delete from fellow_migrations where module = 'fwmig' and name = '0002_more'`
+    await getPool()`insert into fellow_migrations (module, name, checksum, statements) values ('fwmig', '0002_more', ${migrationChecksum(comment)}, ${statementsChecksum(comment)})`
+    later(comment)
+    expect(await stateOfLater()).toBe('applied')
+    // What is recorded never runs again, whatever was recorded.
+    later(`${comment}insert into fwmig_kinds values ('c');\n`)
+    expect(await stateOfLater()).toBe('changed')
+    await expect(migrate(await loadProject(root))).rejects.toMatchObject({ code: 'migrations.changed' })
+    rmSync(join(root, LATER))
+    const notCompared = async () => (await checkSystem(await loadProject(root), null, 'no code')).notVerified.map(({ reason }) => reason)
+    expect(await notCompared()).toEqual(['no code'])
+    // One that made something is missed.
+    await getPool()`update fellow_migrations set statements = 'another' where module = 'fwmig' and name = '0002_more'`
+    expect(await notCompared()).toEqual(['no code', 'the database has 1 migration(s) this code does not have (fwmig/0002_more)'])
   })
 })

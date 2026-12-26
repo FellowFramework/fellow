@@ -208,6 +208,35 @@ describe('@fellowframework/core/ai', () => {
     }
   })
 
+  test('openaiCompatibleProvider sends the other fields the provider takes, and never in place of the conversation', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch(request) {
+        const body = (await request.json()) as Record<string, unknown>
+        bodies.push(body)
+        return body.stream
+          ? new Response('data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } })
+          : Response.json({ choices: [{ message: { content: 'hi' } }] })
+      },
+    })
+    try {
+      const provider = openaiCompatibleProvider({
+        baseUrl: `http://127.0.0.1:${server.port}/v1`,
+        model: 'small',
+        body: { max_tokens: 800, response_format: { type: 'json_object' }, model: 'another', messages: [], stream: true, tools: [{}] },
+      })
+      const messages = [{ role: 'user' as const, content: 'hi' }]
+      await provider.generate({ messages, tools: [] })
+      for await (const _ of provider.stream!({ messages, tools: [] })) void _
+      for (const body of bodies) expect(body).toMatchObject({ model: 'small', messages, max_tokens: 800, response_format: { type: 'json_object' } })
+      expect(bodies.map(({ stream, tools }) => [stream, tools])).toEqual([[undefined, undefined], [true, undefined]])
+    } finally {
+      server.stop(true)
+    }
+  })
+
   test('forwards tool JSON Schema, fails over on 404, preserves cost/partial usage, blocks approval replay and parses structured output', async () => {
     configureCache(memoryStore())
     // 1. Verify real Zod JSON Schema is sent to /chat/completions and cost/raw usage are preserved.

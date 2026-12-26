@@ -1,10 +1,11 @@
-import { dirname, join, normalize } from 'node:path'
+import { basename, dirname, join, normalize } from 'node:path'
 import type { Diagnostic } from '../diagnostics'
 import { FELLOW_VERSION } from '../version'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RouteContract } from '../route'
 import { OPS_PERMISSION } from '../permissions'
 import { validateCodeShape, withoutComments, withoutTexts } from './code-shape'
+import { hasNoStatement } from './sql-analysis'
 
 /** Lockfiles written by Node package managers (FW-RUNTIME-001). */
 const NODE_LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
@@ -141,10 +142,45 @@ function serverImportReached(root: string, file: string, code: string): { specif
   return null
 }
 
+/** What an import names. A file that is only read from disk has the name that was asked for. */
+const IMPORTED = /\.(?:[cm]?[jt]sx?|vue|css|s[ac]ss|json)$/
+/**
+ * Files of one folder that only upper and lower case tell apart. An import leaves the extension of a script out, and Bun looks
+ * the name of a file up without looking at the case: with `score.ts` and `Score.tsx`, `./score` ends in "No such file"; with
+ * `score.ts` and `Score.ts`, `./Score` loads the other file and nothing is said. The name of a folder it does tell apart.
+ */
+function namesThatDifferInCase(root: string): Diagnostic[] {
+  const seen = new Map<string, { name: string; file: string }>()
+  const out: Diagnostic[] = []
+  for (const dir of ['modules', 'src']) {
+    if (!existsSync(join(root, dir))) continue
+    for (const file of [...new Bun.Glob(`${dir}/**/*`).scanSync({ cwd: root })].sort()) {
+      if (file.includes('node_modules/') || !IMPORTED.test(file)) continue
+      // What an import says of a script: its path without the extension.
+      const name = file.replace(/\.[cm]?[jt]sx?$/, '')
+      const key = join(dirname(name), basename(name).toLowerCase())
+      const other = seen.get(key)
+      if (!other) seen.set(key, { name, file })
+      else if (other.name !== name) {
+        out.push({
+          id: 'FW-ARCH-005',
+          severity: 'warning',
+          rule: 'names-differ-in-more-than-case',
+          file,
+          message: `Only upper and lower case tell this file from ${other.file}: an import of one may load the other.`,
+          suggestion: 'Rename one of them.',
+        })
+      }
+    }
+  }
+  return out
+}
+
 export function validateProject(project: Project): Diagnostic[] {
   const out: Diagnostic[] = [...project.diagnostics]
   const add = (diagnostic: Diagnostic) => out.push(diagnostic)
   const modules = new Map(project.modules.map((module) => [module.id, module]))
+  out.push(...namesThatDifferInCase(project.root))
   const source = (module: DiscoveredModule, file: string) =>
     module.sources.find((entry) => entry.file === file)?.code ?? ''
 
@@ -695,6 +731,18 @@ export function validateProject(project: Project): Diagnostic[] {
           line: 1,
           message: 'Migration file name must be NNNN_description.sql.',
           suggestion: 'Rename the file, e.g. 0001_create_documents.sql.',
+        })
+      }
+      if (hasNoStatement(migration.sql)) {
+        add({
+          id: 'FW-MIG-007',
+          severity: 'warning',
+          rule: 'migration-has-a-statement',
+          module: module.id,
+          file: migration.file,
+          line: 1,
+          message: 'This migration has only comments: there is nothing to apply.',
+          suggestion: 'Write it, or delete the file. `fellow migrate` leaves it out until it has a statement. If an earlier version recorded it (`applied` in `fellow migrate:status`), write another in its place.',
         })
       }
       for (const table of migration.analysis.creates) {

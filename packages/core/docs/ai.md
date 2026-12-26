@@ -32,6 +32,15 @@ const backup = openaiCompatibleProvider({
   model: 'llama3.3',
 })
 
+// Other fields that the provider takes go in `body` (Preview), with every request: a second provider for another use costs one line.
+const short = openaiCompatibleProvider({
+  name: 'openai-short',
+  baseUrl: 'https://api.openai.com/v1',
+  apiKey: process.env.OPENAI_API_KEY,
+  model: 'gpt-5-mini',
+  body: { max_completion_tokens: 300, reasoning_effort: 'low' },
+})
+
 const archiveDocument = defineAiTool({
   name: 'records.archive',
   description: 'Archive a document',

@@ -42,6 +42,22 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.15
+
+Nothing to change in the code. What to look at:
+
+- **Vue components with an ordinary `<script>`** (Options API or `defineComponent`) now have their template in the build and on the server. They came out empty. In a component without `<script setup>`, a `v-else` on its own, a `v-for`
+  without a name or a `v-model` on something that is no input stops the build, as in the others. They were ignored.
+- **The logs hide the credentials of an address of any scheme,** also without a user (`redis://:…@host`) or without a password (`https://<token>@host`). A log that is read by a program may have `[redacted]` where the text was. If the old logs left the server with such an address, change that password.
+- **A prop whose type is imported and has a `boolean` in it** (`open?: Flag`, with `export type Flag = boolean` in another file) is now declared as boolean in production, as one written in the component always was: absent, it is `false` and not
+  `undefined`, and `<Card open>` is `true` and not `''`. Where `undefined` means something else, say it: `withDefaults(defineProps<Props>(), { open: undefined })`.
+- **`fellow check` has three warnings more:** a component the build refuses (FW-PAGE-005), two files that only upper and lower case tell apart (FW-ARCH-005), a migration with only comments (FW-MIG-007). With `--strict` they stop.
+- **`fellow test` and `fellow check --tests` end with 3, and not with 1,** when the tests could not start because a variable is not set. A script that tells one code from the other now takes it for the environment, which it is.
+- `fellow migrate --json` has `empty`, the migrations with only comments that were left out, and in `fellow migrate:status` their `status` is `empty`. One that an earlier version recorded stays `applied`, and what is recorded is not
+  written again: put the statement in a new migration. The empty file stays with the reason (`-- fellow:allow FW-MIG-007 …`), or is deleted after `fellow migrate` ran once in each database with this version.
+- **To put in the place of what you wrote by hand,** when you touch it: `lock()` for `pg_advisory_xact_lock`, `fellow queue:dispatch` and `fellow schedule:run` for a script that queues a job, `fellow module:activate <id> --all-tenants`,
+  `setResponseHeader()`. The keys of `lock()` are its own: change every place that uses the same lock at once.
+
 ## 1.0.0-beta.14
 
 Nothing to change in the code.
