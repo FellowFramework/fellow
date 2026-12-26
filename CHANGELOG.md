@@ -22,6 +22,7 @@ Tests run as what ships, and the compiler makes the edits that an agent made one
 
 ### Fixed
 
+- **An error of production says the file and the line of the project,** in the log, `fellow errors` and `fellow diagnose`, and not a line of the build. The executable compiled ahead of time recorded no place at all, and with `--profile production` each build began a new group for the same error. The build writes `server/stack-maps.json` for it, with positions and no source code.
 - **A `git` that a signal stopped was taken for one that ended without an exit code.** It is a failure.
 
 ## 1.0.0-beta.17 (2026-12-26)

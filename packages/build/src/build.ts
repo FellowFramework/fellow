@@ -1,3 +1,6 @@
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { STACK_MAPS_FILE } from '@fellowframework/core'
 import { build, copyPublicAssets, createNitro, prepare, prerender } from 'nitro/builder'
 import { buildClient, type ClientManifest, type ClientSourcemap } from './client'
 import { appNitroConfig } from './nitro'
@@ -8,6 +11,18 @@ export interface BuildResult {
   client: ClientManifest | null
   clientMs: number
   totalMs: number
+}
+
+/** One file with the positions of every map of the server, which the server reads at its first error. The source code stays out. */
+function gatherStackMaps(folder: string): void {
+  if (!existsSync(folder)) return
+  const maps: Record<string, object> = {}
+  for (const file of (readdirSync(folder, { recursive: true }) as string[]).filter((name) => name.endsWith('.mjs.map'))) {
+    const { version, sources, mappings } = JSON.parse(readFileSync(join(folder, file), 'utf8')) as { version: number; sources: string[]; mappings: string }
+    maps[file.replaceAll('\\', '/').replace(/\.map$/, '')] = { version, sources, names: [], mappings }
+    rmSync(join(folder, file))
+  }
+  if (Object.keys(maps).length > 0) writeFileSync(join(folder, STACK_MAPS_FILE), JSON.stringify(maps))
 }
 
 /**
@@ -23,6 +38,7 @@ export async function buildApp(root: string, options: { preset?: string; logLeve
     await copyPublicAssets(nitro)
     await prerender(nitro)
     await build(nitro)
+    gatherStackMaps(nitro.options.output.serverDir)
   } finally {
     await nitro.close()
   }

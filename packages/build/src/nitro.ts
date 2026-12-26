@@ -69,6 +69,8 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     renderer: false as const,
     // A `server.ts` in the folder of the project would answer every URL that no route has, without sign-in, tenant or limits.
     serverEntry: false as const,
+    // From the files of the server back to the ones of the application, for the errors of production (`gatherStackMaps`).
+    sourcemap: !options.dev && options.preset !== 'static',
     // Beside each script and style, the same in br, gzip and zstd: the server sends the one the browser takes, and compresses
     // nothing while it answers. The host of a static site does this by itself.
     compressPublicAssets: !options.dev && options.preset !== 'static',

@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FellowError } from '@fellowframework/core'
+import { FellowError, STACK_MAPS_FILE } from '@fellowframework/core'
 
 /** The first line of a Nitro server entry: it anchors asset paths to the entry file. */
 const NITRO_MAIN = 'globalThis.__nitro_main__ = import.meta.url;'
@@ -60,6 +60,12 @@ export async function compileOutput(root: string, name: string, options: Compile
   let assets = 0
   if (existsSync(join(output, 'public'))) {
     cpSync(join(output, 'public'), join(out, 'public'), { recursive: true, filter: (path) => (statSync(path).isFile() && assets++, true) })
+  }
+  const maps = join(output, 'server', STACK_MAPS_FILE)
+  if (existsSync(maps)) {
+    // Where the executable says that its server is.
+    mkdirSync(join(out, 'server'), { recursive: true })
+    cpSync(maps, join(out, 'server', STACK_MAPS_FILE))
   }
   return { executable, bytes: statSync(executable).size, assets }
 }

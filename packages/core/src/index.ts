@@ -316,6 +316,7 @@ export {
 } from './retention'
 export { cronMatches, defineSchedule, listSchedules, nextRun, parseCron, runDueSchedules, runSchedule, type Cron, type ScheduleDefinition, type ScheduleRun } from './schedule'
 export { pruneIdempotencyKeys, type IdempotencyOptions } from './idempotency'
+export { STACK_MAPS_FILE } from './stack-trace'
 export { errorLocation, findErrorGroup, listErrorGroups, recordError, type ErrorGroup } from './error-groups'
 export { currentTraceparent, instruments, tracer, withRemoteParent, withSpan } from './telemetry'
 export { envelopeIdentity } from './context'

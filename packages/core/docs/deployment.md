@@ -5,7 +5,7 @@
 | Profile | Command | Output | Use |
 |---|---|---|---|
 | development | `fellow dev` | Nitro dev server + Fellow module server on Bun, state-preserving HMR ([ADR 0017](adr/0017-bun-nitro-without-vite.md)) | Local work |
-| aot (default, experimental) | `fellow build` | `.output/aot/<name>` executable compiled to machine code + `.output/aot/public/` | Default delivery: lower memory and faster startup, built on the platform that runs it ([ADR 0046](adr/0046-bun-aot-default-delivery.md)) |
+| aot (default, experimental) | `fellow build` | `.output/aot/<name>` executable compiled to machine code + `.output/aot/public/` + `.output/aot/server/stack-maps.json` (errors say the files of the project) | Default delivery: lower memory and faster startup, built on the platform that runs it ([ADR 0046](adr/0046-bun-aot-default-delivery.md)) |
 | production | `fellow build --profile production` | `.output/` (Nitro server — including Vue 3 / React 19 SSR renderer when `ssr: true` — plus `public/`), run with `bun .output/server/index.mjs` | Bun containers/PaaS, OpenTelemetry SDK dynamic imports, or JIT execution |
 | compiled | `fellow build --profile compiled` | `.output/compiled/<name>` executable + `.output/compiled/public/` | Cross-compilation (`--target`) or hosts without Bun needing JIT |
 | static | `fellow build --preset static` | `.output/public/`: one HTML file per public page (`/docs/vue` → `docs/vue.html`), plus `public/` | Documentation and landing pages on a static host; no server, no database (see `fellow docs pages`) |

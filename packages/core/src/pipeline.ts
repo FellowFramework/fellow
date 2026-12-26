@@ -8,6 +8,7 @@ import { answerHead } from './head'
 import { clientIp, resolveSecurityHeaders, runMiddleware, type Middleware } from './middleware'
 import { log } from './logger'
 import { getApp } from './registry'
+import { readableStack } from './stack-trace'
 import { timingSafeEqual } from './session'
 import { verifyTenant } from './tenants'
 import { isEnabled } from './flags'
@@ -421,7 +422,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
         route: contract.id,
         code: error.code,
         message: error.message,
-        cause: error.cause instanceof Error ? (error.cause.stack || `${error.cause.name}: ${error.cause.message}`) : error.cause,
+        cause: error.cause instanceof Error ? (readableStack(error.cause.stack ?? '') || `${error.cause.name}: ${error.cause.message}`) : error.cause,
       })
       if (error.code === 'internal.error') await recordError(error.cause ?? error, { route: contract.id, requestId, tenantId: state.identity?.tenantId })
       try {
