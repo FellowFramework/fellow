@@ -12,9 +12,11 @@ all, use a PostgreSQL 19 role that is not a superuser, and apply the migrations 
 with a `NOSUPERUSER NOBYPASSRLS` role is enough. The tests of two roles (`packages/cli/tests/roles.test.ts`) also need
 `FELLOW_TEST_OWNER_DATABASE_URL`: an empty database that belongs to another role like that one, which they erase.
 
-Tests that spawn the CLI in `examples/records` read that app's `.env`, so they can pass here and fail in CI, which has
-none. To reproduce CI, move `examples/records/.env` away and run `bun --no-env-file test packages`; a test that needs
-the database there must `skipIf(!process.env.DATABASE_URL)`.
+A test can pass here and fail in CI, where there is no `.env` in `examples/records`, no git repository (the source comes
+as a tarball), and Bun prints as for a person (inside an agent, `CLAUDECODE` changes what it writes). Before publishing,
+run what CI runs: `git archive HEAD | tar -x -C <empty folder>` and there, after `bun install --frozen-lockfile`,
+`env -i HOME="$HOME" PATH="$PATH" CI=true GITHUB_ACTIONS=true bun --no-env-file test packages`. A test that needs the
+database in `examples/records` must `skipIf(!process.env.DATABASE_URL)`.
 
 ## Releasing to npm
 Rules in `fellow docs versioning`; `bun run publish:npm` publishes and can be rerun, since it skips what is

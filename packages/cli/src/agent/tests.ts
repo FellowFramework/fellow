@@ -294,7 +294,8 @@ const whyNone = (stderr: string): string =>
   stderr
     .split('\n')
     .map((line) => line.trim())
-    .filter((line) => line && !/^(?:bun test v|note:|\d+ files? were searched)/.test(line))
+    // Bun writes the name of the file first for a person (`a.test.ts:`) and for GitHub (`::group::a.test.ts:`), and not for an agent.
+    .filter((line) => line && !/^(?:bun test v|note:|\d+ files? were searched|::|\S+\.[cm]?[jt]sx?:$)/.test(line))
     .slice(0, 3)
     .join(' ')
     .slice(0, 400) || 'Bun said nothing.'

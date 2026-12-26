@@ -374,7 +374,6 @@ test('an upgrade says what a new project has on and this one does not, and turns
   expect((await fellow(null, 'new', 'older', '--template', 'saas', '--workspace', '--dir', dir)).exitCode).toBe(0)
   symlinkSync(installed, join(dir, 'node_modules'), 'dir')
   const off = async () => (await whatIsOff(await loadProject(dir))).map(({ id }) => id)
-  expect(await off()).toEqual(['ci'])
   await ownRepository(dir)
   const without = async (file: string, change: (text: string) => string | null) => {
     const path = join(dir, file)

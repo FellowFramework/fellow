@@ -783,6 +783,8 @@ describe('test orchestrator', () => {
 
   test('a run that ends before the first test says why, and not what the one before it found', async () => {
     const scratch = join(import.meta.dir, `.tmp-stale-${process.pid}`)
+    const READERS = ['CLAUDECODE', 'AGENT', 'REPL_ID', 'GITHUB_ACTIONS']
+    const before = { ...process.env }
     try {
       mkdirSync(scratch, { recursive: true })
       writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'stale', type: 'module' }))
@@ -794,8 +796,17 @@ describe('test orchestrator', () => {
       // `--failed` still knows what failed in the last run that there was.
       expect(lastFailedFiles(scratch)).toEqual(['a.test.ts'])
       writeFileSync(join(scratch, 'bunfig.toml'), '[test]\npreload = ["./gone.ts"]\n')
-      expect((await runTests(scratch)).diagnostics).toMatchObject([{ message: 'No test ran: error: preload not found: "./gone.ts"' }])
+      // Bun writes one way for an agent, another for a person, and another for GitHub.
+      for (const reader of [{ CLAUDECODE: '1' }, {}, { GITHUB_ACTIONS: 'true' }]) {
+        for (const key of READERS) delete process.env[key]
+        Object.assign(process.env, reader)
+        expect({ reader, said: (await runTests(scratch)).diagnostics.map(({ message }) => message) }).toEqual({ reader, said: ['No test ran: error: preload not found: "./gone.ts"'] })
+      }
     } finally {
+      for (const key of READERS) {
+        if (before[key] === undefined) delete process.env[key]
+        else process.env[key] = before[key]
+      }
       rmSync(scratch, { recursive: true, force: true })
     }
   })

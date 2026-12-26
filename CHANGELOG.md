@@ -3,6 +3,14 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.12 (@@DATA@@)
+
+1.0.0-beta.11 with one correction. That version is on npm and has no release on GitHub: two of its own tests depended on where they ran.
+
+### Fixed
+
+- **"No test ran" gives the reason alone.** For a person and for GitHub, Bun writes the name of the file before the error, and the message carried it (`a.test.ts:`, `::group::a.test.ts:`).
+
 ## 1.0.0-beta.11 (2026-12-26)
 
 What a run of the tests did not see is said, and so is what a project has off.
