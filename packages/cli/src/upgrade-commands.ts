@@ -8,6 +8,7 @@ import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
 import { TYPESCRIPT_RANGE, VUE_MAPPER, hasTypeApi } from './agent/types'
 import { FELLOW_RANGE } from './generators'
+import { whatIsOff, type Off } from './off'
 import { executePlan, type PlannedFile } from './plan'
 import { readLock } from './registry'
 import { EXIT, paint, type Command, type CommandContext } from './runtime'
@@ -17,6 +18,23 @@ import { EXIT, paint, type Command, type CommandContext } from './runtime'
  * The same entries are rendered in `fellow docs upgrading`; keep them in sync.
  */
 export const UPGRADE_NOTES: { version: string; changes: string[]; actions: string[] }[] = [
+  {
+    version: '1.0.0-beta.10',
+    changes: [
+      'An open real-time stream ends within a minute of the session, the key or the token it was opened with.',
+      'An identity has one more field, `signIn`: a test that compares a whole one (`toEqual`) has it to expect.',
+    ],
+    actions: [],
+  },
+  {
+    version: '1.0.0-beta.8',
+    changes: [
+      '`fellow check` says more, as warnings: mistakes that compile (ADR 0056). A check with `--strict` fails for them.',
+      '`fellow build` refuses a route without `id` or `handler` and a page without `props`, which answered 500 to every call.',
+      'Names such as `senha`, `segredo` and `chave_api` are hidden in logs, audit rows and what a tool gives to an AI agent.',
+    ],
+    actions: ['bun fellow check'],
+  },
   {
     version: '1.0.0-beta.6',
     changes: [
@@ -81,6 +99,7 @@ interface UpgradeReport {
   notes: typeof UPGRADE_NOTES
   plan: (PlannedFile & { reason: string })[]
   diagnostics: Diagnostic[]
+  off: Off[]
 }
 
 /** Reads the project and works out what an upgrade to the installed Fellow version involves. */
@@ -226,17 +245,21 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
 
   const from = seen.sort(Bun.semver.order)[0] ?? null
   const notes = UPGRADE_NOTES.filter((entry) => (from ? Bun.semver.order(entry.version, from) > 0 : false) && Bun.semver.order(entry.version, FELLOW_VERSION) <= 0)
-  return { framework: FELLOW_VERSION, from, notes, plan, diagnostics }
+  return { framework: FELLOW_VERSION, from, notes, plan, diagnostics, off: await whatIsOff(project) }
 }
 
 function renderNotes(notes: typeof UPGRADE_NOTES): string[] {
   return notes.flatMap((note) => [`${paint.bold(note.version)}`, ...note.changes.map((change) => `  - ${change}`), ...note.actions.map((action) => `  ${paint.cyan('→')} ${action}`)])
 }
 
+/** What is there and is not on, which an upgrade never changes by itself. */
+const renderOff = (off: Off[]): string[] =>
+  off.length === 0 ? [] : ['', paint.bold('A new project has these on, and this one does not'), ...off.flatMap(({ what, how }) => [`  - ${what}`, `    ${paint.cyan('→')} ${how}`])]
+
 export const upgradeCommands: Command[] = [
   {
     name: 'upgrade:check',
-    summary: 'Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read.',
+    summary: 'Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read, and the checks and locks of a new project that this one has off.',
     usage: 'fellow upgrade:check',
     async run(context) {
       const report = await analyze(context)
@@ -244,7 +267,7 @@ export const upgradeCommands: Command[] = [
       const pending = report.plan.length > 0
       return {
         exitCode: blocked || pending ? EXIT.FAILED : EXIT.OK,
-        data: { framework: report.framework, from: report.from, notes: report.notes, codemods: report.plan.map(({ path, reason }) => ({ path, reason })) },
+        data: { framework: report.framework, from: report.from, notes: report.notes, off: report.off, codemods: report.plan.map(({ path, reason }) => ({ path, reason })) },
         diagnostics: [
           ...report.diagnostics,
           ...(pending ? [{ id: 'FW-UPG-002', severity: 'warning' as const, rule: 'upgrade-pending', message: `${report.plan.length} file(s) can be upgraded automatically.`, suggestion: 'Run `fellow upgrade --dry-run`, review, then `fellow upgrade`.' }] : []),
@@ -253,6 +276,7 @@ export const upgradeCommands: Command[] = [
           `Fellow ${report.framework}${report.from ? ` · project written for ${report.from}` : ''}`,
           ...(report.plan.length ? ['', paint.bold('Automatic changes'), ...report.plan.map((step) => `  ${step.path} ${paint.dim(step.reason)}`)] : []),
           ...(report.notes.length ? ['', paint.bold('Release notes'), ...renderNotes(report.notes)] : []),
+          ...renderOff(report.off),
           ...(!blocked && !pending ? ['', paint.green('The project is compatible with this Fellow version.')] : []),
         ].join('\n'),
       }
@@ -260,7 +284,7 @@ export const upgradeCommands: Command[] = [
   },
   {
     name: 'upgrade',
-    summary: 'Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes.',
+    summary: 'Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes and what a new project has on and this one does not.',
     usage: 'fellow upgrade [--dry-run]',
     options: [{ name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' }],
     mutates: true,
@@ -271,10 +295,11 @@ export const upgradeCommands: Command[] = [
       return {
         ...result,
         exitCode: blocked ? EXIT.FAILED : result.exitCode,
-        data: { ...(result.data as object), notes: report.notes, from: report.from, framework: report.framework },
+        data: { ...(result.data as object), notes: report.notes, off: report.off, from: report.from, framework: report.framework },
         text: [
           report.plan.length ? result.text : 'Nothing to change automatically.',
           ...(report.notes.length ? ['', paint.bold('Release notes'), ...renderNotes(report.notes)] : []),
+          ...renderOff(report.off),
           '',
           'Next: bun install, bun fellow migrate, bun fellow check --tests',
         ].join('\n'),

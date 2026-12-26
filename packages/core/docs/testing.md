@@ -126,6 +126,17 @@ checked, or only in part, and what is missing. A route whose cases all answered 
 was never compared with `output`; creating the row it needs in `seed` solves it. `undeclared` lists the domain errors a
 route answered with and does not declare in `errors`. They fail nothing.
 
+`fellow test` says it in words, because a green run says nothing of a route that refused every case it received:
+
+```
+Tests: 1/1 passed (pass)
+Contracts: 5/6 route(s) verified, with 214 drawn case(s). Not verified, or only who may call and what is refused:
+  records.documents.approve: no case succeeded (31 × 409 records.document.not_waiting), so its answer was never compared with `output`: create what it needs in `seed`, which receives the route id
+```
+
+`fellow check --tests` gives the count. A broken contract comes from both as an error in the file of the route, with the
+input, the cause and the `replay` that repeats the case: the next run draws other values, and may well pass.
+
 While the check runs, `fetch` refuses every address outside this computer, so drawn values reach nobody's service. To
 check a route that calls one, replace `fetch` in the test with what the service answers. Clients that do not use `fetch`
 (SMTP, another database) are not stopped: point them to a test server or use `skip`.
@@ -139,6 +150,7 @@ check a route that calls one, replace `fetch` in the test with what the service 
 | `z.number().int()`, for an `integer` column | `z.int32()` |
 | A date as `z.string().regex(…)` | `z.iso.date()`: the expression accepts `0000-00-00` |
 | An id as `z.string()` | `z.uuid()` |
+| `z.string().min(2)`, for a column with `char_length(…) >= 2` | `.refine((text) => [...text].length >= 2)`: a rare letter ("𠮷") is two for `min` and one for PostgreSQL |
 
 It checks the contract, not the business: a route that answers 200 with the wrong total passes. That is why FW-TEST-001
 still asks for a test that names the route. Pages, jobs and workflows are not part of it.

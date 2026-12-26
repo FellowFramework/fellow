@@ -329,7 +329,7 @@ export async function checkContracts(host: ContractsHost, options: ContractsOpti
   }
 
   const file = process.env.FELLOW_CONTRACTS_REPORT
-  if (file) appendFileSync(file, `${JSON.stringify(report)}\n`)
+  if (file) appendFileSync(file, `${JSON.stringify({ ...report, ...(options.reportOnly && { reportOnly: true }) })}\n`)
   // A report nobody reads is a test that always passes.
   if (report.failures.length > 0 && !options.reportOnly) throw new FellowError('testing.contract_broken', describeFailures(report), { details: report })
   return report

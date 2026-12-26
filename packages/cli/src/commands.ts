@@ -10,7 +10,7 @@ import { directProblem, ownerProblem } from './database-address'
 import { takeAllowed, type Allowed } from './agent/allow'
 import { lint } from './agent/lint'
 import { writtenSecrets } from './agent/secrets'
-import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
+import { affectedTests, contractsInWords, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
 import { RISK_RULES } from './agent/risks'
 import { systemCode } from './agent/system'
@@ -342,6 +342,7 @@ export const projectCommands: Command[] = [
           ...(linted ? [paint.dim(`Linted: ${linted} files.`)] : []),
           ...(allowed.length > 0 ? [paint.dim(`Allowed in the code (${allowed.length}):\n${allowed.map(({ id, file, line, reason }) => `  ${id} ${file}:${line} ${reason}`).join('\n')}`)] : []),
           ...(tests ? [`\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})`] : []),
+          ...(tests?.contracts ? [paint.dim(contractsInWords(tests.contracts))] : []),
           ...(failed && !hasErrors(diagnostics) ? [paint.yellow('\nRefused: with --strict a warning fails the check. Fix it or, when the code is right as it is, answer it there with the reason (`fellow docs diagnostics`).')] : []),
         ].join('\n'),
       }

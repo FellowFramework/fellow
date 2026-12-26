@@ -303,6 +303,12 @@ test('row-level security is read in one statement, and in a loop over names that
   expect(isolated(loop("foreach t in array array['notes_notes']", "execute format('alter table %I enable row level security', t);"))).toEqual([])
   expect(isolated(`${loop("foreach t in array array['notes_notes']", "execute format('grant select on %I to reader', t);")}\n${loop("foreach t in array array['notes_tags']")}`)).toEqual(['notes_tags'])
   expect(isolated(loop("for t in select tablename from pg_tables where tablename like 'notes_%'"))).toEqual([])
+  // A query says which tables it takes in a list, and names also the ones it leaves out.
+  expect(isolated(loop("for t in select relname from pg_class where relname in ('notes_notes', 'notes_tags') and relkind = 'r'"))).toEqual(['notes_notes', 'notes_tags'])
+  expect(isolated(loop("for t in select tablename from pg_tables where schemaname = 'public' and tablename = any('{notes_notes}')"))).toEqual(['notes_notes'])
+  for (const without of ["tablename <> 'notes_plans'", "tablename not in ('notes_plans')", "tablename <> all(array['notes_plans'])", "tablename != all ('{notes_plans}')"]) {
+    expect([without, isolated(loop(`for t in select tablename from pg_tables where schemaname = 'public' and ${without}`))]).toEqual([without, []])
+  }
 })
 
 test('an API key that enters the routes that ask only for a login is said, where it is put together', async () => {

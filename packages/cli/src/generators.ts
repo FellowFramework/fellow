@@ -469,7 +469,7 @@ ${seed.join('\n')}
 /** The names of the path parameters in the source of routes. */
 const paramsIn = (sources: string[]) => [...new Set(sources.flatMap((source) => [.../\bpath: '([^']*)'/.exec(source)?.[1]?.matchAll(/:([A-Za-z_]\w*)/g) ?? []].map((match) => match[1]!)))].sort()
 
-const asksForContracts = (source: string) => source.includes('.checkContracts(')
+export const asksForContracts = (source: string) => source.includes('.checkContracts(')
 /** The file of the contracts test of a module. The dot keeps it apart from the tests of a resource: `contract` has `contracts.test.ts`. */
 const contractsPath = (module: string) => `modules/${module}/tests/routes.contracts.test.ts`
 

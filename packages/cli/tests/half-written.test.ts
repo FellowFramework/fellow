@@ -78,7 +78,7 @@ for (const [state, { id, says }] of Object.entries(STATES)) {
     const root = rootOf(state)
     const [check, ...others] = await Promise.all([
       fellow(root, 'check', '--no-types'),
-      ...[['context', 'list the notes'], ['context', 'list the notes', '--pack'], ['intel'], ['openapi'], ['knowledge'], ['approvals'], ['make:route', 'notes.note.send', '--dry-run'], ['schedule:list']].map((command) => fellow(root, ...command)),
+      ...[['context', 'list the notes'], ['context', 'list the notes', '--pack'], ['intel'], ['openapi'], ['knowledge'], ['approvals'], ['make:route', 'notes.note.send', '--dry-run'], ['schedule:list'], ['upgrade:check']].map((command) => fellow(root, ...command)),
     ])
     expect(check!.exitCode).toBe(1)
     expect(check!.diagnostics.filter(({ severity }) => severity === 'error')).toContainEqual(expect.objectContaining({ id, message: expect.stringContaining(says) }))

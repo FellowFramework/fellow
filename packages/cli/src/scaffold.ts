@@ -440,7 +440,7 @@ bun fellow build            # build .output/aot/${executable} (AOT executable)
 \`\`\`
 `,
     },
-    { path: 'app.ts', content: appFile({ database: false }) },
+    { path: 'app.ts', content: appFile({ tenancy: false }) },
     ...healthModuleFiles(name),
   ]
 }
@@ -585,7 +585,7 @@ declare module '*.scss' {}
 declare module '*.sass' {}
 `,
     },
-    { path: 'app.ts', content: appFile({ database: false }) },
+    { path: 'app.ts', content: appFile({ tenancy: false }) },
     {
       path: 'modules/home/module.ts',
       content: `import { defineModule } from '@fellowframework/core'
@@ -886,7 +886,6 @@ function renderAppTs(blueprint: StackBlueprint): string {
   }
   const hasPages = blueprint.template !== 'api' && blueprint.template !== 'astro'
   return appFile({
-    database: answers.database === 'postgres',
     tenancy: answers.tenancy === 'multi',
     activation: answers.tenancy === 'multi',
     sessions: answers.auth === 'sessions',

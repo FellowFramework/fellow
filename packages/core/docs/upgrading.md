@@ -26,10 +26,31 @@ fellow check --tests
 - `.fellow/stack.json`'s recorded `fellow` version so stack metadata stays aligned with the installed framework;
 - `.mcp.json`, created when the project has none, so MCP clients find `fellow mcp` (an existing one is left alone).
 
+**What is new never turns itself on.** Both commands end with the checks and locks that a new project has on and this one does
+not, each with what turns it on (`data.off` with `--json`). They are read from the files, and the list is empty in a new project:
+
+```
+A new project has these on, and this one does not
+  - The linter inside `fellow check`: a promise that nobody waits for, a case that a `switch` forgot.
+    → `fellow make:ci` writes its rules in `bunfig.toml`.
+  - `fellow build` refuses code that gives more access than a person approved.
+    → A person runs `fellow approve auth.change`: `fellow docs auth`, "Access a person approved".
+```
+
 Modules installed from a registry (listed in `fellow.lock.json`) are never rewritten: their publisher declares
 compatibility. If one does not support the new version, `upgrade:check` reports FW-UPG-001; install a compatible
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
+
+## 1.0.0-beta.11
+
+Nothing to change in the code.
+
+- **Look at the end of `fellow upgrade`:** it says which checks and locks of a new project are off in this one.
+- **An application made with the template `api`, or `web` for React, before this version** may have routes with `atomic: true` and no `atomicAudit: true` in `app.ts`.
+  Their audit rows are then written apart from the change. Add the option.
+- **`fellow make:ci` wrote a rule that accuses right code.** Code that takes control characters out of what a person sent names them: add `"no-control-regex" = "off"` to
+  `[lint.rules]` in `bunfig.toml`.
 
 ## 1.0.0-beta.10
 

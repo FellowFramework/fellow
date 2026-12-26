@@ -1,7 +1,9 @@
 import { afterAll, expect, test } from 'bun:test'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { loadProject } from '@fellowframework/core/project'
 import { fileDigest, recordApproval } from '../src/agent/approvals'
+import { whatIsOff } from '../src/off'
 
 const base = join(import.meta.dir, `.tmp-tpl-${process.pid}`)
 const bin = join(import.meta.dir, '../src/bin.ts')
@@ -51,6 +53,11 @@ async function fellowWithEnv(cwd: string | null, extraEnv: Record<string, string
 }
 
 const fellow = (cwd: string | null, ...args: string[]) => fellowWithEnv(cwd, {}, ...args)
+/** `fellow new` writes no workflow inside a repository, as this one: GitHub reads the ones at the top. */
+async function ownRepository(dir: string) {
+  Bun.spawnSync(['git', 'init', '-q', dir])
+  expect((await fellow(dir, 'make:ci')).exitCode).toBe(0)
+}
 
 afterAll(() => rmSync(base, { recursive: true, force: true }))
 
@@ -148,6 +155,12 @@ test('every template scaffolds an application that passes check (rules and types
   expect(readFileSync(join(reactDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
   expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("from '@fellowframework/react'")
   expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain('Welcome.tsx')
+
+  // Whatever `fellow upgrade` says that a new project has on is on in all of them.
+  for (const dir of ['web', 'saas', 'module', 'api', 'react', 'astro']) {
+    await ownRepository(join(base, dir))
+    expect({ dir, off: await whatIsOff(await loadProject(join(base, dir))) }).toEqual({ dir, off: [] })
+  }
   expect(readFileSync(join(reactDir, 'src/fellow.gen.ts'), 'utf8')).toContain("'home.status.get'")
   linkReactModules(reactDir)
   const reactCheck = await fellow(reactDir, 'check', '--tests')
@@ -355,3 +368,48 @@ test('module template: an external developer builds, checks, signs and publishes
   const catalog = await fellow(dir, 'catalog')
   expect(catalog.result.data.modules).toEqual([expect.objectContaining({ id: 'demo_module', latest: '0.1.0', installed: '0.1.0' })])
 }, 60_000)
+
+test('an upgrade says what a new project has on and this one does not, and turns nothing on', async () => {
+  const dir = join(base, 'older')
+  expect((await fellow(null, 'new', 'older', '--template', 'saas', '--workspace', '--dir', dir)).exitCode).toBe(0)
+  symlinkSync(installed, join(dir, 'node_modules'), 'dir')
+  const off = async () => (await whatIsOff(await loadProject(dir))).map(({ id }) => id)
+  expect(await off()).toEqual(['ci'])
+  await ownRepository(dir)
+  const without = async (file: string, change: (text: string) => string | null) => {
+    const path = join(dir, file)
+    const text = readFileSync(path, 'utf8')
+    const next = change(text)
+    expect(next).not.toBe(text)
+    if (next === null) rmSync(path)
+    else writeFileSync(path, next)
+    const said = await off()
+    writeFileSync(path, text)
+    return said
+  }
+  const app = (from: RegExp) => without('app.ts', (text) => text.replace(from, ''))
+  expect(await off()).toEqual([])
+  expect(await without('bunfig.toml', () => null)).toEqual(['lint'])
+  expect(await without('tsconfig.json', (text) => JSON.stringify({ ...JSON.parse(text), contentMappers: undefined }))).toEqual(['vue-types'])
+  expect(await without('modules/accounts/tests/routes.contracts.test.ts', () => null)).toEqual(['contracts'])
+  expect(await without('package.json', (text) => text.replace(' --strict', ''))).toEqual(['strict'])
+  expect(await without('.github/workflows/ci.yml', () => null)).toEqual(['ci'])
+  expect(await without('.fellow/approvals.json', () => null)).toEqual([])
+  expect(await app(/session: \{ current: currentMembership \},/)).toEqual(['current'])
+  expect(await app(/verifyStatus: true/)).toEqual(['suspended'])
+  expect(await app(/atomicAudit: true,/)).toEqual(['atomic'])
+  expect(await without('.env.example', (text) => text.replaceAll('FELLOW_MIGRATE_DATABASE_URL', 'OWNER_URL'))).toEqual(['roles'])
+  expect(await app(/datesAsText: true/)).toEqual(['browser-types'])
+  // An `app.ts` whose options are not written out says nothing of them, and neither does the list.
+  expect(await without('app.ts', (text) => text.replace('export default defineApp({', 'const options = {').replace(/\}\)\s*$/, '}\nexport default defineApp(options)\n'))).toEqual([])
+
+  for (const file of ['bunfig.toml', '.fellow/approvals.json']) rmSync(join(dir, file))
+  writeFileSync(join(dir, 'app.ts'), readFileSync(join(dir, 'app.ts'), 'utf8').replace(/approvals: \[[^\]]*\],/, ''))
+  const upgraded = await fellow(dir, 'upgrade')
+  expect(upgraded.result.data.off).toEqual([
+    { id: 'lint', what: expect.stringContaining('`fellow check`'), how: expect.stringContaining('`fellow make:ci`') },
+    { id: 'access', what: expect.stringContaining('`fellow build`'), how: expect.stringContaining('A person runs `fellow approve auth.change`') },
+  ])
+  expect(existsSync(join(dir, 'bunfig.toml'))).toBe(false)
+  expect((await fellow(dir, 'upgrade:check')).result.data.off).toEqual(upgraded.result.data.off)
+})

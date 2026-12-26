@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { closeDb, dbHealth, getEnv, getPool, resetEnv, type Diagnostic } from '@fellowframework/core'
 import { loadProject, type Project } from '@fellowframework/core/project'
@@ -31,7 +31,7 @@ export interface TestSummary {
   cases?: TestCase[]
   output?: string
   /** What `app.checkContracts()` verified during the run, over every test that called it. */
-  contracts?: Pick<ContractsReport, 'checked' | 'notVerified' | 'undeclared'> & { failures: { route: string; message: string }[] }
+  contracts?: Pick<ContractsReport, 'checked' | 'notVerified' | 'undeclared' | 'failures'>
 }
 
 /** PostgreSQL out of connections: whatever fails after this in the run may be a consequence. */
@@ -59,7 +59,7 @@ export function parseJunit(xml: string): TestCase[] {
       line: Number(attribute(tag, 'line') ?? 0),
       status: failure ? 'fail' : skipped ? 'skip' : 'pass',
       timeMs: Math.round(Number(attribute(tag, 'time') ?? 0) * 1000),
-      ...(failure && { message: decode(attribute(failure[1]!, 'message') ?? failure[2] ?? '').trim().slice(0, 1000) }),
+      ...(failure && { message: (attribute(failure[1]!, 'message') ?? decode(failure[2] ?? '')).trim().slice(0, 1000) }),
     })
   }
   return cases
@@ -102,16 +102,53 @@ export function resolveTestEnv(root: string, baseEnv: NodeJS.ProcessEnv = proces
   return env
 }
 
-/** The reports `app.checkContracts()` left, one per line, as one. */
-function readContracts(file: string): TestSummary['contracts'] {
-  if (!existsSync(file)) return undefined
-  const reports = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as ContractsReport)
+/** The reports `app.checkContracts()` left, one per line, as one. `broken`: the failures of the tests that do not judge them on their own. */
+function readContracts(file: string): { contracts?: TestSummary['contracts']; broken: ContractsReport['failures'] } {
+  if (!existsSync(file)) return { broken: [] }
+  const reports = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as ContractsReport & { reportOnly?: boolean })
   return {
-    checked: reports.flatMap((report) => report.checked),
-    notVerified: reports.flatMap((report) => report.notVerified),
-    undeclared: reports.flatMap((report) => report.undeclared),
-    failures: reports.flatMap((report) => report.failures.map(({ route, message }) => ({ route, message }))),
+    contracts: {
+      checked: reports.flatMap((report) => report.checked),
+      notVerified: reports.flatMap((report) => report.notVerified),
+      undeclared: reports.flatMap((report) => report.undeclared),
+      failures: reports.flatMap((report) => report.failures),
+    },
+    broken: reports.filter((report) => !report.reportOnly).flatMap((report) => report.failures),
   }
+}
+
+/** What the tests of contracts reached, in words: a green run says nothing of a route that refused every case it received. */
+export function contractsInWords({ checked, notVerified, failures }: NonNullable<TestSummary['contracts']>, list = 0): string {
+  const open = new Map(notVerified.map(({ route, reason }) => [route, reason]))
+  const broken = new Set(failures.map(({ route }) => route))
+  const routes = new Set([...checked.map(({ route }) => route), ...open.keys()])
+  const whole = [...routes].filter((route) => !open.has(route) && !broken.has(route)).length
+  const cases = checked.reduce((sum, route) => sum + route.cases, 0)
+  const head = `Contracts: ${whole}/${routes.size} route(s) verified, with ${cases} drawn case(s)${broken.size > 0 ? `, and ${broken.size} broken` : ''}.`
+  if (open.size === 0) return head
+  if (list === 0) return `${head} \`fellow test\` says what the others need.`
+  const said = [...open].slice(0, list).map(([route, reason]) => `  ${route}: ${reason}`)
+  return [`${head} Not verified, or only who may call and what is refused:`, ...said, ...(open.size > list ? [`  and ${open.size - list} more, in \`--json\``] : [])].join('\n')
+}
+
+/** How the message of `app.checkContracts()` begins when a route does not keep its contract. */
+const BROKEN_CONTRACT = /^\d+ of \d+ route\(s\) do not keep their contract:/
+
+/**
+ * One diagnostic for each route that does not keep its contract, in its file. The values are drawn again in the next run,
+ * which may well pass: the input, the reason and what repeats the case have to be here.
+ */
+function brokenContracts(project: Project, failures: ContractsReport['failures']): Diagnostic[] {
+  const files = new Map(project.modules.flatMap((module) => module.routes.map((route) => [route.contract.id, route.file] as const)))
+  return failures.map(({ route, message, input, cause, replay }) => ({
+    id: 'FW-TEST-002',
+    severity: 'error',
+    rule: 'tests-pass',
+    file: files.get(route),
+    message: `${route} ${message}${Object.entries(input).map(([source, value]) => `, ${source} ${JSON.stringify(value).slice(0, 500)}`).join('')}.${cause ? ` Cause: ${cause}.` : ''}`,
+    suggestion: replay ? `\`replay: '${replay}'\` in the options of \`app.checkContracts()\` repeats only this case.` : 'Run the test of contracts of the module again.',
+    data: { route, input, ...(cause && { cause }), ...(replay && { replay }) },
+  }))
 }
 
 async function spawnCapture(root: string, command: string[], env: Record<string, string | undefined> = process.env) {
@@ -199,8 +236,9 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
       diagnostics: [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `Tests were not run. ${problem}`, suggestion: 'Run `fellow doctor` and fix the environment. This is not a code failure.' }],
     }
   }
-  const report = join(root, '.fellow', 'test-results.xml')
-  mkdirSync(dirname(report), { recursive: true })
+  // Bun writes no report when it stops before the first test, and the one of an earlier run would pass for this one.
+  const written = join(root, '.fellow', `test-results-${process.pid}.xml`)
+  mkdirSync(dirname(written), { recursive: true })
   const contractsFile = join(root, '.fellow', 'contracts.jsonl')
   rmSync(contractsFile, { force: true })
   testEnv.FELLOW_CONTRACTS_REPORT = contractsFile
@@ -211,9 +249,10 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
     parallel.push(`--parallel=${plan.workers}`)
     if (plan.pool !== undefined) testEnv.FELLOW_DB_POOL_MAX ??= String(plan.pool)
   }
-  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${report}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
-  const cases = existsSync(report) ? parseJunit(readFileSync(report, 'utf8')) : []
-  const contracts = readContracts(contractsFile)
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${written}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
+  const cases = existsSync(written) ? parseJunit(readFileSync(written, 'utf8')) : []
+  if (existsSync(written)) renameSync(written, join(root, '.fellow', 'test-results.xml'))
+  const { contracts, broken } = readContracts(contractsFile)
   const failedCases = cases.filter((test) => test.status === 'fail')
   // Out of connections, a test fails for want of data, a file that cannot start leaves no test in the report at all, and
   // the reason may only be in the output: nothing in such a run says that the code is wrong.
@@ -235,7 +274,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
     run.exitCode === 0
       ? []
       : failedCases.length > 0
-        ? failedCases.map((test) => ({
+        ? [...brokenContracts(project, broken), ...failedCases.filter((test) => broken.length === 0 || !BROKEN_CONTRACT.test(test.message ?? '')).map((test) => ({
             id: isInfrastructure(test) ? 'FW-ENV-005' : 'FW-TEST-002',
             severity: 'error' as const,
             rule: isInfrastructure(test) ? 'infrastructure-available' : 'tests-pass',
@@ -243,12 +282,22 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
             line: test.line || undefined,
             message: `Test failed: ${fullName(test)}${test.message ? ` — ${test.message.split('\n')[0]}` : ''}`,
             suggestion: exhausted ? EXHAUSTED_ADVICE : isInfrastructure(test) ? 'A service became unavailable during the run. Check it with `fellow doctor`, then rerun.' : `Run \`bun test ${test.file}\` to see the failure.`,
-          }))
+          }))]
         : exhausted
           ? [{ id: 'FW-ENV-005', severity: 'error', rule: 'infrastructure-available', message: 'PostgreSQL ran out of connections during the test run.', suggestion: EXHAUSTED_ADVICE }]
-          : [{ id: 'FW-TEST-002', severity: 'error', rule: 'tests-pass', message: `Test run failed with exit code ${run.exitCode}.`, suggestion: 'Run `bun test` to see the output.' }]
+          : [{ id: 'FW-TEST-002', severity: 'error', rule: 'tests-pass', message: cases.length === 0 ? `No test ran: ${whyNone(run.stderr)}` : `No test failed, and \`bun test\` ended with exit code ${run.exitCode}.`, suggestion: 'Run `bun test` to see the output.' }]
   return { summary, diagnostics }
 }
+
+/** What Bun says when it stops before the first test: a file that is not there, a `preload` that fails. */
+const whyNone = (stderr: string): string =>
+  stderr
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !/^(?:bun test v|note:|\d+ files? were searched)/.test(line))
+    .slice(0, 3)
+    .join(' ')
+    .slice(0, 400) || 'Bun said nothing.'
 
 /** Test files that failed in the last recorded run. */
 export function lastFailedFiles(root: string): string[] {

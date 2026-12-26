@@ -29,6 +29,8 @@ ignorePatterns = ["src/fellow.gen.ts", "public/", ".output/"]
 "@typescript-eslint/prefer-promise-reject-errors" = ["error", { allowThrowingUnknown = true }]
 "@typescript-eslint/return-await" = ["error", "error-handling-correctness-only"]
 "@typescript-eslint/switch-exhaustiveness-check" = ["error", { considerDefaultExhaustiveForUnions = true }]
+# Code that takes control characters out of what a person sent names them, and is right.
+"no-control-regex" = "off"
 `
 const LINT_REACT = `
 # On the server, a function whose name begins with \`use\` is not a hook of React.

@@ -220,7 +220,7 @@ describe('upgrade tools', () => {
     const check = await fellow(old, 'upgrade:check')
     expect(check.exitCode).toBe(1)
     expect(check.result.data.from).toBe('0.5.0')
-    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-beta.6', '1.0.0-beta.1', '1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
+    expect(check.result.data.notes.map((n: { version: string }) => n.version)).toEqual(['1.0.0-beta.10', '1.0.0-beta.8', '1.0.0-beta.6', '1.0.0-beta.1', '1.0.0-alpha.8', '1.0.0-alpha.5', '1.0.0-alpha.2', '1.0.0-alpha.1'])
     expect(check.result.data.codemods.map((c: { path: string }) => c.path).sort()).toEqual(['.agents/skills/fellow-fix/SKILL.md', '.mcp.json', 'modules/notes/module.ts', 'package.json'])
 
     expect((await fellow(old, 'upgrade')).exitCode).toBe(0)

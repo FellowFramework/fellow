@@ -35,7 +35,7 @@ import { listSkills, readSkill } from './skills'
 import { simulateChanges, type SimulatedFile } from './simulate'
 import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
 import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
-import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
+import { affectedTests, contractsInWords, gitChangedFiles, lastFailedFiles, runTests } from './tests'
 import type { ProjectReading } from '../commands'
 
 export interface AgentCommandDeps {
@@ -221,7 +221,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           exitCode: summary.category === 'pass' ? EXIT.OK : summary.category === 'environment' || summary.category === 'infrastructure' ? EXIT.ENVIRONMENT : EXIT.FAILED,
           data: { selection, ...summary },
           diagnostics,
-          text: summary.category === 'environment' ? renderDiagnostics(diagnostics) : `Tests: ${summary.tests - summary.failures}/${summary.tests} passed (${summary.category})${summary.failed.length ? `\n${summary.failed.map((test) => `  ${paint.red('✗')} ${test.name}  ${paint.dim(`${test.file}:${test.line ?? ''}`)}`).join('\n')}` : ''}`,
+          text: summary.category === 'environment' ? renderDiagnostics(diagnostics) : `Tests: ${summary.tests - summary.failures}/${summary.tests} passed (${summary.category})${summary.failed.length ? `\n${summary.failed.map((test) => `  ${paint.red('✗')} ${test.name}  ${paint.dim(`${test.file}:${test.line ?? ''}`)}`).join('\n')}` : ''}${summary.contracts ? `\n${contractsInWords(summary.contracts, 10)}` : ''}`,
         }
       },
     },

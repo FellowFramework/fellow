@@ -157,6 +157,9 @@ const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
 
 const ROW_SECURITY = /\b(enable|force)\s+row\s+level\s+security\b/gi
 
+/** The lists of names in a query, and what comes before the ones it leaves out. */
+const LISTS = /(\bnot\s+|(?:<>|!=)\s*all\s*\(\s*)?(?:\bin\s*\([^)]*\)|\barray\s*\[[^\]]*\]|'\{[^}]*\}')/gi
+
 /**
  * The loops of PL/pgSQL that go through names written in the migration, in the loop or in the variable it goes through:
  * `foreach t in array array['notes_notes', 'notes_tags'] loop execute format('alter table %I …', t)`.
@@ -167,7 +170,9 @@ function loops(sql: string): { tables: string[]; body: string }[] {
   return [...sql.matchAll(/\bfor(?:each)?\s+\w+\s+in\s+([^;]*?)\bloop\b([\s\S]*?)\bend\s+loop\b/gi)].map(([, over, body]) => {
     const variable = /^array\s+(\w+)\s*$/i.exec(over!)?.[1]
     const declared = variable && new RegExp(String.raw`\b${variable}\s+(?:constant\s+)?\w+\s*\[\s*\]\s*(?::=|=|default)([^;]*)`, 'i').exec(sql)?.[1]
-    return { tables: names(declared || over!), body: body! }
+    // A query also names tables to leave them out, and other things (`schemaname = 'public'`): only its lists say what it goes through.
+    const written = /^array\b/i.test(over!) ? declared || over! : [...over!.matchAll(LISTS)].filter(([, without]) => !without).map(([list]) => list).join()
+    return { tables: names(written), body: body! }
   })
 }
 

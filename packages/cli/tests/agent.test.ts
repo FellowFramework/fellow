@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { readApprovals, recordApproval, requiredApprovals } from '../src/agent/approvals'
 import { buildPack } from '../src/agent/pack'
 import { search } from '../src/agent/rank'
 import { CONTEXT_LANGUAGES, expandQuery, scanFileSymbols, tokenize, type SearchItem } from '../src/agent/search'
 import { nextTaskNumber, resolveTask } from '../src/agent/tasks'
-import { parallelPlan, parseJunit, resolveTestEnv, runTests } from '../src/agent/tests'
+import { contractsInWords, lastFailedFiles, parallelPlan, parseJunit, resolveTestEnv, runTests } from '../src/agent/tests'
 import { UsageError, confirmInteractive, isAffirmative } from '../src/runtime'
 
 const root = join(import.meta.dir, `.tmp-agent-${process.pid}`)
@@ -780,6 +780,70 @@ describe('test orchestrator', () => {
       rmSync(scratch, { recursive: true, force: true })
     }
   })
+
+  test('a run that ends before the first test says why, and not what the one before it found', async () => {
+    const scratch = join(import.meta.dir, `.tmp-stale-${process.pid}`)
+    try {
+      mkdirSync(scratch, { recursive: true })
+      writeFileSync(join(scratch, 'package.json'), JSON.stringify({ name: 'stale', type: 'module' }))
+      writeFileSync(join(scratch, 'a.test.ts'), "import { expect, test } from 'bun:test'\ntest('is wrong', () => expect(1).toBe(2))\ntest('is right', () => expect(1).toBe(1))\n")
+      expect((await runTests(scratch)).summary).toMatchObject({ category: 'code', tests: 2, failures: 1 })
+      const none = await runTests(scratch, { files: ['not-there.test.ts'] })
+      expect(none.summary).toMatchObject({ category: 'code', tests: 0, failures: 0 })
+      expect(none.diagnostics).toMatchObject([{ id: 'FW-TEST-002', message: expect.stringMatching(/^No test ran: The following filters did not match any test files.* not-there\.test\.ts/) }])
+      // `--failed` still knows what failed in the last run that there was.
+      expect(lastFailedFiles(scratch)).toEqual(['a.test.ts'])
+      writeFileSync(join(scratch, 'bunfig.toml'), '[test]\npreload = ["./gone.ts"]\n')
+      expect((await runTests(scratch)).diagnostics).toMatchObject([{ message: 'No test ran: error: preload not found: "./gone.ts"' }])
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  })
+
+  test('a broken contract is told with what repeats it, and what no case reached is told too', async () => {
+    const scratch = join(import.meta.dir, `.tmp-broken-${process.pid}`)
+    const write = (file: string, body: string) => (mkdirSync(dirname(join(scratch, file)), { recursive: true }), writeFileSync(join(scratch, file), body))
+    const route = (action: string, handler: string) =>
+      write(`modules/words/routes/${action}.ts`, `import { defineRoute, errors, z } from '@fellowframework/core'
+export default defineRoute({
+  id: 'words.word.${action}', method: 'POST', path: '/api/words/${action}', access: 'public', tenant: 'none',
+  input: { body: z.object({ word: z.string().min(1).max(12) }) }, output: z.object({ word: z.string() }), errors: ['words.word.not_found'],
+  handler: ({ input }) => { ${handler} },
+})
+`)
+    const contracts = (options = '') =>
+      write('modules/words/tests/routes.contracts.test.ts', `import { test } from 'bun:test'
+import { createTestApp } from '@fellowframework/core/testing'
+test('the routes keep their contracts', async () => {
+  const app = await createTestApp()
+  try { await app.checkContracts({ module: 'words'${options} }) } finally { await app.close() }
+})
+`)
+    try {
+      write('package.json', '{"name":"broken","type":"module"}')
+      symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(scratch, 'node_modules'), 'dir')
+      write('app.ts', "import { defineApp } from '@fellowframework/core'\nexport default defineApp({})\n")
+      write('modules/words/module.ts', "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'words', name: 'Words', version: '0.1.0', fellow: '*' })\n")
+      route('keep', "if ([...input.body.word].length > 9) throw new Error('too long for the column'); return input.body")
+      route('find', "throw errors.notFound('words.word.not_found', 'No such word.')")
+      contracts()
+      const { summary, diagnostics } = await runTests(scratch)
+      expect(summary).toMatchObject({ category: 'code', tests: 1, failures: 1 })
+      expect(diagnostics).toMatchObject([{ id: 'FW-TEST-002', file: 'modules/words/routes/keep.ts', message: expect.stringMatching(/^words\.word\.keep answers 500 internal\.error to input its contract accepts, body \{"word":".+"\}\. Cause: too long for the column\.$/) }])
+      expect(contractsInWords(summary.contracts!, 5)).toMatch(/^Contracts: 0\/2 route\(s\) verified, with \d+ drawn case\(s\), and 1 broken\. Not verified, or only who may call and what is refused:\n {2}words\.word\.find: no case succeeded \(\d+ × 404 words\.word\.not_found\)/)
+      // What is printed is enough to get the same failure, and only it.
+      const replay = /`(replay: '[^']+')`/.exec(diagnostics[0]!.suggestion!)![1]!
+      contracts(`, ${replay}`)
+      const again = await runTests(scratch)
+      expect(again.diagnostics).toEqual(diagnostics)
+      expect(again.summary.contracts!.checked.map(({ route }) => route)).toEqual(['words.word.keep'])
+      // A test that asks only for the report answers for it.
+      contracts(', reportOnly: true')
+      expect(await runTests(scratch)).toMatchObject({ summary: { category: 'pass', contracts: { failures: [{ route: 'words.word.keep' }] } }, diagnostics: [] })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
+  }, 60_000)
 
   test('selects tests of changed modules and their dependents', async () => {
     const { affectedTests } = await import('../src/agent/tests')

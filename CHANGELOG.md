@@ -3,6 +3,27 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.11 (@@DATA@@)
+
+What a run of the tests did not see is said, and so is what a project has off.
+
+### Added
+
+- **`fellow upgrade` and `fellow upgrade:check` end with what a new project has on and this one does not,** each with what turns it on: the linter, the types of `.vue` files, tests of contracts, a check that warnings fail, the workflow, the lock on access, `session.current`, `verifyStatus`, two database roles, `atomicAudit` and the types of the browser. What is new never turns itself on, and nothing said that it was there: eight applications were upgraded with all of it off. `data.off` with `--json`.
+- **`fellow test` says how many routes the tests of contracts verified,** and what each of the others needs. A route that refused every case it received was only in `--json`, under a green line. `fellow check --tests` gives the count.
+- **A broken contract is an error in the file of the route,** with the input, the cause and the `replay` that repeats the case. Only the first line of the message came through, and the next run, which draws other values, could pass.
+
+### Changed
+
+- **New projects do not have `no-control-regex` in the linter.** In eight applications it accused eight lines, and all of them were right: they take control characters out of what a person sent.
+
+### Fixed
+
+- **Applications made with the templates `api` and `web` for React have `atomicAudit` too.** They begin without a database. The resource created later had routes with `atomic: true`, and their audit rows were written apart from the change.
+- **The release notes that `fellow upgrade` prints** have what 1.0.0-beta.8 and 1.0.0-beta.10 changed for an application that exists.
+- **`fellow test` never shows the result of an earlier run.** When Bun stopped before the first test (a file that is not there, a `preload` that fails), the report of the run before was read, and the summary could say that everything passed. It says now that no test ran, and why.
+- **A migration that isolates tables in a loop over a query** is read by the lists of the query alone. The names it leaves out (`tablename <> 'notes_plans'`) were taken for isolated ones when there was no database to ask.
+
 ## 1.0.0-beta.10 (2026-12-26)
 
 Locks that hold while the application runs ([ADR 0058](packages/core/docs/adr/0058-locks-that-hold-while-the-application-runs.md)). Everything new here is *Preview*: new projects have it, and the others change when they ask.

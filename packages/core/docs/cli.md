@@ -277,7 +277,7 @@ fellow token --tenant <uuid> [--subject dev] [--permission a.b.c,d.e.f] [--role 
 
 ### `fellow upgrade:check`
 
-Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read.
+Check compatibility with the installed Fellow version: module ranges, @fellowframework/* dependencies, agent skills; lists the release notes to read, and the checks and locks of a new project that this one has off.
 
 ```bash
 fellow upgrade:check
@@ -285,7 +285,7 @@ fellow upgrade:check
 
 ### `fellow upgrade`
 
-Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes.
+Apply the automatic upgrade changes (module `fellow` ranges, `@fellowframework/*` dependencies, installed skills), then print the release notes and what a new project has on and this one does not.
 
 ```bash
 fellow upgrade [--dry-run]

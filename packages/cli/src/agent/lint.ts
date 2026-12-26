@@ -10,7 +10,7 @@ interface Linted {
 }
 
 /** The project asks for the linter with a `[lint]` section in `bunfig.toml`, which says the rules too. */
-function asksForLint(root: string): boolean {
+export function asksForLint(root: string): boolean {
   const file = join(root, 'bunfig.toml')
   return existsSync(file) && 'lint' in Bun.TOML.parse(readFileSync(file, 'utf8'))
 }

@@ -554,9 +554,7 @@ test('${id} rejects anonymous visits', async () => {
 // ── Accounts (authentication) ──────────────────────────────────────────────
 
 export interface AppFile {
-  /** It has a database. Default: true. */
-  database?: boolean
-  /** It has tenants. Default: when it has a database. */
+  /** It has tenants. Default: true. */
   tenancy?: boolean
   /** Modules are turned on for each tenant, and what a tenant has is locked too. */
   activation?: boolean
@@ -570,7 +568,7 @@ export interface AppFile {
 }
 
 /** `app.ts` of a new application, whichever way it is made. */
-export function appFile({ database = true, tenancy = database, activation = false, sessions = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
+export function appFile({ tenancy = true, activation = false, sessions = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
   return [
     `import { ${['defineApp', ...imports].join(', ')} } from '@fellowframework/core'`,
     ...(sessions ? ["import { currentMembership } from './modules/accounts/public'"] : []),
@@ -580,7 +578,8 @@ export function appFile({ database = true, tenancy = database, activation = fals
     ...(activation
       ? ['  // `fellow build` refuses code that gives more access than a person approved with `fellow approve`, and the commands', '  // that change what a tenant has ask first.', "  approvals: ['auth.change', 'entitlement.change'],"]
       : ['  // `fellow build` refuses code that gives more access than a person approved with `fellow approve`.', "  approvals: ['auth.change'],"]),
-    ...(database ? ['  // What an `atomic` route changes and the audit row that says who did it are saved together, or not at all.', '  atomicAudit: true,'] : []),
+    '  // What an `atomic` route changes and the audit row that says who did it are saved together, or not at all.',
+    '  atomicAudit: true,',
     ...(loginPath ? [`  // Unauthenticated page visits are redirected here (see modules/${sessions ? 'accounts' : 'oidc'}).`, `  loginPath: '${loginPath}',`] : []),
     ...(sessions ? ['  // Asked on every request: a role that is taken away is gone at the next one, and not when the session ends.', '  session: { current: currentMembership },'] : []),
     ...(tenancy ? ['  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.', '  tenancy: { verifyStatus: true },'] : []),
@@ -597,9 +596,9 @@ const APP_COMMENT = '// Application-level configuration: global middleware, shar
 /** What `fellow new` wrote, now and before: `make:auth` replaces an `app.ts` that nobody has changed. */
 const UNTOUCHED = [
   appFile(),
-  appFile({ database: false }),
-  // Up to 1.0.0-beta.9, and up to 1.0.0-beta.5. The second of each is of the templates for React and for an API.
-  ...[`${APP_COMMENT}export default defineApp({\n${LOCKED}${STATUS}})\n`, `export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${STATUS}})\n`, 'export default defineApp({})\n'].map((body) => `import { defineApp } from '@fellowframework/core'\n\n${body}`),
+  appFile({ tenancy: false }),
+  // The templates for React and for an API up to 1.0.0-beta.10. Then, up to 1.0.0-beta.9 and up to 1.0.0-beta.5, the others and these.
+  ...[`${APP_COMMENT}export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${LOCKED}${STATUS}})\n`, `export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${STATUS}})\n`, 'export default defineApp({})\n'].map((body) => `import { defineApp } from '@fellowframework/core'\n\n${body}`),
 ]
 
 const APP_TYPES = `// The types of the browser say what is there: a date arrives as text, and a form has the fields of its route.
