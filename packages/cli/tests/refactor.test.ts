@@ -60,6 +60,13 @@ describe('changes that the compiler makes', () => {
     expect((await fellow('rename', 'modules/shop/services/price.ts', 'total', 'a-b')).exitCode).toBe(2)
   }, 30_000)
 
+  test('a project whose types cannot be read still gets the other fixes', async () => {
+    write({ 'tsconfig.json': '{ "compilerOptions": { "strict"', 'modules/shop/services/late.ts': FILES['modules/shop/services/late.ts']! })
+    const { exitCode, diagnostics } = await fellow('fix')
+    expect([exitCode, diagnostics.filter(({ id }) => id === 'FW-CLI-070')]).toEqual([0, []])
+    write(FILES)
+  }, 30_000)
+
   test('the import that is missing is written once, and not the one of the inside of another module', async () => {
     const { data } = await fellow('fix')
     expect(read('modules/shop/services/late.ts')).toBe("import { TAX, total } from './price'\n\nexport const late = () => total([{ cents: TAX }]) + total([])\n")

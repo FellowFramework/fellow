@@ -266,7 +266,8 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         const { files, outcomes } = await planFixes(context, project, diagnostics)
         const wanted = context.flags.id === undefined || String(context.flags.id).startsWith('TS')
         if (wanted && !context.flags['no-types'] && readsTypes(context.root)) {
-          const typed = await planImports(context.root, files)
+          // The other fixes do not wait for a compiler that does not open.
+          const typed = await planImports(context.root, files).catch((cause: Error) => ({ files: [], outcomes: [{ diagnostic: 'FW-ENV-008', status: 'skipped' as const, description: `The imports that are missing were not looked for: ${cause.message.split('\n')[0]}` }] }))
           files.push(...typed.files.filter(({ path }) => !files.some((file) => file.path === path)))
           outcomes.push(...typed.outcomes)
         }
