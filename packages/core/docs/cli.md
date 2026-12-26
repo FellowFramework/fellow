@@ -366,7 +366,7 @@ fellow fix [--dry-run] [--id FW-...]
 ```
 
 - `--dry-run` — Show the fixes without writing files.
-- `--id <value>` — Only fix diagnostics with this id.
+- `--id <value>` — Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which take a new migration, are fixed only when asked for by it, and need the database.
 
 ### `fellow simulate`
 

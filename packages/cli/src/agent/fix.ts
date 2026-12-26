@@ -22,6 +22,13 @@ create policy tenant_isolation on ${table}
   with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
 `
 
+/** Migrations that a fix writes, in the order they run, and how each one begins. */
+const NEW = {
+  key_with_tenant: '-- What the references of a tenant point to: the tenant and the id, together.\n-- Each one builds an index, and nobody writes to the table meanwhile: on a large one, migrate at a quiet hour.',
+  references_in_tenant: '-- A reference carries the tenant: PostgreSQL looks up a foreign key without row-level security.\n-- `no force` until the end of this migration, so that the rows already there are checked: with it, PostgreSQL sees none of\n-- them and calls the constraint valid. A row that points to another tenant stops the migration, and the error says which.\n-- Nobody uses these tables meanwhile: on large ones, migrate at a quiet hour.',
+  views_in_tenant: '-- These views read with the rights of whoever asks, so row-level security holds in them.',
+}
+
 /** Migrations that have not been applied (when the database can tell). Applied migrations are never edited. */
 async function pendingMigrations(project: Project): Promise<Set<string> | null> {
   try {
@@ -44,6 +51,16 @@ export async function planFixes(context: CommandContext, project: Project, diagn
   const current = (path: string) => files.get(path)?.content ?? readFileSync(join(context.root, path), 'utf8')
   const write = (path: string, content: string) => files.set(path, { path, content, intent: 'update' })
   let pending: Set<string> | null | undefined
+
+  /** New migrations, by module: what each one of `NEW` does. */
+  const added = new Map<string, Map<keyof typeof NEW, Set<string>>>()
+  /** The tables whose rows the new references of a module are checked against. */
+  const opened = new Map<string, Set<string>>()
+  const migrate = (module: string, kind: keyof typeof NEW, statement: string) => {
+    const kinds = added.get(module) ?? added.set(module, new Map()).get(module)!
+    ;(kinds.get(kind) ?? kinds.set(kind, new Set()).get(kind)!).add(statement)
+  }
+  const ownerOf = (table: string) => project.modules.find((module) => module.migrations.some((migration) => migration.analysis.creates.includes(table)))?.id
 
   for (const diagnostic of diagnostics) {
     const skip = (description: string) => outcomes.push({ diagnostic: diagnostic.id, file: diagnostic.file, status: 'skipped', description })
@@ -87,6 +104,30 @@ export async function planFixes(context: CommandContext, project: Project, diagn
         fixed(`Enable and force row-level security on ${table} with a tenant isolation policy.`)
         break
       }
+      case 'FW-SQL-008': {
+        const { table, constraint, references, key, reference } = (diagnostic.data ?? {}) as Record<string, string | null | undefined>
+        const [module, owner] = [ownerOf(table ?? ''), ownerOf(references ?? '')]
+        if (!module || !owner || !reference) {
+          skip('No migration of a module creates these tables.')
+          break
+        }
+        if (key) migrate(owner, 'key_with_tenant', key)
+        for (const name of new Set([table!, references!])) opened.set(module, (opened.get(module) ?? new Set()).add(name))
+        migrate(module, 'references_in_tenant', reference)
+        fixed(`Write the migrations that keep ${constraint} of ${table} inside the tenant.`)
+        break
+      }
+      case 'FW-SQL-009': {
+        const { view, tables } = (diagnostic.data ?? {}) as { view?: string; tables?: string[] }
+        const module = diagnostic.module ?? ownerOf(tables?.[0] ?? '')
+        if (!view || !module || !diagnostic.suggestion?.includes('security_invoker')) {
+          skip('A materialized view has no policies: keep its result in a table with `tenant_id`.')
+          break
+        }
+        migrate(module, 'views_in_tenant', `alter view ${view} set (security_invoker = true)`)
+        fixed(`Write the migration that makes ${view} respect row-level security.`)
+        break
+      }
       case 'FW-ARCH-004': {
         if (!diagnostic.file || !existsSync(join(context.root, diagnostic.file))) {
           skip('File not found.')
@@ -115,6 +156,17 @@ export async function planFixes(context: CommandContext, project: Project, diagn
         break
       default:
         if (diagnostic.severity === 'error') skip('No safe automatic fix. Follow the suggestion.')
+    }
+  }
+  for (const [module, kinds] of added) {
+    let number = Math.max(0, ...project.modules.find(({ id }) => id === module)!.migrations.map((migration) => Number(migration.name.slice(0, 4))))
+    for (const [kind, heading] of Object.entries(NEW) as [keyof typeof NEW, string][]) {
+      const written = kinds.get(kind)
+      if (!written) continue
+      const tables = kind === 'references_in_tenant' ? [...opened.get(module)!] : []
+      const statements = [...tables.map((table) => `alter table ${table} no force row level security`), ...written, ...tables.map((table) => `alter table ${table} force row level security`)]
+      const path = `modules/${module}/migrations/${String(++number).padStart(4, '0')}_${kind}.sql`
+      files.set(path, { path, content: `${heading}\n\n${statements.map((statement) => `${statement};\n`).join('')}` })
     }
   }
   return { files: [...files.values()], outcomes }

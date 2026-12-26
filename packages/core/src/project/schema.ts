@@ -205,7 +205,8 @@ export async function databaseSchemaReport(project: Project, options: { table?: 
     }))
     const hasTenantId = columns.some((col) => col.name === 'tenant_id')
     const isGlobal = globalTables.has(row.name)
-    const tenantPolicy = policies.some((pol) => (pol.using ?? '').includes('tenant_id') && (pol.using ?? '').includes('app.tenant_id'))
+    const open = policies.some((pol) => pol.permissive && (pol.roles.includes('PUBLIC') || pol.roles.includes(health.role ?? '')) && ![pol.using ?? pol.withCheck ?? '', pol.withCheck ?? pol.using ?? ''].every((text) => text.includes('app.tenant_id')))
+    const tenantPolicy = !open && policies.some((pol) => (pol.using ?? '').includes('tenant_id') && (pol.using ?? '').includes('app.tenant_id'))
     const rlsOk = !hasTenantId || isGlobal || (row.row_security && row.forced && tenantPolicy)
     return {
       name: row.name,

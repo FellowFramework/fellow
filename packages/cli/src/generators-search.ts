@@ -78,7 +78,7 @@ function searchMigration({ dir, files }: Migrations, n: ResourceNames, fields: s
     path: `${dir}/${number}_${suffix}.sql`,
     content: before
       ? `-- ${what}, and no longer by ${listed(before)}.
--- It rewrites the table, which stays locked meanwhile: on a large one, migrate at a quiet hour. PostgreSQL 17 or newer.
+-- It rewrites the table, which stays locked meanwhile: on a large one, migrate at a quiet hour.
 alter table ${n.table} alter column search_text set expression as (fellow_search_text(${fields.map(column).join(', ')}));
 
 ${vacuum}

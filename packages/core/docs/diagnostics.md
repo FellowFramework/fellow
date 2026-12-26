@@ -72,10 +72,13 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-SQL-005 | warning | Text of the request glued into a query (*Preview*) |
 | FW-SQL-006 | warning | A query for each item of a list, in a route or page that only reads (*Preview*) |
 | FW-SQL-007 | warning | Column that receives a sum done with a value read before: of two requests at once, one is lost (*Preview*) |
+| FW-SQL-008 | warning | A foreign key between two tables of a tenant without `tenant_id` in it: it may point to a row of another tenant (*Preview*) |
+| FW-SQL-009 | warning | A view that reads with the rights of its owner, or a materialized view, over tables of a tenant (*Preview*) |
+| FW-SQL-010 | warning | A constraint that PostgreSQL does not hold: `not enforced`, or `not valid` and never validated (*Preview*) |
 | FW-MIG-001 | error | Migration file name is not `NNNN_description.sql` |
 | FW-MIG-002 | error | Table not prefixed with the module id |
 | FW-MIG-003 | error | Table with `tenant_id` without enabled and forced row-level security |
-| FW-MIG-004 | warning | Destructive statement; needs human approval to run |
+| FW-MIG-004 | warning | Statement that destroys data, or that takes the isolation of a table off; needs human approval to run |
 | FW-MIG-005 | warning | Table without `tenant_id` (shared across tenants). Silence it by marking the table with `-- fellow:global <table>` in the migration |
 | FW-MIG-006 | warning | `UPDATE` or `DELETE` on an RLS-enforced table in a migration without `set_config('app.tenant_id', ...)` (matches 0 rows under `FORCE ROW LEVEL SECURITY`) |
 | FW-MIG-007 | warning | A migration with only comments: `fellow migrate` leaves it out until it has a statement (*Preview*) |
@@ -168,7 +171,7 @@ dynamically, so row-level security remains the enforcement of last resort.
 
 ## How the system rules work
 
-**Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003,
+**Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003, FW-SQL-008 to 010,
 FW-ROUTE-013, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002 and FW-JOB-003 compare files with each other and with the database, in a
 read-only session. Queries are prepared and planned, never run; the ones with a row type are asked for their columns with
 `limit 0`. The only rows read are the jobs, events and workflows that wait.
@@ -179,7 +182,7 @@ one is missing `fellow check` still passes, and says what it left out:
 ```text
 No problems found.
 Checked as a system: 12 entries without a tenant.
-Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
+Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-SQL-008, FW-SQL-009, FW-SQL-010, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
 ```
 
 With `--json` the same is in `data.system`, with the counts and `notVerified`, which also names a route, job or listener
@@ -194,7 +197,8 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   a query. Handing a function to `runAsTenant`, `runAsServedTenant`, `runWithEnvelope` or `runWithContext` opens the
   tenant for it, and so does handing it to a function of yours that does that. A table that a policy also opens to other
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
-- **FW-SQL-003 and FW-ENTITY-003** are explained in `fellow docs database`.
+- **FW-SQL-003, FW-SQL-008, FW-SQL-009 and FW-ENTITY-003** are explained in `fellow docs database`. `fellow fix --id FW-SQL-008` and `--id FW-SQL-009` write the migrations.
+- **FW-SQL-010**: a constraint added with `not valid` holds for what is written from then on. `alter table … validate constraint …`, in a migration of its own, checks the rest.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
 - **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without
   running its `boot`. If it does not load here, the three are listed as not verified.

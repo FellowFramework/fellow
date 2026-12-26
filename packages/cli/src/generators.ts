@@ -169,7 +169,7 @@ export default defineEntity({ name: '${n.module}.${n.entity}', table: '${n.table
       path: migrationPath(context, n.module, `create_${n.table}`),
       content: `-- Entity ${n.module}.${n.entity}. Owned by module "${n.module}".
 create table ${n.table} (
-  id uuid primary key default gen_random_uuid(),
+  id uuid primary key default uuidv7(),
   tenant_id uuid not null,
 ${fields.map((field) => `  ${field.name} ${FIELD_TYPES[field.type].sql}${field.nullable ? '' : ' not null'},`).join('\n')}
   created_at timestamptz not null default now(),

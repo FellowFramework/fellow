@@ -182,6 +182,31 @@ test('migration analysis ignores comments and finds destructive statements', () 
   expect(analysis.destructive.map((entry) => entry.line)).toEqual([6, 7])
 })
 
+test('a migration that takes isolation off waits for a person, and one that puts it back does not', () => {
+  const opens = (sql: string) => analyzeMigration(sql).destructive.map((entry) => [entry.line, entry.isolation ?? false])
+  expect(opens('alter table m_items disable row level security;')).toEqual([[1, true]])
+  expect(opens('alter table only public."m_items" no force row level security;')).toEqual([[1, true]])
+  expect(opens('drop policy tenant_isolation on m_items;')).toEqual([[1, true]])
+  expect(opens('alter role reports with bypassrls;')).toEqual([[1, true]])
+  expect(opens('merge into m_items i using m_old o on i.id = o.id when matched then delete;')).toEqual([[1, false]])
+
+  expect(opens('alter table m_items no force row level security;\nupdate m_items set n = 1;\nalter table m_items force row level security;')).toEqual([])
+  expect(opens('drop policy if exists "tenant_isolation" on m_items;\ncreate policy tenant_isolation on m_items using (tenant_id = nullif(current_setting(\'app.tenant_id\', true), \'\')::uuid);')).toEqual([])
+  // The policies of a table are added up: one for everybody is enough.
+  expect(opens('create policy support on m_items for select using (true);')).toEqual([[1, true]])
+  expect(opens('create policy support on m_items;')).toEqual([[1, true]])
+  expect(opens('alter policy tenant_isolation on m_items using (tenant_id is not null);')).toEqual([[1, true]])
+  expect(opens("create policy a on m_items using (tenant_id = current_setting('app.tenant_id')::uuid) with check (true);")).toEqual([[1, true]])
+  expect(opens('create policy office on m_items as restrictive using (office = 1);\nalter policy office on m_items using (office = 2);\nalter policy tenant_isolation on m_items rename to b;')).toEqual([])
+  expect(opens('-- fellow:global m_items\ncreate policy readers on m_items using (published);')).toEqual([])
+  expect(opens('alter table m_items no force row level security;\nalter table m_items no  force row level security;').length).toBe(2)
+  // Of another table, before it, or of the other kind: it stays off.
+  expect(opens('alter table m_items no force row level security;\nalter table m_other force row level security;')).toEqual([[1, true]])
+  expect(opens('alter table m_items force row level security;\nalter table m_items no force row level security;')).toEqual([[2, true]])
+  expect(opens('alter table m_items disable row level security;\nalter table m_items force row level security;')).toEqual([[1, true]])
+  expect(opens('alter role reports with nobypassrls;\nmerge into m_items i using m_old o on i.id = o.id when matched then update set n = 1;')).toEqual([])
+})
+
 test('agent-first code shape rules keep behaviour local and explicit', async () => {
   const diagnostics = validateProject(await loadProject(join(import.meta.dir, 'fixtures/shape'))).filter((d) => d.id.startsWith('FW-CODE-'))
   const at = (id: string) => diagnostics.filter((d) => d.id === id).map((d) => `${d.file!.replace('modules/shop/', '')}:${d.line}`)

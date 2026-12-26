@@ -141,7 +141,7 @@ export {
 export { defineModule, moduleManifestSchema, type ModuleManifest, type ModuleManifestInput } from './module'
 export { defineEntity, type EntityDefinition } from './entity'
 export { defineEvent, emitEvent, loadModuleListeners, onEvent, type EventDefinition } from './event'
-export { closeDb, dbHealth, getPool, lock, query, sql, transaction, type DbHealth } from './db'
+export { assertPostgresql, closeDb, dbHealth, getPool, lock, query, sql, transaction, type DbHealth } from './db'
 export { cache, closeCache, configureCache, getCacheStore, memoryStore, postgresStore, redisStore, type Cache, type CacheStore } from './cache'
 export {
   configureStorage,
@@ -185,7 +185,7 @@ export {
 export { defineFactory, type Factory, type FactoryContext } from './factory'
 export { COMMENTS_PG_SCHEMA, createCommentsHandler, createEdgeAuth, createMemoryCommentStore, safeRedirectPath, type CommentStore, type EdgeAuth, type EdgeAuthOptions, type EdgeComment, type EdgeCommentsHandler, type EdgeCommentsOptions, type EdgeOAuthProvider, type EdgeSession, type EdgeUser } from './edge'
 export { createPostgresCommentStore, ensureCommentsSchema } from './comments-pg'
-export { BUN_MINIMUM, FELLOW_VERSION, bunIsSupported } from './version'
+export { BUN_MINIMUM, FELLOW_VERSION, POSTGRESQL_MINIMUM, bunIsSupported, postgresqlIsSupported } from './version'
 export { FELLOW_MANIFEST, explainExitCode, quickstartCommands, type ExitCodeInfo, type FrameworkManifest, type FrameworkPackage, type FrameworkTemplate } from './manifest'
 export {
   ASSISTANT_FILES,

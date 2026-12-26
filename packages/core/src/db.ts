@@ -5,6 +5,7 @@ import { FellowError } from './errors'
 import { log } from './logger'
 import { instruments } from './telemetry'
 import { recordMetric } from './metrics'
+import { POSTGRESQL_MINIMUM, postgresqlIsSupported } from './version'
 
 type Row = Record<string, unknown>
 type CancelablePromise<T> = Promise<T> & { cancel?(): void }
@@ -130,6 +131,9 @@ async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> 
   // Transaction-local setting read by row-level security policies.
   if (tenantId) await tx`select set_config('app.tenant_id', ${tenantId}, true)`
 }
+
+/** The table or the column is not there yet: this process started before `fellow migrate` ended, as in a deploy that starts both. */
+export const beforeMigrate = (cause: unknown): boolean => ['42P01', '42703'].includes(String((cause as { errno?: unknown } | null)?.errno))
 
 function isCachedPlanError(cause: unknown): boolean {
   if (!cause || typeof cause !== 'object') return false
@@ -270,7 +274,17 @@ export interface DbHealth {
   /** True when the role can bypass row-level security (superuser or BYPASSRLS). Unsafe for applications. */
   bypassesRls?: boolean
   serverVersion?: string
+  /** True when the server is older than `POSTGRESQL_MINIMUM`. */
+  tooOld?: boolean
   error?: string
+}
+
+const tooOld = (version: string) => `PostgreSQL ${version} is too old: Fellow needs PostgreSQL ${POSTGRESQL_MINIMUM} or newer.`
+
+/** Stops what would fail half way on an older server, with a function or a clause that it does not have. */
+export async function assertPostgresql(): Promise<void> {
+  const [row] = (await getPool()`select current_setting('server_version') as version`) as { version: string }[]
+  if (!postgresqlIsSupported(row!.version)) throw new FellowError('config.postgresql_too_old', `${tooOld(row!.version)} Nothing was changed.`, { status: 500, details: { version: row!.version, minimum: POSTGRESQL_MINIMUM } })
 }
 
 export async function dbHealth(timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS): Promise<DbHealth> {
@@ -287,6 +301,7 @@ export async function dbHealth(timeoutMs = DEFAULT_HEALTH_TIMEOUT_MS): Promise<D
       role: row?.role,
       bypassesRls: row?.bypasses_rls,
       serverVersion: row?.version,
+      tooOld: !!row && !postgresqlIsSupported(row.version),
     }
   } catch (cause) {
     return { ok: false, error: cause instanceof Error ? cause.message : String(cause) }

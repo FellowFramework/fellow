@@ -26,7 +26,7 @@ export function healthHandler(): Response {
 export async function readinessChecks(): Promise<ReadinessCheck[]> {
   const db = await dbHealth()
   const checks: ReadinessCheck[] = [
-    { name: 'database', ok: db.ok && !db.bypassesRls, latencyMs: db.latencyMs, error: db.error ?? (db.bypassesRls ? 'role bypasses row-level security' : undefined) },
+    { name: 'database', ok: db.ok && !db.bypassesRls && !db.tooOld, latencyMs: db.latencyMs, error: db.error ?? (db.bypassesRls ? 'role bypasses row-level security' : db.tooOld ? `PostgreSQL ${db.serverVersion} is too old` : undefined) },
   ]
   const started = performance.now()
   try {

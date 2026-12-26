@@ -92,7 +92,7 @@ export interface SystemReport {
 }
 
 const CODE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002']
-const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']
+const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-SQL-008', 'FW-SQL-009', 'FW-SQL-010', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']
 /** A database that answers slowly (another continent, a busy server) must not hold `fellow check` for minutes. */
 const LIMIT_MS = 15_000
 
@@ -136,6 +136,7 @@ export async function checkSystem(project: Project, code: SystemCode | null, rea
       await readOnly(async (connection) => {
         if (code) await checkQueries(connection, code, report, add, started + LIMIT_MS)
         await checkIndexes(connection, project, code, add)
+        await checkStructure(connection, project, add)
         if (code) checkEntities(project, code, schema!, add)
         await checkSearch(connection, project, add)
         report.waiting = await checkWaiting(connection, project, add, { registeredOnly: true })
@@ -371,6 +372,101 @@ async function checkIndexes(connection: ReservedSQL, project: Project, code: Sys
   }
 }
 
+// ── What the tables let through ────────────────────────────────────────
+
+/** Where the migrations write something: the last place, which is the one in force. */
+function written(project: Project, pattern: RegExp): Pick<Diagnostic, 'module' | 'file' | 'line'> {
+  const migration = project.modules.flatMap((module) => module.migrations).findLast((item) => pattern.test(item.sql))
+  return migration ? { module: migration.module, file: migration.file, line: migration.sql.slice(0, migration.sql.search(pattern)).split('\n').length } : {}
+}
+
+/**
+ * Row-level security is about the rows a query reads and writes. PostgreSQL looks up the other end of a foreign key
+ * without it, a view reads with the rights of its owner, and a materialized view keeps a copy that no policy covers.
+ */
+async function checkStructure(connection: ReservedSQL, project: Project, add: (diagnostic: Diagnostic) => void): Promise<void> {
+  const isolated = (table: string) => `${table}.relrowsecurity and ${table}.relforcerowsecurity and exists (select 1 from pg_attribute where attrelid = ${table}.oid and attname = 'tenant_id' and not attisdropped)`
+  const references = (await connection.unsafe(`
+    select t.relname as table, r.relname as target, con.conname as name, pg_get_constraintdef(con.oid) as definition,
+      array(select a.attname::text from unnest(con.conkey) with ordinality k(n, place) join pg_attribute a on a.attrelid = t.oid and a.attnum = k.n order by place) as columns,
+      array(select a.attname::text from unnest(con.confkey) with ordinality k(n, place) join pg_attribute a on a.attrelid = r.oid and a.attnum = k.n order by place) as keys,
+      exists (
+        select 1 from pg_constraint u where u.conrelid = r.oid and u.contype in ('p', 'u') and cardinality(u.conkey) = cardinality(con.confkey) + 1
+          and u.conkey @> con.confkey and (select attnum from pg_attribute where attrelid = r.oid and attname = 'tenant_id') = any(u.conkey)
+      ) as ready
+    from pg_constraint con
+    join pg_class t on t.oid = con.conrelid
+    join pg_class r on r.oid = con.confrelid
+    join pg_namespace n on n.oid = t.relnamespace and n.nspname = current_schema()
+    where con.contype = 'f' and con.conparentid = 0 and ${isolated('t')} and ${isolated('r')}
+    order by 1, 2, 3`)) as { table: string; target: string; name: string; definition: string; columns: string[]; keys: string[]; ready: boolean }[]
+  for (const row of references) {
+    if (row.columns.some((column, index) => column === 'tenant_id' && row.keys[index] === 'tenant_id')) continue
+    const [columns, keys] = [row.columns.join(', '), row.keys.join(', ')]
+    // What it does when the other row goes stays as it was. `set null` is for the column of the reference: the tenant of the row stays.
+    const after = row.definition
+      .replace(/^FOREIGN KEY \(.*?\) REFERENCES .*?\(.*?\)/, '')
+      .replace(/ MATCH FULL| NOT VALID/g, '')
+      .replace(/ ON DELETE SET (NULL|DEFAULT)(?! \()/, (all) => `${all} (${columns})`)
+      .toLowerCase()
+    const key = row.ready ? null : `alter table ${row.target} add unique (tenant_id, ${keys})`
+    const reference = `alter table ${row.table} drop constraint ${row.name}, add constraint ${row.name} foreign key (tenant_id, ${columns}) references ${row.target} (tenant_id, ${keys})${after}`
+    add({
+      id: 'FW-SQL-008',
+      severity: 'warning',
+      rule: 'reference-stays-in-the-tenant',
+      ...written(project, new RegExp(String.raw`\breferences\s+(?:"?\w+"?\.)?"?${row.target}\b(?<=\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?"?${row.table}\b[^;]*)`, 'i')),
+      message: `"${row.table}" (${columns}) may point to a row of "${row.target}" of another tenant: PostgreSQL looks up a foreign key without row-level security.${after.includes('on delete cascade') ? ' Deleting that row deletes this one too.' : ''}`,
+      suggestion: `Run \`fellow fix --id FW-SQL-008\`, which writes the migrations and has PostgreSQL check the rows already there: \`${key ? `${key}; ` : ''}${reference};\`.`,
+      data: { table: row.table, constraint: row.name, columns: row.columns, references: row.target, key, reference },
+    })
+  }
+
+  const views = (await connection.unsafe(`
+    select distinct v.relname as view, v.relkind = 'm' as kept, t.relname as table
+    from pg_class v
+    join pg_namespace n on n.oid = v.relnamespace and n.nspname = current_schema()
+    join pg_rewrite w on w.ev_class = v.oid
+    join pg_depend d on d.classid = 'pg_rewrite'::regclass and d.objid = w.oid and d.refclassid = 'pg_class'::regclass
+    join pg_class t on t.oid = d.refobjid and t.relkind in ('r', 'p')
+    where (v.relkind = 'm' or (v.relkind = 'v' and not coalesce((select option_value::boolean from pg_options_to_table(v.reloptions) where option_name = 'security_invoker'), false)))
+      and ${isolated('t')}
+      and not exists (select 1 from pg_depend e where e.classid = 'pg_class'::regclass and e.objid = v.oid and e.deptype = 'e')
+    order by 1, 3`)) as { view: string; kept: boolean; table: string }[]
+  for (const [view, rows] of Map.groupBy(views, (row) => row.view)) {
+    const { kept } = rows[0]!
+    add({
+      id: 'FW-SQL-009',
+      severity: 'warning',
+      rule: 'view-respects-the-tenant',
+      ...written(project, new RegExp(String.raw`\bview\s+(?:if\s+not\s+exists\s+)?(?:"?\w+"?\.)?"?${view}\b`, 'i')),
+      message: kept
+        ? `Materialized view "${view}" keeps rows of ${list(rows.map((row) => row.table))}, and no policy covers what it keeps: whoever reads it reads every tenant.`
+        : `View "${view}" reads ${list(rows.map((row) => row.table))} with the rights of its owner: where the owner is a superuser, it shows every tenant.`,
+      suggestion: kept ? 'Keep the result in a table with `tenant_id` and row-level security, written by a job for each tenant.' : `Run \`fellow fix --id FW-SQL-009\`, or write \`alter view ${view} set (security_invoker = true)\` in a new migration.`,
+      data: { view, tables: rows.map((row) => row.table) },
+    })
+  }
+
+  const loose = (await connection`
+    select t.relname as table, con.conname as name, con.conenforced as enforced
+    from pg_constraint con join pg_class t on t.oid = con.conrelid
+    join pg_namespace n on n.oid = t.relnamespace and n.nspname = current_schema()
+    where con.conparentid = 0 and con.contype in ('c', 'f', 'n') and not (con.conenforced and con.convalidated)
+    order by 1, 2`) as { table: string; name: string; enforced: boolean }[]
+  for (const { table, name, enforced } of loose) {
+    add({
+      id: 'FW-SQL-010',
+      severity: 'warning',
+      rule: 'constraint-holds',
+      ...written(project, new RegExp(String.raw`\b${name}\b`, 'i')),
+      message: enforced ? `Constraint "${name}" of "${table}" holds for new rows only: nobody has checked the ones that were there.` : `Constraint "${name}" of "${table}" is \`not enforced\`: PostgreSQL accepts rows that break it.`,
+      suggestion: enforced ? `In a new migration: \`alter table ${table} validate constraint ${name}\`. It reads the table without stopping who writes to it.` : `Remove \`not enforced\`, or the constraint: \`alter table ${table} alter constraint ${name} enforced\` checks the rows and holds from then on.`,
+      data: { table, constraint: name, enforced },
+    })
+  }
+}
+
 // ── Entities ───────────────────────────────────────────────────────────
 
 function checkEntities(project: Project, code: SystemCode, schema: DatabaseSchemaReport, add: (diagnostic: Diagnostic) => void): void {
@@ -407,8 +503,7 @@ async function checkSearch(connection: ReservedSQL, project: Project, add: (diag
         select a.attname::text from pg_depend dep
         join pg_attribute a on a.attrelid = dep.refobjid and a.attnum = dep.refobjsubid
         where dep.refobjid = d.adrelid and dep.refobjsubid <> c.attnum
-          -- The expression depends on the columns; before PostgreSQL 15, the generated column does.
-          and ((dep.classid = 'pg_attrdef'::regclass and dep.objid = d.oid) or (dep.classid = 'pg_class'::regclass and dep.objid = d.adrelid and dep.objsubid = c.attnum))
+          and dep.classid = 'pg_attrdef'::regclass and dep.objid = d.oid
       ) as columns,
       exists (
         select 1 from pg_index ix join pg_class i on i.oid = ix.indexrelid join pg_am am on am.oid = i.relam

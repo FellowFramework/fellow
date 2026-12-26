@@ -6,7 +6,7 @@ Explicit, parameterized SQL through `Bun.SQL` on **PostgreSQL 19** (including `p
 
 | Component | Supported version | Notes |
 |---|---|---|
-| **PostgreSQL** | **PostgreSQL 19** (recommended default) | Earlier PostgreSQL releases supporting `FORCE ROW LEVEL SECURITY` (PG 14+) also work; CI and reference apps test PostgreSQL 19.0 |
+| **PostgreSQL** | **PostgreSQL 19 or newer** | `fellow migrate`, `fellow work` and `fellow doctor` stop on an older one with exit code 3, and `/__fellow/ready` fails ([ADR 0063](adr/0063-postgresql-19-and-newer.md)) |
 | **pgvector** | **`pgvector` 0.8+ on PostgreSQL 19** (`pgvector/pgvector:pg19`) | Recommended image for AI-Agent-First applications needing vector embeddings + HNSW indexes inside the same RLS-protected database |
 | **Database role** | `NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS` | Mandatory for application connections; `fellow doctor` and `/__fellow/ready` reject superuser / `BYPASSRLS` roles |
 | **SQL driver** | Built-in `Bun.SQL` (**Bun >= 1.5**) | Zero external database drivers ([ADR 0016](adr/0016-keep-bun-sql.md)) |
@@ -41,6 +41,7 @@ await transaction(async () => {
 
 - **It holds until the transaction ends,** by commit or by an error, so there is nothing to release. Outside `transaction()` it is refused (`db.lock_without_transaction`): PostgreSQL would let go of it at once, and nobody would wait.
 - **The key is of the tenant.** Another tenant does not wait. For a table that all of them share: `lock('price-table', { allTenants: true })`.
+- For periods that may not overlap (a room, a shift), let the database refuse: `unique (tenant_id, room_id, period without overlaps)`, with `period` a `tstzrange`. It takes the extension `btree_gist`, installed once by the administrator.
 - To change a row that exists, `select … for update` locks only that row. `lock()` is for what is not there yet.
 - Keep the transaction short: whoever waits keeps a connection, and waits as long as it takes, or up to `FELLOW_DB_QUERY_TIMEOUT_MS` when it is set (503 `db.timeout`). More than one lock is taken always in the same order, or PostgreSQL ends one
   of the transactions.
@@ -59,7 +60,7 @@ Then create the tenant-scoped embeddings table in a module migration:
 ```sql
 -- Assumes `CREATE EXTENSION IF NOT EXISTS vector;` was installed once as superuser (e.g. docker/postgres-init.sql).
 create table knowledge_chunks (
-  id uuid primary key default gen_random_uuid(),
+  id uuid primary key default uuidv7(),
   tenant_id uuid not null,
   document_id uuid not null,
   content text not null,
@@ -97,6 +98,16 @@ const matches = await transaction(async () => {
 
 Because `pgvector` runs inside PostgreSQL 19 with forced RLS, an agent query can never leak embeddings across tenants, and embeddings update atomically inside `transaction()` when records change. For zero-install CLI code retrieval (`fellow context`), see [ADR 0025](adr/0025-zero-install-semantic-search-strategy.md).
 
+## What PostgreSQL 19 does for you
+
+| To | Write |
+|---|---|
+| Give a row its id | `id uuid primary key default uuidv7()`. The ids of a moment stay together, so the index of 3 million rows had 25% less to keep. **The id tells when the row was made:** where that is not to be known, use `gen_random_uuid()` |
+| Know what a write changed | `update … returning old.status, new.status`, with no `select` before. `sql<Row>` is checked with them too |
+| Create a row, or read the one that is there | `insert … on conflict (tenant_id, code) do select returning *`: one query, and no empty answer. `do select for update` locks it |
+| Keep a period free | `unique (tenant_id, room_id, period without overlaps)` |
+| Compute a column when it is read | `total numeric generated always as (price * quantity)`. It keeps nothing on disk, and takes no index: for one, add `stored` |
+
 ## Tenant isolation
 
 Isolation is enforced twice:
@@ -110,7 +121,7 @@ A tenant table must look like this (the generators write it for you):
 
 ```sql
 create table records_documents (
-  id uuid primary key default gen_random_uuid(),
+  id uuid primary key default uuidv7(),
   tenant_id uuid not null,
   ...
 );
@@ -127,6 +138,41 @@ policies against the catalog, and `fellow schema [--table <name>]` (or the `fell
 agents inspect live tables, columns, indexes, foreign keys and RLS policies read-only without reading application rows.
 
 Outside a request (scripts, jobs, tests) use `runAsTenant(tenantId, fn)`.
+
+### References that stay in the tenant
+
+**PostgreSQL looks up a foreign key without row-level security.** With `references records_folders (id)`, a document of one tenant may point to a folder of another one: the insert is accepted, which tells that the id exists, and with
+`on delete cascade` whoever deletes the folder deletes the document of the other tenant. A reference between two tables of a tenant carries the tenant:
+
+```sql
+create table records_folders (id uuid primary key default uuidv7(), tenant_id uuid not null, name text not null, unique (tenant_id, id));
+create table records_documents (
+  id uuid primary key default uuidv7(),
+  tenant_id uuid not null,
+  folder_id uuid,
+  foreign key (tenant_id, folder_id) references records_folders (tenant_id, id) on delete set null (folder_id)
+);
+```
+
+`set null (folder_id)` empties only that column: without the name, it would empty `tenant_id` too. `fellow check` points out the others (FW-SQL-008, *Preview*), and `fellow fix --id FW-SQL-008` writes the migrations that change them.
+
+**In a table that has rows, a new foreign key checks none of them.** `force row level security` holds for the check as well: PostgreSQL sees no rows, and calls the constraint valid. The same goes for `validate constraint`. The migrations that `fellow fix` writes take
+`force` off the two tables and put it back before they end, so a row that points to another tenant stops them, and the error says which. Do the same in the ones you write:
+
+```sql
+alter table records_folders no force row level security;
+alter table records_documents no force row level security;
+alter table records_documents add constraint records_documents_folder foreign key (tenant_id, folder_id) references records_folders (tenant_id, id);
+alter table records_folders force row level security;
+alter table records_documents force row level security;
+```
+
+Nobody uses the tables until it ends: 0.4 seconds for a reference in 3 million rows, on one computer. When a migration takes `force` off and does not put it back, it waits for a person, like one that destroys data (FW-MIG-004).
+
+### Views
+
+A view reads with the rights of its owner. When the owner is a superuser or has `BYPASSRLS`, as an administrator who runs the migrations, the view shows the rows of every tenant. Create it with `create view … with (security_invoker = true)`. A materialized view has no policies at all:
+keep that result in a table with `tenant_id`. `fellow check` points out both (FW-SQL-009, *Preview*).
 
 ### Indexes under row-level security
 
@@ -168,8 +214,7 @@ Those times are of `benchmarks/search`: 20 tenants, 2 million rows, PostgreSQL 1
 reads the rows by date until it fills a page. It does not find "João" by "joao" either.
 
 - **What does not matter:** accents, capital letters, ligatures, full-width forms, repeated spaces, and the quotes and dashes
-  of a word processor. Punctuation does: "12345" does not find "12.345". `ß` is `ss` from PostgreSQL 18 on. On
-  PostgreSQL 14 to 16, a database with the locale `C` folds only the capital letters A to Z.
+  of a word processor. Punctuation does: "12345" does not find "12.345". `ß` is `ss`.
 - **What it is not:** a search of long texts. It looks at the first 600 characters of the fields together, does not know
   that "licenses" is the plural of "license", and does not rank.
 - **How it works:** PostgreSQL keeps a column, `search_text`, and a btree index that starts with the tenant. `like` is not
@@ -180,8 +225,7 @@ reads the rows by date until it fills a page. It does not find "João" by "joao"
   reference application was 3% slower. The queries of the search name their columns; do the same in your lists.
 - **On a table that has rows,** the migration rewrites it, and it stays locked: 37 seconds for those 2 million rows. Migrate
   at a quiet hour.
-- **To search by other fields,** run `make:search` again with `--fields`. It writes a migration that changes the column,
-  which takes PostgreSQL 17 or newer. Before that, write one that drops the column and adds it again.
+- **To search by other fields,** run `make:search` again with `--fields`. It writes a migration that changes the column.
 - `fellow check` says when the database does not keep what the entity declares (FW-ENTITY-003).
 
 A table without `tenant_id` takes the same column and queries, written by hand:
@@ -228,5 +272,8 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one wi
 - **`-- fellow:vacuum <table>`** in a migration (*Preview*): after the commit, `fellow migrate` runs `vacuum (analyze)` on the
   table. Use it when the migration rewrites a table (a stored column, another type): until a vacuum PostgreSQL does not
   read an index without the table, and the automatic one waits for a fifth of the rows to change.
+- **A table in use:** a migration waits 5 seconds for a table that another transaction holds, lets the queries that came after it pass, and tries again, 12 times. Without that, one forgotten transaction stops the application for as long as it lasts. The log says which one is the oldest
+  (`migrations.table_in_use`).
+- **`not null` in a large table:** `alter table … add constraint … not null title not valid` in one migration and `alter table … validate constraint …` in the next one. The table is not locked while PostgreSQL reads it, and this check, unlike the one of a foreign key, reads every row.
 - A module creates only tables prefixed with its id, and no other module may reference them. Generators name the
   table `<module>_<English plural>`; `--table` on `make:entity` / `make:resource` sets another (`fellow docs cli`).

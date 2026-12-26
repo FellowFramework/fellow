@@ -23,7 +23,8 @@ reported by `fellow check` before they are removed.
 What the beta promises ([ADR 0049](adr/0049-beta-with-validations-to-do.md)):
 
 - **Nothing that exists breaks.** The surfaces in the table below keep their names, meaning and defaults. The one
-  exception is a security fix with no compatible form, which ships with a note in `fellow docs upgrading`.
+  exception is a security fix with no compatible form, which ships with a note in `fellow docs upgrading`. The minimum
+  version of PostgreSQL went up to 19 once, in `1.0.0-beta.16` ([ADR 0063](adr/0063-postgresql-19-and-newer.md)).
 - **What is new is marked *Preview*** in the documentation and in the changelog. A preview may still change; at the
   release candidate it joins the contract or leaves the release.
 - **New `fellow check` rules start as warnings,** except a rule about code that cannot work at all. `fellow check --strict`

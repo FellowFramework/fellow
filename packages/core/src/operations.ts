@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { getPool, withQueryTimeout } from './db'
+import { beforeMigrate, getPool, withQueryTimeout } from './db'
 import { isProduction } from './config'
 import { log } from './logger'
 import { channelConfigured, notify } from './notification'
@@ -221,7 +221,7 @@ export async function watchOperations(application: string, worker?: string, { la
     await sendAlerts(application, [...new Set(operations.alerts.to)], last ? UNANSWERED * 60_000 : SENDING)
     await getPool()`delete from fellow_requests where minute < now() - interval '1 day'`
   } catch (cause) {
-    log.error('operations.watch_failed', { error: cause })
+    if (!beforeMigrate(cause)) log.error('operations.watch_failed', { error: cause })
   }
 }
 

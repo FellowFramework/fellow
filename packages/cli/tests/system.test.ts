@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { closeDb, getPool, type Diagnostic } from '@fellowframework/core'
-import { checkSystem, loadProject, migrate, systemMap, waitingWork, type Project, type SystemCode, type SystemReport } from '@fellowframework/core/project'
+import { checkSystem, databaseSchemaReport, loadProject, migrate, systemMap, tenantIsolationReport, waitingWork, type Project, type SystemCode, type SystemReport } from '@fellowframework/core/project'
 import { systemCode } from '../src/agent/system'
 import { RISK_RULES } from '../src/agent/risks'
 
@@ -111,6 +111,22 @@ create index fwsys_people_search_idx on fwsys_people (tenant_id, search_text) in
 create table fwsys_places (id uuid primary key, name varchar(80) not null);
 alter table fwsys_places add column search_text text collate "C" generated always as (fellow_search_text(name)) stored;
 alter table fwsys_notes add column search_text text collate "C" generated always as (fellow_search_text(title)) stored;
+`,
+  'modules/fwsys/migrations/0002_references.sql': `
+create table fwsys_pages (id uuid primary key default uuidv7(), tenant_id uuid not null, unique (tenant_id, id),
+  note_id uuid references fwsys_notes (id) on delete cascade,
+  plan_id text references fwsys_plans (id));
+${RLS('fwsys_pages')}
+create table fwsys_lines (id uuid primary key default uuidv7(), tenant_id uuid not null, page_id uuid, size int, foreign key (tenant_id, page_id) references fwsys_pages (tenant_id, id));
+${RLS('fwsys_lines')}
+alter table fwsys_lines add column draft_id uuid;
+alter table fwsys_lines add constraint fwsys_lines_draft foreign key (draft_id) references fwsys_drafts (id) on delete set null;
+alter table fwsys_lines add constraint fwsys_lines_small check (size < 100) not valid;
+alter table fwsys_lines add constraint fwsys_lines_large check (size > 0) not enforced;
+create view fwsys_titles as select title from fwsys_notes;
+create view fwsys_own_titles with (security_invoker = true) as select title from fwsys_notes;
+create view fwsys_words as select words from fwsys_plans;
+create materialized view fwsys_totals as select count(*) as total from fwsys_notes n join fwsys_drafts d on d.tenant_id = n.tenant_id;
 `,
   'modules/fwsys/services/notes.ts': `
 import { runAsServedTenant, sql, transaction } from '@fellowframework/core'
@@ -275,6 +291,8 @@ export const nullIsRefused = (sizes: number[]) => sql\`select array_fill(0, \${s
 export const nearest = () => sql\`select id from fwsys_notes order by place <-> point(0, 0) limit 5\`
 export const otherRow = () => sql<{ id: string; author: string; total: number }>\`select id, count(*) as total from fwsys_notes group by id\`
 export const otherReturning = (title: string) => sql<{ id: string; created_at: string }>\`insert into fwsys_notes (tenant_id, title) values (gen_random_uuid(), \${title}) returning id, created_at\`
+export const changed = (id: string) => sql<{ id: string; was: boolean; done: boolean; title: number }>\`update fwsys_notes n set done = true where id = \${id} returning n.id, old.done as was, new.done, old.title\`
+export const inserted = (id: string) => sql<{ id: string; made: boolean }>\`insert into fwsys_plans (id, words) values (\${id}, 'x') on conflict (id) do select for update returning id, old.id is null as made\`
 export const named = () => sql\`select id, words as headline from fwsys_plans\`
 export const filledIn = (rows: { words: string }[]) => rows.map(({ words, ...plan }) => ({ ...plan, size: words.length }))
 export const body = z.object({ price: z.number() })
@@ -305,9 +323,11 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
   let report: SystemReport
   const sql = (strings: TemplateStringsArray, ...values: unknown[]) => getPool()(strings, ...values) as unknown as Promise<Record<string, unknown>[]>
   const clean = async () => {
-    await getPool().unsafe(`drop table if exists fwsys_notes, fwsys_plans, fwsys_drafts, fwsys_people, fwsys_places; delete from fellow_jobs where name like 'fwsys.%' or payload->>'consumer' like 'fwsys.%'; delete from fellow_workflows where name like 'fwsys.%'; delete from fellow_migrations where module = 'fwsys'; delete from fellow_modules where id = 'fwsys'`).simple()
+    await getPool().unsafe(`drop materialized view if exists fwsys_totals; drop view if exists fwsys_titles, fwsys_own_titles, fwsys_words; drop table if exists fwsys_lines, fwsys_pages, fwsys_notes, fwsys_plans, fwsys_drafts, fwsys_people, fwsys_places; delete from fellow_jobs where name like 'fwsys.%' or payload->>'consumer' like 'fwsys.%'; delete from fellow_workflows where name like 'fwsys.%'; delete from fellow_migrations where module = 'fwsys'; delete from fellow_modules where id = 'fwsys'`).simple()
   }
-  const of = (id: string) => report.diagnostics.filter((item) => item.id === id)
+  // The database may have the tables of another application.
+  const of = (id: string) => report.diagnostics.filter((item) => item.id === id && !(typeof item.data?.table === 'string' && !item.data.table.startsWith('fwsys_')))
+  const lineIn = (text: string) => { const sql = FILES['modules/fwsys/migrations/0002_references.sql']!; return sql.slice(0, sql.indexOf(text)).split('\n').length }
   const lineOf = (text: string) => QUERIES.slice(0, QUERIES.indexOf(text)).split('\n').length
 
   beforeAll(async () => {
@@ -327,7 +347,7 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
 
   test('is left for later while a migration is pending', async () => {
     const before = await checkSystem(project, code)
-    expect(before.notVerified.map((item) => item.reason)).toEqual(['1 migration(s) are not applied to this database as written: run `fellow migrate`'])
+    expect(before.notVerified.map((item) => item.reason)).toEqual(['2 migration(s) are not applied to this database as written: run `fellow migrate`'])
     expect(before.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)
     await migrate(project)
     report = await checkSystem(project, code)
@@ -348,7 +368,7 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
 
   test('a row type that promises other columns is pointed out, once per query', () => {
     const found = of('FW-SQL-002')
-    expect(found.map((item) => item.line)).toEqual([lineOf('select id, count(*) as total'), lineOf('returning id, created_at')])
+    expect(found.map((item) => item.line)).toEqual([lineOf('select id, count(*) as total'), lineOf('returning id, created_at'), lineOf('returning n.id, old.done')])
     expect(found[0]!.message).toBe('The row type promises `author`, which the query does not return; it says `total` is `number`, and the column is bigint, which arrives as a string.')
     expect(found[1]!.message).toContain('`created_at` is `string`, and the column is timestamp with time zone, which arrives as a Date')
     expect(found.every((item) => item.severity === 'warning')).toBe(true)
@@ -359,6 +379,50 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     // index of a shared table.
     expect(of('FW-SQL-003').map((item) => item.data!.index)).toEqual(['fwsys_notes_words_idx'])
     expect(of('FW-SQL-003')[0]).toMatchObject({ severity: 'warning', module: 'fwsys', file: 'modules/fwsys/migrations/0001_create.sql', line: 11 })
+  })
+
+  test('a reference that may leave the tenant is pointed out, with the migration that holds it', async () => {
+    expect(of('FW-SQL-008').map(({ data, file, line }) => [data!.table, data!.columns, data!.references, file, line])).toEqual([
+      ['fwsys_lines', ['draft_id'], 'fwsys_drafts', 'modules/fwsys/migrations/0002_references.sql', lineIn('fwsys_lines_draft')],
+      ['fwsys_pages', ['note_id'], 'fwsys_notes', 'modules/fwsys/migrations/0002_references.sql', 3],
+    ])
+    expect(of('FW-SQL-008')[1]!.message).toContain('Deleting that row deletes this one too.')
+    // What it suggests works, and then there is nothing to say.
+    const connection = await getPool().reserve()
+    try {
+      await connection`begin`
+      for (const { suggestion } of of('FW-SQL-008')) await connection.unsafe(/`(alter table [^`]+)`/.exec(suggestion!)![1]!).simple()
+      expect(await connection`select pg_get_constraintdef(oid) as text from pg_constraint where contype = 'f' and conrelid in ('fwsys_lines'::regclass, 'fwsys_pages'::regclass) order by 1`).toEqual([
+        { text: 'FOREIGN KEY (plan_id) REFERENCES fwsys_plans(id)' },
+        { text: 'FOREIGN KEY (tenant_id, draft_id) REFERENCES fwsys_drafts(tenant_id, id) ON DELETE SET NULL (draft_id)' },
+        { text: 'FOREIGN KEY (tenant_id, note_id) REFERENCES fwsys_notes(tenant_id, id) ON DELETE CASCADE' },
+        { text: 'FOREIGN KEY (tenant_id, page_id) REFERENCES fwsys_pages(tenant_id, id)' },
+      ] as never)
+    } finally {
+      await connection`rollback`
+      connection.release()
+    }
+  })
+
+  test('a view that reads with the rights of its owner is pointed out, and a kept copy of the rows', () => {
+    expect(of('FW-SQL-009').map(({ data, line }) => [data!.view, data!.tables, line])).toEqual([['fwsys_titles', ['fwsys_notes'], lineIn('view fwsys_titles')], ['fwsys_totals', ['fwsys_drafts', 'fwsys_notes'], lineIn('view fwsys_totals')]])
+  })
+
+  test('a second policy that lets everybody through is no isolation', async () => {
+    const isolated = async () => [(await tenantIsolationReport(project)).unprotected.includes('fwsys_notes'), (await databaseSchemaReport(project, { table: 'fwsys_notes' })).tables[0]!.rls.ok]
+    expect(await isolated()).toEqual([false, true])
+    for (const policy of ['for select using (true)', 'for insert with check (true)', "using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid) with check (true)"]) {
+      await getPool().unsafe(`create policy support on fwsys_notes ${policy}`)
+      expect([policy, ...(await isolated())]).toEqual([policy, true, false])
+      await getPool().unsafe('drop policy support on fwsys_notes')
+    }
+    await getPool().unsafe('create policy support on fwsys_notes as restrictive for select using (length(title) > 0)')
+    expect(await isolated()).toEqual([false, true])
+    await getPool().unsafe('drop policy support on fwsys_notes')
+  })
+
+  test('a constraint that PostgreSQL does not hold is pointed out', () => {
+    expect(of('FW-SQL-010').map(({ data, line }) => [data!.constraint, data!.enforced, line])).toEqual([['fwsys_lines_large', false, lineIn('fwsys_lines_large')], ['fwsys_lines_small', true, lineIn('fwsys_lines_small')]])
   })
 
   test('an entity field without a column is pointed out, unless a query or the code fills it in', () => {
@@ -435,5 +499,38 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     expect(ids(migrated.diagnostics)).toEqual(new Set(['FW-JOB-002', 'FW-JOB-003']))
     const intel = await run('intel', '--module', 'fwsys')
     expect(intel.data.system.find((entry: { name: string }) => entry.name === 'fwsys.count')).toMatchObject({ kind: 'job', reads: ['fwsys_notes'] })
+  }, 60_000)
+
+  test('`fellow fix` writes migrations that check the rows already there', async () => {
+    const OTHER = '00000000-0000-4000-8000-0000000000bb'
+    const written = ['0003_key_with_tenant', '0004_references_in_tenant', '0005_views_in_tenant'].map((name) => `modules/fwsys/migrations/${name}.sql`)
+    const fix = (id: string) => Bun.spawnSync(['bun', bin, 'fix', '--id', id, '--json'], { cwd: root, env: { ...process.env, FELLOW_NO_LOG: '1' } })
+    const asTenant = (tenant: string, text: string) => getPool().begin(async (tx) => {
+      await tx`select set_config('app.tenant_id', ${tenant}, true)`
+      return tx.unsafe(text)
+    }) as Promise<unknown>
+    const forced = async () => ((await sql`select count(*)::int as n from pg_class where relname in ('fwsys_notes', 'fwsys_pages', 'fwsys_lines', 'fwsys_drafts') and relforcerowsecurity`) as { n: number }[])[0]!.n
+    try {
+      await asTenant(TENANT, `insert into fwsys_drafts (id, tenant_id) values ('${TENANT}', '${TENANT}')`)
+      await asTenant(OTHER, `insert into fwsys_lines (tenant_id, draft_id) values ('${OTHER}', '${TENANT}')`)
+      for (const id of ['FW-SQL-008', 'FW-SQL-009']) {
+        expect(JSON.parse(fix(id).stdout.toString()).data.outcomes.filter((item: { file?: string }) => item.file).map((item: { status: string }) => item.status)).toEqual(id === 'FW-SQL-008' ? ['fixed', 'fixed'] : ['fixed', 'skipped'])
+        if (id === 'FW-SQL-008') {
+          // PostgreSQL says which row points to another tenant, and the tables stay isolated.
+          await expect(migrate(await loadProject(root))).rejects.toMatchObject({ code: 'migrations.failed', message: expect.stringContaining(`Key (tenant_id, draft_id)=(${OTHER}, ${TENANT}) is not present in table "fwsys_drafts"`) })
+          expect(await forced()).toBe(4)
+          await asTenant(OTHER, 'delete from fwsys_lines')
+          expect((await migrate(await loadProject(root))).applied.length).toBeGreaterThan(0)
+        }
+      }
+      await migrate(await loadProject(root))
+      expect(await forced()).toBe(4)
+      const after = (await checkSystem(await loadProject(root), null, 'no code')).diagnostics
+      expect(after.filter((item) => item.id === 'FW-SQL-008' && String(item.data!.table).startsWith('fwsys_'))).toEqual([])
+      expect(after.filter((item) => item.id === 'FW-SQL-009').map((item) => item.data!.view)).toEqual(['fwsys_totals'])
+      await expect(asTenant(OTHER, `insert into fwsys_lines (tenant_id, draft_id) values ('${OTHER}', '${TENANT}')`)).rejects.toMatchObject({ errno: '23503' })
+    } finally {
+      for (const file of written) rmSync(join(root, file), { force: true })
+    }
   }, 60_000)
 })

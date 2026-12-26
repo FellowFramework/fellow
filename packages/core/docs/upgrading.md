@@ -42,6 +42,19 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.16
+
+**PostgreSQL 19 or newer is needed now** ([ADR 0063](adr/0063-postgresql-19-and-newer.md)). `select version()` says which one you have. On 19, there is nothing to change in the code.
+
+- **From an older one,** make a copy (`fellow backup`), and move the database before the application: `pg_upgrade`, or `pg_dump` and restore into a new server. The version of Fellow you have now works on 19, so the two steps do not need the same hour. After `pg_upgrade`, the release notes of PostgreSQL
+  recommend rebuilding the indexes of text search and `pg_trgm` in databases whose locale is of ICU or built in. A `delete` refused by `on delete restrict` now has the code `23001`, and not `23503`: look for it in your code.
+- **`fellow check` has three warnings more:** a reference that may point to another tenant (FW-SQL-008), a view that shows the rows of everybody (FW-SQL-009), a constraint that does not hold (FW-SQL-010). With `--strict` they stop. **Look at the first one also without `--strict`:** with `on delete cascade`, one tenant can
+  delete rows of another. `fellow fix --id FW-SQL-008` writes the migrations. They lock the tables while they run, and stop at a row that already points to another tenant: decide what to do with it, and run `fellow migrate` again.
+- **A pending migration that takes row-level security off a table** and does not put it back needs `--allow-destructive`, and an approval in the evidence of a task.
+- **A migration no longer waits for a table for as long as it takes.** After 12 tries of 5 seconds it fails, and nothing of it was applied. The log says which transaction is the oldest.
+- New entities have `uuidv7()` ids. The ones you have stay as they are, and both kinds live in the same column.
+- `fellow backup` writes the description of the copy (`….json`) so that only its owner reads it, like the copy.
+
 ## 1.0.0-beta.15
 
 Nothing to change in the code. What to look at:

@@ -61,6 +61,30 @@ describe.skipIf(!process.env.DATABASE_URL)('a migration that ran', () => {
     expect(await state()).toBe('applied')
   })
 
+  test('one that finds its table in use lets the others pass, and runs when the table is free', async () => {
+    const file = 'modules/fwmig/migrations/0003_wait.sql'
+    writeFileSync(join(root, file), 'alter table fwmig_kinds add column note text;\n')
+    const other = await getPool().reserve()
+    const waiting = async () => ((await getPool()`select count(*)::int as n from pg_stat_activity where wait_event_type = 'Lock' and query like 'alter table fwmig_kinds%'`) as { n: number }[])[0]!.n
+    try {
+      await other`begin`
+      await other`select * from fwmig_kinds`
+      const running = migrate(await loadProject(root))
+      while ((await waiting()) === 0) await Bun.sleep(50)
+      // It gives up its place in the queue, and a query that came after it is answered.
+      const started = performance.now()
+      expect(await getPool()`select count(*)::int as n from fwmig_kinds`).toEqual([{ n: 1 }] as never)
+      expect(performance.now() - started).toBeLessThan(6500)
+      await other`rollback`
+      expect((await running).applied.map((item) => item.file)).toEqual([file])
+    } finally {
+      await other`rollback`.catch(() => {})
+      other.release()
+      rmSync(join(root, file))
+      await getPool().unsafe(`delete from fellow_migrations where module = 'fwmig' and name = '0003_wait'; alter table fwmig_kinds drop column if exists note`).simple()
+    }
+  }, 30_000)
+
   const LATER = 'modules/fwmig/migrations/0002_more.sql'
   const later = (text: string) => writeFileSync(join(root, LATER), text)
   const stateOfLater = async () => (await migrationStatus(await loadProject(root))).find(({ file }) => file === LATER)!.status

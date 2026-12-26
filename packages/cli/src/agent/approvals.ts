@@ -367,7 +367,7 @@ export function requiredApprovals(
     const sql = readFileSync(join(root, path), 'utf8')
     const destructive = analyzeMigration(sql).destructive
     if (destructive.length > 0) {
-      required.push({ action: 'migration.destructive', target: path, digest: fileDigest(root, path)!, why: `Destructive statement at line ${destructive[0]!.line}: ${destructive[0]!.statement.slice(0, 80)}` })
+      required.push({ action: 'migration.destructive', target: path, digest: fileDigest(root, path)!, why: `${destructive[0]!.isolation ? 'Takes isolation off' : 'Destructive statement'} at line ${destructive[0]!.line}: ${destructive[0]!.statement.slice(0, 80)}` })
     }
   }
   required.push(...(options.access ?? authChanges(root, task, files, contracts, options.baselineAppKeys)))

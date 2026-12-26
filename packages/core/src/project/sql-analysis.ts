@@ -11,8 +11,8 @@ export interface MigrationAnalysis {
   vacuumTables: string[]
   /** Tables with row-level security both enabled and forced. */
   rlsTables: string[]
-  /** Statements that destroy data or structure. */
-  destructive: { statement: string; line: number }[]
+  /** Statements that destroy data or structure, or that take the isolation of a table off (`isolation`). */
+  destructive: { statement: string; line: number; isolation?: boolean }[]
   /** Top-level UPDATE or DELETE statements that run without setting `app.tenant_id`. */
   dmlTargets: { action: 'update' | 'delete'; table: string; line: number; statement: string }[]
 }
@@ -163,10 +163,25 @@ const DESTRUCTIVE = [
   /\bdrop\s+schema\b/i,
   /\btruncate\b/i,
   /\bdelete\s+from\b/i,
+  /\bmerge\s+into\b[\s\S]*\bthen\s+delete\b/i,
   /\balter\s+column\s+\S+\s+(set\s+data\s+)?type\b/i,
 ]
 
+/** What lets the rows of a tenant be read by another one. */
+const UNPROTECTS = /\b(disable|no\s+force)\s+row\s+level\s+security\b/i
+const SEES_ALL = /\b(?:alter|create)\s+(?:role|user)\b[^;]*\s(?:bypassrls|superuser)\b/i
+
 const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
+
+/** PostgreSQL adds up the policies of a table with `or`: one that does not look at the tenant opens it, whatever the others say. */
+function opensToAll(statement: string, globalTables: readonly string[]): boolean {
+  // `alter policy` does not say whether the policy is restrictive, so of those only the one that Fellow writes. `fellow doctor` reads the others.
+  const [, table] = new RegExp(String.raw`^\s*(?:create\s+policy\s+(?:"[^"]+"|\w+)|alter\s+policy\s+"?tenant_isolation"?)\s+on\s+(?:only\s+)?${name}`, 'i').exec(statement) ?? []
+  if (!table || globalTables.includes(table.toLowerCase()) || /\bas\s+restrictive\b/i.test(statement)) return false
+  const conditions = statement.split(/\b(?:using|with\s+check)\s*(?=\()/i).slice(1)
+  if (conditions.length === 0) return /^\s*create/i.test(statement)
+  return conditions.some((condition) => !condition.includes('app.tenant_id'))
+}
 
 const ROW_SECURITY = /\b(enable|force)\s+row\s+level\s+security\b/gi
 
@@ -191,7 +206,6 @@ function loops(sql: string): { tables: string[]; body: string }[] {
 
 /** Static analysis of a migration. Heuristic by design: it reads SQL text, it does not execute it. */
 export function analyzeMigration(source: string): MigrationAnalysis {
-  const marked = (mark: string) => [...source.matchAll(new RegExp(String.raw`--\s*fellow:${mark}\s+([a-z_][a-z0-9_]*)`, 'gi'))].map((match) => match[1]!.toLowerCase())
   // Structure and destructive statements are read from the whole text: a migration can call the function it creates,
   // so a `drop table` in a function body still needs approval. Only the tenant check of UPDATE and DELETE skips
   // function bodies, which run later with the tenant of the caller.
@@ -211,6 +225,8 @@ export function analyzeMigration(source: string): MigrationAnalysis {
   }
   for (const [, table, actions] of sql.matchAll(new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${name}\s+([^;]*)`, 'gi'))) isolates(actions!, [table!])
   for (const { tables, body } of loops(sql)) for (const [statement] of body.matchAll(/\balter\s+table\b[^;]*/gi)) isolates(statement, tables)
+  const marked = (mark: string) => [...source.matchAll(new RegExp(String.raw`--\s*fellow:${mark}\s+([a-z_][a-z0-9_]*)`, 'gi'))].map((match) => match[1]!.toLowerCase())
+  const globalTables = marked('global')
   const destructive: MigrationAnalysis['destructive'] = []
   const dmlTargets: MigrationAnalysis['dmlTargets'] = []
   const hasTenantSession = /set_config\s*\(\s*['"]app\.tenant_id['"]/i.test(sql)
@@ -222,8 +238,15 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     const line = sql.slice(0, offset + leading).split('\n').length
     const compact = statement.trim().replace(/\s+/g, ' ')
     const patterns = NAMES_TRUNCATE_ONLY.test(statement) ? DESTRUCTIVE.filter((pattern) => !pattern.source.includes('truncate')) : DESTRUCTIVE
-    if (patterns.some((pattern) => pattern.test(statement))) {
-      destructive.push({ statement: compact, line })
+    // A policy that goes and is written again, in the same migration, is one that changes.
+    const policyOf = new RegExp(String.raw`\bdrop\s+policy\s+(?:if\s+exists\s+)?(?:"[^"]+"|\w+)\s+on\s+${name}`, 'i').exec(statement)?.[1]
+    const off = UNPROTECTS.exec(statement)?.[1]?.toLowerCase()
+    const opened = off && new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${name}`, 'i').exec(statement)?.[1]
+    // Taken off for a statement of the migration, and put back after it: nobody else reads the table meanwhile.
+    const back = opened && new RegExp(String.raw`(?:^|;)\s*alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?\w+"?\.)?"?${opened}\b[^;]*(?<!no\s+)\b${off === 'disable' ? 'enable' : 'force'}\s+row\s+level\s+security`, 'i').test(sql.slice(offset + statement.length))
+    const isolation = (!!off && !back) || SEES_ALL.test(statement) || opensToAll(statement, globalTables) || (!!policyOf && !new RegExp(String.raw`\bcreate\s+policy\s+(?:"[^"]+"|\w+)\s+on\s+(?:only\s+)?(?:"?\w+"?\.)?"?${policyOf}\b`, 'i').test(sql))
+    if (isolation || patterns.some((pattern) => pattern.test(statement))) {
+      destructive.push({ statement: compact, line, ...(isolation && { isolation }) })
     }
     offset += statement.length + 1
   }
@@ -240,5 +263,5 @@ export function analyzeMigration(source: string): MigrationAnalysis {
     }
     offset += statement.length + 1
   }
-  return { creates, tenantTables, globalTables: marked('global'), vacuumTables: marked('vacuum'), rlsTables: [...enabled].filter((table) => forced.has(table)), destructive, dmlTargets }
+  return { creates, tenantTables, globalTables, vacuumTables: marked('vacuum'), rlsTables: [...enabled].filter((table) => forced.has(table)), destructive, dmlTargets }
 }

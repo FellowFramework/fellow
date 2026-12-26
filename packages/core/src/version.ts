@@ -1,4 +1,4 @@
-export const FELLOW_VERSION = '1.0.0-beta.15'
+export const FELLOW_VERSION = '1.0.0-beta.16'
 
 /** The oldest Bun this release runs on. Older ones are refused by the CLI and at server boot (ADR 0043). */
 export const BUN_MINIMUM = '1.5.0'
@@ -13,3 +13,9 @@ export function bunIsSupported(version: string): boolean {
   }
   return true
 }
+
+/** The oldest PostgreSQL this release runs on. An older server is refused by `fellow migrate`, `fellow work` and `/__fellow/ready` (ADR 0063). */
+export const POSTGRESQL_MINIMUM = 19
+
+/** Whether what a server says of itself (`server_version`: `19.0 (Debian 19.0-1)`, `20devel`) is at least `POSTGRESQL_MINIMUM`. */
+export const postgresqlIsSupported = (version: string): boolean => Number.parseInt(version, 10) >= POSTGRESQL_MINIMUM

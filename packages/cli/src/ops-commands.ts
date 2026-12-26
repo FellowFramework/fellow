@@ -5,6 +5,7 @@ import {
   cancelJob,
   cancelWorkflow,
   closeDb,
+  assertPostgresql,
   dbHealth,
   findErrorGroup,
   getPool,
@@ -239,6 +240,7 @@ export const opsCommands: Command[] = [
     mutates: true,
     run: (context) =>
       withDb(async () => {
+        await assertPostgresql()
         await bootProject(context.root)
         const queues = String(context.flags.queue ?? 'default').split(',').filter(Boolean)
         const scheduler = !context.flags['no-scheduler']

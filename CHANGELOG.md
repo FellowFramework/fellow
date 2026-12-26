@@ -3,6 +3,33 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.16 (2026-12-26)
+
+PostgreSQL 19 is the minimum, and what row-level security does not protect is pointed out and mended
+([ADR 0063](packages/core/docs/adr/0063-postgresql-19-and-newer.md)). What is new here is *Preview*.
+
+### Changed
+
+- **PostgreSQL 19 or newer is needed.** On an older one `fellow migrate`, `fellow work` and `fellow doctor` stop with exit code 3 before they change anything, and `/__fellow/ready` fails. Read the notes in `fellow docs upgrading`.
+- **A migration that takes the isolation of a table off waits for a person** (FW-MIG-004), like one that destroys data, unless it puts it back before it ends. `merge … then delete` waits too.
+- **A migration does not stop the application while it waits for a table in use:** it waits 5 seconds, lets the others pass, and tries again, up to 12 times.
+- **New entities have `uuidv7()` ids,** whose index is 25% smaller in 3 million rows.
+
+### Added
+
+- **FW-SQL-008** (warning): a foreign key between two tables of a tenant that may point to a row of another one. PostgreSQL looks it up without row-level security, and with `on delete cascade` one tenant deletes rows of another. **`fellow fix --id FW-SQL-008`** writes the migrations, which also check the rows already there.
+- **FW-SQL-009** (warning): a view that reads with the rights of its owner, or a materialized view, over tables of a tenant. `fellow fix --id FW-SQL-009` mends the first kind.
+- **FW-SQL-010** (warning): a constraint that PostgreSQL does not hold (`not enforced`, or `not valid` and never validated).
+- **The checker reads `returning old.…, new.…`** and compares it with the row type of the query.
+- **What PostgreSQL 19 does for you,** in `fellow docs database` and in the rules that agents read: the value before and after a write, `on conflict do select`, periods that do not overlap.
+
+### Fixed
+
+- **`fellow doctor` said that a table was isolated when a second policy opened it** (`using (true)`). PostgreSQL adds the policies up with `or`. Now it fails, and a migration that writes such a policy waits for a person.
+- **The error of a migration says which row points to nothing.** It said only the name of the constraint.
+- **The description of a backup (`….json`) could be read by other users of the server.** It has the names of the tables and how many rows they have, and no data.
+- **A worker that starts before `fellow migrate` ends** says that it waits, and no longer repeats an error.
+
 ## 1.0.0-beta.15 (2026-12-26)
 
 What applications in production had solved by hand, and what went wrong in them without a word

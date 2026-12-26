@@ -457,45 +457,6 @@ test('the digest of a file read in pieces is the one of the whole file', () => {
   expect(fileDigest(app, 'missing.dump')).toBeNull()
 })
 
-test.skipIf(!enabled)('client tools newer than the server restore too: psql does it, without the setting that server does not have', async () => {
-  const file = 'newer-tools.dump'
-  const [script, received] = [join(app, 'newer-tools.sql'), join(app, 'newer-tools.received')]
-  writeFileSync(join(app, file), 'archive')
-  const setting = 'SET transaction_timeout = 0;\n'
-  const [before, after] = ['BEGIN;\nSET lock_timeout = 0;\n', `SET row_security = off;\nCOPY public.notes_drafts (body) FROM stdin;\n${setting}ção\n${'draft\n'.repeat(50_000)}\\.\nCOMMIT;\n`]
-  writeFileSync(script, `${before}${setting}${after}`)
-  const pg_restore = `case "$*" in --list*) echo '14; 1259 11 TABLE public notes_drafts city'; echo '91; 0 11 TABLE DATA public notes_drafts city'; exit;; *--dbname*) echo 'pg_restore: error: could not execute query: ERREUR:  paramètre de configuration « transaction_timeout » non reconnu' >&2; exit 1;; esac`
-  const database = process.env.DATABASE_URL!
-  const restore = (psql: string, write = `cat ${script}`) => {
-    approveRestore(file, database)
-    return fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: `${pg_restore}\n${write}`, psql }) })
-  }
-
-  const { exitCode, result } = await restore(`echo "$PGPASSWORD $*" > ${received}.how; cat > ${received}`)
-  expect([exitCode, result.diagnostics]).toEqual([0, []])
-  expect(readFileSync(`${received}.how`, 'utf8')).toBe(`${decodeURIComponent(new URL(database).password)} --no-psqlrc --quiet --set=ON_ERROR_STOP=1 --dbname ${withoutPassword(database)}\n`)
-  // Only the first: a row that says the same is data.
-  expect(readFileSync(received, 'utf8') === `${before}${after}`).toBe(true)
-  // It may come cut in two, and may not be there.
-  for (const write of ["printf 'BEGIN;\\nSET transaction_'; sleep 0.1; printf 'timeout = 0;\\nEND;\\n'", "printf 'BEGIN;\\nEND;\\n'"]) {
-    expect((await restore(`cat > ${received}`, write)).exitCode).toBe(0)
-    expect(readFileSync(received, 'utf8')).toBe('BEGIN;\nEND;\n')
-  }
-
-  const refused = await restore(`echo 'WARNING:  no privileges were granted for "public"' >&2; echo 'ERROR:  must be owner of table notes_drafts' >&2; exit 3`)
-  expect(refused.exitCode).toBe(1)
-  expect(refused.result.diagnostics).toMatchObject([{ message: 'The restore failed, and no data was changed: ERROR:  must be owner of table notes_drafts', suggestion: expect.stringContaining('`fellow migrate`') }])
-
-  // psql ends well when the archive stops half way, before COMMIT.
-  const half = await restore('cat > /dev/null', `cat ${script}; echo 'pg_restore: error: could not read from input file: end of file' >&2; exit 1`)
-  expect([half.exitCode, half.result.diagnostics[0]!.message]).toEqual([1, 'The restore failed, and no data was changed: pg_restore: error: could not read from input file: end of file'])
-
-  // Without psql it says so, and does not wait for whoever goes on writing.
-  approveRestore(file, database)
-  const alone = await fellow(['restore', file], { DATABASE_DIRECT_URL: '', PATH: pathWith({ pg_restore: `${pg_restore}\nwhile :; do echo draft; done` }, true) })
-  expect([alone.exitCode, alone.result.diagnostics[0]!.suggestion]).toEqual([3, 'Install the PostgreSQL client tools (pg_dump, pg_restore, psql).'])
-}, 30_000)
-
 test('says which client tools are missing or too old', async () => {
   const file = 'other-tools.dump'
   writeFileSync(join(app, file), 'archive')
@@ -503,13 +464,13 @@ test('says which client tools are missing or too old', async () => {
   const env = (scripts: Record<string, string>, only = false) => ({ DATABASE_URL: NOWHERE, FELLOW_BACKUP_DATABASE_URL: 'postgres://copies:x@127.0.0.1:1/none', LC_ALL: 'pt_BR.UTF-8', PATH: pathWith(scripts, only) })
   const suggestion = async (command: string[], scripts: Record<string, string>, only = false) => (await fellow(command, env(scripts, only))).result.diagnostics.find((diagnostic) => diagnostic.severity === 'error')!.suggestion
   for (const command of [['restore', file], ['backup:verify', file]]) {
-    expect(await suggestion(command, {}, true)).toBe('Install the PostgreSQL client tools (pg_dump, pg_restore, psql).')
+    expect(await suggestion(command, {}, true)).toBe('Install the PostgreSQL client tools (pg_dump, pg_restore).')
     expect(await suggestion(command, { pg_restore: `[ "$LC_ALL" = C ] && echo 'pg_restore: error: unsupported version (1.16) in file header' >&2; exit 1` })).toBe('Newer client tools made it: use those here, or newer ones.')
     expect(await suggestion(command, { pg_restore: "echo 'pg_restore: error: input file is too short' >&2; exit 1" })).toBe('Use another backup.')
   }
   const backup = ['backup', '--schema-only', '--out', join(app, 'too-old')]
   const none = await fellow(backup, env({}, true))
-  expect([none.exitCode, none.result.diagnostics[0]!.suggestion]).toEqual([3, 'Install the PostgreSQL client tools (pg_dump, pg_restore, psql).'])
+  expect([none.exitCode, none.result.diagnostics[0]!.suggestion]).toEqual([3, 'Install the PostgreSQL client tools (pg_dump, pg_restore).'])
   expect(await suggestion(backup, { pg_dump: "echo 'pg_dump: error: aborting because of server version mismatch' >&2; exit 1" })).toContain('older than the server')
   expect(await suggestion(backup, { pg_dump: "echo 'pg_dump: error: connection to server failed' >&2; exit 1" })).toBe('Check the role and the connection string.')
 }, 30_000)

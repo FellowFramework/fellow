@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
-import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
+import { BUN_MINIMUM, FELLOW_VERSION, FellowError, POSTGRESQL_MINIMUM, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, readPackageJson, sortModules, systemMap, tableAccess, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { accessDiagnostics, accessState } from './agent/access'
@@ -457,7 +457,11 @@ export const projectCommands: Command[] = [
           if (!health.ok) {
             checks.push({ name: 'database', status: 'fail', message: `Cannot connect: ${health.error}`, suggestion: connectionHelp(context.root, health.error ?? ''), environment: true })
           } else {
-            checks.push({ name: 'database', status: 'ok', message: `PostgreSQL ${health.serverVersion} as "${health.role}" (${health.latencyMs} ms)` })
+            checks.push(
+              health.tooOld
+                ? { name: 'database', status: 'fail', message: `PostgreSQL ${health.serverVersion} is too old: Fellow needs PostgreSQL ${POSTGRESQL_MINIMUM} or newer (ADR 0063).`, suggestion: 'Move the database to a newer server: `fellow docs upgrading` says how.', environment: true }
+                : { name: 'database', status: 'ok', message: `PostgreSQL ${health.serverVersion} as "${health.role}" (${health.latencyMs} ms)` },
+            )
             checks.push(
               health.bypassesRls
                 ? { name: 'tenant isolation', status: 'fail', message: `Role "${health.role}" bypasses row-level security, so tenant isolation is NOT enforced by the database.`, suggestion: 'Connect with a role that is neither SUPERUSER nor BYPASSRLS.', environment: true }

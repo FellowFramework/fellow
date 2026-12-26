@@ -1,6 +1,6 @@
 import { AUDIT_OLDER_THAN } from '../audit'
 import { CORE_MIGRATIONS } from '../core-migrations'
-import { getPool, withDatabase } from '../db'
+import { assertPostgresql, getPool, withDatabase } from '../db'
 import { recordInstalled } from '../lifecycle'
 import { log } from '../logger'
 import { retentionOptionsFromEnv } from '../retention'
@@ -217,7 +217,7 @@ async function runWritten(tx: Tx, text: string, ...values: unknown[]): Promise<v
   for (const { command } of (await tx.unsafe(text, values)) as { command: string }[]) await tx.unsafe(command)
 }
 
-const ROWS = `'select, insert, update, delete' || case when current_setting('server_version_num')::int >= 170000 then ', maintain' else '' end`
+const ROWS = `'select, insert, update, delete, maintain'`
 const NUMBERS = `'usage, select, update'`
 
 /** `grant`: what the owner creates from now on is born open to the role, in any schema. `revoke`: it is born closed. */
@@ -325,6 +325,7 @@ export async function migrate(project: Project, options: MigrateOptions = {}): P
 }
 
 async function apply(project: Project, options: MigrateOptions, application: string | null): Promise<MigrateResult> {
+  await assertPostgresql()
   const states = await migrationStatus(project, { readOnly: options.dryRun })
   const modules = await planModuleChanges(project, options)
   const changed = states.filter((state) => state.status === 'changed')
@@ -359,16 +360,20 @@ async function apply(project: Project, options: MigrateOptions, application: str
   for (const state of pending) {
     const migration = byKey.get(`${state.module}/${state.name}`)!
     try {
-      await getPool().begin(async (raw) => {
+      await withoutQueueing(migration.file, () => getPool().begin(async (raw) => {
         const tx = raw as unknown as Tx
         await tx`select pg_advisory_xact_lock(hashtext('fellow_migrations'))`
         const already = await tx`select 1 from fellow_migrations where module = ${migration.module} and name = ${migration.name}`
         if (already.length > 0) return
+        await tx.unsafe(`set local lock_timeout = '${LOCK_SECONDS}s'`)
         await tx.unsafe(migration.sql)
         await tx`insert into fellow_migrations (module, name, checksum, statements) values (${migration.module}, ${migration.name}, ${migration.checksum}, ${statementsChecksum(migration.sql)})`
-      })
+      }))
     } catch (cause) {
-      throw new FellowError('migrations.failed', `Migration ${migration.file} failed: ${(cause as Error).message}`, {
+      // Which row points to nothing. Not of other errors: the detail of a repeated value has the value.
+      const { errno, detail } = cause as { errno?: unknown; detail?: string }
+      const row = errno === '23503' && detail ? ` ${detail}` : ''
+      throw new FellowError('migrations.failed', `Migration ${migration.file} failed: ${(cause as Error).message}${row}`, {
         details: { file: migration.file, applied: applied.map((entry) => entry.file) },
         cause,
       })
@@ -378,6 +383,30 @@ async function apply(project: Project, options: MigrateOptions, application: str
   if (application && applied.length > 0) await alone((tx) => keepOwn(tx, application))
   for (const change of modules) if (change.action !== 'unchanged') await recordInstalled(change.module, change.to)
   return { applied, planned: [], modules, vacuumed: await vacuum(applied.flatMap((state) => byKey.get(`${state.module}/${state.name}`)!.analysis.vacuumTables)), empty }
+}
+
+const LOCK_SECONDS = 5
+const LOCK_TRIES = 12
+/** `lock_not_available` */
+const NO_LOCK = '55P03'
+
+/**
+ * A migration that waits for a table makes every query that comes after it wait too, and the application stops for as long as one
+ * forgotten transaction lasts. It waits a little, lets them pass, and tries again: nothing of it was applied.
+ */
+async function withoutQueueing(file: string, run: () => Promise<unknown>): Promise<void> {
+  for (let left = LOCK_TRIES - 1; ; left--) {
+    try {
+      return void (await run())
+    } catch (cause) {
+      if ((cause as { errno?: unknown }).errno !== NO_LOCK || left === 0) throw cause
+      const [oldest] = (await getPool()`
+        select pid, usename as role, application_name as application, extract(epoch from now() - xact_start)::int as seconds from pg_stat_activity
+        where datname = current_database() and xact_start is not null and pid <> pg_backend_pid() order by xact_start limit 1`) as { pid: number; role: string; application: string; seconds: number }[]
+      log.warn('migrations.table_in_use', { file, attemptsLeft: left, oldestTransaction: oldest ?? null, hint: 'The migration waits for a transaction that uses the table. It tries again, and lets the application work meanwhile.' })
+      await Bun.sleep(1000)
+    }
+  }
 }
 
 /**

@@ -2,7 +2,7 @@ import { recordError } from './error-groups'
 import { hostname } from 'node:os'
 import { z as zod, type z } from 'zod'
 import { captureContext, getContext, runWithEnvelope, type ContextEnvelope } from './context'
-import { afterCommit, getPool, jsonText, sql, transaction } from './db'
+import { beforeMigrate, afterCommit, getPool, jsonText, sql, transaction } from './db'
 import { FellowError, errors } from './errors'
 import { currentRegisteringModule, durableConsumer, setOutboxWriter } from './event'
 import { isModuleActive } from './lifecycle'
@@ -417,10 +417,15 @@ export function startWorker(options: { queues?: string[]; concurrency?: number; 
       .catch((cause) => log.warn('worker.listen_failed', { error: cause }))
       .finally(() => (subscribing = undefined)))
   const inflight = new Set<Promise<unknown>>()
+  let waiting = false
+  const waitsForMigrate = () => {
+    if (!waiting) log.info('worker.waits_for_migrate', { hint: 'The tables of this version are not there yet: `fellow migrate` creates them.' })
+    waiting = true
+  }
   const heartbeat = () =>
     getPool()`
       insert into fellow_workers (id, host, queues, watched_at) values (${id}, ${hostname()}, ${queues}, (select max(watched_at) from fellow_workers))
-      on conflict (id) do update set heartbeat_at = now()`.catch((cause) => log.warn('worker.heartbeat_failed', { error: cause }))
+      on conflict (id) do update set heartbeat_at = now()`.catch((cause) => (beforeMigrate(cause) ? waitsForMigrate() : log.warn('worker.heartbeat_failed', { error: cause })))
   const loop = async () => {
     await heartbeat()
     // The rows of workers that ended: this one has just given a newer sign of life.

@@ -14,7 +14,7 @@ async function sha256File(path: string): Promise<string> {
 }
 
 const failed = (message: string, suggestion: string, exitCode: number = EXIT.FAILED): CommandResult => ({ exitCode, diagnostics: [{ id: 'FW-BACKUP-001', severity: 'error', rule: 'backup', message, suggestion }] })
-const INSTALL = 'Install the PostgreSQL client tools (pg_dump, pg_restore, psql).'
+const INSTALL = 'Install the PostgreSQL client tools (pg_dump, pg_restore).'
 /** The line of a tool that says what went wrong, which may come after warnings. */
 const reason = (stderr: string) => {
   const lines = stderr.trim().split('\n')
@@ -30,9 +30,9 @@ interface Ran {
 /** The tools speak English whatever the language of the machine: some of their messages decide what comes next. */
 const environment = (env: Record<string, string> = {}) => ({ ...process.env, LC_ALL: 'C', ...env })
 
-async function runTool(command: string[], env: Record<string, string> = {}, input?: ReadableStream<Uint8Array>): Promise<Ran> {
+async function runTool(command: string[], env: Record<string, string> = {}): Promise<Ran> {
   try {
-    const child = Bun.spawn(command, { stdin: input ?? 'ignore', stdout: 'pipe', stderr: 'pipe', env: environment(env) })
+    const child = Bun.spawn(command, { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe', env: environment(env) })
     const [stdout, stderr] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()])
     return { code: await child.exited, stdout, stderr }
   } catch (cause) {
@@ -103,7 +103,7 @@ async function writeManifest(context: CommandContext, partial: string, path: str
     fellow: FELLOW_VERSION,
     createdAt: new Date().toISOString(),
   }
-  writeFileSync(`${path}.json`, `${JSON.stringify(manifest, null, 2)}\n`)
+  writeFileSync(`${path}.json`, `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 })
   return manifest
 }
 
@@ -446,37 +446,6 @@ async function rowsOf(file: string, entries: string[], list: string): Promise<st
   return [...stdout.matchAll(/^COPY (.+?) \(.*FROM stdin;\n(?!\\\.)/gm)].map((match) => match[1]!)
 }
 
-/** From 17 on, pg_restore begins with this, and a server before 17 does not have it. */
-const SETTING = 'SET transaction_timeout = 0;\n'
-
-/** What pg_restore would do, by psql, without SETTING: the same commands, in one transaction. */
-async function throughPsql(restore: string[], address: string, env: Record<string, string>): Promise<Ran> {
-  const source = Bun.spawn(restore, { stdout: 'pipe', stderr: 'pipe', env: environment() })
-  const complaint = new Response(source.stderr).text()
-  // Looked for at the start only: after it comes the data, which passes as it is.
-  let start: Buffer | null = Buffer.alloc(0)
-  const commands = source.stdout.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, out) {
-        if (!start) return out.enqueue(chunk)
-        start = Buffer.concat([start, chunk])
-        const at = start.indexOf(SETTING)
-        if (at < 0 && start.length < 65_536) return
-        out.enqueue(at < 0 ? start : Buffer.concat([start.subarray(0, at), start.subarray(at + SETTING.length)]))
-        start = null
-      },
-      flush(out) {
-        if (start) out.enqueue(start)
-      },
-    }),
-  )
-  const result = await runTool(['psql', '--no-psqlrc', '--quiet', '--set=ON_ERROR_STOP=1', '--dbname', address], env, commands)
-  if (result.code !== 0) source.kill()
-  const code = await source.exited
-  // An archive that ends half way never says COMMIT, and psql finds nothing wrong with that.
-  return result.code !== 0 || code === 0 ? result : { ...result, code, stderr: await complaint }
-}
-
 export const backupCommands: Command[] = [
   {
     name: 'backup',
@@ -580,9 +549,7 @@ export const backupCommands: Command[] = [
       const restore = async (approval: Approval, entries: string[], options: string[], suggestion: string) => {
         writeFileSync(list, entries.join('\n'))
         const to = (...target: string[]) => ['pg_restore', ...options, '--no-owner', '--single-transaction', `--use-list=${list}`, ...target, file]
-        let result = await runTool(to('--dbname', address), env)
-        // Only the name: the rest of the message is in the language of the server.
-        if (result.stderr.includes('transaction_timeout')) result = await throughPsql(to('--file=-'), address, env)
+        const result = await runTool(to('--dbname', address), env)
         if (result.code === 0) return null
         const { code, stderr } = result
         // One transaction: an error undoes it. Only a tool that was killed, or that lost the server at the end, does not know.

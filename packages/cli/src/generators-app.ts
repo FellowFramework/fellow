@@ -681,7 +681,7 @@ export type { User } from './services/accounts'
 -- fellow:global accounts_users
 -- fellow:global accounts_memberships
 create table accounts_users (
-  id uuid primary key default gen_random_uuid(),
+  id uuid primary key default uuidv7(),
   email text not null unique check (email = lower(email)),
   name text not null,
   password_hash text not null,

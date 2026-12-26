@@ -220,7 +220,7 @@ alter database app owner to app_owner; -- who owns the database creates in the s
 revoke create on schema public from app, public;
 revoke create on database app from app, public;
 grant usage on schema public to app;
-grant select, insert, update, delete, maintain on all tables in schema public to app; -- `maintain`: PostgreSQL 17 or later
+grant select, insert, update, delete, maintain on all tables in schema public to app;
 grant usage, select, update on all sequences in schema public to app;
 ```
 

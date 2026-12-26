@@ -156,7 +156,23 @@ export function columnsQuery(source: string): string | null {
     const from = clause('from', main)
     tables = from && sql.slice(from.end, (clause('using', from) ?? clause('where', from) ?? returning).start) + list('using', from)
   }
-  return tables ? `${sql.slice(0, main.start)}select ${sql.slice(returning.end)}\nfrom ${tables} limit 0` : null
+  if (!tables) return null
+  // A table of the query with one of these names, or this alias, is the one they mean.
+  const taken = new Set(sqlWords(tables).filter((word) => !/\.\s*$/.test(tables.slice(0, word.start)) && !/^\s*\./.test(tables.slice(word.end))).map((word) => word.text.replaceAll('"', '')))
+  const { text, both } = beforeAndAfter(sql.slice(returning.end), taken)
+  if (!both) return `${sql.slice(0, main.start)}select ${text}\nfrom ${tables} limit 0`
+  const target = /^\s*(?:only\s+)?((?:\w+|"[^"]+")(?:\s*\.\s*(?:\w+|"[^"]+"))?)/i.exec(tables)?.[1]
+  return `${sql.slice(0, main.start)}select ${text}\nfrom ${tables} cross join (select one as "fellow old", one as "fellow new" from ${target} as one limit 0) as fellow_row limit 0`
+}
+
+/** `returning old.status, new.*`: the row before and after the write, which a `select` reads from a row that has both. */
+function beforeAndAfter(list: string, taken: ReadonlySet<string>): { text: string; both: boolean } {
+  let text = list
+  for (const word of sqlWords(list).toReversed()) {
+    if ((word.text !== 'old' && word.text !== 'new') || taken.has(word.text) || !/^\s*\./.test(list.slice(word.end)) || /\.\s*$/.test(list.slice(0, word.start))) continue
+    text = `${text.slice(0, word.start)}(fellow_row."fellow ${word.text}")${text.slice(word.end)}`
+  }
+  return { text, both: text !== list }
 }
 
 /** What a statement does to each of `known`, the tables of the application. */

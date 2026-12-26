@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
-import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project } from '@fellowframework/core/project'
+import { buildIntelligence, checkSystem, detectStackFromRoot, loadProject, validateProject, type Project } from '@fellowframework/core/project'
 import { placeOf } from '../database-address'
 import { approveRelease, describeRelease, readRelease } from '../deploy-commands'
 import { git } from '../git'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
+import { takeAllowed } from './allow'
 import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
 import { APPROVALS_FILE, APPROVAL_ACTIONS, approverName, cannotRecord, commandDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
@@ -38,6 +39,9 @@ import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from
 import { TaskInputError, buildEvidence, checkPlan, createTask, directoryHasTests, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, contractsInWords, gitChangedFiles, lastFailedFiles, runTests } from './tests'
 import type { ProjectReading } from '../commands'
+
+/** What only the database shows, and a new migration mends. */
+const WRITES_MIGRATIONS = new Set(['FW-SQL-008', 'FW-SQL-009'])
 
 export interface AgentCommandDeps {
   commands: () => Command[]
@@ -238,7 +242,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       usage: 'fellow fix [--dry-run] [--id FW-...]',
       options: [
         { name: 'dry-run', type: 'boolean', description: 'Show the fixes without writing files.' },
-        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id.' },
+        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which take a new migration, are fixed only when asked for by it, and need the database.' },
       ],
       mutates: true,
       async run(context) {
@@ -248,6 +252,12 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         const generated = join(context.root, CLIENT_TYPES_FILE)
         if (existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics) && (!existsSync(generated) || readFileSync(generated, 'utf8') !== generateClientTypes(project))) {
           diagnostics.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'Client types out of date.' })
+        }
+        if (WRITES_MIGRATIONS.has(String(context.flags.id))) {
+          const report = await checkSystem(project, null).finally(() => closeDb())
+          const missing = report.notVerified.find(({ rules }) => rules.includes(String(context.flags.id)))
+          if (missing) return { exitCode: EXIT.ENVIRONMENT, diagnostics: [{ id: 'FW-ENV-002', severity: 'error', rule: 'environment-ready', message: `${context.flags.id} is read from the database, and ${missing.reason}.`, suggestion: 'Run `fellow doctor`.' }] }
+          diagnostics.push(...takeAllowed(context.root, report.diagnostics).diagnostics)
         }
         if (context.flags.id) diagnostics = diagnostics.filter((d) => d.id === context.flags.id)
         const { files, outcomes } = await planFixes(context, project, diagnostics)

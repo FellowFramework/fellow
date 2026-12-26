@@ -34,6 +34,9 @@ test('the columns of a query are asked for without rows, locks or writes', () =>
   expect(compact(columnsQuery('update notes n set title = $1 from authors a where n.id = $2 returning n.id, a.name'))).toBe('select n.id, a.name from notes n , authors a limit 0')
   expect(compact(columnsQuery('delete from notes using authors where notes.author = authors.id returning notes.id'))).toBe('select notes.id from notes , authors limit 0')
   expect(compact(columnsQuery('with old as (select id from notes) update notes set title = $1 from old where notes.id = old.id returning old.id'))).toBe('with old as (select id from notes) select old.id from notes , old limit 0')
+  // The row before and after the write.
+  expect(compact(columnsQuery('update only notes n set title = $1 returning old.title as was, new.*, n.old, id'))).toBe('select (fellow_row."fellow old").title as was, (fellow_row."fellow new").*, n.old, id from only notes n cross join (select one as "fellow old", one as "fellow new" from notes as one limit 0) as fellow_row limit 0')
+  expect(compact(columnsQuery('update notes set title = old.title from authors as old where notes.author = old.id returning old.id, new.title'))).toContain('select old.id, (fellow_row."fellow new").title from notes , authors as old cross join')
   // `is distinct from` is an operator, not a clause.
   expect(compact(columnsQuery('update notes set seen = $1 is distinct from title where id = $2 returning seen'))).toBe('select seen from notes limit 0')
   // Without `returning` there are no columns to ask for.

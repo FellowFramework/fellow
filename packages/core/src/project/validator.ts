@@ -793,7 +793,7 @@ export function validateProject(project: Project): Diagnostic[] {
           module: module.id,
           file: migration.file,
           line: statement.line,
-          message: `Destructive statement: ${statement.statement.slice(0, 120)}`,
+          message: `${statement.isolation ? 'Takes isolation off' : 'Destructive statement'}: ${statement.statement.slice(0, 120)}`,
           suggestion: 'Requires human approval: it only runs with `fellow migrate --allow-destructive`.',
         })
       }
