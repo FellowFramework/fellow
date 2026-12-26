@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors } from './diagnostics'
-import type { HttpMethod } from './route'
+import { FellowError } from './errors'
+import type { HttpMethod, RouteContract } from './route'
 import { CLIENT_TYPES_FILE, buildKnowledge, buildOpenApi, detectClientAdapter, isPage, loadProject, validateProject, type Project } from './project'
+import { missingIn, type DiscoveredRoute, type LoadOptions, type PageRouteContract } from './project/discovery'
 
 export interface NitroHandlerEntry {
   route: string
@@ -10,15 +12,110 @@ export interface NitroHandlerEntry {
   handler: string
 }
 
-async function loadChecked(root: string): Promise<Project> {
-  const project = await loadProject(root)
-  const blocking = validateProject(project).filter((d) => d.severity === 'error' && /^FW-(LOAD|ROUTE-00[23])/.test(d.id))
+/** What `fellow dev` keeps of a route, to know when a saved file asks for more than running its handler again. */
+export interface RouteState {
+  /** Path of the file, relative to the root. */
+  file: string
+  /** What the server and the types of the client took from the contract: its id, where it answers and what it shows. */
+  says: string
+  /** What the contract still lacks. */
+  missing: string[]
+}
+
+/** What a development server is made of, read in another process: the generated modules are text. */
+export interface DevParts {
+  handlers: NitroHandlerEntry[]
+  virtual: Record<string, string>
+  routes: RouteState[]
+}
+
+/** What the reader (`nitro-read.ts`) sends. */
+export type DevAnswer = DevParts | { routes: RouteState[] } | { failed: { code: string; message: string } }
+
+export function routeState(file: string, contract: DiscoveredRoute['contract'], missing = missingIn(contract)): RouteState {
+  const { kind, id, method, path, component, ssr } = contract as Partial<RouteContract & PageRouteContract>
+  return { file, says: JSON.stringify([kind, id, method, path, component, ssr]), missing }
+}
+
+/**
+ * Loads the project, and refuses it when a route does not load, is hidden by another one, has an address the router does not
+ * take, or a contract that is not finished. In development the ones somebody is still writing do not stop the others (`writing`).
+ */
+async function loadChecked(root: string, { writing = false, onFile }: { writing?: boolean; onFile?: LoadOptions['onFile'] } = {}): Promise<Project> {
+  const project = await loadProject(root, { onFile })
+  const unfinished = new Set(writing ? project.modules.flatMap((module) => module.unfinished.map(({ file }) => file)) : [])
+  const blocking = validateProject(project).filter((d) => d.severity === 'error' && /^FW-(LOAD|ROUTE-(00[2347]|019)|PAGE-002)/.test(d.id) && !unfinished.has(d.file ?? ''))
   if (hasErrors(blocking)) {
-    throw new Error(
+    throw new FellowError(
+      'project.invalid',
       `Fellow: cannot register routes.\n${blocking.map((d) => `  ${d.id} ${d.file}:${d.line ?? 1} ${d.message}`).join('\n')}\nRun \`fellow check\` for details.`,
     )
   }
   return project
+}
+
+/** What the reader answers about the whole application. */
+export async function devParts(root: string, onFile: (file: string) => void): Promise<DevParts> {
+  const project = await loadChecked(root, { writing: true, onFile })
+  const { '#fellow/shell': _written, ...virtual } = virtualModules(root, project)
+  return {
+    handlers: handlersOf(project, true),
+    virtual: Object.fromEntries(Object.entries(virtual).map(([name, code]) => [name, code()])),
+    routes: project.modules.flatMap((module) => [...module.routes, ...module.unfinished].map(({ file, contract }) => routeState(file, contract))),
+  }
+}
+
+/** How long, in ms, one file of the application may take to load. */
+const PATIENCE = 10_000
+
+/** Runs the reader and gives its answer. The process ends with it, whatever the application left running there. */
+async function readApart<T extends DevAnswer>(root: string, files: string[], signal: AbortSignal | undefined): Promise<Exclude<T, { failed: unknown }>> {
+  signal?.throwIfAborted()
+  const { promise, resolve } = Promise.withResolvers<DevAnswer>()
+  const fail = (message: string) => resolve({ failed: { code: 'project.invalid', message } })
+  let at = 'The application'
+  const late = setTimeout(() => fail(`${at} did not finish loading in ${PATIENCE / 1000} seconds: something at its top waits for what does not come, or never ends.`), PATIENCE)
+  const child = Bun.spawn([process.execPath, join(import.meta.dir, 'nitro-read.ts'), root, ...files], {
+    cwd: root,
+    stdin: 'ignore',
+    stdout: 'ignore',
+    stderr: 'ignore',
+    signal,
+    killSignal: 'SIGKILL',
+    ipc(message: DevAnswer | { at: string }) {
+      if (!('at' in message)) return resolve(message)
+      at = message.at
+      late.refresh()
+    },
+  })
+  void child.exited.then(() => fail(`${at} ends the process that loads it.`))
+  const answer = await promise
+  clearTimeout(late)
+  child.kill('SIGKILL')
+  signal?.throwIfAborted()
+  if ('failed' in answer) throw new FellowError(answer.failed.code, answer.failed.message)
+  return answer as Exclude<T, { failed: unknown }>
+}
+
+/**
+ * What `fellow dev` starts its server with. The application is read in a process of its own, because this one lives longer
+ * than what the files say.
+ */
+export async function readApplication(root: string, signal?: AbortSignal) {
+  const { handlers, virtual, routes } = await readApart<DevParts>(root, [], signal)
+  return {
+    routes,
+    nitro: {
+      ...nitroOf(handlers),
+      virtual: { ...Object.fromEntries(Object.entries(virtual).map(([name, code]) => [name, () => code])), '#fellow/shell': () => shellModule(root) } as ReturnType<typeof virtualModules>,
+    },
+  }
+}
+
+/** What the contracts of these files say now. One that does not load is left out: the bundler says why. */
+export async function readRoutes(root: string, files: string[], signal?: AbortSignal): Promise<RouteState[]> {
+  const there = files.filter((file) => existsSync(join(root, file)))
+  return there.length === 0 ? [] : (await readApart<{ routes: RouteState[] }>(root, there, signal)).routes
 }
 
 /**
@@ -38,11 +135,15 @@ export const FRAMEWORK_HANDLERS: NitroHandlerEntry[] = [
   { route: '/__fellow/files/**', method: 'GET', handler: join(import.meta.dir, 'handlers/files.ts') },
 ]
 
-function handlersOf(project: Project): NitroHandlerEntry[] {
+function handlersOf(project: Project, dev = false): NitroHandlerEntry[] {
   return [
     ...FRAMEWORK_HANDLERS,
     ...project.modules.flatMap((module) =>
-      module.routes.map(({ file, contract }) => ({ route: contract.path, method: contract.method, handler: join(project.root, file) })),
+      [...module.routes, ...(dev ? module.unfinished.filter(({ missing }) => !missing.includes('path') && !missing.includes('method')) : [])].map(({ file, contract }) => ({
+        route: contract.path,
+        method: contract.method,
+        handler: join(project.root, file),
+      })),
     ),
   ]
 }
@@ -103,21 +204,26 @@ export function ssrModuleCode(root: string, project: Project): string {
  */
 export async function fellowNitro(root = process.cwd()) {
   const project = await loadChecked(root)
-  return {
-    handlers: handlersOf(project),
-    plugins: [join(import.meta.dir, 'nitro-plugin.ts')],
-    // Browser visits to unknown URLs get the application's error page (404); API and asset misses stay JSON.
-    errorHandler: join(import.meta.dir, 'nitro-error.ts'),
-    virtual: {
-      '#fellow/app': () => bootModuleCode(project),
-      '#fellow/shell': () => `export default ${JSON.stringify(pageShell(root))}`,
-      '#fellow/ssr': () => ssrModuleCode(root, project),
-      // Generated when the server is built: docs/ does not exist in .output, and the contracts are known here.
-      '#fellow/knowledge': () => `export default ${JSON.stringify(buildKnowledge(project))}`,
-      '#fellow/openapi': () => `export default ${JSON.stringify(buildOpenApi(project, projectInfo(root)))}`,
-    },
-  }
+  return { ...nitroOf(handlersOf(project)), virtual: virtualModules(root, project) }
 }
+
+const nitroOf = (handlers: NitroHandlerEntry[]) => ({
+  handlers,
+  plugins: [join(import.meta.dir, 'nitro-plugin.ts')],
+  // Browser visits to unknown URLs get the application's error page (404); API and asset misses stay JSON.
+  errorHandler: join(import.meta.dir, 'nitro-error.ts'),
+})
+
+const shellModule = (root: string) => `export default ${JSON.stringify(pageShell(root))}`
+
+const virtualModules = (root: string, project: Project) => ({
+  '#fellow/app': () => bootModuleCode(project),
+  '#fellow/shell': () => shellModule(root),
+  '#fellow/ssr': () => ssrModuleCode(root, project),
+  // Generated when the server is built: docs/ does not exist in .output, and the contracts are known here.
+  '#fellow/knowledge': () => `export default ${JSON.stringify(buildKnowledge(project))}`,
+  '#fellow/openapi': () => `export default ${JSON.stringify(buildOpenApi(project, projectInfo(root)))}`,
+})
 
 function projectInfo(root: string): { title: string; version: string } {
   const file = join(root, 'package.json')

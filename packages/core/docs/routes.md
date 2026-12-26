@@ -287,4 +287,8 @@ records.document.read`. The generator checks that `module.ts` declares it and le
 ## Limitations
 
 - Adding or removing a route file makes `fellow dev` regenerate `src/fellow.gen.ts` and restart Nitro automatically; so
-  does adding or removing a module manifest, listener, job, workflow, schedule or channel.
+  does adding or removing a module manifest, listener, job, workflow, schedule or channel, and so does a saved contract
+  that says another `id`, `method`, `path` or `component`. When one of them comes from a constant of another file, save
+  the route too.
+- A route that is not finished yet (no `handler`, no `access`) answers with an error while `fellow dev` runs, and the
+  terminal says what it lacks. `fellow build` refuses it.

@@ -9,6 +9,7 @@
 //   edit swaps the stylesheet. Any other edit reloads the page once Nitro has rebuilt the server.
 import { existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { readApplication, readRoutes, type RouteState } from '@fellowframework/core/nitro'
 import { build as buildNitro, createDevServer, createNitro, prepare } from 'nitro/builder'
 import { vueDefines, writeFile } from './client'
 import { createDevRecorder, type DevRecorder } from './dev-state'
@@ -74,8 +75,11 @@ export interface DevOptions {
   hostname?: string
   /** Host names, IP addresses and CIDR ranges the server answers besides this computer. */
   allow?: string[]
-  /** Called when route files (or other files the server lists: module manifests, listeners, jobs, workflows, schedules, channels) are added or removed (regenerate src/fellow.gen.ts); Nitro then restarts. */
-  onRoutesChanged?: () => Promise<void> | void
+  /**
+   * Called when what the server lists changed (regenerate src/fellow.gen.ts): a route, module manifest, listener, job,
+   * workflow, schedule or channel was added or removed, or the contract of a route says another id or address.
+   */
+  onRoutesChanged?: (signal: AbortSignal) => Promise<void> | void
   /** Called when page components (`.vue` / `.tsx` under a module's `pages/`) are added or removed (regenerate src/fellow.gen.ts); the browser then reloads. */
   onPagesChanged?: () => Promise<void> | void
   log?: (line: string) => void
@@ -123,8 +127,6 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   const modules = hasClient ? createModuleServer(root, { hmr: options.hmr !== false, log, recorder: () => recorder }) : null
   recorder = createDevRecorder(root, { url, modulePort: modules?.port ?? null, hmr: options.hmr !== false })
   if (modules) {
-    await modules.prepare()
-    recorder.setReady({ clientReady: true })
     const { html, entry } = readTemplate(root)
     writeFile(join(root, SHELL_FILE), renderShell(html, { scripts: [`${DEV_PREFIX}/@hmr-client.js`, `${DEV_PREFIX}/@fs/${relative(root, entry)}`] }))
   }
@@ -134,24 +136,63 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   let listener: ReturnType<ReturnType<typeof createDevServer>['listen']> | undefined
   let serverStartedAt = 0
   let serverBuiltAt = 0
-  const startNitro = async () => {
-    nitro = await createNitro(await appNitroConfig(root, { dev: true, modulePort: modules?.port, logLevel: 2, allow: options.allow }) as never)
+  // The routes as they were last read, and what is said of the ones somebody is still writing: once, until it changes.
+  const routes = new Map<string, RouteState>()
+  const sayMissing = ({ file, missing }: RouteState) => {
+    if (missing.join() === (routes.get(file)?.missing.join() ?? '') || missing.length === 0) return
+    const line = `${file} is not finished (no ${missing.map((part) => `\`${part}\``).join(', no ')}): it answers with an error, and the others go on.`
+    recorder?.record('error', line)
+    log(line)
+  }
+  const readConfig = async (signal?: AbortSignal) => {
+    const { nitro: fellow, routes: read } = await readApplication(root, signal)
+    read.forEach(sayMissing)
+    routes.clear()
+    for (const route of read) routes.set(route.file, route)
+    return appNitroConfig(root, { dev: true, fellow, modulePort: modules?.port, logLevel: 2, allow: options.allow })
+  }
+  type Config = Awaited<ReturnType<typeof readConfig>>
+  /** What the server that runs was started with. `null` while there is none. */
+  let running: Config | null = null
+  /** What a server is made of, besides the code that Nitro watches by itself. */
+  const partsOf = ({ handlers, virtual }: Config) => JSON.stringify([handlers, virtual['#fellow/app'](), virtual['#fellow/ssr']()])
+  const stopNitro = async () => {
+    running = null
+    // Drop open connections (the HMR event stream of every open tab): a plain close waits for them. Each tab
+    // reconnects to the new server and reloads (see the client's `onopen`). After a failed start some are closed already.
+    await listener?.close(true).catch(() => {})
+    await server?.close().catch(() => {})
+    await nitro?.close().catch(() => {})
+  }
+  const startNitro = async (config: Config) => {
+    nitro = await createNitro(config as never)
     showAccessNotices(nitro.logger, log)
     nitro.hooks.hook('dev:start', () => { serverStartedAt = performance.now() })
     nitro.hooks.hook('dev:reload', () => { serverBuiltAt = performance.now() })
+    // The page then shows why it failed.
+    nitro.hooks.hook('dev:error', () => { serverBuiltAt = performance.now() })
     server = createDevServer(nitro)
     listener = server.listen({ port, hostname, bun: { idleTimeout: devIdleTimeout(root) } })
     await listener.ready()
     await prepare(nitro)
     await buildNitro(nitro)
+    running = config
   }
+  // The server lists these files when it is made (module manifests, route handlers and what the boot module imports), and the
+  // client types list the pages. What changed is told by the disk, not by the event: Bun's fs.watch reports a created file as
+  // `change` and a deleted one as `rename`, says nothing of the files in a folder that was moved, and editors save by renaming.
+  const list = (...patterns: string[]) => patterns.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root })]).sort().join('\n')
+  const listServerFiles = () => list('modules/*/module.ts', 'modules/*/{routes,listeners,jobs,workflows,schedules,channels}/**/*.ts')
+  const listPages = () => list('modules/*/pages/**/*.{vue,tsx}')
+  let serverFiles = listServerFiles()
+  let pages = listPages()
   try {
-    await startNitro()
+    const [config] = await Promise.all([readConfig(), modules?.prepare()])
+    recorder.setReady({ clientReady: true })
+    await startNitro(config)
   } catch (error) {
     recorder.record('error', `dev server boot failed: ${error instanceof Error ? error.message : String(error)}`)
-    await listener?.close(true).catch(() => {})
-    await server?.close().catch(() => {})
-    await nitro?.close().catch(() => {})
+    await stopNitro()
     recorder.cleanup()
     modules?.stop()
     throw error
@@ -166,84 +207,106 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
     while (serverBuiltAt < serverStartedAt && performance.now() < done) await Bun.sleep(10)
   }
 
-  // Files the server lists when it is built (the module manifests, route handlers and what the boot module
-  // imports: listeners, jobs, workflows, schedules, channels) are tracked by inventory, not by event kind: Bun's
-  // fs.watch reports a created file as `change` (and a deleted one as `rename`), and editors save through renames,
-  // so the event name alone cannot tell. Adding or removing one restarts Nitro, so the lists are rebuilt; otherwise
-  // a deleted channel stays imported and every request fails until `fellow dev` restarts.
-  const SERVER_DIRS = 'routes|listeners|jobs|workflows|schedules|channels'
-  const isServerFile = (file: string) => new RegExp(`/modules/[^/]+/(?:(?:${SERVER_DIRS})/.+\\.ts|module\\.ts)$`).test(file)
-  const serverFiles = new Set(
-    ['modules/*/module.ts', `modules/*/{${SERVER_DIRS.split('|').join(',')}}/**/*.ts`].flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root })].map((file) => join(root, file))),
-  )
-  const isPageFile = (file: string) => /\/modules\/[^/]+\/pages\/.+\.(vue|tsx)$/.test(file)
-  const pageFiles = new Set([...new Bun.Glob('modules/*/pages/**/*.{vue,tsx}').scanSync({ cwd: root })].map((file) => join(root, file)))
-  const addedOrRemoved = (inventory: Set<string>, matches: (file: string) => boolean, files: string[]) => {
-    let changed = false
-    for (const file of files.filter(matches)) {
-      const exists = existsSync(file)
-      if (exists === inventory.has(file)) continue
-      changed = true
-      if (exists) inventory.add(file)
-      else inventory.delete(file)
+  /** Whether a saved route says another id or address than the server and the types of the client have. */
+  const routesSayOther = async (files: string[], signal: AbortSignal) => {
+    let other = false
+    const saved = files.filter((file) => /\/modules\/[^/]+\/routes\/.+\.ts$/.test(file)).map((file) => relative(root, file))
+    for (const route of await readRoutes(root, saved, signal)) {
+      const before = routes.get(route.file)
+      sayMissing(route)
+      if (route.missing.length === 0 && route.says !== before?.says) other = true
+      routes.set(route.file, { ...route, says: before?.says ?? '' })
     }
-    return changed
+    return other
   }
-  const serverFilesAddedOrRemoved = (files: string[]) => addedOrRemoved(serverFiles, isServerFile, files)
 
+  /** The files say what the server does not have yet: a reading that failed, or that another save interrupted. */
+  let behind = false
+  /** The last failure that was told. */
+  let told: string | null = null
+  const fail = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error)
+    if (message === told) return
+    told = message
+    const what = running ? 'the server goes on as it was' : 'server restart failed'
+    recorder.record('error', `${what}: ${message}`)
+    log(`${what}: ${message.split('\n').slice(0, 2).map((line) => line.trim()).join(' ')} Save a file to retry.`)
+  }
+  /** Makes the server again when it no longer is what the files say. False when the one that runs goes on. */
+  const restart = async (files: string[], signal: AbortSignal): Promise<boolean> => {
+    // Everything is read before the server that runs is closed: a file that somebody is still writing leaves it as it is.
+    const [config] = await Promise.all([readConfig(signal), options.onRoutesChanged?.(signal)])
+    behind = false
+    if (running && partsOf(config) === partsOf(running)) return false
+    const why = `restarting the server: ${files.map((file) => relative(root, file)).join(', ')}`
+    log(why)
+    recorder.incrementRebuilds()
+    recorder.record('route-restart', why)
+    await stopNitro()
+    await startNitro(config)
+    told = null
+    recorder.setReady({ serverReady: true })
+    modules?.broadcast({ type: 'reload' })
+    return true
+  }
+
+  const changed = new Set<string>()
+  let changedAt = 0
+  /** Ends the reading in progress: another save makes it old. */
+  let reading: AbortController | null = null
+  let closing = false
+  const update = async () => {
+    const batch = [...changed]
+    const at = changedAt
+    changed.clear()
+    if (closing || batch.length === 0) return
+    const { signal } = (reading = new AbortController())
+    try {
+      const listed = listServerFiles()
+      if (listed !== serverFiles) behind = true
+      serverFiles = listed
+      const says = await routesSayOther(batch, signal)
+      if ((says || behind) && (await restart(batch, signal))) return
+    } catch (error) {
+      behind = true
+      if (signal.aborted) {
+        // The next reading has these files too.
+        for (const file of batch) changed.add(file)
+        return
+      }
+      fail(error)
+    } finally {
+      reading = null
+    }
+    // A new or deleted page component changes the page index in src/fellow.gen.ts, which nothing imports yet:
+    // regenerate it and reload, so the page resolves without restarting `fellow dev` or running `fellow types`.
+    const listed = listPages()
+    const pagesChanged = listed !== pages
+    pages = listed
+    if (pagesChanged) await options.onPagesChanged?.()
+    const hot = modules && !pagesChanged ? batch.filter((file) => modules.isBoundary(file) && existsSync(file)) : []
+    if (modules && hot.length > 0 && hot.length === batch.length) {
+      for (const file of hot) modules.hotUpdate(file)
+      return
+    }
+    await serverSettled(at)
+    modules?.broadcast({ type: 'reload' })
+    const files = batch.map((file) => relative(root, file)).join(', ')
+    recorder.incrementRebuilds()
+    recorder.record('reload', `reloaded: ${files}`)
+    log(`reloaded: ${files}`)
+  }
   let pending: ReturnType<typeof setTimeout> | undefined
-  // A restart that failed (a server file saved empty or half written) leaves no server: the next save retries it.
-  let restartFailed = false
-  const changed = new Map<string, string>()
-  const watcher = watch(root, { recursive: true }, (event, name) => {
-    if (!name) return
-    const rel = String(name)
-    if (!isWatchedAppPath(rel)) return
-    changed.set(join(root, rel), event)
+  // One at a time: a restart in the middle of another would find the port taken.
+  let updating = Promise.resolve()
+  const watcher = watch(root, { recursive: true }, (_event, name) => {
+    if (!name || !isWatchedAppPath(String(name))) return
+    changed.add(join(root, String(name)))
+    changedAt = performance.now()
+    if (String(name).endsWith('.ts')) reading?.abort()
     clearTimeout(pending)
-    const at = performance.now()
-    pending = setTimeout(async () => {
-      const batch = [...changed]
-      changed.clear()
-      if (serverFilesAddedOrRemoved(batch.map(([file]) => file)) || restartFailed) {
-        await options.onRoutesChanged?.()
-        log(restartFailed ? 'retrying the server restart' : 'server files added or removed: restarting the server')
-        recorder.incrementRebuilds()
-        recorder.record('route-restart', `restarting server for route changes: ${batch.map(([file]) => relative(root, file)).join(', ')}`)
-        try {
-          // Drop open connections (the HMR event stream of every open tab): a plain close waits for them. Each tab
-          // reconnects to the new server and reloads (see the client's `onopen`).
-          // After a failed restart some of these are already closed.
-          await listener?.close(true).catch(() => {})
-          await server?.close().catch(() => {})
-          await nitro?.close().catch(() => {})
-          await startNitro()
-          restartFailed = false
-          recorder.setReady({ serverReady: true })
-          modules?.broadcast({ type: 'reload' })
-        } catch (error) {
-          restartFailed = true
-          const message = error instanceof Error ? error.message : String(error)
-          recorder.record('error', `server restart failed: ${message}`)
-          log(`server restart failed: ${message.split('\n').slice(0, 2).map((line) => line.trim()).join(' ')} Save a file to retry.`)
-        }
-        return
-      }
-      // A new or deleted page component changes the page index in src/fellow.gen.ts, which nothing imports yet:
-      // regenerate it and reload, so the page resolves without restarting `fellow dev` or running `fellow types`.
-      const pagesChanged = addedOrRemoved(pageFiles, isPageFile, batch.map(([file]) => file))
-      if (pagesChanged) await options.onPagesChanged?.()
-      const hot = modules && !pagesChanged ? batch.filter(([file]) => modules.isBoundary(file) && existsSync(file)) : []
-      if (modules && hot.length > 0 && hot.length === batch.length) {
-        for (const [file] of hot) modules.hotUpdate(file)
-        return
-      }
-      await serverSettled(at)
-      modules?.broadcast({ type: 'reload' })
-      const files = batch.map(([file]) => relative(root, file)).join(', ')
-      recorder.incrementRebuilds()
-      recorder.record('reload', `reloaded: ${files}`)
-      log(`reloaded: ${files}`)
+    pending = setTimeout(() => {
+      updating = updating.then(update).catch((error) => log(`could not follow the last change: ${error instanceof Error ? error.message : String(error)}`))
     }, 30)
   })
 
@@ -252,14 +315,16 @@ export async function startDev(root: string, options: DevOptions = {}): Promise<
   return {
     url,
     async close() {
+      closing = true
       watcher.close()
+      clearTimeout(pending)
+      reading?.abort()
+      // A server that is being made would stay open.
+      await updating
       // Open browser tabs keep the HMR event stream alive, and a plain close waits for it forever: stop the module
       // server and drop active connections, so Ctrl+C or SIGTERM ends `fellow dev` with a tab still open.
       modules?.stop()
-      // After a failed restart some of these are already closed.
-      await listener?.close(true).catch(() => {})
-      await server?.close().catch(() => {})
-      await nitro?.close().catch(() => {})
+      await stopNitro()
       recorder.cleanup()
     },
   }

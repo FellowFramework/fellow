@@ -1,6 +1,6 @@
 import { isIP } from 'node:net'
 import { join } from 'node:path'
-import { fellowNitro, hasSsrEnabled, prerenderRoutes } from '@fellowframework/core/nitro'
+import { fellowNitro, hasSsrEnabled, prerenderRoutes, type readApplication } from '@fellowframework/core/nitro'
 import { aliasPlugin, cssStubPlugin, vuePlugin } from './plugins'
 
 /** The Nitro preset behaviour this version was tested against. */
@@ -15,6 +15,8 @@ export interface AppNitroOptions {
   logLevel?: number
   /** Host names, IP addresses and CIDR ranges the dev server answers besides this computer (dev only). */
   allow?: string[]
+  /** The routes and the generated modules, when they were already read (dev only). */
+  fellow?: Awaited<ReturnType<typeof readApplication>>['nitro']
 }
 
 /** Nitro's dev server answers this computer and the clients it approved; `allow` adds names and addresses to that. */
@@ -29,7 +31,7 @@ function devAccess(allow: string[]) {
  * `fellowNitro()`.
  */
 export async function appNitroConfig(root: string, options: AppNitroOptions) {
-  const fellow = await fellowNitro(root)
+  const fellow = options.fellow ?? (await fellowNitro(root))
   // A static build has no server: every public page becomes an HTML file, and the links in what the pages render
   // on the server (`document` in definePage) lead to the pages with parameters. `/docs/vue` is written as
   // `docs/vue.html`, not `docs/vue/index.html`: hosts serve the first at the page's own path, and redirect the

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { buildApp, buildClient, compileSfc, hasClientEntry, isWatchedAppPath, readTemplate, renderShell } from '../src'
 import { bundleDependencies, createModuleServer, DEV_PREFIX, depId, devIdleTimeout, isServableDevFile, rewriteCssUrls, startDev } from '../src/dev'
@@ -512,14 +512,15 @@ test('fellow dev regenerates the page index when a page component is added or re
     rmSync(join(root, 'modules/home/channels/news.ts'))
     expect(await waitFor(() => routes === 3)).toBe(true)
     expect(await answers('/api/home/ping')).toBe(200)
-    // Saved empty first (the restart fails: no contract yet), then filled in: the next save restarts it and the new
-    // content is read, not the empty module imported before.
+    // Saved empty first (nothing to restart with yet: the server goes on as it was), then filled in: the next save
+    // restarts it and the new content is read, not the empty module imported before.
     writeFileSync(join(root, 'modules/home/channels/later.ts'), '')
     expect(await waitFor(() => routes === 4)).toBe(true)
     await Bun.sleep(300)
+    expect(await fetch(`http://127.0.0.1:${port}/api/home/ping`).then((response) => response.status, () => 0)).toBe(200)
     writeFileSync(join(root, 'modules/home/channels/later.ts'), `import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'home.later', access: 'public', authorize: () => true })\n`)
+    expect(await waitFor(() => routes === 5)).toBe(true)
     expect(await answers('/api/home/ping')).toBe(200)
-    expect(routes).toBe(5)
     // Closing (Ctrl+C, SIGTERM) does not wait for an open stream either.
     const second = await openStream()
     const closing = dev.close().then(() => true)
@@ -532,6 +533,150 @@ test('fellow dev regenerates the page index when a page component is added or re
     rmSync(root, { recursive: true, force: true })
   }
 }, 30_000)
+
+test('fellow dev follows a route while somebody writes it, and the others go on answering', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-routes-${process.pid}`)
+  const file = (name: string) => join(root, `modules/home/routes/${name}.get.ts`)
+  const route = (name: string, fields: Record<string, string | undefined> = {}) =>
+    `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ ${Object.entries({ id: `'home.${name}.get'`, method: "'GET'", path: `'/api/home/${name}'`, access: "'public'", tenant: "'none'", output: 'z.object({ said: z.string() })', handler: `() => ({ said: '${name}' })`, ...fields })
+      .flatMap(([field, value]) => (value === undefined ? [] : [`${field}: ${value}`]))
+      .join(', ')} } as never)\n`
+  mkdirSync(join(root, 'modules/home/routes'), { recursive: true })
+  let dev: Awaited<ReturnType<typeof startDev>> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dev-routes-test', private: true, type: 'module' }))
+    writeFileSync(join(root, 'modules/home/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '*' })\n`)
+    writeFileSync(file('ping'), route('ping'))
+    writeFileSync(file('begun'), route('begun', { handler: undefined }))
+    const lines: string[] = []
+    const port = freePort()
+    // An unfinished route is no reason not to start.
+    dev = await startDev(root, { port, hostname: '127.0.0.1', log: (line) => lines.push(line) })
+    const status = (path: string) => fetch(`http://127.0.0.1:${port}${path}`).then((response) => response.status, () => 0)
+    const until = async (path: string, wanted: number) => {
+      let got = 0
+      for (let i = 0; i < 60 && got !== wanted; i++) {
+        got = await status(path)
+        if (got !== wanted) await Bun.sleep(100)
+      }
+      return got
+    }
+    /** Whatever happens to a route, the other one answers: asked all the time, a server that restarts is away for a moment. */
+    let away = 0
+    let asking = true
+    const asked = (async () => {
+      while (asking) {
+        const from = performance.now()
+        while (asking && (await status('/api/home/ping')) !== 200) await Bun.sleep(20)
+        away = Math.max(away, performance.now() - from)
+        await Bun.sleep(20)
+      }
+    })()
+    expect(lines.filter((line) => line.includes('not finished'))).toEqual(['modules/home/routes/begun.get.ts is not finished (no `handler`): it answers with an error, and the others go on.'])
+    expect(await status('/api/home/begun')).toBe(500)
+    writeFileSync(file('begun'), route('begun'))
+    expect(await until('/api/home/begun', 200)).toBe(200)
+    // A new one: half its text, then without some of its parts, then whole.
+    writeFileSync(file('later'), route('later').slice(0, 90))
+    await Bun.sleep(400)
+    expect(await status('/api/home/ping')).toBe(200)
+    expect(lines.filter((line) => line.startsWith('the server goes on as it was: Fellow: cannot register routes. FW-LOAD-001 modules/home/routes/later.get.ts'))).toHaveLength(1)
+    writeFileSync(file('later'), route('later', { id: undefined, access: undefined }))
+    await Bun.sleep(400)
+    expect(await status('/api/home/ping')).toBe(200)
+    writeFileSync(file('later'), route('later'))
+    expect(await until('/api/home/later', 200)).toBe(200)
+    // Another address, in a file that was there.
+    writeFileSync(file('later'), route('later', { path: "'/api/home/moved'" }))
+    expect([await until('/api/home/moved', 200), await until('/api/home/later', 404)]).toEqual([200, 404])
+    // Copied from another route first, and changed after: for a moment two routes answer at one address.
+    writeFileSync(file('copied'), route('ping'))
+    await Bun.sleep(400)
+    expect(await status('/api/home/ping')).toBe(200)
+    writeFileSync(file('copied'), route('copied'))
+    expect(await until('/api/home/copied', 200)).toBe(200)
+    asking = false
+    await asked
+    expect(away).toBeLessThan(2500)
+  } finally {
+    await dev?.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 30_000)
+
+test('fellow dev never runs the application in its own process, and what one file does wrong does not stop it', async () => {
+  const root = join(import.meta.dir, `.tmp-dev-apart-${process.pid}`)
+  const route = (over = '', top = '') =>
+    `import { defineRoute, z } from '@fellowframework/core'\n${top}\nexport default defineRoute({ id: 'home.hello.get', method: 'GET', path: '/api/home/hello', access: 'public', tenant: 'none', output: z.object({ said: z.string() }), handler: () => ({ said: 'hello' }), ${over} })\n`
+  const save = (name: string, text: string) => writeFileSync(join(root, 'modules/home', name), text)
+  mkdirSync(join(root, 'modules/home/routes'), { recursive: true })
+  let dev: Awaited<ReturnType<typeof startDev>> | undefined
+  try {
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'dev-apart-test', private: true, type: 'module' }))
+    save('module.ts', `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', name: 'Home', version: '0.1.0', fellow: '*' })\n`)
+    save('routes/ping.get.ts', route("id: 'home.ping.get', path: '/api/home/ping'"))
+    save('paths.ts', "export const first = '/api/home/first'\n")
+    save('routes/hello.get.ts', route('path: first', "import { first } from '../paths'"))
+    const lines: string[] = []
+    const port = freePort()
+    dev = await startDev(root, { port, hostname: '127.0.0.1', log: (line) => lines.push(line) })
+    const status = (path: string) => fetch(`http://127.0.0.1:${port}/api/home/${path}`).then((response) => response.status, () => 0)
+    const until = async (path: string, wanted: number) => {
+      let got = 0
+      for (let i = 0; i < 60 && got !== wanted; i++) {
+        got = await status(path)
+        if (got !== wanted) await Bun.sleep(100)
+      }
+      return got
+    }
+    expect(await status('first')).toBe(200)
+    // The route is saved with what another file has only now.
+    save('paths.ts', "export const first = '/api/home/first'\nexport const second = '/api/home/second'\n")
+    save('routes/hello.get.ts', route('path: second', "import { second } from '../paths'"))
+    expect([await until('second', 200), await until('first', 404)]).toEqual([200, 404])
+    // A file that a new route imports fails, and is mended without the route being saved again.
+    save('other.ts', "export const third: string = (undefined as never as { path: string }).path\n")
+    save('routes/third.get.ts', route("id: 'home.third.get', path: third", "import { third } from '../other'"))
+    await Bun.sleep(600)
+    save('other.ts', "export const third = '/api/home/third'\n")
+    expect(await until('third', 200)).toBe(200)
+    // An address the router refuses, while somebody types it.
+    save('routes/hello.get.ts', route("path: '/api/home/:'"))
+    for (let i = 0; i < 50 && !lines.some((line) => line.includes('FW-ROUTE-019')); i++) await Bun.sleep(100)
+    expect(lines.filter((line) => line.includes('FW-ROUTE-019'))).toEqual([expect.stringMatching(/^the server goes on as it was: .+hello\.get\.ts:\d+ The server does not take the address `\/api\/home\/:`: invalid param name/)])
+    expect(await status('ping')).toBe(200)
+    save('routes/hello.get.ts', route("path: '/api/home/typed'"))
+    expect(await until('typed', 200)).toBe(200)
+    // A file that waits for what does not come, and then no longer does. What runs in this process and not in the server's thread is `fellow dev`.
+    const ran = `import { appendFileSync } from 'node:fs'\nimport { isMainThread } from 'node:worker_threads'\nappendFileSync('${join(root, 'ran.txt')}', process.pid + ' ' + isMainThread + '\\n')\n`
+    save('routes/hello.get.ts', route("path: '/api/home/waits'", `${ran}await new Promise(() => {})`))
+    await Bun.sleep(600)
+    save('routes/hello.get.ts', route("path: '/api/home/done'", ran))
+    expect(await until('done', 200)).toBe(200)
+    const where = new Set(readFileSync(join(root, 'ran.txt'), 'utf8').trim().split('\n'))
+    expect(where.has(`${process.pid} false`)).toBe(true)
+    expect(where.has(`${process.pid} true`)).toBe(false)
+    // A whole module that comes, and goes: a folder that moves says nothing of its files.
+    const parked = join(root, 'parked')
+    mkdirSync(join(parked, 'routes'), { recursive: true })
+    writeFileSync(join(parked, 'module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'zone', name: 'Zone', version: '0.1.0', fellow: '*' })\n`)
+    writeFileSync(join(parked, 'routes/a.get.ts'), route("id: 'zone.a.get', path: '/api/home/zone'"))
+    renameSync(parked, join(root, 'modules/zone'))
+    expect(await until('zone', 200)).toBe(200)
+    renameSync(join(root, 'modules/zone'), parked)
+    expect(await until('zone', 404)).toBe(404)
+    // It ends while a file is being read that does not let itself be read.
+    save('routes/hello.get.ts', route('', 'await new Promise(() => {})'))
+    await Bun.sleep(400)
+    const asked = performance.now()
+    await dev.close()
+    dev = undefined
+    expect(performance.now() - asked).toBeLessThan(3000)
+  } finally {
+    await dev?.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+}, 40_000)
 
 test('the production server outlasts Bun\'s idle limit when asked, and on SIGTERM ends streams and finishes requests', async () => {
   const root = join(import.meta.dir, `.tmp-shutdown-${process.pid}`)
