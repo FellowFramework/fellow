@@ -56,6 +56,19 @@ test('the tests run without the role that owns the tables, when the application 
   expect(await of('two-roles', { '.env.example': 'DATABASE_URL=\n# FELLOW_MIGRATE_DATABASE_URL=\n' })).toEqual({ owner: 'app_owner', enters: 'app', migrates: [{ run: 'bun fellow migrate', enters: 'app_owner' }] })
 })
 
+test('the tests run compiled when the script is only the check, and packages wait one day', async () => {
+  const of = async (name: string, check: string) => {
+    const root = project(name, { 'package.json': JSON.stringify({ name, scripts: { check } }) })
+    await makeCi(root)
+    return { run: commands(workflow(join(root, '.github/workflows/ci.yml'))).split('\n').find((line) => line.startsWith('bun run check')), settings: Bun.TOML.parse(readFileSync(join(root, 'bunfig.toml'), 'utf8')) as { install: Record<string, unknown> } }
+  }
+  const plain = await of('compiled', 'fellow check --strict --tests')
+  expect(plain.run).toBe('bun run check --aot')
+  expect(plain.settings.install).toMatchObject({ minimumReleaseAge: 86400, minimumReleaseAgeExcludes: expect.arrayContaining(['@fellowframework/core']) })
+  // What is added at the end would go to another command, or is there.
+  for (const [index, check] of ['fellow check --tests && bun run e2e', 'fellow check', 'fellow check --tests --aot', 'bun test'].entries()) expect([check, (await of(`other-${index}`, check)).run]).toEqual([check, 'bun run check'])
+})
+
 test('running it again changes nothing, and what somebody edited stays', async () => {
   const root = project('again')
   expect((await makeCi(root)).steps).toEqual(['create .github/workflows/ci.yml', 'create bunfig.toml'])

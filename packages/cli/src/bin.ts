@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { BUN_MINIMUM, bunIsSupported, configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
-import { findProjectRoot } from '@fellowframework/core/project'
+import { findProjectRoot, setForget } from '@fellowframework/core/project'
 import { agentCommands } from './agent/commands'
 import { ciCommands } from './ci'
 import { projectCommands, readProject, typecheck } from './commands'
@@ -42,6 +42,9 @@ const commands: Command[] = [
   ...[...generatorCommands, ...searchGeneratorCommands, ...appGeneratorCommands, ...opsGeneratorCommands].map(withClientTypes),
   ...ciCommands,
 ]
+setForget((file) => {
+  delete require.cache[file]
+})
 /** What was probably meant, or what the family of the command has. */
 function unknownCommand(name: string): string {
   const near = nearestName(name, commands.map((command) => command.name))

@@ -38,8 +38,10 @@ class RingBuffer {
   private readonly items: (Sample | undefined)[]
   private head = 0
   private size = 0
+  private readonly capacity: number
 
-  constructor(private readonly capacity: number) {
+  constructor(capacity: number) {
+    this.capacity = capacity
     this.items = new Array<Sample | undefined>(capacity)
   }
 

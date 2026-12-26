@@ -164,12 +164,15 @@ export function findProjectRoot(from = process.cwd()): string {
   }
 }
 
+let forget: (file: string) => void = () => {}
+
 /**
- * Drops a file that did not load (or exported no contract) from Bun's module cache, so the next `loadProject` in the
- * same process reads it again.
+ * How a file that did not load (or exported no contract) leaves Bun's module cache, so the next `loadProject` in the same
+ * process reads it again. The CLI says it, and not this file, which the tests of an application import too: where a module
+ * may leave the cache, `bun test --aot` compiles another program than the one that ships.
  */
-function forget(file: string): void {
-  delete require.cache[file]
+export function setForget(drop: (file: string) => void): void {
+  forget = drop
 }
 
 export interface LoadOptions {

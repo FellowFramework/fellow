@@ -39,6 +39,17 @@ files = ["app.ts", "modules/**/*.ts"]
 rules = { "react-hooks/rules-of-hooks" = "off" }
 `
 
+/**
+ * `[install]` for `bunfig.toml`. Most versions published by who stole an account are taken down within hours. The packages of
+ * Fellow are named one by one, because Bun reads no `*` here. One day, and not three: Bun leaves out, without a word, a peer
+ * dependency whose only version is younger, and Nitro is one.
+ */
+const INSTALL = `[install]
+# A version of a package is installed one day after it was published, and not before.
+minimumReleaseAge = 86400
+minimumReleaseAgeExcludes = [${['core', 'cli', 'build', 'vue', 'react', 'astro', 'ask'].map((name) => `"@fellowframework/${name}"`).join(', ')}]
+`
+
 /** `[lint]` for `bunfig.toml`: what makes `fellow check` run the linter. */
 export const lintSection = (react: boolean) => LINT + (react ? LINT_REACT : '')
 
@@ -57,7 +68,7 @@ function yamlText(text: string): string {
  * repository, when that is not the top of it. A group that cancels is of the whole repository, so `name`, the one of the
  * file, is in it. `owner`: the tables belong to a role that only the migrations use, and the tests run without it.
  */
-function ciWorkflow(options: { name: string; astro?: boolean; extensions?: string[]; folder?: string; owner?: boolean }): string {
+function ciWorkflow(options: { name: string; aot?: boolean; astro?: boolean; extensions?: string[]; folder?: string; owner?: boolean }): string {
   const extensions = (options.extensions ?? []).filter((name) => /^[\w-]+$/.test(name)).sort()
   const [own, ...others] = IMAGES.filter(({ has }) => extensions.some((name) => has.test(name)))
   const head = `# What a change has to pass before it is merged. ${WRITTEN_BY}, and it is yours to edit.
@@ -76,6 +87,16 @@ concurrency:
   cancel-in-progress: true
 ${options.folder ? `\ndefaults:\n  run:\n    working-directory: ${yamlText(options.folder)}\n` : ''}
 jobs:
+  # A known fault of a package is of no change in particular, so it does not stop the job of the change.
+  packages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${Bun.version}
+      - run: bun audit --prod --audit-level=high
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,7 +133,7 @@ ${extensions.length > 0 ? `          \\c app\n${extensions.map((name) => `      
 ${options.owner ? `        env:
           # The role that owns the tables. The tests run without it, as the application does.
           FELLOW_MIGRATE_DATABASE_URL: postgres://app_owner:app@127.0.0.1:5432/app
-` : ''}      - run: bun run check
+` : ''}      - run: bun run check${options.aot ? ' --aot' : ''}
       - run: bun fellow build
 `
 }
@@ -149,7 +170,7 @@ function workflowFile(root: string, folder: string): string {
 }
 
 /** What checks each change of a project, beside what is there: the workflow, and the rules of the linter in `bunfig.toml`. */
-export function ciFiles(root: string, options: { astro?: boolean; react?: boolean; extensions?: string[]; owner?: boolean }): PlannedFile[] {
+export function ciFiles(root: string, options: { aot?: boolean; astro?: boolean; react?: boolean; extensions?: string[]; owner?: boolean }): PlannedFile[] {
   const folder = folderInRepository(root)
   const path = workflowFile(root, folder)
   const files: PlannedFile[] = [{ path, content: ciWorkflow({ ...options, folder, name: basename(path, '.yml') }) }]
@@ -161,7 +182,8 @@ export function ciFiles(root: string, options: { astro?: boolean; react?: boolea
   } catch (cause) {
     throw new FellowError('project.invalid', `bunfig.toml could not be read: ${(cause as Error).message}.`)
   }
-  return 'lint' in settings ? files : [...files, { path: 'bunfig.toml', content: `${bunfig && `${bunfig.trimEnd()}\n\n`}${lintSection(options.react === true)}`, intent: 'update' }]
+  const missing = [...('install' in settings ? [] : [INSTALL]), ...('lint' in settings ? [] : [lintSection(options.react === true)])]
+  return missing.length === 0 ? files : [...files, { path: 'bunfig.toml', content: [...(bunfig.trim() ? [`${bunfig.trimEnd()}\n`] : []), ...missing].join('\n'), intent: 'update' }]
 }
 
 export const ciCommands: Command[] = [
@@ -177,6 +199,8 @@ export const ciCommands: Command[] = [
       const manifest = join(context.root, 'package.json')
       const example = join(context.root, '.env.example')
       const files = ciFiles(context.root, {
+        // The tests run as what `fellow build` compiles, when the script is only the check.
+        aot: existsSync(manifest) && /"check":\s*"fellow check\b(?=[^"&|;]*--tests\b)(?![^"&|;]*--aot\b)[^"&|;]*"/.test(readFileSync(manifest, 'utf8')),
         astro,
         extensions,
         react: existsSync(manifest) && /"react":/.test(readFileSync(manifest, 'utf8')),

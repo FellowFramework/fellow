@@ -117,8 +117,10 @@ export const patience = { route: 30_000, answer: 10_000 }
 class Broken extends Error {
   /** The case that shows it, by the name that repeats it. */
   at = ''
-  constructor(readonly failure: Omit<ContractFailure, 'route' | 'replay'>) {
+  readonly failure: Omit<ContractFailure, 'route' | 'replay'>
+  constructor(failure: Omit<ContractFailure, 'route' | 'replay'>) {
     super(failure.message)
+    this.failure = failure
   }
 }
 

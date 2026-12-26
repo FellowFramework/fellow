@@ -23,8 +23,10 @@ export interface JobContext {
 
 /** @internal Thrown by a handler whose work another worker holds: the job comes back in `seconds`, and this time does not count. */
 export class Later extends Error {
-  constructor(readonly seconds: number) {
+  readonly seconds: number
+  constructor(seconds: number) {
     super(`Another worker holds it: the job comes back in ${Math.round(seconds)} s.`)
+    this.seconds = seconds
   }
 }
 

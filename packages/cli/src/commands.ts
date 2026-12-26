@@ -289,12 +289,13 @@ export const projectCommands: Command[] = [
   {
     name: 'check',
     summary: 'Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).',
-    usage: 'fellow check [--tests [--affected [--since <ref>]] [--parallel]] [--strict] [--no-types]',
+    usage: 'fellow check [--tests [--affected [--since <ref>]] [--parallel] [--aot]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
       { name: 'since', type: 'string', description: 'Git reference for --affected. Default: HEAD.' },
       { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.' },
+      { name: 'aot', type: 'boolean', description: 'With --tests, compile the tests and the code they import to machine code, as `fellow build` does, and run that: what differs from the interpreter shows here, and not in production (experimental in Bun).' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures. New projects do, in `bun run check` and in their CI.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker, and the rules that read the code through the compiler.' },
     ],
@@ -319,7 +320,7 @@ export const projectCommands: Command[] = [
         if (testFiles && testFiles.length === 0) {
           tests = { category: 'pass', tests: 0, failures: 0, skipped: 0, files: [], failed: [] }
         } else {
-          const result = await runTests(context.root, { files: testFiles, parallel: !!context.flags.parallel, output: context.json })
+          const result = await runTests(context.root, { files: testFiles, parallel: !!context.flags.parallel, aot: !!context.flags.aot, output: context.json })
           tests = result.summary
           environment = tests.category === 'environment' || tests.category === 'infrastructure'
           const said = takeAllowed(context.root, undeclaredErrors(project, tests))

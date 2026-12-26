@@ -224,6 +224,8 @@ export interface RunTestsOptions {
   extra?: string[]
   /** Run test files in parallel using Bun's `--parallel` worker processes (`true` uses CPU cores). */
   parallel?: boolean | number
+  /** Compile the tests and what they import ahead of time, as `fellow build` does, and run that. */
+  aot?: boolean
   /** Include every test case in the summary. */
   cases?: boolean
   /** Keep the tail of the runner output for failures. */
@@ -254,7 +256,7 @@ export async function runTests(root: string, options: RunTestsOptions = {}): Pro
     parallel.push(`--parallel=${plan.workers}`)
     if (plan.pool !== undefined) testEnv.FELLOW_DB_POOL_MAX ??= String(plan.pool)
   }
-  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${written}`, ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
+  const run = await spawnCapture(root, ['bun', 'test', '--reporter=junit', `--reporter-outfile=${written}`, ...(options.aot ? ['--aot'] : []), ...parallel, ...(options.extra ?? []), ...(options.files ?? [])], testEnv)
   const cases = existsSync(written) ? parseJunit(readFileSync(written, 'utf8')) : []
   if (existsSync(written)) renameSync(written, join(root, '.fellow', 'test-results.xml'))
   const { contracts, broken } = readContracts(contractsFile)

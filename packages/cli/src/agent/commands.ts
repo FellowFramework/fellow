@@ -196,7 +196,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'test',
       summary: 'Run tests with a structured report, separating code, environment and infrastructure failures.',
-      usage: 'fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases]',
+      usage: 'fellow test [files...] [--affected [--since <ref>] | --task <id>] [--failed] [--module <id>] [--cases] [--aot]',
       options: [
         { name: 'affected', type: 'boolean', description: 'Only tests of changed modules and of modules that depend on them (git changes, or the task baseline with --task).' },
         { name: 'since', type: 'string', description: 'Git reference for --affected. Default: HEAD.' },
@@ -204,6 +204,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         { name: 'failed', type: 'boolean', description: 'Rerun the test files that failed in the last run.' },
         { name: 'module', type: 'string', description: 'Only tests of this module.' },
         { name: 'cases', type: 'boolean', description: 'Include every test case in the report.' },
+        { name: 'aot', type: 'boolean', description: 'Compile the tests and the code they import to machine code, as `fellow build` does, and run that: what differs from the interpreter shows here, and not in production (experimental in Bun).' },
       ],
       async run(context) {
         const project = await loadProject(context.root)
@@ -227,7 +228,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           files = module.tests.map((test) => test.file)
           selection = { mode: 'module', module: module.id }
         }
-        const { summary, diagnostics } = await runTests(context.root, { files: files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`)), cases: !!context.flags.cases, output: context.json })
+        const { summary, diagnostics } = await runTests(context.root, { files: files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`)), cases: !!context.flags.cases, aot: !!context.flags.aot, output: context.json })
         return {
           exitCode: summary.category === 'pass' ? EXIT.OK : summary.category === 'environment' || summary.category === 'infrastructure' ? EXIT.ENVIRONMENT : EXIT.FAILED,
           data: { selection, ...summary },

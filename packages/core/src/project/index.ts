@@ -3,6 +3,7 @@ export {
   isPage,
   lineOf,
   loadProject,
+  setForget,
   readPackageJson,
   sortModules,
   type DiscoveredMigration,

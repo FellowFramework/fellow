@@ -216,8 +216,10 @@ export interface TypeService {
 }
 
 export class TypeApiUnavailable extends Error {
-  constructor(readonly diagnostic: Diagnostic) {
+  readonly diagnostic: Diagnostic
+  constructor(diagnostic: Diagnostic) {
     super(diagnostic.message)
+    this.diagnostic = diagnostic
   }
 }
 

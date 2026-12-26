@@ -1,3 +1,4 @@
+import { timingSafeEqual as sameBytes } from 'node:crypto'
 import { appendResponseHeader, getContext, runWithContext, type Identity } from './context'
 import { writer } from './audit'
 import { isSecureRequest, parseCookies, serializeCookie } from './cookies'
@@ -178,11 +179,8 @@ export async function pruneSessions(): Promise<number> {
   return rows.length
 }
 
+/** Takes the same time wherever the two differ. */
 export function timingSafeEqual(a: string, b: string): boolean {
-  const left = new TextEncoder().encode(a)
-  const right = new TextEncoder().encode(b)
-  if (left.length !== right.length) return false
-  let diff = 0
-  for (let index = 0; index < left.length; index++) diff |= left[index]! ^ right[index]!
-  return diff === 0
+  const [left, right] = [Buffer.from(a), Buffer.from(b)]
+  return left.length === right.length && sameBytes(left, right)
 }

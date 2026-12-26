@@ -135,6 +135,10 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             lib: ['ESNext', 'DOM', 'DOM.Iterable'],
             strict: true,
             noUncheckedIndexedAccess: true,
+            // An agent has one way to write each thing, and does not fall from one `case` into the next.
+            erasableSyntaxOnly: true,
+            noFallthroughCasesInSwitch: true,
+            noImplicitOverride: true,
             skipLibCheck: true,
             noEmit: true,
             allowImportingTsExtensions: true,
@@ -497,6 +501,10 @@ function apiFiles(name: string, workspace: boolean, keys: boolean): PlannedFile[
             lib: ['ESNext', 'DOM', 'DOM.Iterable'],
             strict: true,
             noUncheckedIndexedAccess: true,
+            // An agent has one way to write each thing, and does not fall from one `case` into the next.
+            erasableSyntaxOnly: true,
+            noFallthroughCasesInSwitch: true,
+            noImplicitOverride: true,
             skipLibCheck: true,
             noEmit: true,
             allowImportingTsExtensions: true,
@@ -589,6 +597,10 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
             jsx: 'react-jsx',
             strict: true,
             noUncheckedIndexedAccess: true,
+            // An agent has one way to write each thing, and does not fall from one `case` into the next.
+            erasableSyntaxOnly: true,
+            noFallthroughCasesInSwitch: true,
+            noImplicitOverride: true,
             skipLibCheck: true,
             noEmit: true,
             allowImportingTsExtensions: true,
@@ -1262,7 +1274,7 @@ export function templateFiles(
   }
   // Inside a repository, GitHub reads the workflow at the top: `fellow make:ci` writes it there, in the next steps.
   const inside = folderInRepository(options.root) !== ''
-  for (const file of ciFiles(options.root, { astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [], owner: true })) {
+  for (const file of ciFiles(options.root, { aot: true, astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [], owner: true })) {
     if (!inside || file.path === 'bunfig.toml') files.set(file.path, file)
   }
 

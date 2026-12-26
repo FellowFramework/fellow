@@ -92,7 +92,14 @@ export function defineWorkflow<I extends z.ZodType, O>(definition: WorkflowDefin
 }
 
 class Suspend {
-  constructor(readonly status: 'sleeping' | 'waiting', readonly wakeAt: Date | null, readonly waitingFor: string | null) {}
+  readonly status: 'sleeping' | 'waiting'
+  readonly wakeAt: Date | null
+  readonly waitingFor: string | null
+  constructor(status: 'sleeping' | 'waiting', wakeAt: Date | null, waitingFor: string | null) {
+    this.status = status
+    this.wakeAt = wakeAt
+    this.waitingFor = waitingFor
+  }
 }
 /**
  * Nothing new runs in a workflow that goes no further: it only learns what there is to undo. Bun prints the message when

@@ -282,7 +282,8 @@ test('<fellow-ask> renders clickable source links in passages and model modes an
     part = new Set<string>()
     attrs = new Map<string, string>()
     listeners = new Map<string, ((event: any) => void)[]>()
-    constructor(public tag: string) {}
+    tag: string
+    constructor(tag: string) { this.tag = tag }
     setAttribute(k: string, v: string) { this.attrs.set(k, v) }
     getAttribute(k: string) { return this.attrs.get(k) ?? null }
     hasAttribute(k: string) { return this.attrs.has(k) }
@@ -330,7 +331,7 @@ test('<fellow-ask> renders clickable source links in passages and model modes an
   const origCustomEvent = (globalThis as any).CustomEvent
   try {
     ;(globalThis as any).HTMLElement = FakeHTMLElement
-    ;(globalThis as any).CustomEvent = class { constructor(public type: string, public init: any = {}) { Object.assign(this, init) } }
+    ;(globalThis as any).CustomEvent = class { constructor(type: string, init: any = {}) { Object.assign(this, init, { type, init }) } }
     ;(globalThis as any).customElements = { get: () => true, define() {} }
     ;(globalThis as any).document = {
       documentElement: { lang: 'en' },
