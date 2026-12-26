@@ -3,7 +3,7 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
-## 1.0.0-beta.12 (@@DATA@@)
+## 1.0.0-beta.12 (2026-12-26)
 
 1.0.0-beta.11 with one correction. That version is on npm and has no release on GitHub: two of its own tests depended on where they ran.
 
