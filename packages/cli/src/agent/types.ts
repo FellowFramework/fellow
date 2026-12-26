@@ -137,6 +137,20 @@ export interface AstNode {
   readonly name?: AstNode
   readonly propertyName?: AstNode
   readonly expression?: AstNode
+  readonly argumentExpression?: AstNode
+  readonly statement?: AstNode
+  readonly thenStatement?: AstNode
+  readonly condition?: AstNode
+  readonly incrementor?: AstNode
+  readonly operand?: AstNode
+  readonly operator?: number
+  readonly body?: AstNode
+  readonly left?: AstNode
+  readonly right?: AstNode
+  readonly operatorToken?: AstNode
+  readonly whenTrue?: AstNode
+  readonly whenFalse?: AstNode
+  readonly dotDotDotToken?: AstNode
   readonly initializer?: AstNode
   readonly tag?: AstNode
   readonly template?: AstNode
@@ -149,7 +163,9 @@ export interface AstNode {
   readonly properties?: readonly AstNode[]
   readonly members?: readonly AstNode[]
   readonly elements?: readonly AstNode[]
+  readonly declarations?: readonly AstNode[]
   readonly statements?: readonly AstNode[]
+  getText?(): string
   forEachChild(visit: (child: AstNode) => void): void
 }
 export interface TsType {

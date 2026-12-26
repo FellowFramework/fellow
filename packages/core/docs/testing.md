@@ -201,7 +201,24 @@ expect(result).toMatchObject({ processed: 1, completed: 1, dead: 0 })
 
 Success, invalid input (422), anonymous (401), missing permission (403) and cross-tenant access.
 `fellow make:resource` generates all of them. A route no test mentions raises warning `FW-TEST-001`. For values you would
-not think of, add `fellow make:contracts <module>`.
+not think of there is the test of contracts, which the generators write with the first route of a module when the project has
+`fast-check`, as new ones do. It calls every route, so a module that already had some gets it only from `fellow make:contracts`:
+its author knows which ones charge or send something, and leaves them out in `skip`.
+
+## What a change has to pass
+
+In a new project, `bun run check` is `fellow check --strict --tests`: rules, types, linter, written secrets, the comparison with the database and
+the tests, and a warning fails it. `.github/workflows/ci.yml` runs the same for each pull request, on a PostgreSQL 19 of its own, with a role
+that row-level security applies to, and then builds. `fellow make:ci` writes both in an older project:
+
+```bash
+fellow make:ci                                      # .github/workflows/ci.yml, and [lint] in bunfig.toml
+bun add -d fast-check && fellow make:contracts records
+```
+
+The file is yours to edit. It goes to the top of the repository, which is where GitHub reads it: an application in `apps/api` gets
+`api.yml`, which runs there, and one in `shop/api` too gets `shop-api.yml`. A `ci.yml` that somebody else wrote stays as it is, and this one is `fellow.yml`; neither
+cancels the other. What `bunfig.toml` says stays too: the rules go below it. The image of PostgreSQL has the extensions that the migrations create, and the command says which one it does not know where to find. In another CI, do the same steps: a role with `nosuperuser nobypassrls`, `fellow migrate`, `bun run check`, `fellow build`.
 
 ## Running
 

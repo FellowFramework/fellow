@@ -1,5 +1,9 @@
 import { relative } from 'node:path'
+import type { Diagnostic } from '@fellowframework/core'
 import { isPage, type CodeEntry, type CodeQuery, type Project, type RowField, type SentAs, type SystemCode, type ValueKind } from '@fellowframework/core/project'
+import { ANSWERED_AT } from './allow'
+import { type Asking, EACH } from './origins'
+import { readRisks } from './risks'
 import { TypeApiUnavailable, openTypes, type AstNode, type ProjectView, type TsSymbol, type TsType, type TypeService } from './types'
 
 /**
@@ -32,32 +36,37 @@ interface Reference {
 }
 
 /** A function, method or module-level value: what other code can refer to. */
-interface Unit {
-  name: string
-  file: string
+interface Unit extends Asking {
   parameters: Map<string, number>
   references: Reference[]
   queries: { index: number; within: readonly Argument[] }[]
+  asked: { node: AstNode; text: string; whole: boolean }[]
   /** It sets `app.tenant_id` itself. */
   bindsTenant: boolean
 }
 
+/** Names through which code finds out who is calling. */
+const WHO = new Set(['identity', 'useIdentity', 'getContext', 'hasPermission', 'authorize', 'can', 'abilities'])
+// `select … for update skip locked` changes nothing.
+const WRITES = /^\s*(?:insert|update|delete|merge)\b|^\s*with\b[\s\S]*(?:\binsert\s+into|(?<!\bfor\s+(?:no\s+key\s+)?)\bupdate|\bdelete\s+from)\s+["$\w]/i
+
 type Target = { unit: Unit } | { framework: FrameworkName }
 
-/** `code` is null when the compiler cannot read the project, and `reason` says why. */
-export async function systemCode(project: Project): Promise<{ code: SystemCode | null; reason: string }> {
+/** `code` is null when the compiler cannot read the project, and `reason` says why. `risks`: what the code alone shows. */
+export async function systemCode(project: Project): Promise<{ code: SystemCode | null; reason: string; risks: Diagnostic[] }> {
   let types: TypeService | undefined
   try {
     types = await openTypes(project.root)
-    return { code: await types.read((view) => readProject(view, project)), reason: '' }
+    return { ...(await types.read((view) => readProject(view, project))), reason: '' }
   } catch (cause) {
-    return { code: null, reason: cause instanceof TypeApiUnavailable ? cause.diagnostic.message.replace(/\.$/, '') : `the code could not be read (${(cause as Error).message})` }
+    return { code: null, risks: [], reason: cause instanceof TypeApiUnavailable ? cause.diagnostic.message.replace(/\.$/, '') : `the code could not be read (${(cause as Error).message})` }
   } finally {
     await types?.close()
   }
 }
 
-async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags, TypeFlags }: ProjectView, project: Project): Promise<SystemCode> {
+async function readProject(view: ProjectView, project: Project): Promise<{ code: SystemCode; risks: Diagnostic[] }> {
+  const { root, program, checker, SyntaxKind: K, SymbolFlags, TypeFlags } = view
   // A route may be called `sending.test.ts`, and is no test.
   const contractFiles = new Set(project.modules.flatMap((module) => [...module.listeners, ...[...module.routes, ...module.schedules, ...module.jobs, ...module.workflows].map((item) => item.file)]))
   const names = (await program.getSourceFileNames()).filter((file) => file.startsWith(`${root}/`) && file.endsWith('.ts') && (contractFiles.has(relative(root, file)) || !LEFT_OUT.test(relative(root, file))))
@@ -95,7 +104,7 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
     !name ? [] : name.kind === K.Identifier ? [name.text!] : (name.elements ?? []).flatMap((element) => bound(element.name))
 
   const declare = (node: AstNode, name: string, fn?: AstNode): Unit => {
-    const unit: Unit = { name, file: here.file, parameters: new Map(), references: [], queries: [], bindsTenant: false }
+    const unit: Unit = { name, file: here.file, parameters: new Map(), references: [], queries: [], asked: [], bindsTenant: false }
     fn?.parameters?.forEach((parameter, position) => bound(parameter.name).forEach((text) => unit.parameters.set(text, position)))
     units.set(node, unit)
     known.add(name)
@@ -403,6 +412,9 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
 
   const queries: CodeQuery[] = []
   const dynamic: SystemCode['dynamic'] = []
+  const glued: AstNode[] = []
+  const asks = new Set<AstNode>()
+  const statements: { node: AstNode; text: string; values: readonly AstNode[] }[] = []
   const ours = new Map(templates.map((template) => [template.node, template]))
   const valueNodes = templates.flatMap((template) => template.values)
   const valueTypes = valueNodes.length ? await checker.getTypeAtLocation(valueNodes) : []
@@ -416,7 +428,11 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
     const text = template ? template.text : literal && (literal.kind === K.StringLiteral || literal.kind === K.NoSubstitutionTemplateLiteral) ? literal.text! : undefined
     const values: SentAs[] = template ? await Promise.all(template.values.map((value) => sentAs(typeOf.get(value)!))) : []
     const pieces = template ? await Promise.all(template.values.map((value, index) => values[index] === 'inferred' && isFragment(typeOf.get(value)!))) : []
+    asks.add(node)
+    unit.asked.push({ node, text: text ?? literal?.getText?.().replace(/^[`'"]/, '') ?? '', whole: text !== undefined })
+    if (text !== undefined) statements.push({ node, text, values: template ? template.values : (unwrap(node.arguments?.[1])?.elements ?? []) })
     if (text === undefined || pieces.includes(true)) {
+      if (literal) glued.push(literal)
       dynamic.push({ file, line })
       continue
     }
@@ -473,6 +489,12 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
   }
   const unread = project.modules.flatMap((module) => module.listeners).filter((file) => !files.has(file))
   const nameOf = (unit: Unit) => (unit.name === 'default' ? (contracts.get(unit.file) ?? unit.file) : unit.name)
+  /** What routes and pages that only read run. */
+  const readers = new Set<Unit>()
+  /** Routes whose code looks at who is calling, besides what the contract asks. */
+  const asksWho = new Set<string>()
+  /** Routes that write with a text that is only complete at run time. */
+  const writesAtRunTime = new Set<string>()
 
   const entry = (kind: CodeEntry['kind'], module: string, file: string, name: string, tenant: boolean, starts: CodeEntry['starts'] = []): CodeEntry | null => {
     const contract = files.get(file)?.statements?.find((statement) => statement.kind === K.ExportAssignment)
@@ -487,6 +509,9 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
       const key = `${ids.get(unit)}:${inTenant}`
       if (seen.has(key)) return
       seen.add(key)
+      if (kind === 'page' || name.startsWith('GET ')) readers.add(unit)
+      if (unit.references.some(({ node }) => WHO.has(node.text ?? node.name?.text ?? ''))) asksWho.add(file)
+      if (unit.asked.some(({ whole, text }) => !whole && WRITES.test(text))) writesAtRunTime.add(file)
       const inside = inTenant || unit.bindsTenant
       for (const { index: query, within } of unit.queries) result.queries.push({ query, inTenant: inside || within.some(opens), path })
       for (const { node, within } of unit.references) {
@@ -533,5 +558,53 @@ async function readProject({ root, program, checker, SyntaxKind: K, SymbolFlags,
     }
     return [module.id, found]
   }))
-  return { queries, dynamic, entries, given, unread }
+
+  // ── Risks the code shows by itself ───────────────────────────────────
+  const called = new Map<Unit, AstNode[]>()
+  const lists = new Map<Unit, AstNode[]>()
+  for (const [node, target] of targets) {
+    if (!('unit' in target)) continue
+    const callee = node.parent && node.parent.kind === K.PropertyAccessExpression && node.parent.name === node ? node.parent : node
+    const call = callee.parent
+    if (!call || call.kind !== K.CallExpression) continue
+    const [into, value] = call.expression === callee ? [called, call] : call.arguments?.[0] === callee && EACH.has(call.expression!.name?.text ?? '') ? [lists, call.expression!.expression!] : []
+    if (into && value) into.set(target.unit, [...(into.get(target.unit) ?? []), value])
+  }
+  const fileOf = new Map(sources.map(({ file, source }) => [source, file]))
+  const at = (node: AstNode, ...others: AstNode[]) => {
+    let top = node
+    while (top.parent) top = top.parent
+    // `pos` is before the space and the comments.
+    const lineAt = (start: AstNode) => lineOf(top, start.pos + /^(?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/.exec(top.text!.slice(start.pos, start.end))![0].length)
+    const statement = (inside: AstNode) => {
+      let whole = inside
+      while (whole.parent && !whole.parent.statements && !(whole.parent.statement === whole)) whole = whole.parent
+      return whole
+    }
+    return { file: fileOf.get(top)!, line: lineAt(node), [ANSWERED_AT]: [node, ...others].flatMap((one) => [lineAt(one), lineOf(top, one.end), lineAt(statement(one))]) }
+  }
+  const changes = project.modules.flatMap((module) => module.routes.flatMap(({ file, contract }) => {
+    if (isPage(contract) || contract.method === 'GET' || typeof contract.access === 'string') return []
+    const name = `${contract.method} ${contract.path}`
+    const asked = entries.find((item) => item.file === file)?.queries ?? []
+    return [{ file, name, method: contract.method, permission: contract.access.permission, writes: writesAtRunTime.has(file) || asked.some(({ query }) => WRITES.test(queries[query]!.text)), asksWho: asksWho.has(file) }]
+  }))
+  const risks = await readRisks({
+    view, sources, statements, queries, glued, asks, calls: called, lists, readers, changes, real, at,
+    opensTenant: (call) => {
+      const verb = targets.get(call.expression!.name ?? call.expression!)
+      return !!verb && 'framework' in verb && (OPENS_TENANT as readonly string[]).includes(verb.framework)
+    },
+    functionAt: unitAt,
+    ownerOf: (node) => {
+      let up: AstNode | undefined = node
+      while (up && !units.has(up)) up = up.parent
+      return up && units.get(up)
+    },
+    targetOf: (name) => {
+      const target = targets.get(name)
+      return target && 'unit' in target ? target.unit : undefined
+    },
+  })
+  return { code: { queries, dynamic, entries, given, unread }, risks }
 }

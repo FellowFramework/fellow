@@ -1,9 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { hasErrors, z, type Diagnostic } from '@fellowframework/core'
-import { buildIntelligence, isPage, loadProject, validateProject, type Intelligence, type SystemReport } from '@fellowframework/core/project'
+import { buildIntelligence, isPage, loadProject, type Intelligence, type Project, type SystemReport } from '@fellowframework/core/project'
+import type { ProjectReading } from '../commands'
 import { UsageError } from '../runtime'
 import { accessRequired, accessState } from './access'
+import type { Allowed } from './allow'
 import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
 import { search } from './rank'
 import { buildItems, type SearchResult } from './search'
@@ -336,8 +338,10 @@ export interface Evidence {
   contracts: ContractChange[]
   migrations: { file: string; destructive: boolean }[]
   checks: { architecture: { errors: number; warnings: number }; types: { errors: number } | null; plan: { valid: boolean } }
-  /** What `fellow check` read as a system, or null when it was not run. */
-  system: Pick<SystemReport, 'queries' | 'withoutTenant' | 'waiting' | 'notVerified'> | null
+  /** What `fellow check` read as a system. */
+  system: Pick<SystemReport, 'queries' | 'withoutTenant' | 'waiting' | 'notVerified'>
+  /** Warnings that a comment answers in the files of the task, with the reason written there. */
+  allowed: Allowed[]
   tests: Omit<TestSummary, 'cases'> | null
   risks: { description: string; mitigation?: string; source: 'plan' | 'detected' }[]
   approvals: RequiredApproval[]
@@ -399,7 +403,7 @@ function testsMatching(cases: TestCase[], expression: string): TestCase[] {
 export async function buildEvidence(
   root: string,
   id: string,
-  options: { tests?: boolean; typecheck?: (root: string) => Promise<Diagnostic[]>; system?: (root: string) => Promise<SystemReport> } = {},
+  options: { tests: boolean; types: boolean; read: (project: Project) => Promise<ProjectReading> },
 ): Promise<Evidence> {
   const planCheck = await checkPlan(root, id)
   const raw = readPlan(root, id) as Partial<TaskPlan>
@@ -409,11 +413,10 @@ export async function buildEvidence(
   const contracts = diffContracts(baseline.contracts, await contractsOf(root))
 
   const project = await loadProject(root)
-  const architecture = [...project.diagnostics, ...validateProject(project)]
-  const types = options.typecheck ? await options.typecheck(root) : null
-  const system = options.system ? await options.system(root) : null
-  if (system) architecture.push(...system.diagnostics)
-  const testRun = options.tests === false ? null : await runTests(root, { cases: true })
+  const { system, allowed, ...read } = await options.read(project)
+  const types = options.types ? read.types : null
+  const architecture = read.diagnostics.filter((item) => !read.types.includes(item))
+  const testRun = options.tests ? await runTests(root, { cases: true }) : null
 
   const scopeModules = new Set((plan?.scope.items ?? []).map((item) => (item.kind === 'module' ? item.id : item.id.split(/[./]/)[0]!)))
   const allowedFiles = (plan?.scope.files ?? []).map((entry) => entry.replace(/^\.\//, ''))
@@ -451,6 +454,10 @@ export async function buildEvidence(
   const risks: Evidence['risks'] = [...(plan?.risks ?? []).map((risk) => ({ ...risk, source: 'plan' as const }))]
   for (const migration of migrations) if (migration.destructive) risks.push({ description: `Destructive migration ${migration.file}`, mitigation: 'Back up the affected tables; requires approval.', source: 'detected' })
   for (const path of files.modified.filter((file) => /\/migrations\//.test(file))) risks.push({ description: `Existing migration modified: ${path}. Applied migrations are immutable.`, source: 'detected' })
+  const written = new Set([...files.created, ...files.modified])
+  for (const { id, severity, file, line, message } of architecture) {
+    if (severity === 'warning' && file && written.has(file)) risks.push({ description: `${id} in ${file}${line ? `:${line}` : ''}: ${message}`, source: 'detected' })
+  }
   if (outOfScope.length > 0) risks.push({ description: `Changes outside the planned scope: ${outOfScope.slice(0, 5).join(', ')}${outOfScope.length > 5 ? '…' : ''}`, source: 'detected' })
 
   // A route is changed by its contract or by its file: both may change what it answers.
@@ -475,7 +482,7 @@ export async function buildEvidence(
     }),
     ...(testRun === null ? ['Tests were not run (--no-tests).'] : testRun.summary.category === 'environment' ? ['Tests could not run: environment not ready.'] : []),
     ...(types === null ? ['Type checking was not run.'] : []),
-    ...(system === null ? ['The code was not compared with the database (queries, tenants, queued work).'] : system.notVerified.map(({ rules, reason }) => `${rules.join(', ')}, because ${reason}.`)),
+    ...system.notVerified.map(({ rules, reason }) => `${rules.join(', ')}, because ${reason}.`),
     ...uncheckedRoutes.map((route) => `Route ${route} changed and its contract was not verified${whyNot.has(route) ? `: ${whyNot.get(route)}` : ` (\`fellow make:contracts ${route.split('.')[0]}\` writes the test that does it)`}.`),
     'Behaviour in a browser and against production infrastructure is not covered by this report.',
   ]
@@ -505,12 +512,13 @@ export async function buildEvidence(
     contracts,
     migrations,
     checks: { architecture: { errors: architectureErrors, warnings: architecture.length - architectureErrors }, types: types ? { errors: typeErrors } : null, plan: { valid: planCheck.valid } },
-    system: system && { queries: system.queries, withoutTenant: system.withoutTenant, waiting: system.waiting, notVerified: system.notVerified },
+    system: { queries: system.queries, withoutTenant: system.withoutTenant, waiting: system.waiting, notVerified: system.notVerified },
+    allowed: allowed.filter(({ file }) => written.has(file)),
     tests: testRun ? tests : null,
     risks,
     approvals,
     notVerified,
-    diagnostics: [...planCheck.diagnostics, ...architecture, ...(types ?? []), ...(testRun?.diagnostics ?? [])],
+    diagnostics: [...planCheck.diagnostics, ...read.diagnostics, ...(testRun?.diagnostics ?? [])],
   }
 }
 
@@ -552,12 +560,15 @@ ${list(evidence.migrations.map((migration) => `\`${migration.file}\`${migration.
 - ${mark(evidence.checks.plan.valid)} Task plan
 - ${mark(evidence.checks.architecture.errors === 0)} Architecture: ${evidence.checks.architecture.errors} error(s), ${evidence.checks.architecture.warnings} warning(s)
 - ${evidence.checks.types ? `${mark(evidence.checks.types.errors === 0)} Types: ${evidence.checks.types.errors} error(s)` : '⚠️ Types: not checked'}
-- ${evidence.system ? `${mark(evidence.system.queries.refused === 0)} System: ${evidence.system.queries.checked} query(ies) accepted by PostgreSQL, ${evidence.system.queries.refused} refused, ${evidence.system.withoutTenant} entry(ies) without a tenant followed to the tables` : '⚠️ System: not checked'}
+- ${mark(evidence.system.queries.refused === 0)} System: ${evidence.system.queries.checked} query(ies) accepted by PostgreSQL, ${evidence.system.queries.refused} refused, ${evidence.system.withoutTenant} entry(ies) without a tenant followed to the tables
 - ${evidence.tests?.contracts ? `${mark(evidence.tests.contracts.failures.length === 0)} Contracts: ${evidence.tests.contracts.checked.length} route(s), ${evidence.tests.contracts.checked.reduce((sum, route) => sum + route.cases, 0)} drawn case(s), ${evidence.tests.contracts.failures.length} failure(s), ${evidence.tests.contracts.notVerified.length} not verified` : '⚠️ Contracts: no test ran `app.checkContracts()`'}
 - ${evidence.tests ? `${mark(evidence.tests.category === 'pass')} Tests: ${evidence.tests.tests - evidence.tests.failures}/${evidence.tests.tests} passed (${evidence.tests.category})` : '⚠️ Tests: not run'}
 
 ## Risks
 ${list(evidence.risks.map((risk) => `${risk.description}${risk.mitigation ? ` — mitigation: ${risk.mitigation}` : ''} _(${risk.source})_`))}
+
+## Warnings answered in the code
+${list(evidence.allowed.map(({ id, file, line, reason, message }) => `${id} in \`${file}:${line}\`: ${message} Reason: ${reason}`))}
 
 ## Approvals
 ${list(evidence.approvals.map((approval) => `${approval.approved ? `✅ approved by ${approval.approvedBy}` : '⏳ pending'}: **${approval.action}** on \`${approval.target}\` — ${approval.why}. ${approval.approved ? '' : `A human runs \`fellow approve ${approval.action} ${approval.target}\`.`}`))}

@@ -71,7 +71,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 - **Two-layer multi-tenant isolation**: explicit scoping in queries and row-level security forced in PostgreSQL. The tenant comes only from the verified identity.
 - **Bun.SQL** with parameterized SQL, transactions and context propagation (tenant and transaction) through `AsyncLocalStorage`.
 - **Per-module migrations**: dependency order, checksums (immutable once applied), destructive migrations blocked without approval.
-- **Architecture Validator**: 68 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
+- **Architecture Validator**: 83 rules with stable ids, file, line and a suggested fix, including agent-first code shape rules (`fellow docs principles`).
 - **`fellow check` reads the whole system**: each query against the PostgreSQL catalog, and each route without a tenant followed to the tables under row-level security ([ADR 0050](packages/core/docs/adr/0050-check-reads-the-whole-system.md)).
 - **Contracts checked with drawn values** (`fellow make:contracts`): every route called with values nobody chose, compared with its contract, and the input that breaks it ([ADR 0051](packages/core/docs/adr/0051-contracts-checked-with-drawn-values.md)).
 - **Search declared in the entity** (`fellow make:search`): "joao" finds "João", by any word or by the beginning, under row-level security ([ADR 0052](packages/core/docs/adr/0052-intent-declared.md)).

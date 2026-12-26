@@ -56,7 +56,7 @@ fellow new billing --template module --module billing
 
 When `--stack` is passed, `fellow new` writes `.fellow/stack.json`, `docs/adr/0001-stack.md`, tailored `app.ts` and `.env.example`, and an RLS-safe, localhost-bound `docker-compose.yml` (`pgvector/pgvector:pg19` mounted at `/var/lib/postgresql` with `vector` installed as superuser and a non-superuser app role, plus optional Redis and MinIO).
 
-Every server template passes `fellow check` as generated (and Vue/React templates ship with `src/fellow.gen.ts`). Next steps:
+Every server template passes `bun run check` as generated, which is `fellow check --strict --tests`, and comes with the workflow of GitHub Actions that runs it (`fellow docs testing`). Vue/React templates ship with `src/fellow.gen.ts`. Next steps:
 
 1. Verify the generated `.agents/` rules, skills, subagents and hooks with `fellow agent:check` (or run `fellow skills:install --target .claude/skills` if you also want Claude-specific skill copies). The generated `.mcp.json`
    already points MCP clients at `fellow mcp`.

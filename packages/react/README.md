@@ -19,7 +19,7 @@ bun fellow check --tests && bun fellow dev
 import { createFellowApp } from '@fellowframework/react'
 import { pages } from './fellow.gen'
 
-createFellowApp({ pages, title: (title) => (title ? `${title} · My app` : 'My app') })
+void createFellowApp({ pages, title: (title) => (title ? `${title} · My app` : 'My app') })
 ```
 
 A screen is a page contract (`definePage`, with access, tenant and a props schema) plus a `.tsx` component that

@@ -157,6 +157,7 @@ secret stay valid until they expire; new tokens use the new one. Remove `FELLOW_
 
 `log.info(event, fields)` writes JSON lines with request id, tenant and subject, and redacts secrets by key
 (password, token, cookie, authorization...) and by value (bearer tokens, JWTs, credentials in URLs).
-The built-in key names are English. For field names in another language, set `redactKeys: ['senha', 'segredo']` in
-`app.ts`: a field whose name contains one of them is redacted the same way, in logs, audit data and error details.
+The built-in names are in English, Portuguese and Spanish (`senha`, `segredo`, `contraseña`, `chave_api`). For names of your
+application, set `redactKeys: ['cpf', 'invite']` in `app.ts`: a field whose name contains one of them is redacted the same way, in
+logs, audit data, error details and what an AI agent receives. A value that is only true or false is not hidden.
 `FELLOW_LOG_LEVEL` sets the minimum level; `configureLogger` sends entries elsewhere.

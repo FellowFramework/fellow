@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { accessDiagnostics, accessState } from './agent/access'
 import { type Approval, approverName, cannotRecord, fileDigest, findApproval, readApprovals, recordApproval } from './agent/approvals'
 import { hashContent } from './agent/snapshot'
+import { git } from './git'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, type Command, type CommandResult } from './runtime'
 
 /** Target of the `deploy.production` approval. */
@@ -26,9 +27,9 @@ export interface Release {
   approval: { approvedBy: string; approvedAt: string } | null
 }
 
-function git(root: string, ...args: string[]): string | null {
-  const { exitCode, stdout } = Bun.spawnSync(['git', '-c', 'core.quotePath=false', ...args], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
-  return exitCode === 0 ? stdout.toString().trimEnd() : null
+function ask(root: string, ...args: string[]): string | null {
+  const answer = git(root, ['-c', 'core.quotePath=false', ...args])
+  return answer?.exitCode === 0 ? answer.stdout.trimEnd() : null
 }
 
 /** The release at HEAD, and why it cannot go to production as it is. */
@@ -38,13 +39,13 @@ export async function readRelease(root: string): Promise<{ release: Release | nu
   if (problems.length > 0) return { release: null, stops: invalidOperations(problems) }
   const run = operations?.deploy?.run
   if (!run) throw new UsageError("app.ts does not say how this application is deployed. Declare it: `operations: { deploy: { run: 'bun infra/production.ts' } }` (`fellow docs deployment`).")
-  const commit = git(root, 'rev-parse', 'HEAD')
-  const top = git(root, 'rev-parse', '--show-toplevel')
+  const commit = ask(root, 'rev-parse', 'HEAD')
+  const top = ask(root, 'rev-parse', '--show-toplevel')
   if (!commit || !top) throw new UsageError('`fellow deploy` needs a git repository with a commit: what a person approves is one commit.')
   // Recording the approval changes this file, and committing it must not ask for another one.
-  const own = `${git(root, 'rev-parse', '--show-prefix') ?? ''}${APPROVALS_FILE}`
+  const own = `${ask(root, 'rev-parse', '--show-prefix') ?? ''}${APPROVALS_FILE}`
   const stops: Diagnostic[] = []
-  const dirty = (git(top, 'status', '--porcelain', '--untracked-files=all') ?? '')
+  const dirty = (ask(top, 'status', '--porcelain', '--untracked-files=all') ?? '')
     .split('\n')
     .map((line) => line.slice(3))
     .filter((file) => file && file !== own)
@@ -61,12 +62,12 @@ export async function readRelease(root: string): Promise<{ release: Release | nu
   stops.push(...[...project.diagnostics, ...validateProject(project)].filter((d) => d.severity === 'error'))
   if (!hasErrors(project.diagnostics)) stops.push(...accessDiagnostics(accessState(project), 'error'))
 
-  const tree = (git(top, 'ls-tree', '-r', 'HEAD') ?? '').split('\n').filter((line) => !line.endsWith(`\t${own}`))
+  const tree = (ask(top, 'ls-tree', '-r', 'HEAD') ?? '').split('\n').filter((line) => !line.endsWith(`\t${own}`))
   const digest = hashContent(`${tree.join('\n')}\n${run}`)
   const last = readApprovals(root).find((entry) => entry.action === 'deploy.production' && entry.target === DEPLOY_TARGET)
-  const known = last?.commit && git(root, 'cat-file', '-t', last.commit) === 'commit' ? last.commit : null
+  const known = last?.commit && ask(root, 'cat-file', '-t', last.commit) === 'commit' ? last.commit : null
   const files = project.modules.flatMap((module) => module.migrations.map(({ file }) => file))
-  const before = known ? new Set((git(root, 'ls-tree', '-r', '--name-only', known) ?? '').split('\n')) : null
+  const before = known ? new Set((ask(root, 'ls-tree', '-r', '--name-only', known) ?? '').split('\n')) : null
   const migrations = before ? files.filter((file) => !before.has(file)) : []
   for (const file of migrations) {
     const [first] = analyzeMigration(readFileSync(join(root, file), 'utf8')).destructive
@@ -79,9 +80,9 @@ export async function readRelease(root: string): Promise<{ release: Release | nu
     release: {
       run,
       commit,
-      title: git(root, 'log', '-1', '--format=%s') ?? '',
+      title: ask(root, 'log', '-1', '--format=%s') ?? '',
       digest,
-      since: known && last ? { commit: known, approvedBy: last.approvedBy, approvedAt: last.approvedAt, commits: (git(root, 'log', '--format=%h %s', `${known}..HEAD`) ?? '').split('\n').filter(Boolean) } : null,
+      since: known && last ? { commit: known, approvedBy: last.approvedBy, approvedAt: last.approvedAt, commits: (ask(root, 'log', '--format=%h %s', `${known}..HEAD`) ?? '').split('\n').filter(Boolean) } : null,
       migrations,
       approval: approval ? { approvedBy: approval.approvedBy, approvedAt: approval.approvedAt } : null,
     },
@@ -110,7 +111,7 @@ export async function approveRelease(root: string, release: Release, reason?: st
     target: DEPLOY_TARGET,
     digest: release.digest,
     commit: release.commit,
-    approvedBy: await approverName(root),
+    approvedBy: approverName(root),
     approvedAt: new Date().toISOString(),
     ...(reason && { reason }),
   }

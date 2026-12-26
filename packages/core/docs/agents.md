@@ -120,9 +120,10 @@ read `plan.json` and `evidence.md`.
   (`public/_fellow/`) and, inside a git repository, whatever `.gitignore` excludes are left out.
 - **Contracts** added, changed or removed: routes, pages, access rules, entities, events, permissions, roles, policies.
 - **Migrations** included, and whether they are destructive.
-- **Verification**: plan, Architecture Validator, type checker, tests.
+- **Verification**: plan, everything `fellow check` reads (rules, types, linter, written secrets, the comparison with the database), tests.
 - **Acceptance**: a criterion is `verified` only when every test it names exists and passes.
-- **Risks** from the plan and detected ones; **approvals** required by the actual change; what was **not verified**.
+- **Warnings answered in the code** (`fellow:allow`) in the files of the task, each with the reason written there.
+- **Risks** from the plan and detected ones, the warnings left in the files of the task among them; **approvals** required by the actual change; what was **not verified**.
 
 The status is `complete` only when everything passes, every criterion is verified and every approval is recorded;
 `awaiting-approval` when only approvals are missing; `incomplete` otherwise (exit code 1).

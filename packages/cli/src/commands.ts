@@ -3,15 +3,19 @@ import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, readPackageJson, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { accessDiagnostics, accessState } from './agent/access'
 import { fileDigest, findApproval } from './agent/approvals'
 import { directProblem } from './database-address'
+import { takeAllowed, type Allowed } from './agent/allow'
+import { lint } from './agent/lint'
+import { writtenSecrets } from './agent/secrets'
 import { affectedTests, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
+import { RISK_RULES } from './agent/risks'
 import { systemCode } from './agent/system'
 import { TypeApiUnavailable, hasContentMappers, hasTypeApi, installedTypeScript, installedVersion, openTypes, pathWithBunAsNode, typeScriptBin, uncheckedVueFiles } from './agent/types'
-import { EXIT, UsageError, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
+import { EXIT, UsageError, isAstroSite, listenFailure, paint, parsePort, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 const accessLabel = (access: RouteAccess) => (typeof access === 'string' ? access : access.permission)
 
@@ -51,9 +55,13 @@ function environmentFailure(id: string, message: string, suggestion: string): Co
 
 /** The code against the database it runs on (ADR 0050). */
 export async function systemReport(context: CommandContext, project: Project): Promise<SystemReport> {
-  const { code, reason } = context.flags['no-types'] ? { code: null, reason: 'the compiler was skipped (--no-types)' } : await systemCode(project)
+  const { code, reason, risks } = context.flags['no-types'] ? { code: null, risks: [], reason: 'the compiler was skipped (--no-types)' } : await systemCode(project)
   try {
-    return await checkSystem(project, code, reason)
+    const report = await checkSystem(project, code, reason)
+    // The rules that only read the code did not run either, for the same reason, also where there is no database to compare.
+    const unread = report.notVerified.find((item) => item.reason === reason)
+    const notVerified = code ? report.notVerified : [{ rules: [...(unread?.rules ?? []), ...RISK_RULES], reason }, ...report.notVerified.filter((item) => item !== unread)]
+    return { ...report, notVerified, diagnostics: [...risks, ...report.diagnostics] }
   } finally {
     await closeDb()
   }
@@ -202,6 +210,65 @@ export function writeClientTypes(context: CommandContext, project: Awaited<Retur
   return { path: CLIENT_TYPES_FILE, changed }
 }
 
+/** Errors the routes answered with during the tests of contracts, and no contract declares: who calls cannot expect them. */
+function undeclaredErrors(project: Project, tests: TestSummary): Diagnostic[] {
+  const files = new Map(project.modules.flatMap((module) => module.routes.map((route) => [route.contract.id, route.file] as const)))
+  return (tests.contracts?.undeclared ?? []).map(({ route, status, code }) => ({
+    id: 'FW-ROUTE-014',
+    severity: 'warning',
+    rule: 'errors-are-declared',
+    file: files.get(route),
+    message: `${route} answered ${status} \`${code}\`, and its contract does not say that it may.`,
+    suggestion: `Add '${code}' to \`errors\` of the route: the OpenAPI document and the client get it from there.`,
+  }))
+}
+
+export interface ProjectReading {
+  /** Of every reader. The ones of the type checker are also apart. */
+  diagnostics: Diagnostic[]
+  types: Diagnostic[]
+  allowed: Allowed[]
+  /** Files the linter read, or `null` when the project does not ask for it. */
+  linted: number | null
+  system: Awaited<ReturnType<typeof systemReport>>
+}
+
+/**
+ * All that is known by reading a project and running none of it: its rules, the types, the linter, secrets, and the code
+ * compared with the database.
+ */
+export async function readProject(context: CommandContext, project: Project): Promise<ProjectReading> {
+  const { root } = context
+  const deep = !context.flags['no-types']
+  const rules = [...validateProject(project), ...validateAgentLayer(root).diagnostics]
+  if (existsSync(join(root, 'package.json'))) {
+    try {
+      readPackageJson(root)
+    } catch (cause) {
+      rules.push({ id: 'FW-LOAD-001', severity: 'error', rule: 'file-must-load', file: 'package.json', message: (cause as Error).message, suggestion: 'Fix it: the dependencies and the scripts are read from there.' })
+    }
+  }
+  // An Astro site without modules has no route contracts, so no generated client either.
+  const isAstro = isAstroSite(root)
+  if (!(isAstro && project.modules.length === 0) && existsSync(join(root, 'src')) && !hasErrors(project.diagnostics)) {
+    const generated = join(root, CLIENT_TYPES_FILE)
+    if (!existsSync(generated) || readFileSync(generated, 'utf8') !== generateClientTypes(project)) {
+      rules.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'The generated client types are out of date with the route contracts.', suggestion: 'Run `fellow types`.' })
+    }
+  }
+  // Astro writes the types of content collections and of `astro:*` modules on `astro sync`: a new site has none
+  // yet, and every page would fail for a reason that is not in the code.
+  const astro = deep && isAstro && !existsSync(join(root, '.astro', 'types.d.ts')) ? localBin(context, 'astro') : null
+  if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
+  const [types, system, linter] = await Promise.all([deep ? typecheck(context) : [], systemReport(context, project), lint(root, deep)])
+  // A module that did not load has no roles or routes to compare: its own error comes first.
+  if (!hasErrors(project.diagnostics)) rules.push(...accessDiagnostics(accessState(project)))
+  // Row-level security enabled in a loop is not written out in the migration, and the catalog shows it.
+  const isolated = new Set(system.isolated)
+  const said = rules.filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
+  return { ...takeAllowed(root, [...said, ...types, ...system.diagnostics, ...linter.diagnostics, ...writtenSecrets(root)]), types, linted: linter.files, system }
+}
+
 export const projectCommands: Command[] = [
   {
     name: 'types',
@@ -217,46 +284,25 @@ export const projectCommands: Command[] = [
   },
   {
     name: 'check',
-    summary: 'Run the Architecture Validator, the type checker and the comparison of the code with the database (and tests with --tests).',
+    summary: 'Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).',
     usage: 'fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
       { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.' },
-      { name: 'strict', type: 'boolean', description: 'Treat warnings as failures.' },
+      { name: 'strict', type: 'boolean', description: 'Treat warnings as failures. New projects do, in `bun run check` and in their CI.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker, and the rules that read the code through the compiler.' },
     ],
     async run(context) {
       const project = await loadProject(context.root)
-      const diagnostics = [...validateProject(project), ...validateAgentLayer(context.root).diagnostics]
-      const generated = join(context.root, CLIENT_TYPES_FILE)
-      // An Astro site without modules has no route contracts, so no generated client either.
-      const isAstro = ['astro.config.ts', 'astro.config.mjs', 'astro.config.js'].some((file) => existsSync(join(context.root, file)))
-      if (!(isAstro && project.modules.length === 0) && existsSync(join(context.root, 'src')) && !hasErrors(project.diagnostics)) {
-        const expected = generateClientTypes(project)
-        if (!existsSync(generated) || readFileSync(generated, 'utf8') !== expected) {
-          diagnostics.push({ id: 'FW-GEN-003', severity: 'error', rule: 'generated-client-up-to-date', file: CLIENT_TYPES_FILE, message: 'The generated client types are out of date with the route contracts.', suggestion: 'Run `fellow types`.' })
-        }
-      }
-      if (!context.flags['no-types']) {
-        // Astro writes the types of content collections and of `astro:*` modules on `astro sync`: a new site has none
-        // yet, and every page would fail for a reason that is not in the code.
-        const astro = isAstro && !existsSync(join(context.root, '.astro', 'types.d.ts')) ? localBin(context, 'astro') : null
-        if (astro) await spawn(context, [process.execPath, '--bun', astro, 'sync'], true)
-      }
-      const [types, system] = await Promise.all([context.flags['no-types'] ? [] : typecheck(context), systemReport(context, project)])
-      // A module that did not load has no roles or routes to compare: its own error comes first.
-      if (!hasErrors(project.diagnostics)) diagnostics.push(...accessDiagnostics(accessState(project)))
-      // Row-level security enabled in a loop is not written out in the migration, and the catalog shows it.
-      const isolated = new Set(system.isolated)
-      const rules = diagnostics.splice(0).filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
-      diagnostics.push(...rules, ...types, ...system.diagnostics)
+      const { allowed, linted, system, ...read } = await readProject(context, project)
+      const diagnostics = read.diagnostics
       let tests: TestSummary | undefined
       let environment = false
       if (context.flags.tests) {
         let testFiles: string[] | undefined
         if (context.flags.affected) {
-          const changed = await gitChangedFiles(context.root)
+          const changed = gitChangedFiles(context.root)
           if (changed) {
             const affected = affectedTests(project, changed)
             testFiles = affected.files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`))
@@ -268,7 +314,9 @@ export const projectCommands: Command[] = [
           const result = await runTests(context.root, { files: testFiles, parallel: !!context.flags.parallel, output: context.json })
           tests = result.summary
           environment = tests.category === 'environment' || tests.category === 'infrastructure'
-          diagnostics.push(...result.diagnostics)
+          const said = takeAllowed(context.root, undeclaredErrors(project, tests))
+          diagnostics.push(...result.diagnostics, ...said.diagnostics)
+          allowed.push(...said.allowed)
         }
       }
       const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
@@ -282,6 +330,8 @@ export const projectCommands: Command[] = [
           routes: project.modules.reduce((sum, module) => sum + module.routes.length, 0),
           tests,
           ...(vueFiles > 0 && { notTypeChecked: { vue: vueFiles } }),
+          ...(linted !== null && { linted }),
+          ...(allowed.length > 0 && { allowed }),
           system: { queries: system.queries, rows: system.rows, withoutTenant: system.withoutTenant, waiting: system.waiting, notVerified: system.notVerified, ms: system.ms },
         },
         diagnostics,
@@ -289,7 +339,10 @@ export const projectCommands: Command[] = [
           renderDiagnostics(diagnostics) || paint.green('No problems found.'),
           ...(vueFiles > 0 ? [paint.dim(`Not type checked: the script and template of ${vueFiles} .vue file(s) (fellow docs vue).`)] : []),
           ...systemSummary(system).map((line) => paint.dim(line)),
+          ...(linted ? [paint.dim(`Linted: ${linted} files.`)] : []),
+          ...(allowed.length > 0 ? [paint.dim(`Allowed in the code (${allowed.length}):\n${allowed.map(({ id, file, line, reason }) => `  ${id} ${file}:${line} ${reason}`).join('\n')}`)] : []),
           ...(tests ? [`\nTests: ${tests.tests - tests.failures}/${tests.tests} passed (${tests.category})`] : []),
+          ...(failed && !hasErrors(diagnostics) ? [paint.yellow('\nRefused: with --strict a warning fails the check. Fix it or, when the code is right as it is, answer it there with the reason (`fellow docs diagnostics`).')] : []),
         ].join('\n'),
       }
     },
@@ -652,7 +705,7 @@ export const projectCommands: Command[] = [
     usage: 'fellow openapi',
     async run(context) {
       const project = await loadProject(context.root)
-      const pkg = JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string; version?: string }
+      const pkg = readPackageJson(context.root)
       const document = buildOpenApi(project, { title: pkg.name ?? 'Fellow application', version: pkg.version ?? '0.0.0' })
       return { data: document, text: JSON.stringify(document, null, 2) }
     },
@@ -740,12 +793,11 @@ export const projectCommands: Command[] = [
       const allow = String(context.flags.allow ?? '').split(',').map((entry) => entry.trim()).filter(Boolean)
       const address = allow.find((entry) => entry.includes('://'))
       if (address) throw new UsageError(`--allow takes host names and IP addresses, not addresses like "${address}".`)
-      writeClientTypes(context, await loadProject(context.root))
-      const refreshClientTypes = async () => {
-        const project = await loadProject(context.root)
-        if (!hasErrors(project.diagnostics)) writeClientTypes(context, project)
+      // In a process of its own: this one lives longer than what the files say, and never runs them.
+      const refreshClientTypes = async (signal?: AbortSignal) => {
+        await Bun.spawn([process.execPath, join(import.meta.dir, 'bin.ts'), 'types', '--cwd', context.root], { cwd: context.root, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore', timeout: 15_000, killSignal: 'SIGKILL', signal, env: { ...process.env, FELLOW_NO_LOG: '1' } }).exited
       }
-      const { startDev } = await import('@fellowframework/build')
+      const [{ startDev }] = await Promise.all([import('@fellowframework/build'), refreshClientTypes()])
       let dev: Awaited<ReturnType<typeof startDev>>
       try {
         dev = await startDev(context.root, {
@@ -755,7 +807,7 @@ export const projectCommands: Command[] = [
           hmr: !context.flags['no-hmr'],
           log: context.json ? (line) => console.error(`[fellow] ${line}`) : undefined,
           onRoutesChanged: refreshClientTypes,
-          onPagesChanged: refreshClientTypes,
+          onPagesChanged: () => refreshClientTypes(),
         })
       } catch (cause) {
         const failed = listenFailure(cause, { command: 'fellow dev', hostname, port })
@@ -926,7 +978,7 @@ export const projectCommands: Command[] = [
       if (profile === 'production' || (!explicitProfile && !compilePreset)) {
         return finished({ data: { profile: 'production', output: '.output', start: 'bun .output/server/index.mjs' }, text: 'Built .output/. Start: bun .output/server/index.mjs' })
       }
-      const name = (JSON.parse(readFileSync(join(context.root, 'package.json'), 'utf8')) as { name?: string }).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
+      const name = readPackageJson(context.root).name?.replace(/[^\w.-]/g, '-') || 'fellow-app'
       const compiled = await compileOutput(context.root, name, { target, aot: profile === 'aot', trim })
       const executable = relative(context.root, compiled.executable)
       const dir = relative(context.root, join(compiled.executable, '..'))

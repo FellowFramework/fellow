@@ -824,7 +824,8 @@ describe('test orchestrator', () => {
       writeFileSync(join(scratch, 'modules/home/module.ts'), `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'home', version: '1.0.0', name: 'Home', description: 'Home.', fellow: '^1.0.0-alpha.0' })\n`)
       writeFileSync(join(scratch, 'modules/home/services/helper.ts'), 'export const x = 1\n')
       writeFileSync(join(scratch, 'modules/home/tests/home.test.ts'), `import { expect, test } from 'bun:test'\ntest('home works', () => { expect(1).toBe(1) })\n`)
-      writeFileSync(join(scratch, '.agents/skills/fellow-architect/SKILL.md'), 'old skill\n')
+      const skill = (body: string) => writeFileSync(join(scratch, '.agents/skills/fellow-architect/SKILL.md'), `---\nname: fellow-architect\ndescription: Designs a feature before it is written.\n---\n\n${body}\n`)
+      skill('old skill')
       Bun.spawnSync(['git', 'init', '-q'], { cwd: scratch })
 
       const runHere = async (...args: string[]) => {
@@ -842,7 +843,7 @@ describe('test orchestrator', () => {
       expect(created.exitCode).toBe(0)
       const id = created.result.data.id as string
       writeFileSync(join(scratch, 'package.json'), '{"name":"task-dirs","type":"module","version":"0.2.0"}')
-      writeFileSync(join(scratch, '.agents/skills/fellow-architect/SKILL.md'), 'new skill\n')
+      skill('new skill')
 
       const ev = await runHere('task:evidence', id, '--no-types')
       expect(ev.exitCode).toBe(0)

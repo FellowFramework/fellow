@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { OIDC_ENV } from '@fellowframework/core/stack'
-import { GENERATOR_OPTIONS, addPermissions, migrationPath, requireModule } from './generators'
+import { GENERATOR_OPTIONS, addPermissions, migrationPath, needsModuleActivationInTest, requireModule } from './generators'
 import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
@@ -35,10 +35,10 @@ export function factoryFile(n: ResourceNames, fields: Field[]): PlannedFile {
   return {
     path: `modules/${n.module}/factories/${n.entity}.ts`,
     content: `import { defineFactory } from '@fellowframework/core'
-import ${n.entityVar} from '../entities/${n.entity}'
+import ${n.entityVar}Entity from '../entities/${n.entity}'
 
 /** Deterministic test data for ${n.module}.${n.entity}. Rows are always created in the current tenant. */
-export default defineFactory(${n.entityVar}, ({ sequence }) => ({
+export default defineFactory(${n.entityVar}Entity, ({ sequence }) => ({
 ${fields.map((field) => `  ${field.name}: ${field.nullable ? 'null as string | null' : SAMPLE[field.type](field.name)},`).join('\n')}
 }))
 `,
@@ -218,7 +218,7 @@ function reactInputFor(field: Field): string {
         `<input type="text" placeholder="a, b" value={((${val} ?? []) as string[]).join(',')} onChange={(e) => form.setData('${field.name}', (e.target.value === '' ? [] : e.target.value.split(',')) as never)} />`
       : field.type === 'json'
         ? // Kept as text until it parses, so the schema reports invalid JSON instead of the field resetting.
-          `<textarea rows={4} value={typeof ${val} === 'string' ? ${val} : JSON.stringify(${val} ?? null)} onChange={(e) => { const text = e.target.value; let value: unknown = text; try { value = JSON.parse(text) } catch {} form.setData('${field.name}', value as never) }} />`
+          `<textarea rows={4} value={typeof ${val} === 'string' ? ${val} : JSON.stringify(${val} ?? null)} onChange={(e) => { const text = e.target.value; let value: unknown = text; try { value = JSON.parse(text) } catch { /* Not finished yet: it goes as text. */ } form.setData('${field.name}', value as never) }} />`
         : field.type === 'bool'
       ? `<input type="checkbox" checked={Boolean(${val})} onChange={(e) => form.setData('${field.name}', e.target.checked as never)} />`
       : field.type === 'text'
@@ -450,6 +450,7 @@ function pageFiles(
       ? `  input: { params: z.object({ ${paramNames.map((param) => `${param}: z.string().min(1)`).join(', ')} }) },\n`
       : ''
   const sampleParams = paramNames.length > 0 ? `params: { ${paramNames.map((param) => `${param}: 'sample'`).join(', ')} }, ` : ''
+  const activate = options.root !== undefined && needsModuleActivationInTest(options.root, module)
 
   const file = `${slug.join('.')}.page.ts`
   const pageName = compRest.at(-1)!
@@ -520,12 +521,12 @@ import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core
 
 let app: TestApp
 beforeAll(async () => {
-  app = await createTestApp()
+  app = await createTestApp(${activate ? '{ migrate: true }' : ''})
 })
 afterAll(() => app.close())
 
 test('${id} renders ${component} for an authenticated identity', async () => {
-  const response = await app.call('${id}', { ${sampleParams}identity: testIdentity(), headers: { 'x-inertia': 'true' } })
+${activate ? `  const identity = testIdentity()\n  await app.activate(identity.tenantId!, '${module}')\n` : ''}  const response = await app.call('${id}', { ${sampleParams}${activate ? 'identity' : 'identity: testIdentity()'}, headers: { 'x-inertia': 'true' } })
   expect(response.status).toBe(200)
   expect(response.body.component).toBe('${component}')
 })
@@ -917,7 +918,7 @@ await closeDb()
     },
     {
       path: `${m}/tests/accounts.test.ts`,
-      content: `import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+      content: `import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { listAudit, runAsTenant } from '@fellowframework/core'
 import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import { addMembership, createUser } from '../services/accounts'
@@ -971,11 +972,16 @@ describe('accounts.session.create', () => {
   })
 
   test('throttles repeated sign-in attempts from the same address', async () => {
-    const statuses: number[] = []
-    for (let attempt = 0; attempt < 6; attempt++) {
-      statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
+    setSystemTime(new Date('2030-01-01T00:00:01Z')) // one fixed-window minute for the whole test
+    try {
+      const statuses: number[] = []
+      for (let attempt = 0; attempt < 6; attempt++) {
+        statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
+      }
+      expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+    } finally {
+      setSystemTime()
     }
-    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
   })
 })
 
@@ -1544,7 +1550,7 @@ export default defineConfig({
     mutates: true,
     async run(context) {
       const notes: Diagnostic[] = []
-      const { FELLOW_RANGE } = await import('./generators')
+      const { FELLOW_RANGE, withContracts } = await import('./generators')
       const rawFiles = context.flags.oidc
         ? oidcAuthFiles()
         : authFiles({ root: context.root, locale: detectLocale(context.root, context.flags.locale as string | undefined) }, notes)
@@ -1553,7 +1559,7 @@ export default defineConfig({
         const envExample = oidcEnvExample(context.root)
         if (envExample) files.push(envExample)
       }
-      return executePlan(context, files, notes)
+      return executePlan(context, withContracts(context.root, files, notes), notes)
     },
   },
 ]

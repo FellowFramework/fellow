@@ -31,7 +31,7 @@ reports invalid JSON on the field). These controls are a starting point, not a l
 import { createFellowApp } from '@fellowframework/vue'
 import { pages } from './fellow.gen'
 
-createFellowApp({ pages, title: (title) => `${title} · My app` })
+void createFellowApp({ pages, title: (title) => `${title} · My app` })
 ```
 
 `createFellowApp` also takes `layout` (default layout for every page), `plugins` (Vue plugins) and `progress`

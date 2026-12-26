@@ -5,10 +5,11 @@ import { parseArgs } from 'node:util'
 import { BUN_MINIMUM, bunIsSupported, configureLogger, FELLOW_VERSION, FellowError } from '@fellowframework/core'
 import { findProjectRoot } from '@fellowframework/core/project'
 import { agentCommands } from './agent/commands'
-import { projectCommands, systemReport, typecheck } from './commands'
+import { ciCommands } from './ci'
+import { projectCommands, readProject, typecheck } from './commands'
 import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
-import { EXIT, UsageError, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
+import { EXIT, UsageError, failedInApplication, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
 import { scaffoldCommands } from './scaffold'
 import { stackCommands } from './stack-commands'
 import { tenancyCommands } from './tenancy-commands'
@@ -25,7 +26,7 @@ const commands: Command[] = [
   ...scaffoldCommands,
   ...stackCommands,
   ...projectCommands,
-  ...agentCommands({ commands: () => commands, typecheck, system: systemReport }),
+  ...agentCommands({ commands: () => commands, typecheck, read: readProject }),
   ...tenancyCommands,
   ...moduleCommands,
   ...opsCommands,
@@ -37,6 +38,7 @@ const commands: Command[] = [
   ...searchGeneratorCommands,
   ...appGeneratorCommands,
   ...opsGeneratorCommands,
+  ...ciCommands,
 ]
 const GLOBAL_OPTIONS = [
   { name: 'json', type: 'boolean' as const, description: 'Print a single compact JSON object: { ok, command, exitCode, data, diagnostics }.' },
@@ -154,6 +156,7 @@ async function main(raw: string[]): Promise<number> {
   const fail = (exitCode: number, id: string, message: string, suggestion?: string, data?: unknown): number =>
     finish({ exitCode, data, diagnostics: [{ id, severity: 'error', rule: 'cli', message, suggestion }] })
 
+  const root = cwd ? resolve(cwd) : findProjectRoot()
   try {
     if (name === 'version' || options.includes('--version')) return finish({ data: { version: FELLOW_VERSION }, text: FELLOW_VERSION })
     const rest = argv.slice(argv.indexOf(name) + 1)
@@ -178,7 +181,7 @@ async function main(raw: string[]): Promise<number> {
       Object.entries(parsed.values).map(([key, value]) => [key, Array.isArray(value) ? value.join(',') : value]),
     ) as Record<string, string | boolean | undefined>
     const lists = Object.fromEntries(Object.entries(parsed.values).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])))
-    const root = cwd ? resolve(cwd) : findProjectRoot()
+    if (!existsSync(root)) throw new UsageError(`There is no folder ${root}.`)
     loadProjectEnv(root)
     const args = PASSTHROUGH.has(command.name) ? rest : parsed.positionals
     return finish(await command.run({ root, args, flags, lists, json }))
@@ -196,6 +199,12 @@ async function main(raw: string[]): Promise<number> {
     }
     const listen = listenFailure(cause)
     if (listen) return finish(listen)
+    const place = failedInApplication(cause, root)
+    if (place) {
+      const { issues } = error as { issues?: { path: PropertyKey[]; message: string }[] }
+      const message = `The code of the application failed: ${issues?.map(({ path, message }) => `${path.map(String).join('.')}: ${message}`).join('; ') || error?.message || String(cause)}`
+      return finish({ exitCode: EXIT.FAILED, data: { stack: error?.stack }, diagnostics: [{ id: 'FW-CLI-071', severity: 'error', rule: 'application-code', ...place, message, suggestion: 'Fix it and run the command again. `fellow check` lists everything that does not load.' }] })
+    }
     return fail(EXIT.INTERNAL, 'FW-CLI-070', `Internal error: ${error?.stack ?? String(cause)}`, 'This is a bug in Fellow. Please report it.')
   }
 }

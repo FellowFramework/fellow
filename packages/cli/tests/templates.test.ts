@@ -296,8 +296,11 @@ test('every template scaffolds an application that passes check (rules and types
   // Copying .env.example to .env verbatim (empty OIDC_CLIENT_ID= and OIDC_CLIENT_SECRET=) must still pass check --tests!
   copyFileSync(join(oidcStackDir, '.env.example'), join(oidcStackDir, '.env'))
   linkReactModules(oidcStackDir)
-  const oidcStackCheck = await fellow(oidcStackDir, 'check', '--tests')
+  const oidcStackCheck = await fellowWithEnv(oidcStackDir, { DATABASE_URL: '' }, 'check', '--tests')
   expect({ exitCode: oidcStackCheck.exitCode, diagnostics: oidcStackCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  // A database nobody started is not a fault of the code, and the answer says so.
+  const withoutServer = await fellowWithEnv(oidcStackDir, { DATABASE_URL: 'postgres://app@127.0.0.1:1/app' }, 'check', '--tests')
+  expect({ exitCode: withoutServer.exitCode, ids: [...new Set(withoutServer.result.diagnostics.map(({ id }) => id))] }).toEqual({ exitCode: 3, ids: ['FW-ENV-005'] })
 
   // Invalid --stack combination fails cleanly before creating files
   const invalidDir = join(base, 'invalid-stack')

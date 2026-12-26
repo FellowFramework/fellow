@@ -31,6 +31,25 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.8
+
+Nothing to change in the code. `fellow build` refuses what it built before and answered 500 to every call: a route without `id` or `handler`, a page without `props`.
+It also refuses `access: { permission: ['a.b.c'] }`, a list that TypeScript already refused: the server let in only who had every permission (`*`). Write one permission.
+
+- **`fellow check` may say more,** about mistakes that compile ([ADR 0056](adr/0056-mistakes-that-compile.md)). They are warnings: they fail only a check with
+  `--strict`. Fix them, or answer in the code the ones that are right (`fellow docs diagnostics`, "A warning about code that is right").
+- **To have what a new project has,** run `fellow make:ci` (the workflow of GitHub Actions and the rules of `bun lint`), `bun add -d fast-check`, `fellow make:contracts <module>`
+  for each module, and make the script `check` of `package.json` `fellow check --strict --tests`.
+- **More names are hidden:** `senha`, `segredo`, `contraseña`, `chave_api`, `clave_privada` and the like, wherever `password` was: logs, audit rows, error details, and what a tool gives to
+  an AI agent. If an agent needs a field with one of these names, give it another name in the answer of the tool. `redactKeys` adds the names of your application, and
+  `senha` and `segredo` no longer need it. A value that is only true or false is shown now, and so are words that only have the letters of a secret (`secretary`, `passenger`),
+  unless `redactKeys` has the name.
+- **A comment in a migration that ran can change.** The first `fellow migrate` keeps what each one does apart from its comments, in the new column `statements` of `fellow_migrations`. The version
+  before this one goes on working with the same database.
+- **The generated client is started with `void createFellowApp(...)`** in new projects, because the linter asks who waits for it. The old line works the same.
+- **The Evidence Report counts what `fellow check` counts:** the linter, written secrets and the instructions of agents too. A project with an error in one of them had a complete
+  report and a check that failed.
+
 ## 1.0.0-beta.7
 
 Nothing to change in the code.

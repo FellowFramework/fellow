@@ -17,9 +17,15 @@ test('FELLOW_MANIFEST stays in sync with core version, packages, requirements an
     .sort()
   expect(FELLOW_MANIFEST.packages.map((entry) => entry.name).sort()).toEqual(actualPackages)
 
-  const validatorFiles = ['validator.ts', 'code-shape.ts', 'system-check.ts', 'operations.ts'].map((file) => readFileSync(join(packagesDir, 'core/src/project', file), 'utf8')).join('\n')
+  // What `fellow check` says of an application: the rules of the project, and the ones that follow the code, the linter and the secrets.
+  const validatorFiles = [
+    ...['validator.ts', 'code-shape.ts', 'system-check.ts', 'operations.ts'].map((file) => join('core/src/project', file)),
+    ...['risks.ts', 'lint.ts', 'secrets.ts'].map((file) => join('cli/src/agent', file)),
+  ].map((file) => readFileSync(join(packagesDir, file), 'utf8')).join('\n')
   const ruleIds = new Set([...validatorFiles.matchAll(/id:\s*'(FW-[A-Z]+-\d{3})'/g)].map((match) => match[1]!))
+  ruleIds.add('FW-ROUTE-014') // said by the test of contracts
   expect(FELLOW_MANIFEST.validator.rules).toBe(ruleIds.size)
+  expect(readFileSync(join(packagesDir, '..', 'README.md'), 'utf8')).toContain(`**Architecture Validator**: ${ruleIds.size} rules`)
 })
 
 test('manifest bundles cleanly for browsers without server code', async () => {

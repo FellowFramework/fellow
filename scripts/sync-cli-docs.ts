@@ -186,6 +186,7 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'make:notification',
       'make:isolation',
       'make:contracts',
+      'make:ci',
       'make:service',
       'make:test',
       'make:config',

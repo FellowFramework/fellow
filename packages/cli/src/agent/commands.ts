@@ -1,9 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, hasErrors, type Diagnostic } from '@fellowframework/core'
-import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project, type SystemReport } from '@fellowframework/core/project'
+import { buildIntelligence, detectStackFromRoot, loadProject, validateProject, type Project } from '@fellowframework/core/project'
 import { placeOf } from '../database-address'
 import { approveRelease, describeRelease, readRelease } from '../deploy-commands'
+import { git } from '../git'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
@@ -35,12 +36,13 @@ import { simulateChanges, type SimulatedFile } from './simulate'
 import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
 import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, gitChangedFiles, lastFailedFiles, runTests } from './tests'
+import type { ProjectReading } from '../commands'
 
 export interface AgentCommandDeps {
   commands: () => Command[]
   typecheck: (context: CommandContext) => Promise<Diagnostic[]>
-  /** Queries, tenants and queued work compared with the database (`fellow check`). */
-  system: (context: CommandContext, project: Project) => Promise<SystemReport>
+  /** All that `fellow check` knows by reading the project, before the tests. */
+  read: (context: CommandContext, project: Project) => Promise<ProjectReading>
 }
 
 function docsTopics(): { topic: string; title: string; file: string }[] {
@@ -66,9 +68,9 @@ const isAccess = ({ action, target }: { action: string; target: string }) => act
 /** A build made from git has only what git keeps. */
 function ignoredFiles(root: string): string {
   const files = ['.fellow/approvals.json', ACCESS_FILE]
-  const { exitCode, stdout } = Bun.spawnSync(['git', 'check-ignore', ...files], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
-  if (exitCode > 1) return ''
-  const ignored = stdout.toString().trim().split('\n').filter(Boolean)
+  const answer = git(root, ['check-ignore', ...files])
+  if (!answer || answer.exitCode > 1) return ''
+  const ignored = answer.stdout.trim().split('\n').filter(Boolean)
   return ignored.length > 0
     ? `\n${paint.yellow(`git ignores ${ignored.join(' and ')}: a build made from a clone would be refused.`)} Add to .gitignore: ${ignored.map((file) => `!${file}`).join(' ')}`
     : `\nCommit ${files.join(' and ')}: a build made from a clone needs both.`
@@ -202,7 +204,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           selection = { mode: 'failed', files }
           if (files.length === 0) return { data: { selection, tests: 0 }, text: 'No failed tests recorded in the last run.' }
         } else if (context.flags.affected || context.flags.task) {
-          const changed = context.flags.task ? taskBaselineChanges(context.root, resolveTask(context.root, String(context.flags.task))) : await gitChangedFiles(context.root, String(context.flags.since ?? 'HEAD'))
+          const changed = context.flags.task ? taskBaselineChanges(context.root, resolveTask(context.root, String(context.flags.task))) : gitChangedFiles(context.root, String(context.flags.since ?? 'HEAD'))
           if (!changed) throw new UsageError('Cannot determine changed files: not a git repository. Use --task <id>.')
           const affected = affectedTests(project, changed)
           files = affected.files
@@ -317,7 +319,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       ],
       async run(context) {
         const id = resolveTask(context.root, requireArg(context, 0, 'id'))
-        const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], system: async (root) => deps.system({ ...context, root }, await loadProject(root)), typecheck: context.flags['no-types'] ? undefined : (root) => deps.typecheck({ ...context, root }) })
+        const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], types: !context.flags['no-types'], read: (project) => deps.read(context, project) })
         const written = writeEvidence(context.root, evidence)
         const { diagnostics, ...data } = evidence
         return {
@@ -377,7 +379,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         }
         const reason = context.flags.reason ? String(context.flags.reason) : undefined
         const approvePending = async (items: PendingApproval[], access: AccessState): Promise<CommandResult> => {
-          const who = await approverName(context.root)
+          const who = approverName(context.root)
           const recorded: Approval[] = []
           if (items.length > 1) console.log(`${paint.bold(`Pending approvals (${items.length}):`)}\n`)
           for (let index = 0; index < items.length; index++) {
@@ -499,7 +501,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
         }
         console.log(`${paint.bold(APPROVAL_ACTIONS[action])}\n  target: ${resolvedTarget}\n  ${why}\n`)
         if (!(await confirmInteractive('Approve? [y/N]: '))) return { exitCode: EXIT.FAILED, text: 'Not approved.' }
-        const approval = { action, target: resolvedTarget, digest, approvedBy: await approverName(context.root), approvedAt: new Date().toISOString(), ...(reason && { reason }) }
+        const approval = { action, target: resolvedTarget, digest, approvedBy: approverName(context.root), approvedAt: new Date().toISOString(), ...(reason && { reason }) }
         recordApproval(context.root, approval)
         return { data: approval, text: paint.green(`Approved by ${approval.approvedBy}. Recorded in .fellow/approvals.json.`) }
       },

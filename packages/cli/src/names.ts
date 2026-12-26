@@ -97,6 +97,15 @@ export const FIELD_TYPES: Record<FieldType, { sql: string; zod: string; input: s
 export const FIELD_TYPE_HELP = 'string, text, int, number, bool, uuid, timestamp; strings and uuids (lists: text[] and uuid[]); json (a JSON object or array: jsonb)'
 
 const RESERVED = new Set(['id', 'tenant_id', 'created_at', 'updated_at'])
+/** The words PostgreSQL 19 does not take as a column without quotes (`pg_get_keywords()`, categories R and T). */
+const SQL_WORDS = new Set(
+  `all analyse analyze and any array as asc asymmetric authorization binary both case cast check collate collation column concurrently
+  constraint create cross current_catalog current_date current_role current_schema current_time current_timestamp current_user default
+  deferrable desc distinct do else end except false fetch for foreign freeze from full grant group having ilike in initially inner
+  intersect into is isnull join lateral leading left like limit localtime localtimestamp natural not notnull null offset on only or
+  order outer overlaps placing primary references returning right select session_user similar some symmetric system_user table
+  tablesample then to trailing true union unique user using variadic verbose when where window with`.split(/\s+/),
+)
 
 /** Parses `title:string,notes:text?,priority:int`. A trailing `?` makes the field nullable. */
 export function parseFields(spec: string | undefined): Field[] {
@@ -107,6 +116,7 @@ export function parseFields(spec: string | undefined): Field[] {
     const type = (nullable ? rawType.slice(0, -1) : rawType) as FieldType
     const name = assertIdentifier(rawName ?? '', 'Field')
     if (RESERVED.has(name)) throw new UsageError(`Field "${name}" is managed by Fellow and cannot be declared.`)
+    if (SQL_WORDS.has(name)) throw new UsageError(`Field "${name}" is a reserved word of SQL: every query would have to write it between quotes. Use a name that says more, such as "${name}_name", "${name}_date" or "${name}_id".`)
     if (!(type in FIELD_TYPES)) throw new UsageError(`Unknown type "${type}" for field "${name}". Use: ${Object.keys(FIELD_TYPES).join(', ')}.`)
     return { name, type, nullable }
   })

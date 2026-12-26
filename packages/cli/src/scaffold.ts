@@ -12,7 +12,8 @@ import {
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
 import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, type UiLocale } from './generators-app'
 import { TYPESCRIPT_RANGE } from './agent/types'
-import { FELLOW_RANGE, moduleFiles } from './generators'
+import { FELLOW_RANGE, moduleFiles, withContracts } from './generators'
+import { ciFiles, folderInRepository } from './ci'
 import { assertIdentifier } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { EXIT, UsageError, renderDiagnostics, requireArg, type Command } from './runtime'
@@ -94,7 +95,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             build: 'fellow build',
             start: `./.output/aot/${executable}`,
             test: 'fellow test',
-            check: 'fellow check --tests',
+            check: 'fellow check --strict --tests',
             fellow: 'fellow',
           },
           dependencies: { '@fellowframework/core': version, '@fellowframework/vue': version, '@inertiajs/vue3': '^3.11.0', vue: '^3.5.0' },
@@ -102,6 +103,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
             '@fellowframework/build': version,
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
+            'fast-check': '^5.0.1',
             nitro: '3.0.26122300',
             typescript: TYPESCRIPT_RANGE,
           },
@@ -153,13 +155,13 @@ cp .env.example .env        # set DATABASE_URL and FELLOW_SECRET
 bun fellow doctor           # verify the environment
 bun fellow migrate          # apply migrations
 bun fellow dev              # start the dev server
-bun fellow check --tests    # architecture rules, types and tests
+bun run check               # architecture rules, types, linter and tests: what the CI runs
 \`\`\`
 
 Create your first module:
 
 \`\`\`bash
-bun fellow make:module tasks
+bun fellow make:module tasks --description "What people have to do"
 bun fellow make:resource tasks.task --fields title:string,done:bool
 bun fellow migrate
 \`\`\`
@@ -187,7 +189,7 @@ bun fellow migrate
 import { pages } from './fellow.gen'
 import './app.css'
 
-createFellowApp({
+void createFellowApp({
   pages,
   title: (title) => (title ? \`\${title} · ${name}\` : '${name}'),
 })
@@ -379,7 +381,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
             build: 'fellow build',
             start: `./.output/aot/${executable}`,
             test: 'fellow test',
-            check: 'fellow check --tests',
+            check: 'fellow check --strict --tests',
             openapi: 'fellow openapi',
             fellow: 'fellow',
           },
@@ -388,6 +390,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
             '@fellowframework/build': version,
             '@fellowframework/cli': version,
             '@types/bun': 'latest',
+            'fast-check': '^5.0.1',
             nitro: '3.0.26122300',
             typescript: TYPESCRIPT_RANGE,
           },
@@ -433,7 +436,7 @@ Headless API built with [Fellow Framework](https://fellow.run) (Nitro + Bun, no 
 \`\`\`bash
 bun install
 bun fellow doctor           # verify the environment
-bun fellow check --tests    # architecture rules, types and tests
+bun run check               # architecture rules, types, linter and tests: what the CI runs
 bun fellow openapi          # inspect the OpenAPI 3.2.1 contract
 bun fellow dev              # start the API server
 bun fellow build            # build .output/aot/${executable} (AOT executable)
@@ -465,7 +468,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
             build: 'fellow build',
             start: `./.output/aot/${executable}`,
             test: 'fellow test',
-            check: 'fellow check --tests',
+            check: 'fellow check --strict --tests',
             openapi: 'fellow openapi',
             fellow: 'fellow',
           },
@@ -483,6 +486,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
             '@types/bun': 'latest',
             '@types/react': '^19.3.0',
             '@types/react-dom': '^19.3.0',
+            'fast-check': '^5.0.1',
             nitro: '3.0.26122300',
             typescript: TYPESCRIPT_RANGE,
           },
@@ -530,7 +534,7 @@ React 19.3 application built with [Fellow Framework](https://fellow.run) over In
 bun install
 bun fellow types            # generate src/fellow.gen.ts (api client, routes and pages)
 bun fellow doctor           # verify the environment
-bun fellow check --tests    # architecture rules, types (TypeScript 7.1) and tests
+bun run check               # architecture rules, types, linter and tests: what the CI runs
 bun fellow dev              # start React 19.3 + Inertia v3 + Fellow server on one origin
 bun fellow build            # build .output/aot/${executable} (AOT executable + public/)
 \`\`\`
@@ -560,7 +564,7 @@ Create new React Inertia pages with \`bun fellow make:page home/About\` or a ful
 import { pages } from './fellow.gen'
 import './app.css'
 ${ask ? "import '@fellowframework/ask/element'\n" : ''}
-createFellowApp({
+void createFellowApp({
   pages,
   title: (title) => (title ? \`\${title} · ${name}\` : '${name}'),
 })
@@ -1142,6 +1146,13 @@ export function templateFiles(
     ])
   }
 
+  if (template !== 'astro') add(withContracts(options.root, [...files.values()]))
+  // Inside a repository, GitHub reads the workflow at the top: `fellow make:ci` writes it there, in the next steps.
+  const inside = folderInRepository(options.root) !== ''
+  for (const file of ciFiles(options.root, { astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [] })) {
+    if (!inside || file.path === 'bunfig.toml') files.set(file.path, file)
+  }
+
   return { files: [...files.values()], notes }
 }
 
@@ -1274,6 +1285,7 @@ export const scaffoldCommands: Command[] = [
             : template === 'web' && frontend === 'react'
               ? [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
               : [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'cp .env.example .env', 'bun fellow doctor']
+      if (folderInRepository(root)) nextSteps.push('bun fellow make:ci')
 
       return {
         ...result,

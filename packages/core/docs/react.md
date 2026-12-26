@@ -34,7 +34,7 @@ reports invalid JSON on the field). These controls are a starting point, not a l
 import { createFellowApp } from '@fellowframework/react'
 import { pages } from './fellow.gen'
 
-createFellowApp({ pages, title: (title) => (title ? `${title} · Studio` : 'Studio') })
+void createFellowApp({ pages, title: (title) => (title ? `${title} · Studio` : 'Studio') })
 ```
 
 `createFellowApp` also accepts `layout` (default layout component or callback for every page), `wrap` (wrap the root tree

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { BUN_MINIMUM, FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { detectStackFromRoot, loadProject } from '@fellowframework/core/project'
+import { detectStackFromRoot, loadProject, readPackageJson } from '@fellowframework/core/project'
 import { mergeHooks, renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
@@ -112,7 +112,7 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
   const packageFile = join(context.root, 'package.json')
   if (existsSync(packageFile)) {
     const text = readFileSync(packageFile, 'utf8')
-    const json = JSON.parse(text) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string>; engines?: { bun?: string } }
+    const json = readPackageJson(context.root)
     let changed = text
     const raised = new Set<string>()
     for (const group of [json.dependencies ?? {}, json.devDependencies ?? {}]) {

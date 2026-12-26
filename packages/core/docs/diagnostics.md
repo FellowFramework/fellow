@@ -1,12 +1,13 @@
 # Diagnostics
 
 Every finding has a stable `id`, `severity`, `rule`, `file`, `line`, `message` and `suggestion`.
-Errors fail `fellow check`; warnings fail it only with `--strict`.
+Errors fail `fellow check`; warnings fail it only with `--strict`, which `bun run check` of a new project has. A warning about code that
+is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 
 | Id | Severity | Meaning |
 |---|---|---|
 | FW-LOAD-001 | error | A module file failed to import |
-| FW-LOAD-002 | error | A file does not default-export the expected contract |
+| FW-LOAD-002 | error | A file does not default-export the expected contract, or the contract of a route has no `id`, `path`, `method`, `handler` or `component`, or a part of its `input` is no schema |
 | FW-MOD-001 | error | Module directory without `module.ts` |
 | FW-MOD-002 | error | Manifest id differs from the directory name |
 | FW-MOD-003 | error | Module is incompatible with the installed Fellow version |
@@ -39,6 +40,10 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-ROUTE-011 | warning | Route runs SQL directly instead of calling a service |
 | FW-ROUTE-012 | error | External signature route (`signature: 'external'`) must declare `access: 'public'` and `tenant: 'none'` |
 | FW-ROUTE-013 | warning | Route, page or schedule without a tenant that reaches, through the functions it calls, a table under forced row-level security without opening one (*Preview*) |
+| FW-ROUTE-014 | warning | In the test of contracts, a route answered with an error that its contract does not declare (*Preview*) |
+| FW-ROUTE-015 | warning | Route that changes data, asks for a permission to read and never looks at who is calling (*Preview*) |
+| FW-ROUTE-016 | warning | `output`, `props`, `body` or `query` that takes anything (`z.any()`, `z.unknown()`), so the contract says nothing (*Preview*) |
+| FW-ROUTE-019 | error | Address the router of the server does not take (`/api/records/:`, `:id` twice), so nothing would start |
 | FW-DEPR-001 | warning | Use of a deprecated API |
 | FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
@@ -58,6 +63,10 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-SQL-001 | error | PostgreSQL refuses a query: missing table or column, wrong type, syntax, `on conflict` without a unique index (*Preview*) |
 | FW-SQL-002 | warning | The row type of a query (`sql<Row>`) promises a column the query does not return, or a type other than the one that arrives (*Preview*) |
 | FW-SQL-003 | warning | Index that row-level security leaves unused to filter: none of its operators is `LEAKPROOF` (*Preview*) |
+| FW-SQL-004 | warning | `update` or `delete` without `where` (*Preview*) |
+| FW-SQL-005 | warning | Text of the request glued into a query (*Preview*) |
+| FW-SQL-006 | warning | A query for each item of a list, in a route or page that only reads (*Preview*) |
+| FW-SQL-007 | warning | Column that receives a sum done with a value read before: of two requests at once, one is lost (*Preview*) |
 | FW-MIG-001 | error | Migration file name is not `NNNN_description.sql` |
 | FW-MIG-002 | error | Table not prefixed with the module id |
 | FW-MIG-003 | error | Table with `tenant_id` without enabled and forced row-level security |
@@ -71,8 +80,14 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-CODE-004 | warning | Barrel file inside a module (only `public.ts` re-exports) |
 | FW-CODE-005 | warning | Exported function that only forwards its arguments to another function |
 | FW-CODE-006 | warning | Service not reached by any test, directly or through a tested route |
+| FW-CODE-007 | warning | Password, key or token written to the log (*Preview*) |
+| FW-CODE-008 | warning | The server opens an address that comes from the request (*Preview*) |
+| FW-LINT-001 | warning | What `bun lint` says, in a project whose `bunfig.toml` has `[lint]`; `rule` is the rule of the linter (*Preview*) |
+| FW-LINT-002 | warning | `bun lint` failed or read no file, so nothing is known (*Preview*) |
+| FW-SECRET-001 | warning | Key, password or `.env` with values in the files of git (*Preview*) |
 | FW-TEST-002 | error | A test failed |
 | FW-TEST-003 | warning | `fellow make:contracts` wrote a test that needs fast-check, which is not installed (`bun add -d fast-check`) |
+| FW-TEST-004 | warning | Module with routes and no test of its contracts, in a project where another module has one (*Preview*) |
 | FW-GEN-001 | error | Generator would overwrite a file with different content |
 | FW-GEN-002 | warning | Generator could not update a file on its own (the manifest, the entity), or left one as it is because somebody edited it; the message says what to do |
 | FW-GEN-003 | error | `src/fellow.gen.ts` is out of date; run `fellow types` |
@@ -125,6 +140,7 @@ Errors fail `fellow check`; warnings fail it only with `--strict`.
 | FW-BUILD-001 | error | `fellow build` failed; for the client bundle the message lists each error as `file:line:column: reason` with the source line |
 | FW-CLI-001 | error | Invalid command usage |
 | FW-CLI-070 | error | Uncaught internal CLI error (exit 70 — a bug in Fellow itself) |
+| FW-CLI-071 | error | The code of the application failed while a command ran it; `file` and `line` say where |
 | FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |
 | FW-STACK-001 | error | Multi-tenant isolation requires PostgreSQL 19 (forced row-level security) |
 | FW-STACK-002 | error | Selected database-backed features (sessions, database notifications, jobs, workflows, schedules) require PostgreSQL 19 |
@@ -173,3 +189,45 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
 - **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without
   running its `boot`. If it does not load here, the three are listed as not verified.
+
+## Mistakes that compile
+
+**Preview** until the release candidate (`fellow docs adr/0056-mistakes-that-compile`). These rules read the code through the compiler, as
+the system rules do, and need no database. Each one follows a value or a call from where it starts, through the functions of the
+application, so it says little.
+
+- **FW-SQL-004**: a change of every row on purpose says it with `where true`.
+- **FW-SQL-005** says it when text of the request reaches the text of `query()`. A parameter (`$1`), an enum, a number and a choice made
+  by the code are not text of the request.
+- **FW-SQL-006** looks at GET routes and pages. Ask once for all: `where id = any(${ids})`, or a join. A list written in the code, a loop that
+  stops when it finds, and one that opens a tenant for each item are left alone.
+- **FW-SQL-007**: write the sum in the query (`set quantity = quantity - ${n}`), or read the row with `for update` in the same transaction.
+- **FW-CODE-007**: the logger hides fields with the name of a secret (`fellow docs tenancy`). `console` hides nothing.
+- **FW-CODE-008**: use `safeFetch`, which refuses addresses that are not public and looks at each redirect.
+- **FW-ROUTE-015** is silent when the code of the route looks at who is calling, also when it only signs what is written with it.
+- **FW-ROUTE-014** needs a test with `app.checkContracts()` and `fellow check --tests`.
+- **FW-SECRET-001** reads what git has or would add. It knows the keys of the common providers, private keys, addresses with a password, and
+  random values given to a name of a secret. It never prints the value. Values made up for an example are left alone, and so is a `.env.dist`
+  that only names the variables. In tests and in `public/` it says only what has the format of a known key. In an `.env` that git has, a value that
+  a generator wrote counts under any name but those of what is public (`…_PUBLIC_KEY`, `…_ID`), and so does the password of a database in the same machine.
+- **FW-LINT-001** comes from `bun lint`, which runs only when the project asks with `[lint]` in `bunfig.toml`. `fellow make:ci` writes the
+  section of a new project: the rules about what goes wrong when the code runs, such as a forgotten `await`, and none about style.
+
+## A warning about code that is right
+
+Answer it where the code is, on the line or in the comment right above it, with the reason:
+
+```ts
+// fellow:allow FW-SQL-006 a request has at most five attachments
+for (const { id } of attachments) files.push(await fileOf(id))
+```
+
+The comment may be above the line, the statement or the loop. Its reason may go on in the next lines, and one comment may answer two rules
+(`fellow:allow FW-CODE-007, FW-CODE-008 …`). Leave no empty line between the comment and the code.
+
+The warning leaves the findings, also with `--strict`. The answer is listed by `fellow check` (`data.allowed` with `--json`) and in the Evidence
+Report of the task that wrote it, for whoever reviews. Without a reason it answers nothing. For a warning about a whole file the comment
+may be anywhere in it. In SQL it begins with `--`, and may be added to a migration that already ran: `fellow migrate` does not count it as a change.
+
+It answers warnings about code: FW-CODE, FW-ENTITY, FW-MIG, FW-MOD, FW-ROUTE, FW-SECRET, FW-SQL and FW-TEST. An error is not answered, and neither is what
+waits for the environment. A migration that destroys data (FW-MIG-004) is answered by who approves it, with `fellow approve migration.destructive <file>`. The linter has comments of its own: `// eslint-disable-next-line <rule> -- <reason>`.

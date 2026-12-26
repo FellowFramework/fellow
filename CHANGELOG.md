@@ -3,6 +3,41 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.8 (2026-12-25)
+
+Mistakes that compile are said before they are merged ([ADR 0056](packages/core/docs/adr/0056-mistakes-that-compile.md)). Of thirty planted in a new project, its own check refused 8 and refuses 26. The rules are *Preview*, and all of them are warnings.
+
+### Added
+
+- **Rules that follow a value through the code:** an `update` without `where` (FW-SQL-004), text of the request glued into a query (FW-SQL-005), a query for each item of a list (FW-SQL-006), a sum done with a value read before (FW-SQL-007), a secret in the log (FW-CODE-007), an address of the request that the server opens (FW-CODE-008), a route that changes data with a permission to read (FW-ROUTE-015), a contract that takes anything (FW-ROUTE-016), an error no contract declares (FW-ROUTE-014) and a module without the test of contracts the others have (FW-TEST-004).
+- **`fellow check` runs `bun lint`** when `bunfig.toml` has `[lint]`: a forgotten `await` is a finding (FW-LINT-001), and so is a linter that read nothing (FW-LINT-002).
+- **Keys, passwords and `.env` in git** are findings (FW-SECRET-001). The value is never printed.
+- **`fellow make:ci`** writes the workflow of GitHub Actions and the rules of the linter that new projects have.
+- **`// fellow:allow <id> <reason>`** answers a warning about code that is right. What was answered is listed in the check and in the Evidence Report. In a migration that already ran, the comment changes nothing: `fellow migrate` now compares what a migration does, and not what is written around it.
+
+### Changed
+
+- **New projects are strict from the first commit.** `bun run check` is `fellow check --strict --tests`, `.github/workflows/ci.yml` runs it on a PostgreSQL 19 with a role that row-level security applies to, and each module gets the test of its contracts with its first route.
+- **`fellow build` refuses a contract that is not finished:** a route without `id` or `handler`, or a page without `props`. It built them before, and they answered 500 to every call. It also refuses a list where `access` takes one permission: whoever had it was refused by the server. What was served before is still served.
+- **The names of a secret in Portuguese and Spanish are hidden** (`senha`, `segredo`, `contraseña`, `chave_api`) wherever `password` was: logs, audit rows, error details and what an AI agent receives. A value that is only true or false is shown, unless `redactKeys` has its name, and so are words that only have the letters of one, such as `secretary`.
+- **The Evidence Report has everything `fellow check` reads,** the warnings left in the files of the task among its risks.
+
+### Fixed
+
+- **A project half written no longer breaks the commands.** Nine of them, `fellow context`, `check`, `openapi` and `build` included, failed with an internal error when a route had no `access` yet, or no `path`.
+- **An address that the router does not take** (`/api/records/:`, `:id` twice, more than one `*`) is an error of `fellow check` that says where and why (FW-ROUTE-019). `fellow check` passed, `fellow build` failed without naming the file, and `fellow dev` ended with an internal error.
+- **`fellow dev` follows a contract that changes.** Another `path`, `method` or `id` in a file that was there asked for the server to be stopped and started by hand. Now it answers at the new address on the next save, and the client types are written again.
+- **A route that somebody is still writing no longer takes the development server down.** The others go on answering, the terminal says what the route lacks, and it works on the save that finishes it. `fellow dev` also starts with such a route.
+- **`fellow dev` no longer runs your files in its own process.** To know what a contract says its file has to run, and one that had failed once, or that another file had imported, stayed as it was read first until `fellow dev` was started again. Each reading now has a process of its own, which ends with it: what a file imports is as it was saved, and a timer at the top of a route no longer runs once more for each save. A file that waits for what does not come is named after 10 seconds, and the next save goes on. A folder of a module that moves out of `modules/` takes its routes with it. Starting, reloading and following a new address take as long as before (measured on an application with 158 page modules).
+- **An error of the application is told with its file and line** (FW-CLI-071), and not as a bug of Fellow. So is one of another package of the same repository.
+- **The tests `fellow make:route` and `fellow make:page` write pass in a project with `moduleActivation`.** They did not turn the module on.
+- **What the generators write runs, whatever the name.** A field called `order` or `end`, which SQL reserves, is refused with the reason, and not when the migration runs. An entity may be called `case`, `class` or `package`: its factory did not compile.
+- **The generated test of repeated sign-in no longer fails when the minute turns** in the middle of it.
+- **A database that does not answer while the tests run is told as such** (exit 3) with Bun 1.5, whose message changed, and not as wrong code.
+- **`package.json` is read as Bun reads it,** with comments and a comma at the end.
+- **`fellow approve`, `deploy` and `test --affected` work, or say why not, without git installed.**
+- **A folder that does not exist is a wrong command** (exit 2), and not an internal error.
+
 ## 1.0.0-beta.7 (2026-12-25)
 
 `fellow context` finds the files a request is about ([ADR 0055](packages/core/docs/adr/0055-context-from-the-content.md)).

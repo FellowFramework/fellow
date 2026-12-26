@@ -23,6 +23,9 @@ export interface PlanStep {
 export function executePlan(context: CommandContext, files: PlannedFile[], notes: Diagnostic[] = []): CommandResult {
   const dryRun = !!context.flags['dry-run']
   const force = !!context.flags.force
+  // The second one would replace the first without a word.
+  const twice = files.find(({ path }, index) => files.findIndex((file) => file.path === path) !== index)
+  if (twice) throw new Error(`The plan writes ${twice.path} twice.`)
   const steps: PlanStep[] = files.map((file) => {
     const target = join(context.root, file.path)
     if (!existsSync(target)) return { path: file.path, action: 'create' }

@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path'
 import { closeDb, getPool, type Diagnostic } from '@fellowframework/core'
 import { checkSystem, loadProject, migrate, systemMap, waitingWork, type Project, type SystemCode, type SystemReport } from '@fellowframework/core/project'
 import { systemCode } from '../src/agent/system'
+import { RISK_RULES } from '../src/agent/risks'
 
 const bin = join(import.meta.dir, '../src/bin.ts')
 const DATABASE_URL = process.env.DATABASE_URL
@@ -428,7 +429,7 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     // The fixture has no type errors, and `fwsys_drafts` is protected in the catalog.
     expect([...ids(check.diagnostics)].filter((id) => id.startsWith('TS') || id === 'FW-MIG-003')).toEqual([])
     const untyped = await run('check', '--no-types')
-    expect(untyped.data.system.notVerified).toEqual([{ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002'], reason: 'the compiler was skipped (--no-types)' }])
+    expect(untyped.data.system.notVerified).toEqual([{ rules: ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002', ...RISK_RULES], reason: 'the compiler was skipped (--no-types)' }])
     const migrated = await run('migrate')
     expect(migrated.exitCode).toBe(0)
     expect(ids(migrated.diagnostics)).toEqual(new Set(['FW-JOB-002', 'FW-JOB-003']))

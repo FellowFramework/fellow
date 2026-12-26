@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { listAudit, runAsTenant } from '@fellowframework/core'
 import { createTestApp, type TestApp } from '@fellowframework/core/testing'
 import { addMembership, createUser } from '../services/accounts'
@@ -52,11 +52,16 @@ describe('accounts.session.create', () => {
   })
 
   test('throttles repeated sign-in attempts from the same address', async () => {
-    const statuses: number[] = []
-    for (let attempt = 0; attempt < 6; attempt++) {
-      statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
+    setSystemTime(new Date('2030-01-01T00:00:01Z')) // one fixed-window minute for the whole test
+    try {
+      const statuses: number[] = []
+      for (let attempt = 0; attempt < 6; attempt++) {
+        statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
+      }
+      expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+    } finally {
+      setSystemTime()
     }
-    expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
   })
 })
 

@@ -1,6 +1,7 @@
 import { closeSync, openSync, readSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { buildIntelligence, loadProject } from '@fellowframework/core/project'
+import { git } from '../git'
 
 const SKIP = new Set(['node_modules', '.output', '.nitro', '.fellow', '.git', 'dist', 'storage', '.vite'])
 
@@ -46,15 +47,10 @@ export function hashFiles(root: string): FileHashes {
 
 /** Files git tracks or would track (untracked but not ignored), relative to `root`; null outside a repository or without git. */
 function notIgnored(root: string): Set<string> | null {
-  try {
-    // A project inside a repository that ignores the project's own folder: nothing would be left to compare.
-    if (Bun.spawnSync(['git', 'check-ignore', '-q', '.'], { cwd: root, stdout: 'ignore', stderr: 'ignore' }).exitCode === 0) return null
-    const result = Bun.spawnSync(['git', 'ls-files', '-z', '--cached', '--others', '--exclude-standard'], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
-    if (result.exitCode !== 0) return null
-    return new Set(result.stdout.toString().split('\0').filter(Boolean))
-  } catch {
-    return null
-  }
+  // A project inside a repository that ignores the project's own folder: nothing would be left to compare.
+  if (git(root, ['check-ignore', '-q', '.'])?.exitCode === 0) return null
+  const files = git(root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard'])
+  return files?.exitCode === 0 ? new Set(files.stdout.split('\0').filter(Boolean)) : null
 }
 
 /**
@@ -64,14 +60,10 @@ function notIgnored(root: string): Set<string> | null {
 export function withoutIgnored(root: string, files: FileHashes): FileHashes {
   const paths = Object.keys(files).filter((path) => path !== 'public/_fellow' && !path.startsWith('public/_fellow/'))
   let ignored = new Set<string>()
-  try {
-    if (paths.length > 0 && Bun.spawnSync(['git', 'check-ignore', '-q', '.'], { cwd: root, stdout: 'ignore', stderr: 'ignore' }).exitCode !== 0) {
-      const result = Bun.spawnSync(['git', 'check-ignore', '--stdin', '-z'], { cwd: root, stdin: new TextEncoder().encode(paths.join('\0')), stdout: 'pipe', stderr: 'ignore' })
-      // 0: some paths are ignored, 1: none; anything else (no repository, no git) keeps every path.
-      if (result.exitCode === 0) ignored = new Set(result.stdout.toString().split('\0').filter(Boolean))
-    }
-  } catch {
-    // git is not installed: keep every path
+  if (paths.length > 0 && git(root, ['check-ignore', '-q', '.'])?.exitCode !== 0) {
+    // 0: some paths are ignored, 1: none; anything else (no repository, no git) keeps every path.
+    const answer = git(root, ['check-ignore', '--stdin', '-z'], paths.join('\0'))
+    if (answer?.exitCode === 0) ignored = new Set(answer.stdout.split('\0').filter(Boolean))
   }
   return Object.fromEntries(paths.filter((path) => !ignored.has(path)).map((path) => [path, files[path]!]))
 }

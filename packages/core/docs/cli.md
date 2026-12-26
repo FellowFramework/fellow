@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 116 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 117 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -162,7 +162,7 @@ fellow types
 
 ### `fellow check`
 
-Run the Architecture Validator, the type checker and the comparison of the code with the database (and tests with --tests).
+Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).
 
 ```bash
 fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
@@ -171,7 +171,7 @@ fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
 - `--tests` — Also run the test suite.
 - `--affected` — With --tests, run only tests affected by git changes.
 - `--parallel` — With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.
-- `--strict` — Treat warnings as failures.
+- `--strict` — Treat warnings as failures. New projects do, in `bun run check` and in their CI.
 - `--no-types` — Skip the type checker, and the rules that read the code through the compiler.
 
 ### `fellow doctor`
@@ -1230,6 +1230,17 @@ Create a contract test for a module: runs every route with drawn values and comp
 
 ```bash
 fellow make:contracts <module>
+```
+
+- `--dry-run` — Show the plan without writing files.
+- `--force` — Overwrite files that differ from the generated content.
+
+### `fellow make:ci`
+
+Create what a new project has to check each change: the workflow of GitHub Actions and the rules of `bun lint` that `fellow check` runs.
+
+```bash
+fellow make:ci
 ```
 
 - `--dry-run` — Show the plan without writing files.

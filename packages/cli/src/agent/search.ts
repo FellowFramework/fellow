@@ -266,7 +266,7 @@ export function buildItems(root: string, intel: Intelligence): SearchItem[] {
       code: existsSync(abs(file)) ? readFileSync(abs(file), 'utf8') : '',
     }))
     const testsMentioning = (needle: string) =>
-      needle.length >= 3 ? testContents.filter((t) => t.code.includes(needle)).map((t) => t.file) : []
+      needle?.length >= 3 ? testContents.filter((t) => t.code.includes(needle)).map((t) => t.file) : []
     const moduleManifestFile = `${module.dir}/module.ts`
 
     items.push({ kind: 'module', name: module.id, file: moduleManifestFile, source: abs(moduleManifestFile), summary: `${module.name ?? module.id}@${module.version} permissions: ${Object.keys(module.permissions).join(', ') || 'none'}`, text: `${module.id} ${module.name} ${module.description} ${Object.entries(module.permissions).flat().join(' ')} ${Object.keys(module.roles).join(' ')}` })

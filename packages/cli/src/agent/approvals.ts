@@ -2,6 +2,7 @@ import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync
 import { dirname, join, normalize } from 'node:path'
 import { analyzeMigration } from '@fellowframework/core/project'
 import { withoutPassword } from '../database-address'
+import { git } from '../git'
 import type { ContractChange, Contracts, FileChanges, FileHashes } from './snapshot'
 import { contractsOf, diffContracts, diffFiles, hashContent, hashFile, hashFiles, withoutIgnored } from './snapshot'
 
@@ -425,10 +426,8 @@ function authChanges(root: string, task: string, files: FileChanges, contracts: 
   return [{ action: 'auth.change', target: task, digest: hashContent(subject), why }]
 }
 
-export async function approverName(root: string): Promise<string> {
-  const child = Bun.spawn(['git', 'config', 'user.name'], { cwd: root, stdout: 'pipe', stderr: 'ignore' })
-  const name = (await new Response(child.stdout).text()).trim()
-  return name || process.env.USER || 'unknown'
+export function approverName(root: string): string {
+  return git(root, ['config', 'user.name'])?.stdout.trim() || process.env.USER || 'unknown'
 }
 
 interface LiveProjectSnapshot {

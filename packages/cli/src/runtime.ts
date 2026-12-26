@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { basename, join, relative, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
+import { lineOf, readPackageJson } from '@fellowframework/core/project'
 
 /** Stable exit codes. Automation may rely on them. */
 export const EXIT = {
@@ -177,10 +178,43 @@ export function renderDiagnostics(diagnostics: Diagnostic[]): string {
   return `${lines.join('\n')}\n\n${errors} error(s), ${warnings} warning(s)`
 }
 
+export const isAstroSite = (root: string) => ['astro.config.ts', 'astro.config.mjs', 'astro.config.js'].some((file) => existsSync(join(root, file)))
+
+/** The same path for a folder and for a link to it: what the runtime and the linter say has the real one. */
+export function insideOf(root: string, file: string): string | null {
+  const base = [root, existsSync(root) ? realpathSync(root) : root].find((folder) => file.startsWith(`${folder}/`))
+  return base ? file.slice(base.length + 1) : null
+}
+
+/** The code of Fellow: installed in an application, or in its own repository. */
+const PACKAGES = `${resolve(import.meta.dir, '../..')}/`
+const ofFellow = (file: string) => file.includes('/node_modules/@fellowframework/') || (file.startsWith(PACKAGES) && /^\w+\/src\//.test(file.slice(PACKAGES.length)))
+
+/**
+ * Where the application's own code failed, or `null` when it was Fellow or the environment. A library that the
+ * application called counts as the application, and so does another package of its repository. Empty when nothing says
+ * where: Fellow throws errors that know it.
+ */
+export function failedInApplication(cause: unknown, root: string): { file?: string; line?: number } | null {
+  const error = ((cause as { errors?: unknown[] } | null)?.errors?.[0] ?? cause) as { stack?: string; referrer?: string; specifier?: string; issues?: unknown; position?: { file?: string; line?: number } | null } | undefined
+  const place = (file: string, line?: number) => {
+    if (ofFellow(file)) return null
+    return file.includes('/node_modules/') ? {} : { file: insideOf(root, file) ?? relative(existsSync(root) ? realpathSync(root) : root, file), line }
+  }
+  if (error?.position?.file) return place(error.position.file, error.position.line)
+  // An import that leads nowhere says who asked for it.
+  if (error?.referrer) return place(error.referrer, existsSync(error.referrer) ? lineOf(readFileSync(error.referrer, 'utf8'), error.specifier ?? '') : undefined)
+  for (const frame of (error?.stack ?? '').split('\n')) {
+    const [, file, line] = /^\s*at (?:async )?(?:.*? \()?(?:file:\/\/)?(\/.*?):(\d+)(?::\d+)?\)?$/.exec(frame) ?? []
+    if (file && !/\/node_modules\/(?!@fellowframework\/)/.test(file)) return place(file, Number(line))
+  }
+  return typeof cause !== 'object' || Array.isArray(error?.issues) ? {} : null
+}
+
 /** The name in package.json: what tells one system from another in a mailbox and on paper. */
 export function applicationName(root: string): string {
   try {
-    return JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).name || basename(root)
+    return readPackageJson(root).name || basename(root)
   } catch {
     return basename(root)
   }

@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { isPage, loadProject } from '@fellowframework/core/project'
@@ -426,6 +426,88 @@ function factoriesOf(root: string, module: string): string[] {
   return existsSync(dir) ? readdirSync(dir).filter((file) => file.endsWith('.ts')).map((file) => file.replace(/\.ts$/, '')).sort() : []
 }
 
+/** The test that calls every route of a module with drawn values. `params` are the ids its routes ask for, and the factory makes the row of `:id`. */
+function contractsSource(module: string, params: string[], migrate: boolean, factory?: string): string {
+  const row = params.includes('id') ? factory : undefined
+  const others = params.filter((name) => !row || name !== 'id')
+  const seed = [
+    ...(row ? [`      const ${camel(row)} = await ${camel(row)}Factory.create()`] : []),
+    `      return { ${[...(row ? [`id: ${camel(row)}.id`] : []), ...others.map((name) => `${name}: crypto.randomUUID()`)].join(', ')} }`,
+  ]
+  return `import { afterAll, beforeAll, expect, test } from 'bun:test'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+${row ? `import ${camel(row)}Factory from '../factories/${row}'\n` : ''}
+let app: TestApp
+beforeAll(async () => {
+  app = await createTestApp(${migrate ? '{ migrate: true }' : ''})
+})
+afterAll(() => app.close())
+
+// Every route runs with values nobody chose. A failure prints the input and how to repeat it.
+// Routes that call an AI provider or an outside service go to \`skip\`, and the report lists them as not verified.
+test('the routes of ${module} keep their contracts', async () => {
+  const report = await app.checkContracts({
+    module: '${module}',${
+      params.length > 0
+        ? `
+    // Rows that exist, by the name of the path parameter, query or body field that points to them. It runs for each
+    // route and receives its id: \`async (tenantId, route) =>\` can leave the row in the state that route needs.
+    seed: async () => {
+${seed.join('\n')}
+    },`
+        : ''
+    }
+  })
+  expect(report.checked.length).toBeGreaterThan(0)
+}, 120_000)
+`
+}
+
+/** The names of the path parameters in the source of routes. */
+const paramsIn = (sources: string[]) => [...new Set(sources.flatMap((source) => [.../\bpath: '([^']*)'/.exec(source)?.[1]?.matchAll(/:([A-Za-z_]\w*)/g) ?? []].map((match) => match[1]!)))].sort()
+
+const asksForContracts = (source: string) => source.includes('.checkContracts(')
+/** The file of the contracts test of a module. The dot keeps it apart from the tests of a resource: `contract` has `contracts.test.ts`. */
+const contractsPath = (module: string) => `modules/${module}/tests/routes.contracts.test.ts`
+
+/**
+ * The contracts test of each module that receives its first routes, in a project that has `fast-check` to draw the cases
+ * (every new one has). The test calls every route of the module, so in one that already had routes only its author knows
+ * which of them charge or send something: there, `notes` says the command.
+ */
+export function withContracts(root: string, planned: PlannedFile[], notes: Diagnostic[] = []): PlannedFile[] {
+  const write = new Map(planned.map((file) => [file.path, file.content]))
+  const read = (path: string) => write.get(path) ?? (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '')
+  if (!/"fast-check":/.test(read('package.json'))) return planned
+  const filesIn = (dir: string) => [...new Set([...(existsSync(join(root, dir)) ? readdirSync(join(root, dir)).map((file) => `${dir}/${file}`) : []), ...[...write.keys()].filter((path) => dirname(path) === dir)])].filter((path) => path.endsWith('.ts')).sort()
+  const modules = [...new Set([...write.keys()].flatMap((path) => /^modules\/([^/]+)\/routes\/(?!.*\.page\.ts$)/.exec(path)?.[1] ?? []))]
+  const migrate = [...write.keys()].some((path) => /^modules\/[^/]+\/migrations\//.test(path)) || (existsSync(join(root, 'modules')) && readdirSync(join(root, 'modules')).some((module) => existsSync(join(root, 'modules', module, 'migrations'))))
+  return [
+    ...planned,
+    ...modules.flatMap((module): PlannedFile[] => {
+      if (filesIn(`modules/${module}/tests`).some((path) => asksForContracts(read(path)))) return []
+      const before = filesIn(`modules/${module}/routes`).filter((path) => !path.endsWith('.page.ts') && existsSync(join(root, path)))
+      if (before.length > 0) {
+        notes.push({
+          id: 'FW-GEN-002',
+          severity: 'warning',
+          rule: 'contracts-of-the-first-routes',
+          module,
+          file: contractsPath(module),
+          message: `Module "${module}" already had routes and has no test of its contracts, and this command did not write one: it would call all of them.`,
+          suggestion: `Run \`fellow make:contracts ${module}\`, and leave out in \`skip\` the routes that charge, send or call another system.`,
+        })
+        return []
+      }
+      const factory = filesIn(`modules/${module}/factories`)[0]
+      return [{
+        path: contractsPath(module),
+        content: contractsSource(module, paramsIn(filesIn(`modules/${module}/routes`).map(read)), migrate, factory && basename(factory, '.ts')),
+      }]
+    }),
+  ]
+}
+
 export const generatorCommands: Command[] = [
   {
     name: 'make:module',
@@ -483,7 +565,7 @@ export const generatorCommands: Command[] = [
       const activateInTests = needsModuleActivationInTest(context.root, names.module)
       return executePlan(
         context,
-        [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages],
+        withContracts(context.root, [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages], notes),
         notes,
       )
     },
@@ -533,6 +615,7 @@ export const generatorCommands: Command[] = [
       const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: ${ids.has(name) ? 'crypto.randomUUID()' : "'sample'"}`).join(', ')} }` : ''].filter(Boolean)
       const imports = [...new Set(ids.values())].sort().map((entity) => `import { ${camel(entity)}Id } from '../entities/${entity}'\n`).join('')
       const call = [`identity: testIdentity({ permissions: ['${permission}'] })`, ...sample]
+      const activateInTests = needsModuleActivationInTest(context.root, module)
       const route = isPublic
         ? `import { defineRoute, rateLimit, z } from '@fellowframework/core'
 ${imports}
@@ -609,12 +692,12 @@ import { createTestApp, testIdentity, type TestApp } from '@fellowframework/core
 
 let app: TestApp
 beforeAll(async () => {
-  app = await createTestApp()
+  app = await createTestApp(${activateInTests ? '{ migrate: true }' : ''})
 })
 afterAll(() => app.close())
 
 test('${id} succeeds for an authorized identity', async () => {
-  const response = await app.call('${id}', { ${call.join(', ')} })
+${activateInTests ? `  const identity = testIdentity({ permissions: ['${permission}'] })\n  await app.activate(identity.tenantId!, '${module}')\n` : ''}  const response = await app.call('${id}', { ${(activateInTests ? ['identity', ...sample] : call).join(', ')} })
   expect(response.status).toBe(200)
   expect(response.body).toEqual({ ok: true })
 })
@@ -628,7 +711,7 @@ test('${id} rejects anonymous and unauthorized callers', async () => {
         { path: `modules/${module}/routes/${resource}.${action}.ts`, content: route },
         { path: `modules/${module}/tests/${resource}.${action}.test.ts`, content: test },
       ]
-      return executePlan(context, [...(manifest ? [manifest] : []), ...files], notes)
+      return executePlan(context, withContracts(context.root, [...(manifest ? [manifest] : []), ...files], notes), notes)
     },
   },
   {
@@ -816,12 +899,7 @@ test('no tenant-scoped route of ${module} reaches another tenant', async () => {
       const routes = (project.modules.find((entry) => entry.id === module)?.routes ?? []).map((entry) => entry.contract).filter((contract) => !isPage(contract))
       if (routes.length === 0) throw new UsageError(`Module "${module}" has no routes to check. Create one with \`fellow make:route\` or \`fellow make:resource\`.`)
       const names = [...new Set(routes.flatMap((contract) => [...contract.path.matchAll(/:([^/]+)/g)].map((match) => match[1]!)))].sort()
-      const factory = names.includes('id') ? factoriesOf(context.root, module)[0] : undefined
-      const others = names.filter((name) => !factory || name !== 'id')
-      const seed = [
-        ...(factory ? [`      const ${camel(factory)} = await ${camel(factory)}Factory.create()`] : []),
-        `      return { ${[...(factory ? [`id: ${camel(factory)}.id`] : []), ...others.map((name) => `${name}: crypto.randomUUID()`)].join(', ')} }`,
-      ]
+      const migrate = project.modules.some((entry) => entry.migrations.length > 0)
       const installed = (() => {
         try {
           return !!Bun.resolveSync('fast-check', context.root)
@@ -832,38 +910,14 @@ test('no tenant-scoped route of ${module} reaches another tenant', async () => {
       const notes: Diagnostic[] = installed
         ? []
         : [{ id: 'FW-TEST-003', severity: 'warning', rule: 'fast-check-installed', message: 'app.checkContracts() draws its cases with fast-check, which is not installed.', suggestion: 'Run `bun add -d fast-check`.' }]
+      const tests = `modules/${module}/tests`
+      const existing = existsSync(join(context.root, tests)) ? readdirSync(join(context.root, tests)).sort().map((file) => `${tests}/${file}`).find((path) => path.endsWith('.ts') && asksForContracts(readFileSync(join(context.root, path), 'utf8'))) : undefined
       return executePlan(
         context,
         [
           {
-            path: `modules/${module}/tests/contracts.test.ts`,
-            content: `import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { createTestApp, type TestApp } from '@fellowframework/core/testing'
-${factory ? `import ${camel(factory)}Factory from '../factories/${factory}'\n` : ''}
-let app: TestApp
-beforeAll(async () => {
-  app = await createTestApp({ migrate: true })
-})
-afterAll(() => app.close())
-
-// Every route runs with values nobody chose. A failure prints the input and how to repeat it.
-// Routes that call an AI provider or an outside service go to \`skip\`, and the report lists them as not verified.
-test('the routes of ${module} keep their contracts', async () => {
-  const report = await app.checkContracts({
-    module: '${module}',${
-      names.length > 0
-        ? `
-    // Rows that exist, by the name of the path parameter, query or body field that points to them. It runs for each
-    // route and receives its id: \`async (tenantId, route) =>\` can leave the row in the state that route needs.
-    seed: async () => {
-${seed.join('\n')}
-    },`
-        : ''
-    }
-  })
-  expect(report.checked.length).toBeGreaterThan(0)
-}, 120_000)
-`,
+            path: existing ?? contractsPath(module),
+            content: contractsSource(module, names, migrate, factoriesOf(context.root, module)[0]),
           },
         ],
         notes,

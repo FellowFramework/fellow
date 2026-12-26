@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
@@ -321,6 +321,51 @@ test('make:resource takes list and JSON fields: columns, schemas, form controls 
   expect(inferred.result.data.steps[0].action).toBe('unchanged')
   const { result } = await fellow('check', '--no-types')
   expect(result.diagnostics).toEqual([])
+})
+
+test('the tests of a resource called contract and the contracts test of its module are two files', async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'fellow-contract-'))
+  const run = async (...args: string[]) => {
+    const child = Bun.spawn([process.execPath, bin, ...args, '--json', '--cwd', scratch], { stdout: 'pipe', stderr: 'pipe', env: { ...process.env, FELLOW_NO_LOG: '1' } })
+    return { result: JSON.parse(await new Response(child.stdout).text()), exitCode: await child.exited }
+  }
+  writeFileSync(join(scratch, 'package.json'), '{ "name": "office", "type": "module", "devDependencies": { "fast-check": "^5.0.1" } }')
+  mkdirSync(join(scratch, 'node_modules/@fellowframework'), { recursive: true })
+  symlinkSync(join(import.meta.dir, '../../core'), join(scratch, 'node_modules/@fellowframework/core'), 'dir')
+  await run('make:module', 'legal')
+  // The route is there first, with the contracts test of the module.
+  expect((await run('make:route', 'legal.office.show')).exitCode).toBe(0)
+  const created = await run('make:resource', 'legal.contract', '--fields', 'title:string')
+  expect(created).toMatchObject({ exitCode: 0, result: { data: { applied: true } } })
+  const read = (file: string) => readFileSync(join(scratch, 'modules/legal/tests', file), 'utf8')
+  expect(read('contracts.test.ts')).toContain("test('legal.contracts.get never crosses tenants'")
+  expect(read('routes.contracts.test.ts')).toContain('.checkContracts(')
+  expect((await run('make:route', 'legal.contract.sign', '--method', 'POST')).exitCode).toBe(0)
+  // `make:contracts` finds the test there is, whatever its name.
+  renameSync(join(scratch, 'modules/legal/tests/routes.contracts.test.ts'), join(scratch, 'modules/legal/tests/promises.test.ts'))
+  expect((await run('make:contracts', 'legal', '--dry-run')).result.data.steps).toEqual([expect.objectContaining({ path: 'modules/legal/tests/promises.test.ts' })])
+
+  // A module that already had routes and no such test: one of them may charge a card, so nobody but its author writes it.
+  rmSync(join(scratch, 'modules/legal/tests/promises.test.ts'))
+  const later = await run('make:route', 'legal.office.close')
+  expect(later.result.data.steps.map(({ path }: { path: string }) => path)).toEqual(['modules/legal/module.ts', 'modules/legal/routes/office.close.ts', 'modules/legal/tests/office.close.test.ts'])
+  expect(later.result.diagnostics).toEqual([expect.objectContaining({ id: 'FW-GEN-002', module: 'legal', suggestion: expect.stringContaining('fellow make:contracts legal') })])
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+test('a name that SQL reserves is refused as a field, and one that JavaScript reserves is fine for an entity', async () => {
+  for (const name of ['order', 'end', 'user']) {
+    const refused = await fellow('make:resource', 'tasks.word', '--fields', `title:string,${name}:string`)
+    expect(refused.exitCode).toBe(2)
+    expect(JSON.stringify(refused.result)).toContain('reserved word of SQL')
+  }
+  const transpiler = new Bun.Transpiler({ loader: 'ts' })
+  for (const name of ['case', 'class', 'package']) {
+    const { exitCode, result } = await fellow('make:resource', `tasks.${name}`, '--fields', 'title:string,position:int,value:number')
+    expect(exitCode).toBe(0)
+    for (const { path } of result.data.steps as { path: string }[]) if (path.endsWith('.ts')) expect(() => transpiler.transformSync(readFileSync(join(root, path), 'utf8'))).not.toThrow()
+  }
+  expect((await fellow('check', '--no-types')).result.diagnostics).toEqual([])
 })
 
 test('make:entity --table names the table (module prefix added); make:resource reuses it', async () => {

@@ -6,6 +6,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { loadProject, validateProject } from '@fellowframework/core/project'
 import { declaredDeploy } from '../deploy-commands'
+import { git } from '../git'
 import type { Command } from '../runtime'
 import { accessState, waiting } from './access'
 import { checkDocs } from './docs-check'
@@ -307,10 +308,9 @@ export function formatPreToolHookOutput(result: PreToolHookOutput, claude: boole
 
 function dirtyCodeOrDocFiles(root: string): string[] | null {
   if (!existsSync(join(root, '.git'))) return null
-  const result = Bun.spawnSync(['git', 'status', '--porcelain'], { cwd: root, stdout: 'pipe', stderr: 'pipe' })
-  if (result.exitCode !== 0) return null
-  return result.stdout
-    .toString()
+  const status = git(root, ['status', '--porcelain'])
+  if (status?.exitCode !== 0) return null
+  return status.stdout
     .split('\n')
     .map((line) => line.slice(3).trim())
     .filter((file) => file && !file.startsWith('.fellow/') && /\.(?:ts|tsx|vue|astro|sql|md|json)$/.test(file))

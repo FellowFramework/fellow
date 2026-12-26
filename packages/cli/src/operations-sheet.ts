@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { FELLOW_VERSION, dbHealth, listSchedules, retentionOptionsFromEnv } from '@fellowframework/core'
-import { bootProject, channelConfigured, declaredOperations, isProduction, operationsState, tenantIsolationReport, type Operations, type OperationsState } from '@fellowframework/core/project'
+import { bootProject, channelConfigured, declaredOperations, isProduction, operationsState, readPackageJson, tenantIsolationReport, type Operations, type OperationsState } from '@fellowframework/core/project'
 import { applicationName } from './runtime'
 
 export interface OperationsSheet {
@@ -29,7 +28,7 @@ export async function operationsSheet(root: string): Promise<OperationsSheet> {
   const project = await bootProject(root)
   const { operations } = await declaredOperations(root)
   const declared = operations ?? {}
-  const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as { version?: string; description?: string }
+  const pkg = readPackageJson(root)
   const schedules = listSchedules()
   const { auditDays, operationsDays } = retentionOptionsFromEnv()
   // Without the daily run nothing of this is deleted by itself.

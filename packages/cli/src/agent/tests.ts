@@ -4,6 +4,7 @@ import { closeDb, dbHealth, getEnv, getPool, resetEnv, type Diagnostic } from '@
 import { loadProject, type Project } from '@fellowframework/core/project'
 import type { ContractsReport } from '@fellowframework/core/testing'
 import { moduleOfFile } from './snapshot'
+import { git } from '../git'
 
 export interface TestCase {
   name: string
@@ -35,7 +36,7 @@ export interface TestSummary {
 
 /** PostgreSQL out of connections: whatever fails after this in the run may be a consequence. */
 const EXHAUSTED = /too many clients already|remaining connection slots are reserved/i
-const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_POSTGRES_CONNECTION|Connection terminated|too many clients|remaining connection slots|the database system is (starting|shutting)/i
+const INFRASTRUCTURE = /ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|ERR_POSTGRES_CONNECTION|Failed to connect to \S+:\d+|Connection terminated|too many clients|remaining connection slots|the database system is (starting|shutting)/i
 
 const decode = (value: string) => value.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code))).replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
 const attribute = (tag: string, name: string) => {
@@ -277,9 +278,9 @@ export function affectedTests(project: Project, changed: string[]): { all: boole
 }
 
 /** Files changed according to git (working tree and index against `ref`, plus untracked files). */
-export async function gitChangedFiles(root: string, ref = 'HEAD'): Promise<string[] | null> {
-  const diff = await spawnCapture(root, ['git', 'diff', '--name-only', '--relative', ref, '--', '.'])
-  if (diff.exitCode !== 0) return null
-  const untracked = await spawnCapture(root, ['git', 'ls-files', '--others', '--exclude-standard', '--', '.'])
-  return [...new Set(`${diff.stdout}\n${untracked.stdout}`.split('\n').filter(Boolean))].sort()
+export function gitChangedFiles(root: string, ref = 'HEAD'): string[] | null {
+  const diff = git(root, ['diff', '--name-only', '--relative', ref, '--', '.'])
+  if (diff?.exitCode !== 0) return null
+  const untracked = git(root, ['ls-files', '--others', '--exclude-standard', '--', '.'])
+  return [...new Set(`${diff.stdout}\n${untracked?.stdout ?? ''}`.split('\n').filter(Boolean))].sort()
 }
