@@ -46,7 +46,7 @@ upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are repor
 
 Nothing to change in the code. What is new comes to an application that exists when you ask for it:
 
-- **`fellow test --aot`** runs the tests as machine code, as production does. `fellow make:ci` writes the workflow with it, with a job of `bun audit`, and adds to `bunfig.toml` the rule that a version of a package waits one day. If you edited the workflow, it says so and leaves it.
+- **`fellow test --aot`** runs the tests as machine code, as production does. `fellow make:ci --force` writes the workflow again with it and with a job of `bun audit`, and adds to `bunfig.toml` the rule that a version of a package waits one day; the rest of that file stays. Without `--force` it changes nothing when the workflow is not the one it would write. If you edited the workflow, read the `git diff` and bring your lines back.
 - **Copy the whole folder of the build.** Beside the executable there is now `server/stack-maps.json`, which turns an error of production into the file and the line of your project. Without it everything works, and errors say the lines of the build, as before. The groups of `fellow errors` begin again once, because the place of an error is part of what names a group.
 - **`fellow fix` also writes the imports that are missing.** `--no-types` keeps it as it was.
 - **Stricter options:** a new project has `erasableSyntaxOnly`, `noFallthroughCasesInSwitch` and `noImplicitOverride` in `tsconfig.json`. To have them in yours, add them: the framework compiles with all three.

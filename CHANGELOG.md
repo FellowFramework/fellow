@@ -11,7 +11,7 @@ Tests run as what ships, and the compiler makes the edits that an agent made one
 ### Added
 
 - **`fellow test --aot` and `fellow check --tests --aot`** (*Preview*): the tests and the code they import are compiled to machine code, as `fellow build` does. The workflow of a new project runs them so.
-- **`fellow rename <file> <name> <new-name>`** (*Preview*): every use changes, in `.vue` files too, and nothing is written when a type breaks.
+- **`fellow rename <file> <name> <new-name>`** (*Preview*): every use changes, in `.vue` files too, and nothing is written when a type breaks. Agents have it in `fellow_fix`, and `aot` in `fellow_test` and `fellow_check`.
 - **`fellow fix` writes a missing import** when only one place exports the name. `fellow check` says so beside the error.
 - **A new project waits one day for a version of a package,** and its workflow has a job with `bun audit`.
 

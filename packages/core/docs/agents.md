@@ -236,12 +236,12 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 | `fellow_docs` | Framework docs of the installed version; without `topic`, lists topics | read |
 | `fellow_knowledge` | What the application says about itself (`docs` and `contracts`) | read |
 | `fellow_doctor` | Runtime, configuration, database, isolation, migrations | read |
-| `fellow_check` | Validator, type checker (the application's TypeScript 7.1+, else `bun check`) and, with `tests` (optionally `affected`), the test suite | writes to the test database |
+| `fellow_check` | Validator, type checker (the application's TypeScript 7.1+, else `bun check`) and, with `tests` (optionally `affected`, and `aot` for machine code), the test suite | writes to the test database |
 | `fellow_types` | The TypeScript compiler kept open. `check`: type errors of the project or of `files`, and of `proposed` contents that are not written yet. `inspect`: resolved types of a file's exports, route shapes, docs and `references` | read |
-| `fellow_test` | Tests: `affected`, `failed`, `task`, files | writes to the test database |
+| `fellow_test` | Tests: `affected`, `failed`, `aot`, `task`, files | writes to the test database |
 | `fellow_generate` | A `make:*` generator; only the plan unless `apply` | writes files |
 | `fellow_migrate` | Pending migrations, non-destructive only; plan unless `apply` | writes to the database |
-| `fellow_fix` | Mechanical fixes; plan unless `apply` | writes files |
+| `fellow_fix` | Mechanical fixes and missing imports, or `rename` of a declaration in every file; plan unless `apply` | writes files |
 | `fellow_task_new`, `fellow_task_check`, `fellow_task_evidence` | Task plan and Evidence Report | writes `.fellow/tasks` |
 | `fellow_errors`, `fellow_diagnose`, `fellow_queue_status` | Error groups, one failure explained, queues and workers | read |
 | `fellow_dev_status` | Live `fellow dev` server health, rebuild/HMR counters and recent bundling/browser errors | read |

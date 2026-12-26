@@ -292,8 +292,8 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_doctor', { title: 'Environment', description: 'Diagnose runtime, configuration, database, tenant isolation and migrations.', inputSchema: z.object({}), annotations: readOnly, ...tool }, (_args, ctx) => run('fellow_doctor', ['doctor'], { signal: ctx.mcpReq.signal }))
     server.registerTool(
       'fellow_check',
-      { title: 'Check', description: 'Architecture Validator, type checker, the code against the database (queries PostgreSQL refuses, row types that promise other columns, routes that reach a tenant table without a tenant, waiting jobs without code) and optionally tests (which use the test database). `data.system.notVerified` says what was left out and why. Pass affected=true with tests=true to run only affected tests. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
-      ({ tests, affected, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(tests && affected ? ['--affected'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
+      { title: 'Check', description: 'Architecture Validator, type checker, the code against the database (queries PostgreSQL refuses, row types that promise other columns, routes that reach a tenant table without a tenant, waiting jobs without code) and optionally tests (which use the test database). `data.system.notVerified` says what was left out and why. Pass affected=true with tests=true to run only affected tests, and aot=true to run them as machine code, as production does. Exit 1 = problems, 3 = environment not ready.', inputSchema: z.object({ tests: z.boolean().default(false), affected: z.boolean().default(false), aot: z.boolean().default(false), strict: z.boolean().default(false) }), annotations: writesFiles, ...tool },
+      ({ tests, affected, aot, strict }, ctx) => run('fellow_check', ['check', ...(tests ? ['--tests'] : []), ...(tests && affected ? ['--affected'] : []), ...(tests && aot ? ['--aot'] : []), ...(strict ? ['--strict'] : [])], { signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_types',
@@ -319,13 +319,13 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
       'fellow_test',
       {
         title: 'Run tests',
-        description: 'Run tests with a structured report. affected: tests of changed modules and their dependents. failed: rerun the last failures. Tests use the test database.',
-        inputSchema: z.object({ affected: z.boolean().default(false), failed: z.boolean().default(false), task: z.string().optional(), files: positional }),
+        description: 'Run tests with a structured report. affected: tests of changed modules and their dependents. failed: rerun the last failures. aot: as machine code, as production runs. Tests use the test database.',
+        inputSchema: z.object({ affected: z.boolean().default(false), failed: z.boolean().default(false), aot: z.boolean().default(false), task: z.string().optional(), files: positional }),
         annotations: writesFiles,
         ...tool,
       },
-      ({ affected, failed, task, files }, ctx) =>
-        run('fellow_test', ['test', ...(affected ? ['--affected'] : []), ...(failed ? ['--failed'] : []), ...(task ? ['--task', task] : [])], { text: files, signal: ctx.mcpReq.signal }),
+      ({ affected, failed, aot, task, files }, ctx) =>
+        run('fellow_test', ['test', ...(affected ? ['--affected'] : []), ...(failed ? ['--failed'] : []), ...(aot ? ['--aot'] : []), ...(task ? ['--task', task] : [])], { text: files, signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_generate',
@@ -345,8 +345,8 @@ export async function startMcpServer(root: string, commands: Command[]): Promise
     server.registerTool('fellow_migrate', { title: 'Migrate', description: 'Apply pending migrations (apply=true) or show the plan. Destructive migrations are refused: they need human approval.', inputSchema: z.object({ apply: z.boolean().default(false) }), annotations: writesFiles, ...tool }, ({ apply }, ctx) =>
       run('fellow_migrate', ['migrate', ...(apply ? [] : ['--dry-run'])], { signal: ctx.mcpReq.signal }),
     )
-    server.registerTool('fellow_fix', { title: 'Assisted fixes', description: 'Mechanical fixes for diagnostics. Without apply=true only shows the plan.', inputSchema: z.object({ apply: z.boolean().default(false) }), annotations: writesFiles, ...tool }, ({ apply }, ctx) =>
-      run('fellow_fix', ['fix', ...(apply ? [] : ['--dry-run'])], { signal: ctx.mcpReq.signal }),
+    server.registerTool('fellow_fix', { title: 'Assisted fixes', description: 'Mechanical fixes for diagnostics, and the imports that are missing. With `rename`, renames what a file declares in every file that uses it instead, and writes nothing if a type breaks. Without apply=true only shows the plan.', inputSchema: z.object({ rename: z.object({ file: inProject, name: z.string().regex(/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u), to: z.string().regex(/^[\p{ID_Start}$_][\p{ID_Continue}$]*$/u) }).optional(), apply: z.boolean().default(false) }), annotations: writesFiles, ...tool }, ({ rename, apply }, ctx) =>
+      run('fellow_fix', [rename ? 'rename' : 'fix', ...(apply ? [] : ['--dry-run'])], { ...(rename && { text: [rename.file, rename.name, rename.to] }), signal: ctx.mcpReq.signal }),
     )
     server.registerTool(
       'fellow_task_new',

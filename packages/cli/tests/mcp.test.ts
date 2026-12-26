@@ -225,6 +225,20 @@ test('fellow_types keeps the compiler open: checks, tries an unwritten edit and 
   expect(log.some((entry) => entry.tool === 'fellow_types' && entry.args.includes(`proposed:${service}`))).toBe(true)
 }, 60_000)
 
+test('fellow_fix renames a declaration, with the plan first and nothing outside the project', async () => {
+  const service = 'modules/records/services/documents.ts'
+  const { data } = await call('fellow_types', { action: 'inspect', file: service }).then(({ body }) => body as { data: Record<string, unknown> })
+  const name = /export async function (\w+)/.exec(readFileSync(join(root, service), 'utf8'))![1]!
+  expect(JSON.stringify(data)).toContain(name)
+  const before = readFileSync(join(root, service), 'utf8')
+  const planned = await call('fellow_fix', { rename: { file: service, name, to: 'renamedByAgent' } })
+  expect((planned.body.data as { files: { file: string }[] }).files.map(({ file }) => file)).toContain(service)
+  expect(readFileSync(join(root, service), 'utf8')).toBe(before)
+  for (const rename of [{ file: '../outside.ts', name, to: 'x' }, { file: service, name, to: '--force' }]) {
+    expect(await client.callTool({ name: 'fellow_fix', arguments: { rename } }).then((answer) => (answer as { isError?: boolean }).isError === true, () => true)).toBe(true)
+  }
+}, 60_000)
+
 test('credentials in URLs are masked, and truncation keeps valid JSON within the limit', () => {
   expect(redact('connect postgres://fellow:s3cret@127.0.0.1:5432/app failed; redis://:pw@cache:6379')).toBe('connect postgres://***@127.0.0.1:5432/app failed; redis://***@cache:6379')
   expect(redact('https://fellow.run/docs')).toBe('https://fellow.run/docs')
@@ -239,7 +253,7 @@ test.skipIf(!process.env.DATABASE_URL)('every tool returns the CLI JSON result, 
   const calls: [string, Record<string, unknown>][] = [
     ['fellow_intel', {}], ['fellow_plan_stack', {}], ['fellow_context', { query: 'document', pack: true, budget: 2000 }], ['fellow_docs', { topic: 'routes' }], ['fellow_knowledge', {}],
     ['fellow_doctor', {}], ['fellow_check', {}], ['fellow_types', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'] }], ['fellow_generate', { generator: 'make:module', args: ['probex'] }],
-    ['fellow_migrate', {}], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
+    ['fellow_migrate', {}], ['fellow_test', { files: ['modules/records/tests/documents.test.ts'], aot: true }], ['fellow_fix', {}], ['fellow_errors', { hours: 24 }], ['fellow_diagnose', { id: '00000000-0000-4000-8000-000000000000' }], ['fellow_queue_status', {}],
     ['fellow_dev_status', {}], ['fellow_schema', {}],
     ['fellow_task_check', { id: 'no-such-task' }], ['fellow_task_evidence', { id: 'no-such-task', tests: false }],
   ]
