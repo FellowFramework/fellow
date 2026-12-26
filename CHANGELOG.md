@@ -21,6 +21,8 @@ What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/d
 
 ### Fixed
 
+- **The hook of an agent did not see `fellow approve` in every way of calling it:** `bunx @fellowframework/cli@latest approve`, `bunx -p @fellowframework/cli fellow approve` and `bun --cwd . fellow approve` passed. The command itself refused
+  them, because it needs a person at a terminal. Now the hook does, too, and it asks about `fellow deploy` in the same forms.
 - **A merge conflict in `.fellow/approvals.json` ended `fellow check` and `fellow build` with an internal error.** Two branches that approve something meet on the same line. Now it is said, with what to do, and until it is solved nothing in
   the file counts as approved.
 - **The hook at the end of a turn checked nothing when the agent was in a folder inside the project.** It looks for the project above it.

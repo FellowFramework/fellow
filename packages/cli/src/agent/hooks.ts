@@ -72,14 +72,21 @@ const isApprovalsPath = (path: string) => /(?:^|\/)approvals\.json$|(?:^|\/)\.fe
 const isSecretEnvPath = (path: string) => /^\.env(?:\.(?:local|prod|production|staging))?(?:\.local)?$/.test(path.split('/').pop() ?? '')
 const isMigrationPath = (path: string) => /(?:^|\/)migrations\/\d{4}_[^/]+\.sql$/.test(path)
 
-/** The arguments given to the Fellow CLI, when a command runs it (`fellow`, `bun fellow`, `bun run fellow`, `bunx @fellowframework/cli`, `bun .../bin.ts`). */
+/** The Fellow CLI as Bun is told to run it: by its name, by its package in any version (`@latest`), or by its file. */
+const FELLOW_CLI = /^(?:fellow|@fellowframework\/cli)(?:@.+)?$|\/(?:bin\.ts|fellow)$|^bin\.ts$/
+
+/**
+ * The arguments given to the Fellow CLI, with the command first, when a shell command runs it (`fellow`, `bun fellow`,
+ * `bun run fellow`, `bunx @fellowframework/cli@latest`, `bunx -p @fellowframework/cli fellow`, `bun .../bin.ts`).
+ */
 function fellowArgs(name: string, args: string[]): string[] | null {
   let rest = args
   if (name === 'bun' || name === 'bunx') {
+    // Before the CLI come options of Bun, some with a value apart (`--cwd .`), and `-p` names the package and not what runs.
     let j = 0
-    while (j < rest.length && (rest[j] === '--bun' || rest[j] === 'run' || rest[j] === 'x' || /^--(?:silent|cwd=)/.test(rest[j]!))) j++
-    const target = rest[j]
-    if (!target || !(target === 'fellow' || target === '@fellowframework/cli' || /(?:^|\/)(?:bin\.ts|fellow)$/.test(target))) return null
+    const isValue = () => j > 0 && /^-[^=]+$/.test(rest[j - 1]!) && (!FELLOW_CLI.test(rest[j]!) || /^(?:-p|--package)$/.test(rest[j - 1]!))
+    while (j < rest.length && (rest[j] === 'run' || rest[j] === 'x' || rest[j]!.startsWith('-') || isValue())) j++
+    if (!FELLOW_CLI.test(rest[j] ?? '')) return null
     rest = rest.slice(j + 1)
   } else if (name !== 'fellow') return null
   const out: string[] = []
@@ -87,7 +94,9 @@ function fellowArgs(name: string, args: string[]): string[] | null {
     if (rest[j] === '--cwd') j++
     else if (!/^--(?:cwd=|json$|pretty$)/.test(rest[j]!)) out.push(rest[j]!)
   }
-  return out
+  // The CLI takes as its command the first argument that is not an option, wherever it is.
+  const at = out.findIndex((arg) => !arg.startsWith('-'))
+  return at < 1 ? out : [out[at]!, ...out.toSpliced(at, 1)]
 }
 
 /** The script a command hands to another shell (`sh -c '...'`, `script -qc "..."`, `su -c`, `eval ...`), if any. */

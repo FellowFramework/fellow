@@ -159,6 +159,13 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'bun run fellow approve x',
       './node_modules/.bin/fellow approve x',
       'bun fellow --cwd app approve 53',
+      'bun --cwd app fellow approve 53',
+      'bun fellow --verbose approve 53',
+      'bunx @fellowframework/cli approve x',
+      'bunx @fellowframework/cli@latest approve x',
+      'bun x --bun @fellowframework/cli@1.0.0-beta.14 approve x',
+      'bunx -p @fellowframework/cli fellow approve x',
+      'bunx --package=@fellowframework/cli@latest fellow approve x',
       'cd .fellow && echo {} > approvals.json',
       "bun -e \"await Bun.write('.fellow/approvals.json', '{}')\"",
     ])
