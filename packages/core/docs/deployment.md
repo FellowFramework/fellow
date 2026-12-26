@@ -233,7 +233,7 @@ The client build writes every script, stylesheet and font under `public/_fellow/
 and the server sends them with `Cache-Control: public, max-age=31536000, immutable`: a returning visitor reuses them
 without asking the server, and a CDN in front can keep them. A missing `/_fellow/` file is `404` with `no-store`.
 Other files in `public/` (such as `favicon.svg` or a logo) keep their name when they change, so they go out with
-`Cache-Control: no-cache`: browsers and CDNs keep a copy but ask before using it, and an unchanged file costs a `304`.
+`Cache-Control: no-cache`: browsers and CDNs keep a copy but ask before using it, and an unchanged file costs a `304`. Beside each script and style the build writes the same in br, gzip and zstd, and the server sends the one the browser takes: a proxy in front has nothing to compress.
 Pages get no long-lived cache header, so a deploy shows at once.
 
 ## Environment

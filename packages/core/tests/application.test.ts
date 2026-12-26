@@ -106,6 +106,30 @@ describe('cache', () => {
     expect([await store.get('kept'), await store.get('later')]).toEqual(['without a TTL', 'v'])
   })
 
+  test('of those that miss the same key at once, one computes, and none takes what is of another', async () => {
+    const [one, two] = [crypto.randomUUID(), crypto.randomUUID()]
+    let runs = 0
+    const slow = (value: unknown) => async () => (runs++, await Bun.sleep(15), value)
+    const ask = (tenant: string, key: string, compute: () => Promise<unknown>) => runAsTenant(tenant, () => cache.remember(key, 60, compute))
+    const rows = (await Promise.all(Array.from({ length: 30 }, (_, index) => ask(index % 2 ? one : two, 'once', slow({ of: index % 2 ? 'one' : 'two' }))))) as { of: string }[]
+    expect([runs, rows.every((row, index) => row.of === (index % 2 ? 'one' : 'two'))]).toEqual([2, true])
+    // Each has a copy of its own to change.
+    expect(rows[0]).not.toBe(rows[2])
+
+    // Who computes fails, as somebody without permission would: the others ask by themselves.
+    const failing = ask(one, 'fails', async () => (await Bun.sleep(5), Promise.reject(new Error('not yours'))))
+    const other = ask(one, 'fails', async () => 'mine')
+    await expect(failing).rejects.toThrow('not yours')
+    expect(await other).toBe('mine')
+
+    // Deleted while it was being computed: who asks later does not get it, and it is not kept.
+    const before = ask(one, 'stale', slow('old'))
+    await Bun.sleep(5)
+    await runAsTenant(one, () => cache.delete('stale'))
+    expect(await ask(one, 'stale', slow('new'))).toBe('new')
+    expect([await before, await runAsTenant(one, () => cache.get('stale'))]).toEqual(['old', 'new'])
+  })
+
   test('isolates keys per tenant and supports remember/increment/add', async () => {
     const a = crypto.randomUUID()
     const b = crypto.randomUUID()

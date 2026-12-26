@@ -11,6 +11,8 @@
 | `postgres` | several web processes | The `fellow_cache` table of your own database, shared by all of them: no extra service |
 | `redis` | no database, or a volume PostgreSQL should not carry | A server that speaks the Redis protocol, at `REDIS_URL`: [Redis](https://redis.io), [Valkey](https://valkey.io) or [KiviDB](https://kividb.io) |
 
+Of the requests of one process that miss the same key at once, `remember()` lets one compute, and the others wait for it. When it fails, each of the others computes by itself. Inside `transaction()` nobody waits, because who waits there keeps a connection.
+
 `redis` is the name of the protocol, not a preference: Fellow uses it through `Bun.RedisClient`, and the same tests pass
 against Redis 6 and 7, Valkey 9 and KiviDB 1.3. Mind the licenses: Valkey is BSD, KiviDB is AGPLv3, and Redis depends on the
 version. For atomic rate-limit counters, the Redis store uses Bun 1.5's `increx` (`INCREX ... BYINT 1 EX <ttl> ENX`)

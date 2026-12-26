@@ -28,6 +28,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-ARCH-003 | error | Reference to a table owned by another module |
 | FW-ARCH-004 | error | Vue or React page component imports server code (`@fellowframework/core`, `/nitro`, `/project`, `/testing`), directly or through a value import of an application file that does; use `@fellowframework/core/contracts` or `import type` |
 | FW-ARCH-005 | warning | Two scripts, components, styles or JSON files of a folder that only upper and lower case tell apart (`score.ts` and `Score.tsx`): an import of one may load the other, or find none (*Preview*) |
+| FW-ARCH-006 | warning | A `server.ts` or a configuration of Nitro (`nitro.config.ts`, `.nitrorc`) in the folder of the project: what it adds goes around sign-in, permissions, tenant and audit (*Preview*) |
 | FW-ROUTE-001 | error | Route id not prefixed with the module id |
 | FW-ROUTE-002 | error | Duplicate route id |
 | FW-ROUTE-003 | error | Duplicate method and path |

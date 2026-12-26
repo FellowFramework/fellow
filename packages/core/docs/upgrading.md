@@ -42,6 +42,14 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.17
+
+Nothing to change in the code, unless one of these is yours:
+
+- **A `server.ts` in the folder of the project does not run any more.** Nitro took it for the entry of the server, and it answered every URL that had no route, without sign-in or tenant. Write those routes in a module. A `nitro.config.ts` still works, and `fellow check` points it out (FW-ARCH-006): with `--strict` it stops, until the file says why it is there.
+- **`Cache-Control: private, no-cache`** goes out with what is not public, when the route says nothing. If a CDN kept such an answer on purpose, say it in the route: `setResponseHeader('cache-control', …)`.
+- **`public/` of the build has three files more for each script and style** (`.br`, `.gz`, `.zst`). A proxy that compresses goes on working.
+
 ## 1.0.0-beta.16
 
 **PostgreSQL 19 or newer is needed now** ([ADR 0063](adr/0063-postgresql-19-and-newer.md)). `select version()` says which one you have. On 19, there is nothing to change in the code.

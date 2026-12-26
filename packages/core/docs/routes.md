@@ -67,6 +67,7 @@ You can also set headers manually with `appendResponseHeader('location', url)` a
 
 - `setResponseHeader(name, value)` puts a header in the place of the one Fellow sends or an earlier call wrote (*Preview*): the `cache-control`, the `content-security-policy` or the `x-frame-options` of one route. It is about the answer of the handler, so if the route fails, or answers with 400 or more, that goes out without it: nobody keeps an error for an hour.
 - `appendResponseHeader(name, value)` adds to what is there: for `vary`, and for `set-cookie`, which `setResponseHeader` refuses because it would take out the session. A header that takes one value, sent twice, is read as one of the two, or as none.
+- **`Cache-Control`:** what is not public, what a public route answers to somebody signed in and what sets a cookie go out with `private, no-cache`: no cache on the way keeps a copy, and the browser asks before using its own. A public answer goes out as the route says. Say another with `setResponseHeader('cache-control', …)`.
 - A retry answered by its `Idempotency-Key` has the status and the body that were kept, and not the headers of either function.
 - The security headers of every response are in `app.ts` (`security`).
 

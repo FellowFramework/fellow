@@ -204,7 +204,7 @@ export interface Cache {
   get<T>(key: string): Promise<T | null>
   set(key: string, value: unknown, ttlSeconds?: number): Promise<void>
   delete(key: string): Promise<void>
-  /** Returns the cached value or computes, stores and returns it. */
+  /** Returns the cached value or computes, stores and returns it. Of the requests of one process that miss it at once, one computes. */
   remember<T>(key: string, ttlSeconds: number, compute: () => Promise<T> | T): Promise<T>
   increment(key: string, ttlSeconds: number): Promise<number>
   add(key: string, value: unknown, ttlSeconds: number): Promise<boolean>
@@ -228,6 +228,41 @@ async function take(store: CacheStore, key: string): Promise<string | null> {
   }
 }
 
+/** What this process is computing now, by key, as the text that is stored. */
+const computing = new Map<string, Promise<string | undefined>>()
+
+/**
+ * Of the requests that miss the same key at once, one computes and the others wait for it. Not inside a transaction: who waits
+ * there keeps a connection, which the one that computes may need, and what it reads is not committed yet.
+ */
+async function computeOnce<T>(key: string, ttl: number, compute: () => Promise<T> | T): Promise<T> {
+  if (getContext()?.tx) {
+    const value = await compute()
+    await getCacheStore().set(key, JSON.stringify(value), ttl)
+    return value
+  }
+  // Its failure may be of who computed it, as a permission: each one that waited then asks by itself.
+  const other = computing.get(key)
+  const text = other && (await other.catch(() => undefined))
+  if (text !== undefined) return JSON.parse(text) as T
+  let value!: T
+  let mine: Promise<string | undefined> | undefined = undefined
+  mine = (async () => {
+    value = await compute()
+    const text = JSON.stringify(value) as string | undefined
+    // Deleted meanwhile: what was read before that is not kept.
+    if (computing.get(key) === mine) await getCacheStore().set(key, text!, ttl)
+    return text
+  })()
+  computing.set(key, mine)
+  try {
+    await mine
+    return value
+  } finally {
+    if (computing.get(key) === mine) computing.delete(key)
+  }
+}
+
 function facade(prefix: () => string): Cache {
   const k = (key: string) => `fellow:${prefix()}:${key}`
   return {
@@ -235,14 +270,13 @@ function facade(prefix: () => string): Cache {
       const raw = await getCacheStore().get(k(key))
       return raw === null ? null : (JSON.parse(raw) as T)
     },
-    set: (key, value, ttl) => getCacheStore().set(k(key), JSON.stringify(value), ttl),
-    delete: (key) => getCacheStore().delete(k(key)),
+    // Who asks from here on does not take what was being computed before.
+    set: (key, value, ttl) => (computing.delete(k(key)), getCacheStore().set(k(key), JSON.stringify(value), ttl)),
+    delete: (key) => (computing.delete(k(key)), getCacheStore().delete(k(key))),
     async remember<T>(key: string, ttl: number, compute: () => Promise<T> | T) {
       const raw = await getCacheStore().get(k(key))
       if (raw !== null) return JSON.parse(raw) as T
-      const value = await compute()
-      await getCacheStore().set(k(key), JSON.stringify(value), ttl)
-      return value
+      return computeOnce(k(key), ttl, compute)
     },
     increment: (key, ttl) => getCacheStore().increment(k(key), ttl),
     add: (key, value, ttl) => getCacheStore().add(k(key), JSON.stringify(value), ttl),

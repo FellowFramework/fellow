@@ -3,6 +3,28 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.17 (2026-12-26)
+
+One trip to the database for each query, and nothing that answers beside the framework
+([ADR 0064](packages/core/docs/adr/0064-one-trip-to-the-database-and-one-door-to-the-server.md)).
+
+### Changed
+
+- **A query of a tenant crosses the network once, and not four times.** With one millisecond of delay each way it went from 9.7 to 2.5 ms, and 40 at once from 1,040 to 4,140 per second. Row-level security and the errors are the same.
+- **What is not public goes out with `Cache-Control: private, no-cache`** when the route says nothing, and so does what a public route answers to somebody signed in.
+- **The build writes each script and style in br, gzip and zstd too,** and the server sends the one the browser takes. The largest script of the reference application goes from 234 to 69 kB, and the build takes the same time.
+- **`cache.remember()` computes once** for the requests of one process that miss the same key at the same time. A value deleted while it was being computed is not kept.
+
+### Added
+
+- **FW-ARCH-006** (warning, *Preview*): a `server.ts` or a configuration of Nitro in the folder of the project. A change in the configuration waits for a person, as other changes of access do.
+
+### Fixed
+
+- **A `server.ts` in the folder of the project answered every URL without a route,** without sign-in, tenant, limits or audit. Nitro no longer looks for it.
+- **`HEAD` left the stream of a `GET` open,** with its subscriptions and timers, after the client had its answer.
+- **A query that waited for a connection longer than its time limit could still run afterwards,** when nobody was waiting for it. Now it is not sent.
+
 ## 1.0.0-beta.16 (2026-12-26)
 
 PostgreSQL 19 is the minimum, and what row-level security does not protect is pointed out and mended
