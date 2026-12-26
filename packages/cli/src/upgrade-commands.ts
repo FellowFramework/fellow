@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { BUN_MINIMUM, FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { detectStackFromRoot, loadProject, readPackageJson } from '@fellowframework/core/project'
-import { mergeHooks, renderAgentLayer } from './agent/layer'
+import { asksForGate, mergeHooks, renderAgentLayer } from './agent/layer'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { listSkills } from './agent/skills'
 import { TYPESCRIPT_RANGE, VUE_MAPPER, hasTypeApi } from './agent/types'
@@ -208,11 +208,13 @@ async function analyze(context: CommandContext): Promise<UpgradeReport> {
   // Keep Fellow-managed .agents/ and .claude/ rules, subagents, and hooks in sync when already installed (never touching custom user files).
   if (existsSync(join(context.root, '.agents')) || existsSync(join(context.root, '.claude'))) {
     const { blueprint } = detectStackFromRoot(context.root, project)
-    for (const file of renderAgentLayer(blueprint, { includeSkills: false, includeClaude: existsSync(join(context.root, '.claude')) })) {
+    const layer = (gate: boolean) => renderAgentLayer(blueprint, { includeSkills: false, includeClaude: existsSync(join(context.root, '.claude')), gate })
+    const gated = new Map(layer(true).map(({ path, content }) => [path, content]))
+    for (const file of layer(false)) {
       const target = join(context.root, file.path)
       if (!existsSync(target)) continue
       const current = readFileSync(target, 'utf8')
-      const content = file.path.endsWith('.json') ? mergeHooks(file.path, current, file.content) : file.content
+      const content = file.path.endsWith('.json') ? mergeHooks(file.path, current, asksForGate(current) ? gated.get(file.path)! : file.content) : file.content
       if (content !== null && current !== content) plan.push({ path: file.path, content, intent: 'update', reason: `agent layer ${file.path} → ${FELLOW_VERSION}` })
     }
   }

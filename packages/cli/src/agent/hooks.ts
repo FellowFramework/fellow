@@ -10,6 +10,7 @@ import { git } from '../git'
 import type { Command } from '../runtime'
 import { accessState, waiting } from './access'
 import { checkDocs } from './docs-check'
+import { beginSession, gateAtStop, type GateOptions } from './gate'
 import { validateAgentLayer } from './layer'
 import { riskOf } from './risky'
 import { commandOf, parseShell, type ShellCommand } from './shell'
@@ -33,6 +34,8 @@ export interface HookPayload {
   continuationActive?: boolean
   // Claude Code Stop
   stop_hook_active?: boolean
+  session_id?: string
+  background_tasks?: { type?: string; status?: string }[]
 }
 
 export interface PreToolHookOutput {
@@ -325,45 +328,65 @@ function dirtyCodeOrDocFiles(root: string): string[] | null {
     .filter((file) => file && !file.startsWith('.fellow/') && /\.(?:ts|tsx|vue|astro|sql|md|json)$/.test(file))
 }
 
+/** The project an agent is in: the one its hook runs in, when the agent went into one of its folders. */
+function projectOf(payload: HookPayload, fallbackRoot: string): string {
+  const cwd = payload.cwd ? resolve(payload.cwd) : fallbackRoot
+  return cwd.startsWith(`${fallbackRoot}/`) && !existsSync(join(cwd, 'modules')) ? fallbackRoot : cwd
+}
+
+/** What can be judged by reading: the agent files, the architecture and the documents. And the access that waits for a person. */
+async function readable(root: string, commands: Command[]): Promise<{ errors: Diagnostic[]; notice?: string }> {
+  const errors = validateAgentLayer(root).diagnostics
+  const docs = (scope: 'project' | 'framework') => errors.push(...checkDocs(root, commands, scope).diagnostics)
+  let notice: string | undefined
+  if (existsSync(join(root, 'modules'))) {
+    const project = await loadProject(root)
+    errors.push(...validateProject(project))
+    const lines = project.diagnostics.some((d) => d.severity === 'error') ? [] : waiting(accessState(project))
+    if (lines.length > 0) notice = `Waiting for you, before this can be built for production:\n${lines.slice(0, 6).map((line) => `- ${line}`).join('\n')}${lines.length > 6 ? `\n- and ${lines.length - 6} more` : ''}\nRun \`bun fellow approve\` in a terminal.`
+    docs('project')
+  } else if (existsSync(join(root, 'packages/core/package.json')) && existsSync(join(root, 'packages/cli/src/bin.ts'))) {
+    docs('framework')
+  } else if (['docs', 'AGENTS.md', '.agents', '.claude'].some((path) => existsSync(join(root, path)))) {
+    docs('project')
+  }
+  return { errors: errors.filter((d) => d.severity === 'error'), notice }
+}
+
 /**
- * Deterministic `Stop` verification gate:
- * prevents the agent from finishing while modified code, docs, or `.agents/` / `.claude/` files have errors.
- * Checks `continuationActive`, `stop_hook_active`, and `executionNum` first so it can never loop infinitely.
+ * Deterministic `Stop` verification: an agent does not finish while the code, the documents or the agent files it changed
+ * have errors. Without `gate`, what can be read is judged and the agent goes back once. With it, the check of the project
+ * runs on what the session changed (`./gate`).
  */
-export async function evaluateStopHook(payload: HookPayload, fallbackRoot: string, commands: Command[]): Promise<StopHookOutput> {
+export async function evaluateStopHook(payload: HookPayload, fallbackRoot: string, commands: Command[], gate?: GateOptions): Promise<StopHookOutput> {
   if (process.env.FELLOW_HOOK_SKIP_STOP === '1') return {}
-  if (payload.continuationActive === true || payload.stop_hook_active === true || (payload.executionNum ?? 0) > 0) return {}
+  const again = payload.continuationActive === true || payload.stop_hook_active === true || (payload.executionNum ?? 0) > 0
+  if (again && !gate) return {}
   if (payload.terminationReason && payload.terminationReason !== 'NO_TOOL_CALL') return {}
   if (payload.fullyIdle === false) return {}
 
-  const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
-  const dirty = dirtyCodeOrDocFiles(root)
+  const root = projectOf(payload, fallbackRoot)
+  if (gate) {
+    let waits: string | undefined
+    try {
+      const { reason, notice } = await gateAtStop(root, { session: payload.session_id, again, background: payload.background_tasks }, gate, async () => {
+        const { errors, notice } = await readable(root, commands)
+        waits = notice
+        return errors
+      })
+      if (reason) return { decision: 'continue', reason }
+      const said = [notice, waits].filter(Boolean).join('\n')
+      return said ? { notice: said } : {}
+    } catch (cause) {
+      // A hook that breaks lets the agent end, and nobody would know that nothing was checked.
+      return { notice: `Fellow could not check what this session left: ${cause instanceof Error ? cause.message : String(cause)}. Run \`bun fellow check\` before you use it.` }
+    }
+  }
   // On clean workspaces (pure Q&A turns) exit immediately with zero overhead.
+  const dirty = dirtyCodeOrDocFiles(root)
   if (dirty !== null && dirty.length === 0) return {}
 
-  const errors: Diagnostic[] = []
-  const agentCheck = validateAgentLayer(root)
-  errors.push(...agentCheck.diagnostics.filter((d) => d.severity === 'error'))
-
-  let notice: string | undefined
-  const isFrameworkRepo = existsSync(join(root, 'packages/core/package.json')) && existsSync(join(root, 'packages/cli/src/bin.ts'))
-  const isFellowApp = existsSync(join(root, 'modules'))
-
-  if (isFellowApp) {
-    const project = await loadProject(root)
-    errors.push(...validateProject(project).filter((d) => d.severity === 'error'))
-    const lines = project.diagnostics.some((d) => d.severity === 'error') ? [] : waiting(accessState(project))
-    if (lines.length > 0) notice = `Waiting for you, before this can be built for production:\n${lines.slice(0, 6).map((line) => `- ${line}`).join('\n')}${lines.length > 6 ? `\n- and ${lines.length - 6} more` : ''}\nRun \`bun fellow approve\` in a terminal.`
-    const docs = checkDocs(root, commands, 'project')
-    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
-  } else if (isFrameworkRepo) {
-    const docs = checkDocs(root, commands, 'framework')
-    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
-  } else if (existsSync(join(root, 'docs')) || existsSync(join(root, 'AGENTS.md')) || existsSync(join(root, '.agents')) || existsSync(join(root, '.claude'))) {
-    const docs = checkDocs(root, commands, 'project')
-    errors.push(...docs.diagnostics.filter((d) => d.severity === 'error'))
-  }
-
+  const { errors, notice } = await readable(root, commands)
   if (errors.length === 0) return notice ? { notice } : {}
 
   const summary = errors
@@ -384,9 +407,10 @@ export function formatStopHookOutput(result: StopHookOutput, claude: boolean): R
   return { decision: 'block', ...(result.reason ? { reason: result.reason } : {}) }
 }
 
-/** Lightweight `SessionStart` hook: surfaces actionable `.agents/` or `.claude/` validation errors cleanly. */
+/** `SessionStart`: keeps what was there before the agent, for the check at the end, and says what is wrong in `.agents/` or `.claude/`. */
 export function evaluateSessionStartHook(payload: HookPayload, fallbackRoot: string): SessionStartHookOutput {
-  const root = payload.cwd ? resolve(payload.cwd) : fallbackRoot
+  const root = projectOf(payload, fallbackRoot)
+  if (existsSync(join(root, 'modules'))) beginSession(root, payload.session_id)
   const { diagnostics } = validateAgentLayer(root)
   const errors = diagnostics.filter((d) => d.severity === 'error')
   if (errors.length === 0) return {}

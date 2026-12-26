@@ -11,6 +11,8 @@ import { DEV_SECRET_FILE, isDevelopmentSecret } from './dev-secret'
 import { takeAllowed, type Allowed } from './agent/allow'
 import { lint } from './agent/lint'
 import { writtenSecrets } from './agent/secrets'
+import { codeDigest, rememberVerified } from './agent/gate'
+import { directoryHasTests } from './agent/tasks'
 import { affectedTests, contractsInWords, gitChangedFiles, runTests, type TestSummary } from './agent/tests'
 import { validateAgentLayer } from './agent/layer'
 import { RISK_RULES } from './agent/risks'
@@ -286,15 +288,18 @@ export const projectCommands: Command[] = [
   {
     name: 'check',
     summary: 'Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).',
-    usage: 'fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]',
+    usage: 'fellow check [--tests [--affected [--since <ref>]] [--parallel]] [--strict] [--no-types]',
     options: [
       { name: 'tests', type: 'boolean', description: 'Also run the test suite.' },
       { name: 'affected', type: 'boolean', description: 'With --tests, run only tests affected by git changes.' },
+      { name: 'since', type: 'string', description: 'Git reference for --affected. Default: HEAD.' },
       { name: 'parallel', type: 'boolean', description: 'With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.' },
       { name: 'strict', type: 'boolean', description: 'Treat warnings as failures. New projects do, in `bun run check` and in their CI.' },
       { name: 'no-types', type: 'boolean', description: 'Skip the type checker, and the rules that read the code through the compiler.' },
     ],
     async run(context) {
+      // What is written while the check runs was not seen by it.
+      const code = (context.flags.tests ? !context.flags.affected : !directoryHasTests(context.root)) && !context.flags['no-types'] ? codeDigest(context.root) : null
       const project = await loadProject(context.root)
       const { allowed, linted, system, ...read } = await readProject(context, project)
       const diagnostics = read.diagnostics
@@ -303,10 +308,11 @@ export const projectCommands: Command[] = [
       if (context.flags.tests) {
         let testFiles: string[] | undefined
         if (context.flags.affected) {
-          const changed = gitChangedFiles(context.root)
+          const changed = gitChangedFiles(context.root, String(context.flags.since ?? 'HEAD'))
           if (changed) {
             const affected = affectedTests(project, changed)
-            testFiles = affected.files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`))
+            // Something of no module changed: also the tests of no module run, when there is one.
+            if (!affected.all || !directoryHasTests(context.root)) testFiles = affected.files.map((file) => (file.startsWith('.') || file.startsWith('/') ? file : `./${file}`))
           }
         }
         if (testFiles && testFiles.length === 0) {
@@ -323,6 +329,7 @@ export const projectCommands: Command[] = [
       const failed = hasErrors(diagnostics) || (!!context.flags.strict && diagnostics.some((d) => d.severity === 'warning'))
       const environmentIds = new Set(['FW-ENV-002', 'FW-ENV-005', 'FW-ENV-006'])
       if (diagnostics.some((d) => d.id === 'FW-ENV-006')) environment = true
+      if (code && !failed) rememberVerified(context.root, { check: { code, strict: !!context.flags.strict } })
       const vueFiles = context.flags['no-types'] ? 0 : await uncheckedVueFiles(context.root)
       return {
         exitCode: failed ? (environment && !diagnostics.some((d) => d.severity === 'error' && !environmentIds.has(d.id)) ? EXIT.ENVIRONMENT : EXIT.FAILED) : EXIT.OK,

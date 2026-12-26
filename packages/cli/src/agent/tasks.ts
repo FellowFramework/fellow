@@ -353,11 +353,12 @@ export interface Evidence {
 const TEST_FILE = /[._](test|spec)\.(ts|tsx|js|jsx|mjs|cjs|mts|cts)$/
 const NON_TEST_FILE_HINT = 'Name a test instead, as it appears in the report ("suite > name", or part of it), a test file (modules/<module>/tests/<name>.test.ts), or a directory containing test files (modules/<module>/tests). A script run by hand (qa/*.mjs, a curl) is not evidence task:evidence can check.'
 
-function directoryHasTests(dir: string): boolean {
+/** Whether a folder has a test that `bun test` finds. */
+export function directoryHasTests(dir: string): boolean {
   try {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.isFile() && TEST_FILE.test(entry.name)) return true
-      if (entry.isDirectory() && entry.name !== 'node_modules' && directoryHasTests(join(dir, entry.name))) return true
+      if (entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.') && directoryHasTests(join(dir, entry.name))) return true
     }
   } catch {
     return false

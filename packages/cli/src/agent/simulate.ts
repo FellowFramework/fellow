@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { hasErrors, type Diagnostic } from '@fellowframework/core'
 import { loadProject, validateProject } from '@fellowframework/core/project'
 import { ACCESS_FILE, accessRequired, accessState } from './access'
-import { hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
+import { APPROVALS_FILE, hashDefineAppKeys, requiredApprovals, type RequiredApproval } from './approvals'
 import { validateAgentLayer } from './layer'
 import { contractsOf, diffContracts, hashContent, type FileChanges } from './snapshot'
 import { affectedTests } from './tests'
@@ -53,7 +53,7 @@ function copyProjectForOverlay(source: string, dest: string): void {
     else if (entry.isFile()) cpSync(from, to)
   }
   // What a person approved, to say what the change would still need.
-  for (const file of ['.fellow/approvals.json', ACCESS_FILE]) if (existsSync(join(source, file))) cpSync(join(source, file), join(dest, file))
+  for (const file of [APPROVALS_FILE, ACCESS_FILE]) if (existsSync(join(source, file))) cpSync(join(source, file), join(dest, file))
   const nm = join(source, 'node_modules')
   if (existsSync(nm)) symlinkSync(nm, join(dest, 'node_modules'), 'dir')
 }

@@ -252,6 +252,15 @@ describe('in an application', () => {
     expect(await waiting()).toEqual([expect.stringContaining('nobody approved it yet')])
     writeAccess(root, access)
     recordApproval(root, approvals[0]!)
+    // Two branches approved something, and git left the marks of the merge: nothing counts as approved, and nobody writes over it.
+    const conflict = `<<<<<<< HEAD\n${JSON.stringify(approvals)}\n=======\n[]\n>>>>>>> other\n`
+    writeFileSync(join(root, '.fellow/approvals.json'), conflict)
+    expect(await waiting()).toEqual([expect.stringMatching(/\.fellow\/approvals\.json cannot be read \(.+\)\. If git left the marks of a merge in it, keep the entries of both sides/)])
+    const refused = await fellow('approvals')
+    expect(refused.exitCode).toBe(1)
+    expect(refused.result.diagnostics).toMatchObject([{ id: 'FW-ERR-approvals.unreadable' }])
+    expect(readFileSync(join(root, '.fellow/approvals.json'), 'utf8')).toBe(conflict)
+    writeFileSync(join(root, '.fellow/approvals.json'), JSON.stringify(approvals))
   }, 60_000)
 
   test('an application that does not ask for the lock has it after the first approval, and none before', async () => {

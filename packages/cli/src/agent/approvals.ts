@@ -1,5 +1,6 @@
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, normalize } from 'node:path'
+import { FellowError } from '@fellowframework/core'
 import { analyzeMigration } from '@fellowframework/core/project'
 import { withoutPassword } from '../database-address'
 import { git } from '../git'
@@ -54,11 +55,24 @@ export interface PendingApproval {
   command: string
 }
 
-const FILE = (root: string) => join(root, '.fellow', 'approvals.json')
+export const APPROVALS_FILE = '.fellow/approvals.json'
+const FILE = (root: string) => join(root, APPROVALS_FILE)
+/** Two branches that approve something end on the same line of the file. */
+const KEEP_BOTH = 'If git left the marks of a merge in it, keep the entries of both sides: an approval of something that is no longer there counts for nothing.'
 
 export function readApprovals(root: string): Approval[] {
   const file = FILE(root)
-  return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as Approval[]) : []
+  if (!existsSync(file)) return []
+  let approvals: unknown
+  let cause = 'it is not a list'
+  try {
+    approvals = JSON.parse(readFileSync(file, 'utf8'))
+  } catch (error) {
+    cause = (error as Error).message
+  }
+  // Never an empty list: what people approved would be written over by the next one, or asked again.
+  if (!Array.isArray(approvals)) throw new FellowError('approvals.unreadable', `${APPROVALS_FILE} cannot be read (${cause}). ${KEEP_BOTH}`)
+  return approvals as Approval[]
 }
 
 const others = (root: string, { action, target }: { action: ApprovalAction; target: string }) => readApprovals(root).filter((entry) => !(entry.action === action && entry.target === target))

@@ -165,11 +165,12 @@ fellow types
 Run the Architecture Validator, the type checker, the linter (`[lint]` in bunfig.toml), the search for written secrets and the comparison of the code with the database (and tests with --tests).
 
 ```bash
-fellow check [--tests [--affected] [--parallel]] [--strict] [--no-types]
+fellow check [--tests [--affected [--since <ref>]] [--parallel]] [--strict] [--no-types]
 ```
 
 - `--tests` — Also run the test suite.
 - `--affected` — With --tests, run only tests affected by git changes.
+- `--since <value>` — Git reference for --affected. Default: HEAD.
 - `--parallel` — With --tests, run test files in parallel using `bun test --parallel`: job queues and database connections are split, the database is shared.
 - `--strict` — Treat warnings as failures. New projects do, in `bun run check` and in their CI.
 - `--no-types` — Skip the type checker, and the rules that read the code through the compiler.
@@ -466,7 +467,7 @@ fellow skills:install [--target .agents/skills]
 Generate the layered .agents/ (and optional .claude/) architecture: scoped rules, skills, custom subagents, and lifecycle hooks.
 
 ```bash
-fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]
+fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude] | --gate [--dry-run]
 ```
 
 - `--dry-run` — Show the plan without writing files.
@@ -474,6 +475,7 @@ fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]
 - `--no-hooks` — Skip generating lifecycle hook configs.
 - `--no-skills` — Skip copying official skills.
 - `--claude` — Also generate native Claude Code .claude/{rules,skills,agents,settings.json}.
+- `--gate` — Check what an agent changed before its turn ends (`fellow hook stop --check`), as new projects do. Changes only the files of the hooks.
 
 ### `fellow agent:check`
 
@@ -500,10 +502,12 @@ fellow agent:budget [--no-mcp]
 Execute a deterministic AI-agent lifecycle hook (reads JSON on stdin, prints Antigravity or Claude Code decision JSON on stdout).
 
 ```bash
-fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude]
+fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude] [--check [--limit <seconds>]]
 ```
 
 - `--format <value>` — Output format: auto (default), antigravity, or claude.
+- `--check` — With `stop`: run the check of the project on what the session changed, tests included, write the Evidence Report of its task, and send the agent back while it does not pass.
+- `--limit <value>` — With `--check`: seconds it may take. Default: 240. Less than the `timeout` of the hook.
 
 ### `fellow mcp`
 

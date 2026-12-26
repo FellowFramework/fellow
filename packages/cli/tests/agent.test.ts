@@ -863,7 +863,7 @@ test('the routes keep their contracts', async () => {
     expect(affectedTests(project, ['modules/core/services/x.ts'])).toMatchObject({ all: false, modules: ['core', 'sales', 'reports'] })
     expect(affectedTests(project, ['modules/reports/x.ts']).modules).toEqual(['reports'])
     expect(affectedTests(project, ['app.ts']).all).toBe(true)
-    expect(affectedTests(project, ['docs/readme.md', 'src/fellow.gen.ts']).files).toEqual([])
+    expect(affectedTests(project, ['docs/readme.md', 'src/fellow.gen.ts', '.fellow/tasks/0001-x/plan.json', '.claude/settings.json']).files).toEqual([])
   })
 
   test('resolveTestEnv lets .env.test override values Bun auto-loaded from .env while preserving explicit shell overrides', () => {

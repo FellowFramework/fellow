@@ -1,9 +1,17 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { isProduction } from '@fellowframework/core/project'
 
-/** Where `fellow dev` keeps the secret of this computer. The folder keeps itself out of git, whatever the application ignores. */
+/** Where `fellow dev` keeps the secret of this computer. */
 export const DEV_SECRET_FILE = '.fellow/local/dev-secret'
+
+/** The folder for what belongs to this computer alone. It keeps itself out of git, whatever the application ignores. */
+export function localFolder(root: string): string {
+  const folder = join(root, '.fellow/local')
+  mkdirSync(folder, { recursive: true })
+  if (!existsSync(join(folder, '.gitignore'))) writeFileSync(join(folder, '.gitignore'), '*\n')
+  return folder
+}
 
 const read = (root: string): string | null => {
   try {
@@ -26,10 +34,8 @@ export function useDevelopmentSecret(root: string, options: { create?: boolean }
   if (!secret && options.create) {
     secret = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('hex')
     try {
-      const file = join(root, DEV_SECRET_FILE)
-      mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(join(dirname(file), '.gitignore'), '*\n')
-      writeFileSync(file, `${secret}\n`, { mode: 0o600 })
+      localFolder(root)
+      writeFileSync(join(root, DEV_SECRET_FILE), `${secret}\n`, { mode: 0o600 })
     } catch {
       // A folder that cannot be written: the secret lasts as long as this process.
     }

@@ -1,8 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { isPage, readPackageJson, withoutComments, type Project } from '@fellowframework/core/project'
+import { isPage, withoutComments, type Project } from '@fellowframework/core/project'
 import { accessState } from './agent/access'
 import { splitDefineApp } from './agent/approvals'
+import { asksForStrict } from './agent/gate'
+import { HOOK_FILES, asksForGate } from './agent/layer'
 import { asksForLint } from './agent/lint'
 import { uncheckedVueFiles } from './agent/types'
 import { folderInRepository } from './ci'
@@ -49,8 +51,9 @@ export async function whatIsOff(project: Project): Promise<Off[]> {
   if (vue > 0) add('vue-types', `The types of ${vue} \`.vue\` file(s): a name that does not exist, a prop that the page never gives.`, '`fellow docs vue`, "Type checking".')
   const unproved = project.modules.filter((module) => module.routes.some(({ contract }) => !isPage(contract)) && !some(root, [`${module.dir}/tests/**/*.ts`], asksForContracts)).map(({ id }) => id)
   if (unproved.length > 0) add('contracts', `Routes called with drawn values, to prove what their contracts say. Without it: ${list(unproved)}.`, '`bun add -d fast-check`, then `fellow make:contracts <module>`.')
-  const scripts = existsSync(join(root, 'package.json')) ? readPackageJson(root).scripts : undefined
-  if (!Object.values(scripts ?? {}).some((script) => /\bfellow\s+check\b.*--strict\b/.test(script))) add('strict', 'A warning fails the check of the project.', '`"check": "fellow check --strict --tests"` in `package.json`, when no warning is left.')
+  const hooks = HOOK_FILES.map((path) => read(join(root, path))).filter((text) => /\bhook stop\b/.test(text))
+  if (hooks.some((text) => !asksForGate(text))) add('gate', 'What an agent changed is checked before its turn ends, tests included, and goes back to it while it does not pass.', '`fellow agent:setup --gate`: `fellow docs agents`, "Before an agent ends".')
+  if (!asksForStrict(root)) add('strict', 'A warning fails the check of the project.', '`"check": "fellow check --strict --tests"` in `package.json`, when no warning is left.')
   const repository = join(root, ...folderInRepository(root).split('/').filter(Boolean).map(() => '..'))
   if (!some(repository, ['.github/workflows/*.yml', '.github/workflows/*.yaml', '.gitlab-ci.yml'], (text) => /\b(?:fellow|run)\s+check\b/.test(text))) {
     add('ci', 'The check on every change that is sent, before it is merged.', '`fellow make:ci` writes the workflow of GitHub Actions.')

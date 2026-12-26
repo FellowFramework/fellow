@@ -1129,7 +1129,7 @@ export function templateFiles(
   add(renderInstructionFiles(effectiveBlueprint))
   if (!bp) add(renderDockerFiles(effectiveBlueprint))
   if (effectiveBlueprint.answers.assistants.length > 0) {
-    add(renderAgentLayer(effectiveBlueprint))
+    add(renderAgentLayer(effectiveBlueprint, { gate: true }))
   }
 
   if (bp) {

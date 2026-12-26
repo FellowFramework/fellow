@@ -561,6 +561,12 @@ test('fellow dev follows a route while somebody writes it, and the others go on 
       }
       return got
     }
+    /** The lines that begin like this, when the first one is there. */
+    const said = async (start: string) => {
+      const found = () => lines.filter((line) => line.startsWith(start))
+      for (let i = 0; i < 100 && found().length === 0; i++) await Bun.sleep(100)
+      return found()
+    }
     /** Whatever happens to a route, the other one answers: asked all the time, a server that restarts is away for a moment. */
     let away = 0
     let asking = true
@@ -578,12 +584,11 @@ test('fellow dev follows a route while somebody writes it, and the others go on 
     expect(await until('/api/home/begun', 200)).toBe(200)
     // A new one: half its text, then without some of its parts, then whole.
     writeFileSync(file('later'), route('later').slice(0, 90))
-    await Bun.sleep(400)
+    expect(await said('the server goes on as it was: Fellow: cannot register routes. FW-LOAD-001 modules/home/routes/later.get.ts')).toHaveLength(1)
     expect(await status('/api/home/ping')).toBe(200)
-    expect(lines.filter((line) => line.startsWith('the server goes on as it was: Fellow: cannot register routes. FW-LOAD-001 modules/home/routes/later.get.ts'))).toHaveLength(1)
     writeFileSync(file('later'), route('later', { id: undefined, access: undefined }))
-    await Bun.sleep(400)
-    expect(await status('/api/home/ping')).toBe(200)
+    expect(await said('modules/home/routes/later.get.ts is not finished (no `id`, no `access`)')).toHaveLength(1)
+    expect(await until('/api/home/ping', 200)).toBe(200)
     writeFileSync(file('later'), route('later'))
     expect(await until('/api/home/later', 200)).toBe(200)
     // Another address, in a file that was there.
@@ -591,7 +596,7 @@ test('fellow dev follows a route while somebody writes it, and the others go on 
     expect([await until('/api/home/moved', 200), await until('/api/home/later', 404)]).toEqual([200, 404])
     // Copied from another route first, and changed after: for a moment two routes answer at one address.
     writeFileSync(file('copied'), route('ping'))
-    await Bun.sleep(400)
+    expect(await said('the server goes on as it was: Fellow: cannot register routes. FW-ROUTE')).toHaveLength(1)
     expect(await status('/api/home/ping')).toBe(200)
     writeFileSync(file('copied'), route('copied'))
     expect(await until('/api/home/copied', 200)).toBe(200)

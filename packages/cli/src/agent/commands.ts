@@ -8,12 +8,13 @@ import { git } from '../git'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
-import { APPROVAL_ACTIONS, approverName, cannotRecord, entitlementDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
+import { APPROVALS_FILE, APPROVAL_ACTIONS, approverName, cannotRecord, entitlementDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
 import { explainQuery } from './explain'
 import { planFixes } from './fix'
+import { codeDigest, rememberVerified } from './gate'
 import {
   evaluatePreToolHook,
   evaluateSessionStartHook,
@@ -25,7 +26,7 @@ import {
   readHookStdin,
   type HookFormat,
 } from './hooks'
-import { renderAgentLayer, validateAgentLayer } from './layer'
+import { HOOK_FILES, asksForGate, mergeHooks, renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
 import { hybridSearch } from './embeddings'
 import { buildPack, headOf } from './pack'
@@ -34,7 +35,7 @@ import { DOCS_DIR, buildItems } from './search'
 import { listSkills, readSkill } from './skills'
 import { simulateChanges, type SimulatedFile } from './simulate'
 import { contractsOf, diffContracts, diffFiles, hashFiles, withoutIgnored } from './snapshot'
-import { TaskInputError, buildEvidence, checkPlan, createTask, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
+import { TaskInputError, buildEvidence, checkPlan, createTask, directoryHasTests, listTasks, readPlan, resolveTask, writeEvidence } from './tasks'
 import { affectedTests, contractsInWords, gitChangedFiles, lastFailedFiles, runTests } from './tests'
 import type { ProjectReading } from '../commands'
 
@@ -44,6 +45,8 @@ export interface AgentCommandDeps {
   /** All that `fellow check` knows by reading the project, before the tests. */
   read: (context: CommandContext, project: Project) => Promise<ProjectReading>
 }
+
+const readIfThere = (root: string, path: string) => (existsSync(join(root, path)) ? readFileSync(join(root, path), 'utf8') : '')
 
 function docsTopics(): { topic: string; title: string; file: string }[] {
   const topics: { topic: string; title: string; file: string }[] = []
@@ -67,7 +70,7 @@ const isAccess = ({ action, target }: { action: string; target: string }) => act
 
 /** A build made from git has only what git keeps. */
 function ignoredFiles(root: string): string {
-  const files = ['.fellow/approvals.json', ACCESS_FILE]
+  const files = [APPROVALS_FILE, ACCESS_FILE]
   const answer = git(root, ['check-ignore', ...files])
   if (!answer || answer.exitCode > 1) return ''
   const ignored = answer.stdout.trim().split('\n').filter(Boolean)
@@ -207,9 +210,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           const changed = context.flags.task ? taskBaselineChanges(context.root, resolveTask(context.root, String(context.flags.task))) : gitChangedFiles(context.root, String(context.flags.since ?? 'HEAD'))
           if (!changed) throw new UsageError('Cannot determine changed files: not a git repository. Use --task <id>.')
           const affected = affectedTests(project, changed)
-          files = affected.files
+          const everything = affected.all && directoryHasTests(context.root)
+          files = everything ? [] : affected.files
           selection = { mode: 'affected', changed, modules: affected.modules, all: affected.all }
-          if (files.length === 0) return { data: { selection, tests: 0 }, text: 'No tests affected by the changes.' }
+          if (files.length === 0 && !everything) return { data: { selection, tests: 0 }, text: 'No tests affected by the changes.' }
         } else if (context.flags.module) {
           const module = project.modules.find((entry) => entry.id === context.flags.module)
           if (!module) throw new UsageError(`Module "${context.flags.module}" not found.`)
@@ -319,8 +323,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       ],
       async run(context) {
         const id = resolveTask(context.root, requireArg(context, 0, 'id'))
+        const code = codeDigest(context.root)
         const evidence = await buildEvidence(context.root, id, { tests: !context.flags['no-tests'], types: !context.flags['no-types'], read: (project) => deps.read(context, project) })
         const written = writeEvidence(context.root, evidence)
+        if (evidence.tests?.category === 'pass' && evidence.checks.types) rememberVerified(context.root, { evidence: { code, task: id } })
         const { diagnostics, ...data } = evidence
         return {
           exitCode: evidence.status === 'complete' ? EXIT.OK : EXIT.FAILED,
@@ -564,13 +570,14 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'agent:setup',
       summary: 'Generate the layered .agents/ (and optional .claude/) architecture: scoped rules, skills, custom subagents, and lifecycle hooks.',
-      usage: 'fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude]',
+      usage: 'fellow agent:setup [--dry-run] [--force] [--no-hooks] [--no-skills] [--claude] | --gate [--dry-run]',
       options: [
         { name: 'dry-run', type: 'boolean', description: 'Show the plan without writing files.' },
         { name: 'force', type: 'boolean', description: 'Overwrite existing files with different content.' },
         { name: 'no-hooks', type: 'boolean', description: 'Skip generating lifecycle hook configs.' },
         { name: 'no-skills', type: 'boolean', description: 'Skip copying official skills.' },
         { name: 'claude', type: 'boolean', description: 'Also generate native Claude Code .claude/{rules,skills,agents,settings.json}.' },
+        { name: 'gate', type: 'boolean', description: 'Check what an agent changed before its turn ends (`fellow hook stop --check`), as new projects do. Changes only the files of the hooks.' },
       ],
       mutates: true,
       async run(context) {
@@ -581,8 +588,16 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           includeHooks: !context.flags['no-hooks'],
           includeSkills: !context.flags['no-skills'],
           includeClaude,
+          gate: !!context.flags.gate || HOOK_FILES.some((path) => asksForGate(readIfThere(context.root, path))),
         })
-        return executePlan(context, files)
+        if (!context.flags.gate) return executePlan(context, files)
+        const hooks = files.filter(({ path }) => HOOK_FILES.includes(path)).map((file) => {
+          const current = readIfThere(context.root, file.path)
+          const content = current ? mergeHooks(file.path, current, file.content) : file.content
+          if (content === null) throw new UsageError(`${file.path} is not valid JSON: fix it first (\`fellow agent:check\`).`)
+          return { ...file, content, intent: current ? ('update' as const) : undefined }
+        })
+        return executePlan(context, hooks)
       },
     },
     {
@@ -640,8 +655,12 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
     {
       name: 'hook',
       summary: 'Execute a deterministic AI-agent lifecycle hook (reads JSON on stdin, prints Antigravity or Claude Code decision JSON on stdout).',
-      usage: 'fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude]',
-      options: [{ name: 'format', type: 'string', description: 'Output format: auto (default), antigravity, or claude.' }],
+      usage: 'fellow hook <pre-tool|stop|session-start> [--format auto|antigravity|claude] [--check [--limit <seconds>]]',
+      options: [
+        { name: 'format', type: 'string', description: 'Output format: auto (default), antigravity, or claude.' },
+        { name: 'check', type: 'boolean', description: 'With `stop`: run the check of the project on what the session changed, tests included, write the Evidence Report of its task, and send the agent back while it does not pass.' },
+        { name: 'limit', type: 'string', description: 'With `--check`: seconds it may take. Default: 240. Less than the `timeout` of the hook.' },
+      ],
       async run(context) {
         const event = requireArg(context, 0, 'event (pre-tool, stop, session-start)')
         const rawFormat = String(context.flags.format ?? 'auto')
@@ -656,7 +675,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           return { data: out, text: JSON.stringify(out) }
         }
         if (event === 'stop') {
-          const out = formatStopHookOutput(await evaluateStopHook(payload, context.root, deps.commands()), claude)
+          const limit = Number(context.flags.limit ?? 240)
+          if (!(limit > 0)) throw new UsageError(`Invalid --limit "${context.flags.limit}": seconds, such as 240.`)
+          const gate = context.flags.check ? { limit } : undefined
+          const out = formatStopHookOutput(await evaluateStopHook(payload, context.root, deps.commands(), gate), claude)
           return { data: out, text: JSON.stringify(out) }
         }
         if (event === 'session-start') {

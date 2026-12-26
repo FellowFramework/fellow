@@ -81,6 +81,8 @@ export interface AgentLayerOptions {
   includeClaude?: boolean
   /** Override hook CLI prefix (default: `bun fellow`). */
   hookCliPrefix?: string
+  /** Check what an agent changed before its turn ends (`./gate`), as a new project does. Default: false, what can be read is judged. */
+  gate?: boolean
 }
 
 interface ParsedFrontmatter {
@@ -169,6 +171,8 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
   const includeHooks = options.includeHooks ?? true
   const includeClaude = options.includeClaude ?? blueprint.answers.assistants.includes('claude')
   const cli = options.hookCliPrefix ?? 'bun fellow'
+  // The hook ends by itself before the agent stops waiting for it, so that what it found is always said.
+  const stop = options.gate ? { command: `${cli} hook stop --check`, timeout: 300 } : { command: `${cli} hook stop`, timeout: 60 }
   const isAstro = blueprint.template === 'astro'
   const hasDb = blueprint.answers.database === 'postgres'
   const frontend = blueprint.answers.frontend
@@ -440,11 +444,11 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
             ],
           },
           'fellow-verify-on-stop': {
+            ...(options.gate && { SessionStart: [{ type: 'command', command: `${cli} hook session-start`, timeout: 10 }] }),
             Stop: [
               {
                 type: 'command',
-                command: `${cli} hook stop`,
-                timeout: 60,
+                ...stop,
               },
             ],
           },
@@ -624,6 +628,7 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
             // The values of these files never help an agent: `fellow doctor` says which variables are missing.
             permissions: { deny: ['.env', '.env.local', '.env.production', '.env.staging'].map((file) => `Read(./${file})`) },
             hooks: {
+              ...(options.gate && { SessionStart: [{ hooks: [{ type: 'command', command: `${CLAUDE_ROOT}${cli} hook session-start --format claude`, timeout: 10 }] }] }),
               PreToolUse: [
                 {
                   matcher: 'Bash|Write|Edit|MultiEdit',
@@ -641,8 +646,8 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
                   hooks: [
                     {
                       type: 'command',
-                      command: `${CLAUDE_ROOT}${cli} hook stop --format claude`,
-                      timeout: 60,
+                      command: `${CLAUDE_ROOT}${stop.command} --format claude`,
+                      timeout: stop.timeout,
                     },
                   ],
                 },
@@ -663,8 +668,26 @@ export function renderAgentLayer(blueprint: StackBlueprint, options: AgentLayerO
 const CLAUDE_ROOT = 'cd "$CLAUDE_PROJECT_DIR" && '
 const RUNS_FELLOW_HOOK = /\bhook (?:pre-tool|stop|session-start)\b/
 
+/** The files of the hooks that Fellow writes. */
+export const HOOK_FILES = ['.agents/hooks.json', '.claude/settings.json']
+
+/** Whether a file of hooks runs the check of the project before an agent ends. */
+export const asksForGate = (text: string): boolean => /\bhook stop\b[^"]*--check\b/.test(text)
+
+type Command = { command: string; timeout?: number }
 type Handler = { hooks?: { command?: string }[] }
 type ClaudeSettings = { permissions?: { deny?: string[] }; hooks?: Record<string, Handler[]> }
+
+/** The command that runs when a turn ends, wherever the format of the file has it. */
+function stopHook(value: unknown): Command | null {
+  if (!value || typeof value !== 'object') return null
+  if (/\bhook stop\b/.test(String((value as Partial<Command>).command ?? ''))) return value as Command
+  for (const inner of Object.values(value)) {
+    const found = stopHook(inner)
+    if (found) return found
+  }
+  return null
+}
 
 /**
  * The hook files of an application with the ones of this version in the place of the ones Fellow wrote before: the rest
@@ -674,6 +697,13 @@ export function mergeHooks(path: string, current: string, generated: string): st
   try {
     const next = JSON.parse(generated) as ClaudeSettings
     const own = JSON.parse(current) as ClaudeSettings
+    // How the application asks for the check, and for how long it waits, is its own choice.
+    const [mine, theirs] = [stopHook(own), stopHook(next)]
+    if (mine && theirs && asksForGate(mine.command)) {
+      const flags = /\bhook stop\b((?: --(?!format\b)[\w-]+(?: \d+)?)*)/.exec(mine.command)![1]!
+      theirs.command = theirs.command.replace(/\bhook stop\b(?: --(?!format\b)[\w-]+(?: \d+)?)*/, `hook stop${flags}`)
+      if (mine.timeout) theirs.timeout = mine.timeout
+    }
     if (path !== '.claude/settings.json') return `${JSON.stringify({ ...own, ...next }, null, 2)}\n`
     const hooks: Record<string, Handler[]> = { ...own.hooks }
     for (const [event, entries] of Object.entries(next.hooks ?? {})) {

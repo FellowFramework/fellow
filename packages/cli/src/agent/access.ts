@@ -266,7 +266,12 @@ export function declaredApprovals(root: string): Set<string> {
 
 export function accessState(project: Project): AccessState {
   const now = accessOf(project)
-  const approval = readApprovals(project.root).find((entry) => entry.action === 'auth.change' && entry.target === ACCESS_TARGET)
+  let approval: Approval | undefined
+  try {
+    approval = readApprovals(project.root).find((entry) => entry.action === 'auth.change' && entry.target === ACCESS_TARGET)
+  } catch (cause) {
+    return { locked: true, problem: (cause as Error).message.replace(/\.$/, ''), changes: [], now }
+  }
   if (!approval && !declaredApprovals(project.root).has('auth.change')) return { locked: false, problem: null, changes: [], now }
   // The code is what was approved, to the letter: whatever happened to the file changes nothing.
   if (approval?.digest === accessDigest(now)) return { locked: true, problem: null, changes: [], now, approval }
@@ -274,7 +279,7 @@ export function accessState(project: Project): AccessState {
   const problem = !approval
     ? 'nobody approved it yet'
     : !approved
-      ? `${ACCESS_FILE} is missing`
+      ? `${ACCESS_FILE} ${existsSync(join(project.root, ACCESS_FILE)) ? 'cannot be read' : 'is missing'}`
       : approval.digest !== accessDigest(approved)
         ? `${ACCESS_FILE} is not the one ${approval.approvedBy} approved`
         : null

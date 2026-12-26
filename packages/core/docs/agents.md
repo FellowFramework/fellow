@@ -12,7 +12,7 @@ No AI provider is required or assumed.
 | Simulate | `fellow simulate --patch <json>` | Validate proposed file edits in an isolated sandbox before touching disk (`FW-*` diagnostics, approvals, affected tests) |
 | Plan | `fellow task:new "<request>"` then `fellow task:check <id>`; for a small change, `fellow task:new "<request>" --module <id> --test "<test>"` | A baseline is recorded; the plan is complete, traceable and consistent with the project |
 | Change | `fellow make:*` (with `--dry-run` first), `fellow fix` | Deterministic, idempotent generators; mechanical fixes only |
-| Verify | `fellow check --tests --affected`, `fellow dev:status`, `fellow schema`, `fellow db:explain`, `fellow db:query` | Architecture, types, affected tests, live dev errors, read-only SQL debugging (disabled in production) and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
+| Verify | `fellow check --tests --affected`, which an agent with hooks does not end without ([below](#before-an-agent-ends)), `fellow dev:status`, `fellow schema`, `fellow db:explain`, `fellow db:query` | Architecture, types, affected tests, live dev errors, read-only SQL debugging (disabled in production) and PostgreSQL 19 catalog/RLS; failures classified as code, environment or infrastructure |
 | Report | `fellow task:evidence <id>` | Evidence Report built from verifiable facts |
 | Approve | `fellow approve <action> <target>` (a person) | High-risk actions are bound to a human decision |
 
@@ -27,7 +27,7 @@ A single `AGENTS.md` file loads unconditionally on every turn (`always_on`), dil
 |---|---|---|---|
 | 1. Lean root + scoped rules | `AGENTS.md` / `GEMINI.md` / `CLAUDE.md` / `QWEN.md` + `.agents/rules/*.md` + `.claude/rules/*.md` | Project-wide facts in root (< 35 lines); domain invariants loaded conditionally via Antigravity `trigger: glob`/`model_decision` and Claude Code `paths:` | `fellow agent:check` (`FW-AGENT-001..003`) |
 | 2. Progressive skills | `.agents/skills/*/SKILL.md` + `.claude/skills/*/SKILL.md` | Multi-step workflows (`fellow-architect`, `fellow-feature`, `fellow-fix`, `fellow-migration`, `fellow-page`, `fellow-review`, `fellow-docs`, `fellow-security`) with negative triggers | `fellow agent:check` (`FW-AGENT-004`) |
-| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | `PreToolUse` gates, defense in depth (blocks `fellow approve`, `.fellow/approvals.json` writes, Node/`npm`, private keys, also behind `sh -c`, env prefixes and redirection; asks before destructive DDL/git, deploys, secrets, `.env` and existing-migration writes) and `Stop` verification gate — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006`, `FW-AGENT-007` |
+| 3. Deterministic hooks | `.agents/hooks.json` + `.claude/settings.json` + `fellow hook <pre-tool\|stop\|session-start>` | `PreToolUse` gates, defense in depth (blocks `fellow approve`, `.fellow/approvals.json` writes, Node/`npm`, private keys, also behind `sh -c`, env prefixes and redirection; asks before destructive DDL/git, deploys, secrets, `.env` and existing-migration writes) and `Stop`, which checks what the agent leaves ([below](#before-an-agent-ends)) — emitting native Antigravity or Claude Code JSON (`hookSpecificOutput` / `stop_hook_active`) | `fellow hook` + `FW-AGENT-006`, `FW-AGENT-007` |
 | 4. Custom subagents | `.agents/agents/*.md` + `.claude/agents/*.md` | Clean-context verification without confirmation bias (`fellow-verifier`, `fellow-security-auditor`, `fellow-docs-steward`) with least-privilege tool allowlists (`disallowedTools` in Claude Code) | `fellow agent:check` (`FW-AGENT-005`) |
 | 5. Continuous learning | `/learn` + `fellow agent:check` | Turn session corrections into scoped rules or skills instead of bloating root instruction files | `fellow check` + `fellow docs:check` |
 
@@ -128,12 +128,49 @@ read `plan.json` and `evidence.md`.
 The status is `complete` only when everything passes, every criterion is verified and every approval is recorded;
 `awaiting-approval` when only approvals are missing; `incomplete` otherwise (exit code 1).
 
+## Before an agent ends
+
+In a new application, Claude Code and Antigravity do not end a turn that changed the project before Fellow checks it
+([ADR 0060](adr/0060-what-an-agent-leaves-is-checked.md)). The hook that runs when the agent wants to end,
+`fellow hook stop --check`, does three things:
+
+1. **It checks what changed since the session began,** commits included, as the check of the project does: rules, types,
+   linter, the queries against the database and the tests of what changed. It is as strict as the script in `package.json`.
+2. **What does not pass goes back to the agent,** with the file, the line and the fix.
+3. **It writes the Evidence Report of the task that is going on** (`fellow task:new`), and tells the person its status.
+
+| When | What happens |
+|---|---|
+| Nothing changed since the session began, or this same content already passed | Nothing runs and nothing is said |
+| Only documents changed | Only the documents are checked, as `fellow docs:check` does |
+| It does not pass | The agent goes back, up to five times in a row while it keeps changing the project |
+| The agent ends again with nothing changed | It ends, and the person reads what does not pass |
+| What the agent may not solve: no database, a plan to finish, an approval to give | The person reads it, and the agent is not sent back |
+| Subagents or workflows of the agent are still running | The check waits for them: it runs when the agent ends after them |
+| The check takes longer than 240 seconds | The agent is told to run it by itself. `--limit <seconds>` changes the number. The `timeout` of the hook must be longer |
+
+**What it does not know is who changed a file.** Everything that changed since the session began counts, and the agent is told
+which files did not. When two sessions work in one folder, each one hears about the other: give each a branch in a
+worktree of its own. What a person changes by hand is checked in the pipeline (`fellow make:ci`), as is the work of an agent
+without hooks. The instructions of a new project ask those agents to run the check before they end.
+
+In a project that exists it is off until somebody turns it on:
+
+```bash
+fellow agent:setup --gate --dry-run
+fellow agent:setup --gate
+```
+
+Only `.claude/settings.json` and `.agents/hooks.json` change, and what you added to them stays. To turn it off, delete
+`--check` from the command: `fellow upgrade` keeps your choice. What it has to remember is in `.fellow/local/`, out of git.
+
 ## Human approval
 
 Actions: `migration.destructive`, `auth.change`, `entitlement.change`, `module.publish`, `module.uninstall`,
 `deploy.production`, `tenant.cross`, `secrets`, `backup.restore`. Approvals are recorded in `.fellow/approvals.json`
 (commit it) with the approver, the time, the reason and a digest of what was approved: editing an approved migration
-invalidates the approval.
+invalidates the approval. When git leaves the marks of a merge in the file, keep the entries of both sides. Until it can be read, nothing in it counts
+as approved.
 
 | Action | What stops without it | Asked for |
 |---|---|---|
@@ -176,7 +213,7 @@ service issuing credentials (`signToken`/`startSession`/`createApiKey`/`rotateAp
 
 ## Test orchestrator
 
-- `fellow test --affected [--since <ref>]`: tests of modules changed according to git, and of every module that depends on them.
+- `fellow test --affected [--since <ref>]`: tests of modules changed according to git, and of every module that depends on them. A change outside the modules (`app.ts`, `src/`, `package.json`) runs every test. `fellow check` takes the same two options.
 - `fellow test --task <id>`: the same, from the task baseline.
 - `fellow test --failed`: rerun the files that failed last time. `--module <id>`, `--cases` for every test case.
 - Categories: `code` (exit 1), `environment` (could not run, exit 3), `infrastructure` (a service failed during the run, exit 3).

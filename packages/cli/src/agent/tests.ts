@@ -318,7 +318,8 @@ export function affectedTests(project: Project, changed: string[]): { all: boole
   for (const file of changed) {
     const module = moduleOfFile(file)
     if (module) touched.add(module)
-    else if (/\.(ts|tsx|vue|sql|json)$/.test(file) && !file.startsWith('docs/') && file !== 'src/fellow.gen.ts') all = true
+    // The notes of Fellow and the files of the agents (`.fellow/`, `.agents/`) are not the application.
+    else if (/\.(ts|tsx|vue|sql|json)$/.test(file) && !/^(?:docs\/|\.)/.test(file) && file !== 'src/fellow.gen.ts') all = true
   }
   if (all) return { all: true, modules: project.modules.map((module) => module.id), files: allTests }
   const dependents = new Map<string, string[]>()

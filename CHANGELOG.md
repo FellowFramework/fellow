@@ -3,6 +3,28 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.14 (unreleased)
+
+What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/docs/adr/0060-what-an-agent-leaves-is-checked.md)).
+
+### Added
+
+- **`fellow hook stop --check`,** which a new project has in Claude Code and Antigravity. When the agent wants to end, Fellow runs the check of the project on what changed since the session began, with the tests of what changed.
+  What does not pass goes back to the agent, with the fix. What the agent may not solve is said to the person. When a task is going on, its Evidence Report is written. When nothing changed it takes about 0.1 seconds.
+- **`fellow agent:setup --gate`** turns it on in a project that exists. It changes only the files of the hooks, and `fellow upgrade` says that it is off.
+- **`fellow check --tests --affected --since <ref>`:** what changed since a commit, as in `fellow test`.
+
+### Changed
+
+- **`--affected` runs also the tests of no module** (`tests/`, `src/`) when something outside the modules changed. Changes in folders that begin with a dot, such as the plan of a task, no longer make every test run.
+- **`fellow check --tests` keeps in `.fellow/local/`, out of git, which content passed,** so that nobody waits for the same check twice.
+
+### Fixed
+
+- **A merge conflict in `.fellow/approvals.json` ended `fellow check` and `fellow build` with an internal error.** Two branches that approve something meet on the same line. Now it is said, with what to do, and until it is solved nothing in
+  the file counts as approved.
+- **The hook at the end of a turn checked nothing when the agent was in a folder inside the project.** It looks for the project above it.
+
 ## 1.0.0-beta.13 (2026-12-26)
 
 The first steps work as they are written ([ADR 0059](packages/core/docs/adr/0059-the-first-run-asks-for-nothing.md)). Followed word for word, in an empty folder, the quickstart stopped in all of the seven

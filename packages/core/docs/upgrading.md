@@ -42,6 +42,15 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.14
+
+Nothing to change in the code.
+
+- **To have what an agent leaves checked before its turn ends,** run `fellow agent:setup --gate` (`fellow docs agents`, "Before an agent ends"). New projects have it. In yours nothing changes until
+  you do, and `fellow upgrade` lists it among what is off. The tests of the application then run on the computer of who works with the agent: see that its test database is there.
+- **`--affected` runs also the tests of no module** (`tests/`, `src/`) when something outside the modules changed, such as `app.ts`. It ran those of every module and left these out. What changes in a folder that begins with a dot,
+  such as `.fellow/`, no longer makes every test run.
+
 ## 1.0.0-beta.13
 
 Nothing to change in the code.

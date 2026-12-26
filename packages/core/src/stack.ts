@@ -1035,6 +1035,10 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     ...(answers.ask ? ['`@fellowframework/ask`'] : []),
   ]
 
+  // The hooks of `fellow agent:setup` run it in these tools. The others have only this line.
+  const endsChecked = (command: string) =>
+    `- \`${command}\` passes before you end. In ${selected.includes('claude') ? 'Claude Code and ' : ''}Antigravity it runs by itself on what you changed, and sends you back while it does not.`
+
   const commands = isAstro
     ? [
         '- `bun run dev` / `bun run build` / `bun run check` (`fellow docs:check dist`)',
@@ -1055,6 +1059,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     ? [
         '- Keep framework facts driven by `virtual:fellow` (`manifest`, `version`, `fill`) instead of hardcoding them.',
         '- Check `.fellow/stack.json` and `docs/adr/0001-stack.md` before changing hosting or adding server endpoints.',
+        endsChecked('bun fellow check'),
         '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
       ]
     : [
@@ -1062,6 +1067,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
         '- Read `.fellow/stack.json` and `docs/adr/0001-stack.md` for active stack decisions; evolve services via `bun fellow stack --json`.',
         '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
         '- Never run `fellow approve` or bypass approvals: stop and ask a human before destructive migrations, auth/secret changes or production deploys.',
+        endsChecked('bun run check'),
       ]
 
   const canonical = [

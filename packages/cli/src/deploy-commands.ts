@@ -3,14 +3,13 @@ import { analyzeMigration, declaredOperations, invalidOperations, loadProject, v
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { accessDiagnostics, accessState } from './agent/access'
-import { type Approval, approverName, cannotRecord, fileDigest, findApproval, readApprovals, recordApproval } from './agent/approvals'
+import { APPROVALS_FILE, type Approval, approverName, cannotRecord, fileDigest, findApproval, readApprovals, recordApproval } from './agent/approvals'
 import { hashContent } from './agent/snapshot'
 import { git } from './git'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, type Command, type CommandResult } from './runtime'
 
 /** Target of the `deploy.production` approval. */
 export const DEPLOY_TARGET = 'production'
-const APPROVALS_FILE = '.fellow/approvals.json'
 
 /** What `fellow deploy` would put in production, as the person who decides reads it. */
 export interface Release {
