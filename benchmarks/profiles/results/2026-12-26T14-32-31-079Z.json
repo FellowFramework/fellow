@@ -1,0 +1,362 @@
+{
+  "at": "2026-12-26T14:32:31.079Z",
+  "versions": [
+    "1.0.0-beta.17",
+    "1.0.0-beta.18"
+  ],
+  "bun": "1.5.0",
+  "platform": "linux-x64",
+  "cpus": 20,
+  "pinned": {
+    "server": "0-3",
+    "load": "4-11"
+  },
+  "rounds": 6,
+  "seconds": 4,
+  "connections": 32,
+  "documentsPerTenant": 200,
+  "rows": [
+    {
+      "measure": "aot · build, ms",
+      "before": 1804.147,
+      "value": 1985.133,
+      "change": 0.1,
+      "noise": 0.09,
+      "verdict": "unclear, worse"
+    },
+    {
+      "measure": "aot · executable, MB",
+      "before": 79.96,
+      "value": 79.976,
+      "change": 0,
+      "noise": 0,
+      "verdict": "worse"
+    },
+    {
+      "measure": "aot · startup, ms",
+      "before": 139.824,
+      "value": 129.851,
+      "change": -0.071,
+      "noise": 0.112,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · stop, ms",
+      "before": 4.258,
+      "value": 4.174,
+      "change": -0.02,
+      "noise": 0.363,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · memory idle, MB",
+      "before": 40.5,
+      "value": 40.82,
+      "change": 0.008,
+      "noise": 0.004,
+      "verdict": "unclear, worse"
+    },
+    {
+      "measure": "aot · health, req/s",
+      "before": 98854.5,
+      "value": 97529.75,
+      "change": -0.013,
+      "noise": 0.058,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · health, p99 ms",
+      "before": 0.773,
+      "value": 0.804,
+      "change": 0.041,
+      "noise": 0.124,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · listing with login and RLS, req/s",
+      "before": 8640.25,
+      "value": 8673.75,
+      "change": 0.004,
+      "noise": 0.078,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · listing with login and RLS, p99 ms",
+      "before": 6.166,
+      "value": 6.363,
+      "change": 0.032,
+      "noise": 0.122,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · page, req/s",
+      "before": 41927.75,
+      "value": 41894.75,
+      "change": -0.001,
+      "noise": 0.078,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · page, p99 ms",
+      "before": 1.665,
+      "value": 1.681,
+      "change": 0.01,
+      "noise": 0.145,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · static file, req/s",
+      "before": 5011.75,
+      "value": 4880,
+      "change": -0.026,
+      "noise": 0.05,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · static file, p99 ms",
+      "before": 11.704,
+      "value": 12.219,
+      "change": 0.044,
+      "noise": 0.14,
+      "verdict": "same"
+    },
+    {
+      "measure": "aot · memory after load, MB",
+      "before": 76.059,
+      "value": 76.023,
+      "change": 0,
+      "noise": 0.023,
+      "verdict": "same"
+    }
+  ],
+  "samples": {
+    "1.0.0-beta.17": {
+      "aot · build, ms": [
+        1842.635,
+        2255.806,
+        1804.147,
+        1780.424,
+        1743.26,
+        1725.684
+      ],
+      "aot · executable, MB": [
+        79.96,
+        79.96,
+        79.96,
+        79.96,
+        79.96,
+        79.96
+      ],
+      "aot · startup, ms": [
+        147.418,
+        160.466,
+        126.958,
+        139.824,
+        131.733,
+        126.226
+      ],
+      "aot · stop, ms": [
+        6.29,
+        4.254,
+        3.968,
+        4.258,
+        3.64,
+        4.267
+      ],
+      "aot · memory idle, MB": [
+        38.512,
+        40.5,
+        40.543,
+        40.367,
+        40.543,
+        40.395
+      ],
+      "aot · health, req/s": [
+        95703.25,
+        92702.75,
+        96203.75,
+        101282.25,
+        98854.5,
+        104396.75
+      ],
+      "aot · health, p99 ms": [
+        0.782,
+        0.846,
+        0.751,
+        0.728,
+        0.773,
+        0.668
+      ],
+      "aot · listing with login and RLS, req/s": [
+        7764.75,
+        8774.5,
+        7977.25,
+        8640.25,
+        8372.75,
+        9444.75
+      ],
+      "aot · listing with login and RLS, p99 ms": [
+        7.054,
+        5.755,
+        6.642,
+        5.89,
+        6.166,
+        5.151
+      ],
+      "aot · page, req/s": [
+        32239,
+        42675,
+        40130.5,
+        41839.5,
+        41927.75,
+        45211.5
+      ],
+      "aot · page, p99 ms": [
+        3.594,
+        1.615,
+        1.665,
+        1.663,
+        1.69,
+        1.421
+      ],
+      "aot · static file, req/s": [
+        4448,
+        4868,
+        5019,
+        4827.75,
+        5011.75,
+        5263.25
+      ],
+      "aot · static file, p99 ms": [
+        14.18,
+        11.657,
+        10.708,
+        12.362,
+        11.704,
+        10.063
+      ],
+      "aot · memory after load, MB": [
+        74.328,
+        72.879,
+        76.395,
+        76.438,
+        76.059,
+        76.043
+      ]
+    },
+    "1.0.0-beta.18": {
+      "aot · build, ms": [
+        2205.38,
+        2124.206,
+        1872.9,
+        1985.133,
+        1864.105,
+        1805.852
+      ],
+      "aot · executable, MB": [
+        79.976,
+        79.976,
+        79.976,
+        79.976,
+        79.976,
+        79.976
+      ],
+      "aot · startup, ms": [
+        150.364,
+        144.376,
+        128.1,
+        128.951,
+        129.851,
+        128.228
+      ],
+      "aot · stop, ms": [
+        5.688,
+        6.409,
+        3.669,
+        4.174,
+        3.962,
+        3.955
+      ],
+      "aot · memory idle, MB": [
+        40.91,
+        40.742,
+        40.441,
+        40.879,
+        40.695,
+        40.82
+      ],
+      "aot · health, req/s": [
+        89066.75,
+        94756.25,
+        97529.75,
+        100470.75,
+        94217.5,
+        103208.75
+      ],
+      "aot · health, p99 ms": [
+        0.941,
+        0.808,
+        0.774,
+        0.804,
+        0.772,
+        0.675
+      ],
+      "aot · listing with login and RLS, req/s": [
+        8365.75,
+        8800.5,
+        8219.75,
+        8489.5,
+        8795.25,
+        8673.75
+      ],
+      "aot · listing with login and RLS, p99 ms": [
+        6.363,
+        5.967,
+        6.619,
+        6.608,
+        6.022,
+        5.732
+      ],
+      "aot · page, req/s": [
+        40759.75,
+        41974,
+        41075.5,
+        40916.25,
+        41894.75,
+        43140.5
+      ],
+      "aot · page, p99 ms": [
+        1.68,
+        1.681,
+        1.721,
+        1.725,
+        1.677,
+        1.487
+      ],
+      "aot · static file, req/s": [
+        4663.5,
+        4450.5,
+        4880,
+        4798,
+        5032,
+        4993.75
+      ],
+      "aot · static file, p99 ms": [
+        12.219,
+        14.162,
+        11.455,
+        12.293,
+        10.96,
+        11.019
+      ],
+      "aot · memory after load, MB": [
+        76.625,
+        76.141,
+        75.563,
+        76.023,
+        74.508,
+        75.82
+      ]
+    }
+  }
+}

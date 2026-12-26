@@ -26,7 +26,7 @@ Bun 1.5 and TypeScript 7.1 were read for what helps an agent write less and what
 ## Consequences
 
 - A rename across three files, one of them `.vue`, takes 1.6 s and one command. One across eight files of a larger application takes 4.4 s.
-- `stack-maps.json` has about 490 kB in the reference application, and the first error of a process took 11 ms where the next ones take 1. Without the file, a stack is as it was. `--profile compiled` still says the lines of the executable, because Bun splits that code again.
+- `stack-maps.json` has about 490 kB in the reference application, and the first error of a process took 11 ms where the next ones take 1. A build takes about 0.2 s more (1.80 to 1.99 s), and what a request costs did not change. Without the file, a stack is as it was. `--profile compiled` still says the lines of the executable, because Bun splits that code again.
 - `minimumReleaseAge` takes no `*` in its exceptions, so the packages of Fellow are named one by one. With three days, Bun left out Nitro, whose only version in range was younger, and said nothing: that is why it is one day.
 - Tests that import a `.vue` file print a warning of Bun under `--aot`, because there it does not run the content mapper.
 
