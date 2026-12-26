@@ -21,6 +21,8 @@ const MAPS = {
 const build = (dir: string) => {
   mkdirSync(join(root, dir), { recursive: true })
   writeFileSync(join(root, dir, STACK_MAPS_FILE), JSON.stringify(MAPS))
+  // Another test of the same process may have read them before.
+  forgetStackMaps()
   main.__nitro_main__ = Bun.pathToFileURL(join(root, dir, 'index.mjs')).href
 }
 

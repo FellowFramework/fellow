@@ -21,6 +21,9 @@ function gatherStackMaps(folder: string): void {
     const { version, sources, mappings } = JSON.parse(readFileSync(join(folder, file), 'utf8')) as { version: number; sources: string[]; mappings: string }
     maps[file.replaceAll('\\', '/').replace(/\.map$/, '')] = { version, sources, names: [], mappings }
     rmSync(join(folder, file))
+    // Bun looks for the map that a file names, and warns in the log of production when it is not there.
+    const script = join(folder, file.replace(/\.map$/, ''))
+    writeFileSync(script, readFileSync(script, 'utf8').replace(/\n\/\/# sourceMappingURL=[^\n]*\s*$/, '\n'))
   }
   if (Object.keys(maps).length > 0) writeFileSync(join(folder, STACK_MAPS_FILE), JSON.stringify(maps))
 }

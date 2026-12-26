@@ -229,6 +229,8 @@ test('buildApp succeeds for headless API-only projects with no index.html or Vue
     expect(maps['index.mjs']!.sources.some((source) => /^\.\.\/\.\.\/modules\//.test(source))).toBe(true)
     expect(Object.values(maps).some((map) => 'sourcesContent' in map)).toBe(false)
     expect([...new Bun.Glob('**/*.map').scanSync(join(root, '.output'))]).toEqual([])
+    const scripts = [...new Bun.Glob('**/*.mjs').scanSync(join(root, '.output/server'))].map((file) => readFileSync(join(root, '.output/server', file), 'utf8'))
+    expect(scripts.filter((text) => /^\/\/# sourceMappingURL=/m.test(text))).toEqual([])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
