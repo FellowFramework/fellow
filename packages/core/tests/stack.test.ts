@@ -73,7 +73,7 @@ test('multi-tenant SaaS defaults PostgreSQL, RLS tenancy, sessions and docker co
   expect(bp.packages.map((p) => p.name)).toContain('@fellowframework/vue')
   expect(bp.env.map((e) => e.name)).toEqual(expect.arrayContaining(['DATABASE_URL', 'FELLOW_SECRET', 'FELLOW_STORAGE', 'S3_BUCKET', 'SMTP_URL']))
   expect(bp.processes.map((p) => p.name)).toEqual(['web', 'worker'])
-  expect(bp.commands.setup).toContain('docker compose up -d')
+  expect(bp.commands.setup).toContain('docker compose up -d --wait')
 
   const adr = renderStackAdr(bp)
   expect(adr).toContain('# ADR 0001 — Initial stack for clinica')

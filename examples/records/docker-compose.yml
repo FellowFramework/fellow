@@ -1,0 +1,24 @@
+# Services of records on this computer, for development.
+# They answer only at 127.0.0.1, so these passwords are of no use from the network.
+# Start with: docker compose up -d --wait
+services:
+  postgres:
+    image: pgvector/pgvector:pg19
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: records
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      # Over TCP: while the container creates the roles, PostgreSQL answers only inside it.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "records"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-fellow-role.sql:ro
+
+volumes:
+  pgdata:

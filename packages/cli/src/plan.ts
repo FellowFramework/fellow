@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
-import { EXIT, paint, type CommandContext, type CommandResult } from './runtime'
+import { CLIENT_TYPES_FILE } from '@fellowframework/core/project'
+import { EXIT, paint, type Command, type CommandContext, type CommandResult } from './runtime'
 
 export interface PlannedFile {
   path: string
@@ -14,6 +15,9 @@ export interface PlanStep {
   path: string
   action: 'create' | 'update' | 'unchanged' | 'conflict'
 }
+
+const MARK: Record<PlanStep['action'], string> = { create: paint.green('create   '), update: paint.yellow('update   '), unchanged: paint.dim('unchanged'), conflict: paint.red('conflict ') }
+const line = (step: PlanStep) => `  ${MARK[step.action]} ${step.path}`
 
 /**
  * Generators never write directly: they produce a plan, which is shown (--dry-run)
@@ -53,14 +57,35 @@ export function executePlan(context: CommandContext, files: PlannedFile[], notes
       writeFileSync(target, file.content)
     }
   }
-  const mark = { create: paint.green('create   '), update: paint.yellow('update   '), unchanged: paint.dim('unchanged'), conflict: paint.red('conflict ') }
   return {
     exitCode: conflicts.length > 0 ? EXIT.FAILED : EXIT.OK,
     data: { applied, dryRun, steps },
     diagnostics,
     text: [
       dryRun ? paint.bold('Plan (dry run, nothing written):') : applied ? paint.bold('Applied:') : paint.bold('Not applied:'),
-      ...steps.map((step) => `  ${mark[step.action]} ${step.path}`),
+      ...steps.map(line),
     ].join('\n'),
+  }
+}
+
+/**
+ * A generator leaves nothing for the next command to accuse: the types of the client follow the routes and pages it wrote. They are read from
+ * the files in a process of their own, because this one may have imported what the generator changed.
+ */
+export function withClientTypes(command: Command): Command {
+  return {
+    ...command,
+    async run(context) {
+      const result = await command.run(context)
+      const { applied, dryRun, steps } = (result.data ?? {}) as { applied?: boolean; dryRun?: boolean; steps?: PlanStep[] }
+      const target = join(context.root, CLIENT_TYPES_FILE)
+      if (!steps || !(applied || (dryRun && !result.exitCode)) || !existsSync(target)) return result
+      if (!steps.some(({ path, action }) => action !== 'unchanged' && /^modules\/[^/]+\/(?:routes|pages)\//.test(path))) return result
+      const before = readFileSync(target, 'utf8')
+      if (applied) Bun.spawnSync([process.execPath, join(import.meta.dir, 'bin.ts'), 'types'], { cwd: context.root, env: { ...process.env, FELLOW_NO_LOG: '1' }, stdout: 'ignore', stderr: 'ignore' })
+      if (applied && readFileSync(target, 'utf8') === before) return result
+      const step: PlanStep = { path: CLIENT_TYPES_FILE, action: 'update' }
+      return { ...result, data: { ...(result.data as object), steps: [...steps, step] }, text: `${result.text}\n${line(step)}` }
+    },
   }
 }

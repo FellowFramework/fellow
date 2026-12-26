@@ -360,3 +360,23 @@ test('an API key that enters the routes that ask only for a login is said, where
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('a role of any module may open the operations dashboard, and give nothing else that nobody declares', async () => {
+  const dir = join(import.meta.dir, `.tmp-roles-val-${process.pid}`)
+  try {
+    mkdirSync(join(dir, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '..'), join(dir, 'node_modules/@fellowframework/core'))
+    writeFileSync(join(dir, 'package.json'), '{ "name": "roles-app", "private": true, "type": "module" }')
+    for (const [id, permissions] of [['people', ['fellow.ops.view']], ['places', ['fellow.ops.view', 'fellow.ops.run', 'fellow.*', 'people.note.read']]] as const) {
+      mkdirSync(join(dir, 'modules', id), { recursive: true })
+      writeFileSync(
+        join(dir, 'modules', id, 'module.ts'),
+        `import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: '${id}', version: '0.1.0', name: '${id}', fellow: '*', permissions: {}, roles: { '${id}.operator': { description: 'Runs the installation.', permissions: ${JSON.stringify(permissions)} } } })\n`,
+      )
+    }
+    const refused = validateProject(await loadProject(dir)).filter(({ id }) => id.startsWith('FW-ROLE'))
+    expect(refused.map(({ id, module, message }) => `${id} ${module} ${/grants "([^"]+)"/.exec(message)?.[1]}`)).toEqual(['FW-ROLE-002 places fellow.ops.run', 'FW-ROLE-002 places fellow.*', 'FW-ROLE-002 places people.note.read'])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

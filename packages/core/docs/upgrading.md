@@ -42,6 +42,16 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.13
+
+Nothing to change in the code.
+
+- **`fellow doctor` ends with 0 in two cases where it ended with 3:** a database with nothing in it yet, and `FELLOW_SECRET` missing outside production. On a server, have `NODE_ENV=production` where it
+  runs (`fellow docs deployment`): there the missing secret is still an error.
+- **`fellow dev` writes `.fellow/local/dev-secret` when `FELLOW_SECRET` is empty.** The folder has a `.gitignore` of its own, so the file stays out of git without a change in yours.
+- **`fellow make:resource` creates a module that does not exist,** where it ended with 2. A script that counted on the refusal looks at `fellow intel` first.
+- **A role may now open the operations dashboard** without a permission of your own: `permissions: ['fellow.ops.view']` in any module (`fellow docs operations`, "Web Operations Dashboard").
+
 ## 1.0.0-beta.11
 
 Nothing to change in the code.

@@ -268,7 +268,7 @@ test('every template scaffolds an application that passes check (rules and types
   const compose = readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')
   const initSql = readFileSync(join(saasStackDir, 'docker/postgres-init.sql'), 'utf8')
   expect(compose).toContain('pgvector/pgvector:pg19')
-  expect(compose).toContain('127.0.0.1:5432:5432')
+  expect(compose).toContain('127.0.0.1:${POSTGRES_PORT:-5432}:5432')
   expect(compose).toContain('127.0.0.1:6379:6379')
   expect(compose).toContain('127.0.0.1:9000:9000')
   expect(compose).toContain('pgdata:/var/lib/postgresql\n')

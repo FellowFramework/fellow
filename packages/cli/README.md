@@ -13,6 +13,7 @@ exit codes, so people and coding agents use the same tool.
 ```bash
 bunx @fellowframework/cli new my-app --template saas
 cd my-app && bun install && cp .env.example .env
+docker compose up -d --wait                            # PostgreSQL 19 on this computer, or point .env to yours
 bun fellow migrate && bun fellow dev
 ```
 

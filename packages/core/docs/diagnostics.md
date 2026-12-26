@@ -152,6 +152,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-STACK-005 | warning | Multi-instance deployment with local disk storage is not shared across instances (use S3/R2/MinIO) |
 | FW-STACK-006 | info | React 19.3 pages run over Inertia v3 (`@fellowframework/react`); set `ssr: true` in `app.ts` to enable server-side rendering with `hydrateRoot` hydration |
 | FW-STACK-007 | info | Astro server endpoints (`fellowEndpoint`) run `@fellowframework/core` and require a Bun server |
+| FW-STACK-008 | warning | The answers of a stack have a key that is not an answer, such as `template` (the template comes from `kind`): it was not used |
 | TS#### | error | Type checker error |
 
 ## How the static rules work

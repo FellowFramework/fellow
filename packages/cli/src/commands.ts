@@ -6,7 +6,8 @@ import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
 import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, readPackageJson, sortModules, systemMap, tableAccess, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { accessDiagnostics, accessState } from './agent/access'
 import { fileDigest, findApproval } from './agent/approvals'
-import { directProblem, ownerProblem } from './database-address'
+import { addressHelp, connectionHelp, directProblem, ownerProblem } from './database-address'
+import { DEV_SECRET_FILE, isDevelopmentSecret } from './dev-secret'
 import { takeAllowed, type Allowed } from './agent/allow'
 import { lint } from './agent/lint'
 import { writtenSecrets } from './agent/secrets'
@@ -432,19 +433,21 @@ export const projectCommands: Command[] = [
       if (env) {
         checks.push(
           env.FELLOW_SECRET
-            ? { name: 'secret', status: 'ok', message: 'FELLOW_SECRET is set.' }
+            ? { name: 'secret', status: 'ok', message: isDevelopmentSecret(context.root) ? `The one that \`fellow dev\` made for this computer (${DEV_SECRET_FILE}). A server needs its own.` : 'FELLOW_SECRET is set.' }
             : !needsSecret
               ? { name: 'secret', status: 'ok', message: 'Not required (all routes are public).' }
-              : { name: 'secret', status: 'fail', message: 'FELLOW_SECRET is not set; authenticated routes will fail.', suggestion: 'Set FELLOW_SECRET in .env: `openssl rand -hex 32`.', environment: true },
+              : isProduction()
+                ? { name: 'secret', status: 'fail', message: 'FELLOW_SECRET is not set: access tokens and signed file addresses will fail.', suggestion: 'Set FELLOW_SECRET in the environment of the server: `openssl rand -hex 32`.', environment: true }
+                : { name: 'secret', status: 'warn', message: 'FELLOW_SECRET is not set: `fellow dev` makes one for this computer, and a server needs its own.', suggestion: 'Nothing to do here. On a server: `openssl rand -hex 32`, in its environment.' },
         )
         if (!env.DATABASE_URL && !needsDatabase) {
           checks.push({ name: 'database', status: 'ok', message: 'Not configured (database="none").' })
         } else if (!env.DATABASE_URL) {
-          checks.push({ name: 'database', status: 'fail', message: 'DATABASE_URL is not set.', suggestion: 'Set DATABASE_URL in .env.', environment: true })
+          checks.push({ name: 'database', status: 'fail', message: 'DATABASE_URL is not set.', suggestion: addressHelp(context.root), environment: true })
         } else {
           const health = await dbHealth()
           if (!health.ok) {
-            checks.push({ name: 'database', status: 'fail', message: `Cannot connect: ${health.error}`, suggestion: 'Check that PostgreSQL is running and DATABASE_URL is correct.', environment: true })
+            checks.push({ name: 'database', status: 'fail', message: `Cannot connect: ${health.error}`, suggestion: connectionHelp(context.root, health.error ?? ''), environment: true })
           } else {
             checks.push({ name: 'database', status: 'ok', message: `PostgreSQL ${health.serverVersion} as "${health.role}" (${health.latencyMs} ms)` })
             checks.push(
@@ -495,7 +498,9 @@ export const projectCommands: Command[] = [
             }
             try {
               const changes = await planModuleChanges(project).catch((cause: FellowError) => cause)
-              const installedIds = new Set((await installedModules()).filter((row) => row.status !== 'uninstalled').map((row) => row.id))
+              // A new database has no table of modules yet: they are all still to install, and the first migration makes it.
+              const [table] = (await getPool()`select to_regclass('fellow_modules') is not null as ready`) as { ready: boolean }[]
+              const installedIds = new Set((table?.ready ? await installedModules() : []).filter((row) => row.status !== 'uninstalled').map((row) => row.id))
               const missingCode = [...installedIds].filter((id) => !project.modules.some((module) => module.id === id))
               if (changes instanceof Error) {
                 checks.push({ name: 'modules', status: 'fail', message: changes.message, suggestion: 'Deploy a release with a newer version, or run `fellow module:upgrade`.' })
@@ -593,6 +598,10 @@ export const projectCommands: Command[] = [
     async run(context) {
       const project = await loadProject(context.root)
       if (hasErrors(project.diagnostics)) return { exitCode: EXIT.FAILED, diagnostics: project.diagnostics, text: renderDiagnostics(project.diagnostics) }
+      // The same release step serves every application: one that keeps nothing in a database has nothing to do here.
+      if (!process.env.DATABASE_URL && !process.env.FELLOW_MIGRATE_DATABASE_URL && detectStackFromRoot(context.root, project).blueprint.answers.database === 'none') {
+        return { data: { applied: [], planned: [], modules: [], vacuumed: [], waiting: null }, text: 'Nothing to migrate: this application has no database.' }
+      }
       try {
         if (context.flags['allow-destructive'] && !context.flags['dry-run']) {
           const planned = await migrate(project, { dryRun: true })

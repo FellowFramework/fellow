@@ -172,7 +172,15 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'rm -r -f .git',
       "echo 'X=1' >> .env",
       "sed -i 's/a/b/' .env",
-      'cp .env.example .env',
+      // The example goes to a file that is not there: in another folder, or in another way, there may be one.
+      'cd ../other && cp .env.example .env',
+      '(cd ../other; cp .env.example .env)',
+      'mv .env.example .env',
+      'cp .env.production .env',
+      // Only the example beside it is known to have no secret.
+      'cp ../other/.env.example .env',
+      'cp /tmp/x/.env.example .env',
+      'cp -t . /tmp/x/.env.example .env',
       "sed -i 's/uuid/text/' modules/orders/migrations/0001_init.sql",
       // A text-only command before `&&` or `;` does not excuse the SQL after it; a pipe or heredoc into psql runs it.
       'grep -q legacy schema.sql && psql -c "DROP TABLE legacy"',
@@ -180,6 +188,12 @@ describe('layered .agents/ architecture (ADR 0027)', () => {
       'echo "DROP TABLE x" | psql',
       'psql <<SQL\nDROP TABLE users;\nSQL',
     ])
+    // The first steps copy the example, which is in git. Over an `.env` that is there, it would lose what only this computer has.
+    const first = ['cp .env.example .env', 'cp -n ./.env.example ./.env', 'bun install && cp .env.example .env && docker compose up -d --wait', `cp .env.example ${join(dir, '.env.local')}`]
+    expectAll('allow', first)
+    for (const name of ['.env', '.env.local']) writeFileSync(join(dir, name), 'X=1\n')
+    expectAll('force_ask', first)
+    for (const name of ['.env', '.env.local']) rmSync(join(dir, name))
     // Reads, searches, commit messages and ordinary writes are not gated.
     expectAll('allow', [
       'cat .fellow/approvals.json',

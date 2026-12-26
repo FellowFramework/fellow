@@ -27,7 +27,12 @@ test('createTestApp clears cached module configuration, so a test app sees the c
   )
 
   process.env.FWCFG_MODE = 'first'
+  // Empty is how `.env.example` leaves the secret: the test app signs with one of its own.
+  const secret = process.env.FELLOW_SECRET
+  process.env.FELLOW_SECRET = ''
   const first = await createTestApp({ root: dir })
+  expect(process.env.FELLOW_SECRET).toHaveLength('fellow-test-secret-not-for-production-use'.length)
+  if (secret) process.env.FELLOW_SECRET = secret
   expect((await first.call('fwcfg.mode')).body).toEqual({ mode: 'first' })
   await first.close()
 

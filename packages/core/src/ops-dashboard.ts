@@ -12,6 +12,7 @@ import { clientIp } from './middleware'
 import { escapeHtml } from './page'
 import { operationsState, type OperationsState } from './operations'
 import type { Operations } from './operations-definition'
+import { OPS_PERMISSION } from './permissions'
 import { cancelJob, listJobs, queueStats, retryJob, type QueueStats } from './queue'
 import { getApp } from './registry'
 import { listSchedules } from './schedule'
@@ -127,10 +128,10 @@ export async function cancelActiveQuery(pid: number): Promise<{ pid: number; can
 function resolveOpsConfig(): { permission: string; hours: number } | null {
   const option = getApp().opsDashboard
   if (!option) return null
-  if (option === true) return { permission: 'fellow.ops.view', hours: 24 }
+  if (option === true) return { permission: OPS_PERMISSION, hours: 24 }
   if (option.enabled === false) return null
   return {
-    permission: option.permission ?? 'fellow.ops.view',
+    permission: option.permission ?? OPS_PERMISSION,
     hours: Math.max(1, Math.min(720, option.hours ?? 24)),
   }
 }

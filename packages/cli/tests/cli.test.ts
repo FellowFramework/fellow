@@ -42,7 +42,7 @@ test('help describes every command in machine-readable form (compact by default,
 test('usage errors exit with 2 and a diagnostic', async () => {
   expect((await fellow('nope')).exitCode).toBe(2)
   expect((await fellow('make:module', 'Bad-Name')).exitCode).toBe(2)
-  expect((await fellow('make:resource', 'ghost.item')).exitCode).toBe(2)
+  expect((await fellow('make:resource', 'ghost')).exitCode).toBe(2)
   const unknownFlag = await fellow('make:module', 'x', '--whatever')
   expect(unknownFlag.exitCode).toBe(2)
   expect(unknownFlag.result.diagnostics[0]!.id).toBe('FW-CLI-001')

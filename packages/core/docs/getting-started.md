@@ -4,13 +4,30 @@ Fellow is a full-stack TypeScript framework on **Bun 1.5**, **Nitro 3**, **TypeS
 
 ## Your first 2 minutes
 
-Start directly from a template (or let the Stack Advisor pick the right database, services, and front end):
+You need Bun and, for the templates with a database, Docker or a PostgreSQL 19 of your own. These commands run as they are, one after
+the other, up to a person who signs in:
 
 ```bash
-bunx @fellowframework/cli new records                    # web template (default)
-cd records && bun install && cp .env.example .env
-fellow migrate && fellow dev
+bunx @fellowframework/cli new my-app --template saas
+cd my-app
+bun install
+cp .env.example .env
+docker compose up -d --wait                  # PostgreSQL 19 on this computer
+bun fellow doctor                            # says what is missing
+bun fellow migrate                           # creates the tables
+bun fellow tenant:create acme --name "Acme"  # the first tenant
+bun modules/accounts/seed.ts you@example.com acme accounts.operator   # who signs in: shows the password once
+bun fellow dev                               # http://localhost:3000
 ```
+
+Sign in at `/login`. The role `accounts.operator` also opens the operations dashboard, at `/__fellow/ops`. `fellow new` ends with the list of its
+template, and the README of the new application has it too: without a database there is no `docker compose`, no `migrate` and no first person.
+
+- **The port 5432 is taken.** Set `POSTGRES_PORT` in `.env`, and the same port in the two addresses below it.
+- **A PostgreSQL of your own.** Create the database, run `docker/postgres-init.sql` in it as a superuser, and set the two addresses in `.env`. The
+  application enters with a role that is not a superuser, or PostgreSQL would not separate the tenants.
+- **`FELLOW_SECRET` can stay empty on this computer.** `fellow dev` makes one, in `.fellow/local/dev-secret`, which git ignores. In production
+  (`NODE_ENV=production`) that file is not read: the server needs its own secret ([ADR 0059](adr/0059-the-first-run-asks-for-nothing.md)).
 
 `fellow dev` answers only this computer. To open it on a phone or on another computer, start it with `--host 0.0.0.0` and
 type, on that device, the code shown in the terminal. `--allow` lists what needs no code: a name of your hosts file, an
@@ -54,14 +71,15 @@ fellow new billing --template module --module billing
 
 `fellow new` generates lean, stack-tailored permanent instruction files matching the active AI coding assistant (`CLAUDE.md` for Claude Code, `QWEN.md` for Qwen Code, `AGENTS.md` for OpenAI Codex, `GEMINI.md` for Gemini CLI / Antigravity) — auto-detected from the environment or chosen explicitly with `--assistants claude,codex,qwen,gemini|all|none` — alongside the full layered `.agents/` architecture (scoped `.agents/rules/`, official `.agents/skills/`, isolated `.agents/agents/` subagents, and deterministic `.agents/hooks.json`).
 
-When `--stack` is passed, `fellow new` writes `.fellow/stack.json`, `docs/adr/0001-stack.md`, tailored `app.ts` and `.env.example`, and an RLS-safe, localhost-bound `docker-compose.yml` (`pgvector/pgvector:pg19` mounted at `/var/lib/postgresql` with `vector` installed as superuser and a non-superuser app role, plus optional Redis and MinIO).
+Every template with a database comes with a `docker-compose.yml` that answers only this computer: `pgvector/pgvector:pg19`, with `vector` installed and two roles that are not superusers, one that owns the tables and one for the application. When `--stack` is passed, `fellow new` also writes `.fellow/stack.json` and `docs/adr/0001-stack.md`, tailors `app.ts` and `.env.example`, and adds to the compose file the cache server and MinIO that the stack asks for.
 
 Every server template passes `bun run check` as generated, which is `fellow check --strict --tests`, and comes with the workflow of GitHub Actions that runs it (`fellow docs testing`). Vue/React templates ship with `src/fellow.gen.ts`. Next steps:
 
 1. Verify the generated `.agents/` rules, skills, subagents and hooks with `fellow agent:check` (or run `fellow skills:install --target .claude/skills` if you also want Claude-specific skill copies). The generated `.mcp.json`
    already points MCP clients at `fellow mcp`.
-2. `fellow make:resource <module>.<entity> --fields ...` for the first feature, then `fellow check --tests`.
-3. `fellow tenant:create <slug> --name ...` and `fellow token --tenant <uuid> --permission <p>` to call the API.
+2. `fellow make:resource <module>.<entity> --fields ...` for the first feature (it creates the module too, and brings the types of the client up to date),
+   then `fellow migrate` and `fellow check --tests`.
+3. `fellow token --tenant <uuid> --permission <p>` to call the API without signing in.
 
 Read next: `fellow docs modules`, `fellow docs routes`, `fellow docs pages`, `fellow docs vue`, `fellow docs astro`, `fellow docs react`, `fellow docs tenancy`, and
 `fellow docs publishing` for module authors. `fellow docs deployment` covers production.

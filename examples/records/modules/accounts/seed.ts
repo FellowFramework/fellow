@@ -1,14 +1,25 @@
-// Creates a user with a membership. Usage:
-//   bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]
-import { closeDb } from '@fellowframework/core'
+// Creates a person who signs in, and their place in a tenant:
+//   bun modules/accounts/seed.ts <email> <tenant slug or id> [role,role]
+// It makes the password and shows it once. To choose it, set SEED_PASSWORD: on the command line, others would read it.
+import { closeDb, findTenant } from '@fellowframework/core'
 import { addMembership, createUser, findUserByEmail } from './services/accounts'
 
-const [email, password, tenantId, roles = ''] = process.argv.slice(2)
-if (!email || !password || !tenantId) {
-  console.error('Usage: bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]')
+const [email, wanted, given = ''] = process.argv.slice(2)
+if (!email?.includes('@') || !wanted) {
+  console.error('Usage: bun modules/accounts/seed.ts <email> <tenant slug or id> [role,role]')
   process.exit(2)
 }
-const user = (await findUserByEmail(email)) ?? (await createUser({ email, name: email.split('@')[0]!, password }))
-await addMembership(user.id, tenantId, roles.split(',').filter(Boolean))
-console.log(JSON.stringify({ user, tenantId, roles: roles.split(',').filter(Boolean) }))
+const tenant = await findTenant(wanted)
+if (!tenant) {
+  console.error(`There is no tenant "${wanted}". Create it: bun fellow tenant:create <slug> --name "<name>"`)
+  process.exit(1)
+}
+const roles = given.split(',').filter(Boolean)
+const known = await findUserByEmail(email)
+const password = process.env.SEED_PASSWORD || crypto.randomUUID()
+const user = known ?? (await createUser({ email, name: email.split('@')[0]!, password }))
+await addMembership(user.id, tenant.id, roles)
+console.log(`${email} signs in to "${tenant.slug}"${roles.length > 0 ? ` as ${roles.join(', ')}` : ''}${known ? ', with the password they had' : ''}.`)
+// To who ran this, in the terminal, and not to a log.
+if (!known && !process.env.SEED_PASSWORD) process.stdout.write(`Password: ${password}\n`)
 await closeDb()

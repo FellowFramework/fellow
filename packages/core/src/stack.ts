@@ -175,6 +175,8 @@ export interface StackPlanInput {
   current?: StackBlueprint
   /** Fill unanswered questions with sensible defaults so a ready blueprint is returned immediately. */
   useDefaults?: boolean
+  /** Keys that came with the answers and are not answers (`unknown` of `parseStackAnswers`): the plan says that it did not use them. */
+  unknown?: string[]
 }
 
 export interface StackPlanResult {
@@ -224,8 +226,12 @@ function boolOf(value: unknown, field: string, issues: string[]): boolean | unde
   return undefined
 }
 
-/** Validates arbitrary JSON (or a persisted `StackBlueprint`) into clean partial `StackAnswers` without runtime deps. */
-export function parseStackAnswers(raw: unknown): { ok: true; value: Partial<StackAnswers> } | { ok: false; issues: string[] } {
+const ANSWERS: ReadonlySet<string> = new Set<keyof StackAnswers>([
+  'projectName', 'kind', 'frontend', 'database', 'pgvector', 'tenancy', 'auth', 'cache', 'storage', 'notifications', 'operations', 'knowledge', 'ask', 'telemetry', 'deploy', 'scale', 'docker', 'assistants',
+])
+
+/** Validates arbitrary JSON (or a persisted `StackBlueprint`) into clean partial `StackAnswers` without runtime deps. `unknown` are the keys that are not answers. */
+export function parseStackAnswers(raw: unknown): { ok: true; value: Partial<StackAnswers>; unknown?: string[] } | { ok: false; issues: string[] } {
   if (raw === undefined || raw === null) return { ok: true, value: {} }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     return { ok: false, issues: ['Stack answers must be a JSON object.'] }
@@ -276,7 +282,8 @@ export function parseStackAnswers(raw: unknown): { ok: true; value: Partial<Stac
   const assistants = listOf(source.assistants, STACK_ASSISTANTS, 'assistants', issues)
   if (assistants !== undefined) value.assistants = assistants
 
-  return issues.length > 0 ? { ok: false, issues } : { ok: true, value }
+  const unknown = Object.keys(source).filter((key) => !ANSWERS.has(key))
+  return issues.length > 0 ? { ok: false, issues } : { ok: true, value, ...(unknown.length > 0 ? { unknown } : {}) }
 }
 
 /** Computes sensible defaults for any unanswered decision based on what is already known. */
@@ -708,7 +715,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
       name: 'FELLOW_SECRET',
       required: true,
       example: '',
-      description: 'At least 32 random bytes used to sign bearer access tokens (HS256) (`openssl rand -hex 32`).',
+      description: 'At least 32 random bytes used to sign access tokens and file addresses (`openssl rand -hex 32`). `fellow dev` makes one for this computer.',
     })
   }
   if (answers.auth === 'oidc') env.push(...OIDC_ENV)
@@ -796,10 +803,14 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
   if (isVue || isReact) setup.push('bun fellow types')
   if (env.length > 0) setup.push('cp .env.example .env')
   if (answers.docker && (answers.database === 'postgres' || answers.cache === 'redis' || answers.storage === 's3')) {
-    setup.push('docker compose up -d')
+    setup.push('docker compose up -d --wait')
   }
   if (!isAstro) setup.push('bun fellow skills:install')
   if (answers.database === 'postgres' && !isAstro) setup.push('bun fellow migrate')
+  // Who signs in first. The dashboard of operations comes with the template of several tenants.
+  if (answers.auth === 'sessions' && !isAstro) {
+    setup.push('bun fellow tenant:create acme --name "Acme"', `bun modules/accounts/seed.ts you@example.com acme${template === 'saas' ? ' accounts.operator' : ''}`)
+  }
 
   const verify: string[] = isAstro
     ? ['bun run build', 'bun run check']
@@ -941,6 +952,17 @@ export function planStack(input: StackPlanInput = {}): StackPlanResult {
   }
 
   const blueprint = buildBlueprint(resolved, diagnostics)
+  if (input.unknown?.length) {
+    diagnostics.push({
+      id: 'FW-STACK-008',
+      severity: 'warning',
+      rule: 'stack-answers-known',
+      message: `Not an answer, and not used: ${input.unknown.map((key) => `"${key}"`).join(', ')}.`,
+      suggestion: input.unknown.includes('template')
+        ? `The template comes from \`kind\`: ${STACK_KINDS.map((kind) => `"${kind}"`).join(', ')}.`
+        : `The answers are: ${[...ANSWERS].join(', ')}.`,
+    })
+  }
   const diff = input.current ? diffBlueprints(input.current, blueprint) : undefined
   const status: StackPlanResult['status'] = input.useDefaults || remaining.length === 0 ? 'ready' : 'needs-input'
 

@@ -62,7 +62,7 @@ cd <name> && bun install
 Then follow the blueprint's `commands.setup` and `commands.verify`:
 
 - For Vue and React apps: `bun fellow types`.
-- If `.env.example` lists variables: `cp .env.example .env` (and start `docker compose up -d` if `docker-compose.yml` was generated).
+- If `.env.example` lists variables: `cp .env.example .env` (and run `docker compose up -d --wait` if `docker-compose.yml` was generated).
 - For non-Astro apps: `bun fellow agent:check`, `bun fellow doctor`, `bun fellow migrate` (when using PostgreSQL 19), and `bun fellow check --tests`.
 - For Astro sites: `bun fellow agent:check`, `bun run build` and `bun run check`.
 

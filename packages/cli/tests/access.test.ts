@@ -224,7 +224,7 @@ describe('in an application', () => {
 
   test('the build finishes, and keeps nothing that a person did not approve', async () => {
     await fellow('types')
-    const undo = edit('app.ts', "loginPath: '/login',", "loginPath: '/login',\n  opsDashboard: { access: 'public' } as never,")
+    const undo = edit('app.ts', 'opsDashboard: true,', "opsDashboard: { access: 'public' } as never,")
     const refused = await fellow('build', '--profile', 'production')
     expect(refused.exitCode).toBe(1)
     expect(refused.result.data).toMatchObject({ builds: true })

@@ -7,6 +7,7 @@ over the [Inertia](https://inertiajs.com) v3 protocol and gives components a cli
 ```bash
 bunx @fellowframework/cli new my-app --frontend vue   # vue is the default; add --template saas for multi-tenant auth
 cd my-app && bun install && cp .env.example .env
+docker compose up -d --wait                           # PostgreSQL 19 on this computer, or point .env to yours
 bun fellow migrate && bun fellow dev
 ```
 

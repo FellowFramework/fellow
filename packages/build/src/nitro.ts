@@ -57,6 +57,11 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     // Nitro installs optional packages it misses during a local build. A Fellow build uses what the project committed.
     deps: { install: false },
     logLevel: options.logLevel ?? 3,
+    // What Nitro suggests at the end of a build, in commands that exist where there is only Bun: by itself it says `npx`.
+    framework: {
+      previewCommand: options.preset === 'static' ? 'bunx --bun nitro preview' : 'bun .output/server/index.mjs',
+      deployCommand: 'bunx --bun nitro deploy --prebuilt',
+    },
     alias: { '~': root },
     // Disable Nitro's catch-all HTML renderer: every Fellow page is served by its own `definePage` route handler
     // via `#fellow/shell`, so unmatched URLs (such as `/missing` or `/_fellow/missing.js`) return a real 404.

@@ -3,6 +3,7 @@ import type { Diagnostic } from '../diagnostics'
 import { FELLOW_VERSION } from '../version'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RouteContract } from '../route'
+import { OPS_PERMISSION } from '../permissions'
 import { validateCodeShape, withoutComments, withoutTexts } from './code-shape'
 
 /** Lockfiles written by Node package managers (FW-RUNTIME-001). */
@@ -557,6 +558,8 @@ export function validateProject(project: Project): Diagnostic[] {
           add({ id: 'FW-ROLE-001', severity: 'error', rule: 'role-owned-by-module', module: module.id, file: module.manifestFile, line: lineOf(code, role), message: `Role "${role}" must be prefixed with "${module.id}.".`, suggestion: `Rename it to "${module.id}.${role.split('.').pop()}".` })
         }
         for (const permission of definition.permissions) {
+          // The framework declares it, for the operations dashboard: any module may have the role that opens it.
+          if (permission === OPS_PERMISSION) continue
           const owner = permission.split('.')[0]!
           const wildcard = permission.endsWith('.*')
           const known = wildcard ? [...declared].some((p) => p.startsWith(permission.slice(0, -1))) : declared.has(permission)

@@ -52,8 +52,10 @@ export interface FrameworkManifest {
     defaultName: string
     /** Command template with `{name}` and `{template}` placeholders. */
     create: string
-    /** Commands run after creation, with `{name}` placeholder where needed. */
+    /** Commands that follow, in order, up to the running application of the default template. `{name}` is its name. */
     steps: string[]
+    /** The same for the templates whose steps are others, by template or by `template:frontend`. */
+    stepsOf?: Record<string, string[]>
   }
   mcp: {
     /** Tool names offered by `fellow mcp` (stdio). */
@@ -82,7 +84,10 @@ export const FELLOW_MANIFEST: FrameworkManifest = {
 const PAGE_TEMPLATES = new Set(['web', 'saas', 'module'])
 const FRONTENDS = new Set(['vue', 'react'])
 
-/** Builds the exact shell commands to create and start a new Fellow application from a manifest. */
+/**
+ * The shell commands that create a new Fellow application and start it, in order. They run as they are, on a computer
+ * with Bun and, for the templates with a database, Docker or a PostgreSQL of its own.
+ */
 export function quickstartCommands(
   manifest: Pick<FrameworkManifest, 'quickstart' | 'templates'>,
   template?: unknown,
@@ -104,10 +109,11 @@ export function quickstartCommands(
   const createCmd =
     manifest.quickstart.create.replaceAll('{name}', safeName).replaceAll('{template}', chosen) +
     (effectiveFrontend ? ` --frontend ${effectiveFrontend}` : '')
+  const { steps, stepsOf = {} } = manifest.quickstart
   return {
     template: chosen,
     ...(effectiveFrontend ? { frontend: effectiveFrontend } : {}),
-    commands: [createCmd, ...manifest.quickstart.steps.map((step) => step.replaceAll('{name}', safeName))],
+    commands: [createCmd, ...(stepsOf[`${chosen}:${effectiveFrontend}`] ?? stepsOf[chosen] ?? steps).map((step) => step.replaceAll('{name}', safeName))],
   }
 }
 

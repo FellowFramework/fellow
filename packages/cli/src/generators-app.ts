@@ -560,6 +560,8 @@ export interface AppFile {
   activation?: boolean
   /** People sign in with the module `accounts`. */
   sessions?: boolean
+  /** The operations dashboard answers, for who has the role of the module `accounts` that opens it. */
+  dashboard?: boolean
   /** Where a visit to a page without signing in goes. */
   loginPath?: string
   /** More names of `@fellowframework/core`, and more fields of `defineApp`. */
@@ -568,7 +570,7 @@ export interface AppFile {
 }
 
 /** `app.ts` of a new application, whichever way it is made. */
-export function appFile({ tenancy = true, activation = false, sessions = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
+export function appFile({ tenancy = true, activation = false, sessions = false, dashboard = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
   return [
     `import { ${['defineApp', ...imports].join(', ')} } from '@fellowframework/core'`,
     ...(sessions ? ["import { currentMembership } from './modules/accounts/public'"] : []),
@@ -584,6 +586,7 @@ export function appFile({ tenancy = true, activation = false, sessions = false, 
     ...(sessions ? ['  // Asked on every request: a role that is taken away is gone at the next one, and not when the session ends.', '  session: { current: currentMembership },'] : []),
     ...(tenancy ? ['  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.', '  tenancy: { verifyStatus: true },'] : []),
     ...(activation ? ['  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.', '  moduleActivation: true,'] : []),
+    ...(dashboard ? ['  // Queues, workflows, errors and slow queries, live at /__fellow/ops, for who has the role `accounts.operator`.', '  opsDashboard: true,'] : []),
     ...fields,
     '})',
     '',
@@ -632,6 +635,10 @@ export default defineModule({
   fellow: '__RANGE__',
   dependencies: {},
   permissions: {},
+  roles: {
+    // For who runs the installation, and not for who manages a customer: the dashboard shows all of them.
+    'accounts.operator': { description: 'Runs the installation: opens the operations dashboard.', permissions: ['fellow.ops.view'] },
+  },
 })
 `,
     },
@@ -946,19 +953,30 @@ const form = useForm(
         },
     {
       path: `${m}/seed.ts`,
-      content: `// Creates a user with a membership. Usage:
-//   bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]
-import { closeDb } from '@fellowframework/core'
+      content: `// Creates a person who signs in, and their place in a tenant:
+//   bun modules/accounts/seed.ts <email> <tenant slug or id> [role,role]
+// It makes the password and shows it once. To choose it, set SEED_PASSWORD: on the command line, others would read it.
+import { closeDb, findTenant } from '@fellowframework/core'
 import { addMembership, createUser, findUserByEmail } from './services/accounts'
 
-const [email, password, tenantId, roles = ''] = process.argv.slice(2)
-if (!email || !password || !tenantId) {
-  console.error('Usage: bun modules/accounts/seed.ts <email> <password> <tenant-uuid> [role,role]')
+const [email, wanted, given = ''] = process.argv.slice(2)
+if (!email?.includes('@') || !wanted) {
+  console.error('Usage: bun modules/accounts/seed.ts <email> <tenant slug or id> [role,role]')
   process.exit(2)
 }
-const user = (await findUserByEmail(email)) ?? (await createUser({ email, name: email.split('@')[0]!, password }))
-await addMembership(user.id, tenantId, roles.split(',').filter(Boolean))
-console.log(JSON.stringify({ user, tenantId, roles: roles.split(',').filter(Boolean) }))
+const tenant = await findTenant(wanted)
+if (!tenant) {
+  console.error(\`There is no tenant "\${wanted}". Create it: bun fellow tenant:create <slug> --name "<name>"\`)
+  process.exit(1)
+}
+const roles = given.split(',').filter(Boolean)
+const known = await findUserByEmail(email)
+const password = process.env.SEED_PASSWORD || crypto.randomUUID()
+const user = known ?? (await createUser({ email, name: email.split('@')[0]!, password }))
+await addMembership(user.id, tenant.id, roles)
+console.log(\`\${email} signs in to "\${tenant.slug}"\${roles.length > 0 ? \` as \${roles.join(', ')}\` : ''}\${known ? ', with the password they had' : ''}.\`)
+// To who ran this, in the terminal, and not to a log.
+if (!known && !process.env.SEED_PASSWORD) process.stdout.write(\`Password: \${password}\\n\`)
 await closeDb()
 `,
     },

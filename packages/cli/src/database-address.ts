@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { FellowError, getPool } from '@fellowframework/core'
 import { connect, invalidAddress } from '@fellowframework/core/project'
 
@@ -84,4 +86,28 @@ export async function directProblem({ sameRole = false } = {}): Promise<string |
   } catch (cause) {
     return notCompared('DATABASE_DIRECT_URL', cause)
   }
+}
+
+/** The compose file of the application, or nothing. */
+function services(root: string): string {
+  const file = ['compose.yaml', 'compose.yml', 'docker-compose.yml', 'docker-compose.yaml'].map((name) => join(root, name)).find((path) => existsSync(path))
+  return file ? readFileSync(file, 'utf8') : ''
+}
+
+/** What to do without DATABASE_URL: a new application has the address in its example, and the database in its compose file. */
+export function addressHelp(root: string): string {
+  if (existsSync(join(root, '.env')) || !existsSync(join(root, '.env.example'))) return 'Set DATABASE_URL in .env.'
+  return `Run \`cp .env.example .env\`${/\bpostgres/.test(services(root)) ? ', and `docker compose up -d --wait` to start its database' : ', and set DATABASE_URL in it'}.`
+}
+
+/** What to do when the database does not let the application in: start it, or tell apart the one that answered in its place. */
+export function connectionHelp(root: string, error: string): string {
+  if (/failed to connect|refused|closed|timed? ?out|starting up/i.test(error)) {
+    return /\bpostgres/.test(services(root))
+      ? 'Start the one of this project with `docker compose up -d --wait`, or set DATABASE_URL to where yours is.'
+      : 'Check that PostgreSQL is running and that DATABASE_URL leads to it.'
+  }
+  return services(root).includes('${POSTGRES_PORT')
+    ? 'A PostgreSQL answers there, and it may not be the one of this project. Set another POSTGRES_PORT in .env, with the same port in DATABASE_URL and FELLOW_MIGRATE_DATABASE_URL, and run `docker compose up -d --wait`. To use the one that answers, create in it the roles of docker/postgres-init.sql.'
+    : 'Check the user, the password and the database in DATABASE_URL.'
 }

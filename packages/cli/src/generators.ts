@@ -27,6 +27,26 @@ export function requireModule(context: CommandContext, module: string): void {
   }
 }
 
+/** The module of a first resource, when there is none yet. A name that is almost the one of another module is a slip, and is refused. */
+function missingModule(context: CommandContext, module: string, about: string): PlannedFile[] {
+  const modules = join(context.root, 'modules')
+  if (existsSync(join(modules, module, 'module.ts'))) return []
+  const near = existsSync(modules) ? readdirSync(modules).find((id) => existsSync(join(modules, id, 'module.ts')) && edits(id, module) <= (module.length > 4 ? 2 : 1)) : undefined
+  if (near) throw new UsageError(`Module "${module}" does not exist. Did you mean "${near}"? If not, run \`fellow make:module ${module}\` first.`)
+  return moduleFiles(module, about)
+}
+
+/** How many letters have to change, enter or leave for one name to become the other. */
+function edits(from: string, to: string): number {
+  let row = Array.from({ length: to.length + 1 }, (_, column) => column)
+  for (const [line, letter] of [...from].entries()) {
+    const next = [line + 1]
+    for (const [column, other] of [...to].entries()) next.push(Math.min(row[column]! + (letter === other ? 0 : 1), row[column + 1]! + 1, next[column]! + 1))
+    row = next
+  }
+  return row[to.length]!
+}
+
 /**
  * Refuses a `--permission` the module does not declare: FW-ROUTE-008 requires a route's permission in its own
  * module's manifest. Reads the manifest the way `fellow check` does, by loading `module.ts`.
@@ -47,9 +67,8 @@ export async function requireDeclaredPermission(context: CommandContext, module:
 }
 
 /** Adds permissions to a module manifest, preserving everything else. Returns null when nothing changes. */
-export function addPermissions(context: CommandContext, module: string, permissions: Record<string, string>, notes: Diagnostic[]): PlannedFile | null {
+export function addPermissions(context: CommandContext, module: string, permissions: Record<string, string>, notes: Diagnostic[], current = readFileSync(join(context.root, 'modules', module, 'module.ts'), 'utf8')): PlannedFile | null {
   const path = `modules/${module}/module.ts`
-  const current = readFileSync(join(context.root, path), 'utf8')
   const missing = Object.entries(permissions).filter(([key]) => !current.includes(`'${key}'`))
   if (missing.length === 0) return null
   const entries = missing.map(([key, description]) => `    '${key}': '${description}',`).join('\n')
@@ -430,16 +449,23 @@ function factoriesOf(root: string, module: string): string[] {
 }
 
 /** The test that calls every route of a module with drawn values. `params` are the ids its routes ask for, and the factory makes the row of `:id`. */
-function contractsSource(module: string, params: string[], migrate: boolean, factory?: string): string {
+function contractsSource(module: string, params: string[], migrate: boolean, factory?: string, people = false): string {
   const row = params.includes('id') ? factory : undefined
   const others = params.filter((name) => !row || name !== 'id')
   const seed = [
+    ...(people
+      ? [
+          "      const [email, password] = [`${crypto.randomUUID()}@example.test`, crypto.randomUUID()]",
+          "      const user = await createUser({ email, name: 'Ana', password })",
+          '      await addMembership(user.id, tenantId || crypto.randomUUID(), [])',
+        ]
+      : []),
     ...(row ? [`      const ${camel(row)} = await ${camel(row)}Factory.create()`] : []),
-    `      return { ${[...(row ? [`id: ${camel(row)}.id`] : []), ...others.map((name) => `${name}: crypto.randomUUID()`)].join(', ')} }`,
+    `      return { ${[...(people ? ['email', 'password'] : []), ...(row ? [`id: ${camel(row)}.id`] : []), ...others.map((name) => `${name}: crypto.randomUUID()`)].join(', ')} }`,
   ]
   return `import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { createTestApp, type TestApp } from '@fellowframework/core/testing'
-${row ? `import ${camel(row)}Factory from '../factories/${row}'\n` : ''}
+${row ? `import ${camel(row)}Factory from '../factories/${row}'\n` : ''}${people ? "import { addMembership, createUser } from '../services/accounts'\n" : ''}
 let app: TestApp
 beforeAll(async () => {
   app = await createTestApp(${migrate ? '{ migrate: true }' : ''})
@@ -451,11 +477,11 @@ afterAll(() => app.close())
 test('the routes of ${module} keep their contracts', async () => {
   const report = await app.checkContracts({
     module: '${module}',${
-      params.length > 0
+      params.length > 0 || people
         ? `
-    // Rows that exist, by the name of the path parameter, query or body field that points to them. It runs for each
-    // route and receives its id: \`async (tenantId, route) =>\` can leave the row in the state that route needs.
-    seed: async () => {
+    // ${people ? 'Somebody who exists, with this password: without it, no sign-in succeeds and its answer is not compared.' : `Rows that exist, by the name of the path parameter, query or body field that points to them. It runs for each
+    // route and receives its id: \`async (tenantId, route) =>\` can leave the row in the state that route needs.`}
+    seed: async (${people ? 'tenantId' : ''}) => {
 ${seed.join('\n')}
     },`
         : ''
@@ -468,6 +494,10 @@ ${seed.join('\n')}
 
 /** The names of the path parameters in the source of routes. */
 const paramsIn = (sources: string[]) => [...new Set(sources.flatMap((source) => [.../\bpath: '([^']*)'/.exec(source)?.[1]?.matchAll(/:([A-Za-z_]\w*)/g) ?? []].map((match) => match[1]!)))].sort()
+
+/** The module of `make:auth`, whose sign-in needs a person: a password nobody has makes every case end in 401. */
+const PEOPLE = 'modules/accounts/services/accounts.ts'
+const hasPeople = (module: string, source: string) => module === 'accounts' && ['createUser', 'addMembership'].every((name) => source.includes(`export async function ${name}(`))
 
 export const asksForContracts = (source: string) => source.includes('.checkContracts(')
 /** The file of the contracts test of a module. The dot keeps it apart from the tests of a resource: `contract` has `contracts.test.ts`. */
@@ -505,7 +535,7 @@ export function withContracts(root: string, planned: PlannedFile[], notes: Diagn
       const factory = filesIn(`modules/${module}/factories`)[0]
       return [{
         path: contractsPath(module),
-        content: contractsSource(module, paramsIn(filesIn(`modules/${module}/routes`).map(read)), migrate, factory && basename(factory, '.ts')),
+        content: contractsSource(module, paramsIn(filesIn(`modules/${module}/routes`).map(read)), migrate, factory && basename(factory, '.ts'), hasPeople(module, read(PEOPLE))),
       }]
     }),
   ]
@@ -538,7 +568,7 @@ export const generatorCommands: Command[] = [
   },
   {
     name: 'make:resource',
-    summary: 'Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.',
+    summary: 'Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests. A module that does not exist yet is created too.',
     usage: 'fellow make:resource <module>.<entity> --fields title:string,notes:text? [--table <name>] [--page] [--locale en|pt-BR|es]',
     options: [
       fieldsOption,
@@ -550,8 +580,9 @@ export const generatorCommands: Command[] = [
     mutates: true,
     async run(context) {
       const names = resourceNames(requireArg(context, 0, 'module.entity'), { table: tableFlag(context), root: context.root })
-      requireModule(context, names.module)
       const fields = parseFields(context.flags.fields as string | undefined)
+      const about = words(names.entities)
+      const created = missingModule(context, names.module, `${about[0]!.toUpperCase()}${about.slice(1)}: ${fields.map((field) => words(field.name)).join(', ')}.`)
       const notes: Diagnostic[] = []
       const manifest = addPermissions(
         context,
@@ -561,6 +592,7 @@ export const generatorCommands: Command[] = [
           [`${names.module}.${names.entity}.read`]: `Read ${words(names.entities)}`,
         },
         notes,
+        created[0]?.content,
       )
       const { detectFrontend, detectLocale, factoryFile, resourcePageFiles } = await import('./generators-app')
       const locale = detectLocale(context.root, context.flags.locale as string | undefined)
@@ -568,7 +600,7 @@ export const generatorCommands: Command[] = [
       const activateInTests = needsModuleActivationInTest(context.root, names.module)
       return executePlan(
         context,
-        withContracts(context.root, [...(manifest ? [manifest] : []), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages], notes),
+        withContracts(context.root, [...(manifest ? [manifest] : []), ...created.slice(1), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages], notes),
         notes,
       )
     },
@@ -920,7 +952,7 @@ test('no tenant-scoped route of ${module} reaches another tenant', async () => {
         [
           {
             path: existing ?? contractsPath(module),
-            content: contractsSource(module, names, migrate, factoriesOf(context.root, module)[0]),
+            content: contractsSource(module, names, migrate, factoriesOf(context.root, module)[0], hasPeople(module, existsSync(join(context.root, PEOPLE)) ? readFileSync(join(context.root, PEOPLE), 'utf8') : '')),
           },
         ],
         notes,

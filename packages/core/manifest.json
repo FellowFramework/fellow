@@ -108,12 +108,22 @@
       "cd {name}",
       "bun install",
       "cp .env.example .env",
+      "docker compose up -d --wait",
       "bun fellow skills:install",
       "bun fellow doctor",
       "bun fellow migrate",
+      "bun fellow tenant:create acme --name \"Acme\"",
+      "bun modules/accounts/seed.ts you@example.com acme accounts.operator",
       "bun fellow check --tests",
       "bun fellow dev"
-    ]
+    ],
+    "stepsOf": {
+      "web": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow skills:install", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
+      "web:react": ["cd {name}", "bun install", "cp .env.example .env", "bun fellow skills:install", "bun fellow doctor", "bun fellow check --tests", "bun fellow dev"],
+      "module": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow skills:install", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
+      "api": ["cd {name}", "bun install", "cp .env.example .env", "bun fellow skills:install", "bun fellow doctor", "bun fellow check --tests", "bun fellow dev"],
+      "astro": ["cd {name}", "bun install", "bun run build", "bun run check", "bun run dev"]
+    }
   },
   "mcp": {
     "tools": [

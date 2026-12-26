@@ -2,7 +2,7 @@
 // Works natively with BOTH Antigravity (camelCase JSON) and Claude Code (snake_case JSON + hookSpecificOutput),
 // auto-detecting the client format or accepting `--format antigravity|claude`. Zero external scripts.
 import { existsSync } from 'node:fs'
-import { basename, join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { loadProject, validateProject } from '@fellowframework/core/project'
 import { declaredDeploy } from '../deploy-commands'
@@ -110,6 +110,15 @@ function writtenPaths(command: ShellCommand, name: string, args: string[]): stri
   return paths
 }
 
+/** `cp .env.example .env` where there is no `.env` yet. The example is the one beside it, which is in git: nothing secret is written or lost. */
+function isFirstEnv(name: string, args: string[], root: string, line: ShellCommand[]): boolean {
+  const [from, to, ...more] = args.filter((arg) => !arg.startsWith('-'))
+  if (name !== 'cp' || !from || !to || more.length > 0) return false
+  // After a `cd`, the paths are of a folder that is not known here.
+  if (line.some((command) => /^(?:cd|pushd|popd)$/.test(commandOf(command.words).name))) return false
+  return resolve(root, from) === join(dirname(resolve(root, to)), '.env.example') && !existsSync(resolve(root, to))
+}
+
 /** `rm` with both recursive and force (in any order or flag group) on `/`, `~` or `.git`. */
 function isDestructiveRm(name: string, args: string[]): boolean {
   if (name !== 'rm') return false
@@ -171,7 +180,7 @@ function evaluateShellCommand(source: string, root: string, declared: string | n
     if (isDestructiveRm(name, args)) {
       asks.push({ decision: 'force_ask', reason: 'Destructive recursive deletion on sensitive paths requires explicit human confirmation.' })
     }
-    if (written.some(isSecretEnvPath)) {
+    if (written.some(isSecretEnvPath) && !isFirstEnv(name, args, root, commands)) {
       asks.push({ decision: 'force_ask', reason: 'Changing a secret environment file from the shell requires explicit human confirmation.' })
     }
     const migration = written.find((path) => isMigrationPath(path) && existsSync(resolve(root, path)))

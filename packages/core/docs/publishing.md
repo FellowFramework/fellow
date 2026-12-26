@@ -8,6 +8,7 @@ registry. This guide covers the whole path for an external developer and for the
 ```bash
 fellow new billing --template module      # host app + modules/billing + fellow.json with a local registry
 cd billing && bun install && cp .env.example .env
+docker compose up -d --wait && bun fellow migrate
 ```
 
 Or add a module to an existing application with `fellow make:module billing`. Build it with the generators

@@ -103,33 +103,35 @@ Reference application (`examples/records`), generated entirely by the CLI:
 
 ```bash
 cd examples/records
-cp .env.example .env                 # DATABASE_URL and FELLOW_SECRET
+cp .env.example .env
+docker compose up -d --wait          # PostgreSQL 19 on this computer, or point .env to yours
 bun fellow doctor
 bun fellow migrate
 bun fellow check --tests
 bun fellow dev
 ```
 
-Create a new vertical slice:
+Create a new vertical slice, with its module when there is none yet:
 
 ```bash
-bun fellow make:module records
 bun fellow make:resource records.document --fields title:string,summary:text?,status:string --dry-run
 bun fellow make:resource records.document --fields title:string,summary:text?,status:string
 bun fellow migrate
 bun fellow check --tests
 ```
 
-Create a user and sign in at http://localhost:3000/login:
+Create a person, who signs in at http://localhost:3000/login with the password it shows:
 
 ```bash
-bun modules/accounts/seed.ts ana@city-x.test strong-password-123 11111111-1111-4111-8111-111111111111 records.clerk
+bun fellow tenant:create city-x --name "City X"
+bun modules/accounts/seed.ts ana@city-x.test city-x records.clerk
 ```
 
 Call the API:
 
 ```bash
-TOKEN=$(bun fellow token --tenant 11111111-1111-4111-8111-111111111111 --permission 'records.document.*' | tail -1)
+TENANT=$(bun fellow tenant:list | awk '$1 == "city-x" { print $3 }')
+TOKEN=$(bun fellow token --tenant "$TENANT" --permission 'records.document.*' | tail -1)
 curl -X POST localhost:3000/api/records/documents \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' \
   -d '{"title":"Memo 12/2026","status":"open"}'

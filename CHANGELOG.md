@@ -3,6 +3,42 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.13 (2026-12-26)
+
+The first steps work as they are written ([ADR 0059](packages/core/docs/adr/0059-the-first-run-asks-for-nothing.md)). Followed word for word, in an empty folder, the quickstart stopped in all of the seven
+templates. Now all of them end with the application open and, in `saas`, with a person who signed in.
+
+### Added
+
+- **`fellow dev` makes the secret of this computer** when `FELLOW_SECRET` is empty: `.fellow/local/dev-secret`, out of git and readable by its owner only. The other commands use it. Production neither makes it nor reads it.
+- **Every template with a database has `docker-compose.yml`,** with the role that owns the tables and the one of the application. Only `fellow new --stack` wrote it. `docker compose up -d --wait` ends when the roles exist, and
+  `POSTGRES_PORT` chooses another port.
+- **The `saas` template comes with the operations dashboard on,** and with a role for who opens it, `accounts.operator`.
+- **`modules/accounts/seed.ts` of a new application takes the name of the tenant and makes the password,** which it shows once. It asked for the id of the tenant, and for a password that stayed in the history of the terminal.
+- **`fellow new --json` answers `next`:** the commands up to the running application. The README of the application has the same ones.
+- **`make:resource` creates the module when there is none.** The commands that the site and the README show for a first feature stopped at the first one. It ends with 0 where it ended with 2.
+  A name that is almost the one of another module is taken for a slip, and still refused.
+- **FW-STACK-008** (warning): a stack was given a key that is not an answer, such as `template`. It was left out in silence, and the application came out as another one.
+- **`bun run first-steps`,** in this repository and in its CI, follows the quickstart of each template for real on every push, up to a first module that passes the strict check.
+
+### Changed
+
+- **`fellow doctor` warns about what the next command solves.** With an empty database, or without `FELLOW_SECRET` outside production, it ended with 3, and `fellow doctor && fellow migrate` never migrated. It ends with 0. In
+  production a missing secret is still an error.
+- **`fellow migrate` ends with 0 in an application without a database.** It ended with 3, so the same release step did not serve every application.
+- **A generator that writes routes or pages brings `src/fellow.gen.ts` up to date,** and says so in its plan. `fellow check` accused the file right after the generator ran.
+- **The hook of an agent does not ask about `cp .env.example .env`** when there is no `.env` yet and the example is the one beside it. It is a step of the quickstart, and nothing secret is written or lost. Over a file
+  that exists, or from another folder, it still asks.
+- **`fellow_get_quickstart` and the documentation have the steps of each template.** One list served all of them, with commands for a database that some do not have.
+
+### Fixed
+
+- **A role may grant `fellow.ops.view`.** FW-ROLE-002 refused it in every module, so nobody could open the dashboard as the documentation turns it on.
+- **`fellow doctor` says what starts the database,** what to do without `.env`, and tells apart a port where another PostgreSQL answers.
+- **The tests of contracts of a new application verify all of its routes.** The sign-in had nobody to sign in, so its answer was never compared, and the first report said 5 of 6.
+- **Tests run with `.env` as `.env.example` leaves it.** An empty `FELLOW_SECRET` was taken for a secret.
+- **`fellow build` does not suggest `npx`** at its end: there is only Bun.
+
 ## 1.0.0-beta.12 (2026-12-26)
 
 1.0.0-beta.11 with one correction. That version is on npm and has no release on GitHub: two of its own tests depended on where they ran.

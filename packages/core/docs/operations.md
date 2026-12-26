@@ -353,6 +353,14 @@ export default defineApp({
 })
 ```
 
+The `saas` template comes with it on, and with the role `accounts.operator`, which opens it. In another application, give the permission to a
+role of any module, for who runs the installation and not for who manages a tenant, because it shows all of them:
+
+```ts
+// modules/accounts/module.ts
+roles: { 'accounts.operator': { description: 'Runs the installation.', permissions: ['fellow.ops.view'] } },
+```
+
 - Serves HTML at `GET /__fellow/ops`, JSON at `GET /__fellow/ops.json`, a live Server-Sent Events feed at
   `GET /__fellow/ops/stream`, and audited action controls at `POST /__fellow/ops/action`.
 - **Disabled by default (404)** and **never public**: every request requires authentication (`401`) and the configured

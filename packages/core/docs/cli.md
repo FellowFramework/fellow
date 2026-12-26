@@ -1100,7 +1100,7 @@ fellow make:entity <module>.<entity> --fields title:string,notes:text? [--table 
 
 ### `fellow make:resource`
 
-Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests.
+Create a full vertical slice: entity, migration, service, create/list/get routes, permissions and tests. A module that does not exist yet is created too.
 
 ```bash
 fellow make:resource <module>.<entity> --fields title:string,notes:text? [--table <name>] [--page] [--locale en|pt-BR|es]

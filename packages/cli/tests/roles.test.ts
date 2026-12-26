@@ -62,6 +62,14 @@ describe.skipIf(!owner || !process.env.DATABASE_URL)('two roles', () => {
     rmSync(root, { recursive: true, force: true })
   })
 
+  test('a database with nothing in it yet: the doctor says what to run, and does not stop who is about to run it', async () => {
+    const { data } = await fellow(['doctor'])
+    const about = Object.fromEntries(data.checks!.filter(({ name }) => ['database', 'tenant isolation', 'migrations', 'modules', 'row-level security'].includes(name)).map(({ name, status, suggestion }) => [name, { status, suggestion }]))
+    expect(about).toMatchObject({ database: { status: 'ok' }, 'tenant isolation': { status: 'ok' }, migrations: { status: 'warn', suggestion: 'Run `fellow migrate`.' }, modules: { status: 'warn', suggestion: 'Run `fellow migrate`.' }, 'row-level security': { status: 'ok' } })
+    // The project of this file has nothing installed, and that is all that fails.
+    expect(data.checks!.filter(({ status, suggestion }) => status === 'fail' && !/^Run `(?:bun install|fellow check)`/.test(suggestion ?? ''))).toEqual([])
+  })
+
   test('nothing creates a table before the migrations, and nothing runs when the two lead to different databases', async () => {
     expect((await fellow(['migrate:status'])).exitCode).toBe(0)
     await fellow(['doctor'])

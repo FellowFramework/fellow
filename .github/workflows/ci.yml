@@ -1,6 +1,6 @@
 # Continuous verification for every pull request and push to main:
 # runs typecheck, framework docs drift check, .agents/ layer check, no-DB CI tests,
-# and full PostgreSQL 19 (NOSUPERUSER NOBYPASSRLS) RLS + storage tests.
+# full PostgreSQL 19 (NOSUPERUSER NOBYPASSRLS) RLS + storage tests, and the quickstart of every template.
 name: ci
 
 on:
@@ -159,6 +159,22 @@ jobs:
           bun --no-env-file test packages
         env:
           FELLOW_NO_LOG: '1'
+
+  # The quickstart as the site, the documentation and `fellow_get_quickstart` publish it, for every template, in an empty folder.
+  first-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/tarball/$GITHUB_SHA" | tar -xz --strip-components=1
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run first-steps
 
   # What the next Bun changes, before it ships. Informative: a failure here never fails the run, and the release
   # workflow does not depend on it.

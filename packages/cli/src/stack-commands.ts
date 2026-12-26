@@ -64,7 +64,8 @@ export function detectActiveAssistants(env: Record<string, string | undefined> =
 }
 
 /** Loads answers JSON either from an inline JSON object string or from a file path. */
-export function loadStackInput(raw: string, baseDir: string): Partial<StackAnswers> {
+/** The answers in a file or in the command line, and the keys that are not answers. */
+export function loadStackInput(raw: string, baseDir: string): { answers: Partial<StackAnswers>; unknown?: string[] } {
   const trimmed = raw.trim()
   let text: string
   if (trimmed.startsWith('{')) {
@@ -82,12 +83,12 @@ export function loadStackInput(raw: string, baseDir: string): Partial<StackAnswe
   }
   const parsed = parseStackAnswers(json)
   if (!parsed.ok) throw new UsageError(parsed.issues.join(' '))
-  return parsed.value
+  return { answers: parsed.value, unknown: parsed.unknown }
 }
 
-function answersFromFlags(context: CommandContext): Partial<StackAnswers> {
-  const base = context.flags.answers ? loadStackInput(String(context.flags.answers), process.cwd()) : {}
-  const overrides: Record<string, unknown> = { ...base }
+function answersFromFlags(context: CommandContext): { answers: Partial<StackAnswers>; unknown?: string[] } {
+  const base = context.flags.answers ? loadStackInput(String(context.flags.answers), process.cwd()) : { answers: {} }
+  const overrides: Record<string, unknown> = { ...base.answers }
   const set = (key: keyof StackAnswers, val: unknown) => {
     if (val !== undefined) overrides[key] = val
   }
@@ -112,7 +113,7 @@ function answersFromFlags(context: CommandContext): Partial<StackAnswers> {
 
   const parsed = parseStackAnswers(overrides)
   if (!parsed.ok) throw new UsageError(parsed.issues.join(' '))
-  return parsed.value
+  return { answers: parsed.value, unknown: base.unknown }
 }
 
 async function detectCurrentBlueprint(root: string): Promise<StackBlueprint | undefined> {
@@ -262,9 +263,9 @@ export const stackCommands: Command[] = [
       { name: 'fresh', type: 'boolean', description: 'Plan a new project even when run inside an existing Fellow directory.' },
     ],
     async run(context) {
-      const answers = answersFromFlags(context)
+      const { answers, unknown } = answersFromFlags(context)
       const current = context.flags.fresh ? undefined : await detectCurrentBlueprint(context.root)
-      let result = planStack({ answers, current, useDefaults: Boolean(context.flags.defaults) })
+      let result = planStack({ answers, unknown, current, useDefaults: Boolean(context.flags.defaults) })
 
       if (!context.json && process.stdin.isTTY && process.stdout.isTTY && result.status === 'needs-input' && !context.flags.defaults) {
         result = await runInteractiveInterview(answers, current)

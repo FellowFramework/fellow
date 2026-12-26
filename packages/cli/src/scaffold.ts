@@ -9,6 +9,7 @@ import {
   type StackAssistant,
   type StackBlueprint,
 } from '@fellowframework/core/stack'
+import { FELLOW_MANIFEST, quickstartCommands } from '@fellowframework/core/manifest'
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
 import { UI_COPY, appFile, authFiles, detectLocale, oidcAuthFiles, withAppTypes, type UiLocale } from './generators-app'
 import { TYPESCRIPT_RANGE, VUE_MAPPER } from './agent/types'
@@ -69,13 +70,22 @@ const ownerExample = (name: string, created: boolean) => `# The role that owns t
 # switch off what protects the rows (\`fellow docs deployment\`, "Two roles").
 ${created ? '' : '# '}FELLOW_MIGRATE_DATABASE_URL=postgres://${name}_owner:${name}_owner@localhost:5432/${name}`
 
+/** Where the database of this computer comes from, and what to change when its port is taken. */
+const PORT_EXAMPLE = `# \`docker compose up -d --wait\` starts it on this computer, with the roles below. When another PostgreSQL has the port,
+# choose one here and use it in the two addresses.
+# POSTGRES_PORT=5433`
+
+const SECRET_EXAMPLE = `# Signs access tokens and file addresses. Leave it empty on this computer: \`fellow dev\` makes one, in .fellow/local/dev-secret.
+# A server needs its own, with at least 32 characters: openssl rand -hex 32
+FELLOW_SECRET=`
+
 const POSTGRES_ENV_EXAMPLE = (name: string) => `# PostgreSQL 19 connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
+${PORT_EXAMPLE}
 DATABASE_URL=postgres://${name}:${name}@localhost:5432/${name}
 
-${ownerExample(name, false)}
+${ownerExample(name, true)}
 
-# Secret used to sign access tokens. At least 32 characters. Generate with: openssl rand -hex 32
-FELLOW_SECRET=
+${SECRET_EXAMPLE}
 `
 
 function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): PlannedFile[] {
@@ -151,14 +161,7 @@ function appFiles(name: string, workspace: boolean, locale: UiLocale = 'en'): Pl
 
 Built with [Fellow Framework](https://fellow.run).
 
-\`\`\`bash
-bun install
-cp .env.example .env        # set DATABASE_URL and FELLOW_SECRET
-bun fellow doctor           # verify the environment
-bun fellow migrate          # apply migrations
-bun fellow dev              # start the dev server
-bun run check               # architecture rules, types, linter and tests: what the CI runs
-\`\`\`
+{{first-steps}}
 
 Create your first module:
 
@@ -430,12 +433,10 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
 
 Headless API built with [Fellow Framework](https://fellow.run) (Nitro + Bun, no Vue).
 
+{{first-steps}}
+
 \`\`\`bash
-bun install
-bun fellow doctor           # verify the environment
-bun run check               # architecture rules, types, linter and tests: what the CI runs
 bun fellow openapi          # inspect the OpenAPI 3.2.1 contract
-bun fellow dev              # start the API server
 bun fellow build            # build .output/aot/${executable} (AOT executable)
 \`\`\`
 `,
@@ -524,12 +525,10 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
 
 React 19.3 application built with [Fellow Framework](https://fellow.run) over Inertia v3 (\`@fellowframework/react\`), Bun.build and Nitro 3 (no Vite, no Node.js).
 
+{{first-steps}}
+
 \`\`\`bash
-bun install
 bun fellow types            # generate src/fellow.gen.ts (api client, routes and pages)
-bun fellow doctor           # verify the environment
-bun run check               # architecture rules, types, linter and tests: what the CI runs
-bun fellow dev              # start React 19.3 + Inertia v3 + Fellow server on one origin
 bun fellow build            # build .output/aot/${executable} (AOT executable + public/)
 \`\`\`
 
@@ -857,7 +856,12 @@ function renderEnvExample(blueprint: StackBlueprint): string {
     return '# No required environment variables for this stack.\n'
   }
   const { answers, name } = blueprint
-  return `${blueprint.env.flatMap((v) => [`# ${v.description}\n${v.name}=${v.example}`, ...(v.name === 'DATABASE_URL' ? [ownerExample(name, answers.docker)] : [])]).join('\n\n')}\n`
+  const entry = (variable: StackBlueprint['env'][number]): string[] => {
+    if (variable.name === 'FELLOW_SECRET') return [SECRET_EXAMPLE]
+    if (variable.name !== 'DATABASE_URL') return [`# ${variable.description}\n${variable.name}=${variable.example}`]
+    return [`# ${variable.description}\n${answers.docker ? `${PORT_EXAMPLE}\n` : ''}DATABASE_URL=${variable.example}`, ownerExample(name, answers.docker)]
+  }
+  return `${blueprint.env.flatMap(entry).join('\n\n')}\n`
 }
 
 function renderAppTs(blueprint: StackBlueprint): string {
@@ -889,6 +893,7 @@ function renderAppTs(blueprint: StackBlueprint): string {
     tenancy: answers.tenancy === 'multi',
     activation: answers.tenancy === 'multi',
     sessions: answers.auth === 'sessions',
+    dashboard: blueprint.template === 'saas' && answers.auth === 'sessions',
     loginPath: !hasPages ? undefined : answers.auth === 'oidc' ? '/api/oidc/login' : answers.auth === 'sessions' ? '/login' : undefined,
     imports,
     fields,
@@ -914,7 +919,13 @@ function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: ${blueprint.name}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:\${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      # Over TCP: while the container creates the roles, PostgreSQL answers only inside it.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "${blueprint.name}"]
+      interval: 1s
+      timeout: 3s
+      retries: 60
     volumes:
       - pgdata:/var/lib/postgresql
       - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/01-fellow-role.sql:ro`)
@@ -942,9 +953,9 @@ function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
     volumes.push('  miniodata:')
   }
 
-  const compose = `# Local development services for ${blueprint.name} (generated by Fellow Stack Advisor).
-# Bound to 127.0.0.1 so local dev credentials are never exposed on the network.
-# Start with: docker compose up -d
+  const compose = `# Services of ${blueprint.name} on this computer, for development.
+# They answer only at 127.0.0.1, so these passwords are of no use from the network.
+# Start with: docker compose up -d --wait
 services:
 ${services.join('\n\n')}
 ${volumes.length ? `\nvolumes:\n${volumes.join('\n')}\n` : ''}`
@@ -1013,6 +1024,46 @@ function headlessAuthFiles(root: string, notes: Diagnostic[]): PlannedFile[] {
     })
 }
 
+/** From the folder of the new application to its first screen: what `fellow new` prints, what its README shows and what `fellow_get_quickstart` answers. */
+function firstCommands(name: string, template: TemplateName, frontend?: PageFrontend, blueprint?: StackBlueprint): string[] {
+  const commands = blueprint
+    ? [...blueprint.commands.setup, ...blueprint.commands.verify, ...blueprint.commands.run]
+    : quickstartCommands(FELLOW_MANIFEST, template, name, frontend).commands.slice(1)
+  return commands.filter((command) => !command.startsWith('cd '))
+}
+
+const ABOUT_COMMANDS: [start: string, about: string][] = [
+  ['docker compose up', 'PostgreSQL 19 on this computer; to use yours, see .env'],
+  ['bun fellow doctor', 'says what is missing'],
+  ['bun fellow migrate', 'creates the tables'],
+  ['bun fellow tenant:create', 'the first tenant'],
+  ['bun modules/accounts/seed.ts', 'who signs in, at /login: shows the password once'],
+  ['bun fellow check', 'architecture rules, types, linter and tests'],
+  ['bun fellow dev', 'http://localhost:3000'],
+  ['bun fellow work', 'jobs, workflows and schedules, in another terminal'],
+]
+
+/** The first steps as the README shows them. */
+function firstStepsText(commands: string[]): string {
+  const lines = commands
+    // `fellow new` wrote what these write.
+    .filter((command) => !/^bun fellow (?:types|skills:install)$/.test(command))
+    .map((command) => {
+      const about = ABOUT_COMMANDS.find(([start]) => command.startsWith(start))?.[1]
+      return about ? `${command.padEnd(28)} # ${about}` : command
+    })
+  return [
+    '```bash',
+    ...lines,
+    '```',
+    ...(commands.some((command) => command.endsWith(' accounts.operator'))
+      ? ['', 'The role `accounts.operator` opens the operations dashboard, at `/__fellow/ops`: it is for who runs the installation, and not for who manages a tenant.']
+      : []),
+    '',
+    'Before each commit, `bun run check`: it is what the CI runs.',
+  ].join('\n')
+}
+
 /** Files of a template. Later entries replace earlier ones with the same path. */
 export function templateFiles(
   name: string,
@@ -1052,7 +1103,7 @@ export function templateFiles(
   if (template === 'saas' && (!bp || bp.answers.auth === 'sessions')) {
     add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
     if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
-    files.set('app.ts', { path: 'app.ts', content: appFile({ activation: true, sessions: true, loginPath: '/login' }) })
+    files.set('app.ts', { path: 'app.ts', content: appFile({ activation: true, sessions: true, dashboard: true, loginPath: '/login' }) })
   }
   if (template === 'module') {
     const id = options.module ?? name.replaceAll('-', '_')
@@ -1076,6 +1127,7 @@ export function templateFiles(
       useDefaults: true,
     }).blueprint!
   add(renderInstructionFiles(effectiveBlueprint))
+  if (!bp) add(renderDockerFiles(effectiveBlueprint))
   if (effectiveBlueprint.answers.assistants.length > 0) {
     add(renderAgentLayer(effectiveBlueprint))
   }
@@ -1124,6 +1176,9 @@ export function templateFiles(
       ...renderDockerFiles(bp),
     ])
   }
+
+  const readme = files.get('README.md')!
+  add([{ path: 'README.md', content: readme.content.replace('{{first-steps}}', () => firstStepsText(firstCommands(name, template, options.frontend, bp))) }])
 
   if (template !== 'astro') {
     add([{ path: 'app.ts', content: withAppTypes(files.get('app.ts')!.content) }])
@@ -1192,11 +1247,13 @@ export const scaffoldCommands: Command[] = [
       const activeAssistants = explicitAssistants ?? detectActiveAssistants()
 
       let blueprint: StackBlueprint | undefined
+      let ignored: Diagnostic[] = []
       if (context.flags.stack) {
-        const answers = loadStackInput(String(context.flags.stack), process.cwd())
+        const { answers, unknown } = loadStackInput(String(context.flags.stack), process.cwd())
         const assistants = explicitAssistants ?? answers.assistants ?? activeAssistants
         const planned = planStack({
           answers: { ...answers, projectName: name.replaceAll('_', '-'), ...(assistants !== undefined ? { assistants } : {}) },
+          unknown,
           useDefaults: true,
         })
         if (planned.status === 'invalid' || !planned.blueprint) {
@@ -1208,6 +1265,7 @@ export const scaffoldCommands: Command[] = [
           }
         }
         blueprint = planned.blueprint
+        ignored = planned.diagnostics.filter((diagnostic) => diagnostic.id === 'FW-STACK-008')
       }
 
       const rawTemplate = context.flags.template !== undefined ? String(context.flags.template) : undefined
@@ -1242,7 +1300,7 @@ export const scaffoldCommands: Command[] = [
         locale,
         frontend,
       })
-      const result = executePlan({ ...context, root }, files, notes)
+      const result = executePlan({ ...context, root }, files, [...ignored, ...notes])
 
       let types = false
       if (result.exitCode === 0 && !context.flags['dry-run'] && template !== 'astro') {
@@ -1258,20 +1316,13 @@ export const scaffoldCommands: Command[] = [
         }
       }
 
-      const nextSteps = blueprint
-        ? [...blueprint.commands.setup, ...blueprint.commands.verify]
-        : template === 'astro'
-          ? [`cd ${root}`, 'bun install', 'bun run dev', 'bun run build']
-          : template === 'api'
-            ? [`cd ${root}`, 'bun install', 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
-            : template === 'web' && frontend === 'react'
-              ? [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'bun fellow doctor', 'bun fellow check --tests', 'bun fellow dev']
-              : [`cd ${root}`, 'bun install', ...(types ? [] : ['bun fellow types']), 'cp .env.example .env', 'bun fellow doctor']
+      const nextSteps = [`cd ${root}`, ...firstCommands(name, template, frontend, blueprint).filter((command) => command !== 'bun fellow types')]
+      if (frontend && !types) nextSteps.splice(2, 0, 'bun fellow types')
       if (folderInRepository(root)) nextSteps.push('bun fellow make:ci')
 
       return {
         ...result,
-        data: { ...(result.data as object), root, template, ...(frontend ? { frontend } : {}), ...(blueprint ? { stack: blueprint } : {}) },
+        data: { ...(result.data as object), root, template, ...(frontend ? { frontend } : {}), next: nextSteps, ...(blueprint ? { stack: blueprint } : {}) },
         text: `${result.text}\n\nNext:\n${nextSteps.map((line) => `  ${line}`).join('\n')}`,
       }
     },

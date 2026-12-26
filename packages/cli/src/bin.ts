@@ -9,6 +9,7 @@ import { ciCommands } from './ci'
 import { projectCommands, readProject, typecheck } from './commands'
 import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
+import { withClientTypes } from './plan'
 import { EXIT, UsageError, failedInApplication, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
 import { scaffoldCommands } from './scaffold'
 import { stackCommands } from './stack-commands'
@@ -17,6 +18,7 @@ import { moduleCommands } from './module-commands'
 import { opsCommands } from './ops-commands'
 import { backupCommands } from './backup-commands'
 import { deployCommands } from './deploy-commands'
+import { useDevelopmentSecret } from './dev-secret'
 import { opsGeneratorCommands } from './generators-ops'
 import { searchGeneratorCommands } from './generators-search'
 import { registryCommands } from './registry-commands'
@@ -34,10 +36,7 @@ const commands: Command[] = [
   ...deployCommands,
   ...registryCommands,
   ...upgradeCommands,
-  ...generatorCommands,
-  ...searchGeneratorCommands,
-  ...appGeneratorCommands,
-  ...opsGeneratorCommands,
+  ...[...generatorCommands, ...searchGeneratorCommands, ...appGeneratorCommands, ...opsGeneratorCommands].map(withClientTypes),
   ...ciCommands,
 ]
 const GLOBAL_OPTIONS = [
@@ -183,6 +182,7 @@ async function main(raw: string[]): Promise<number> {
     const lists = Object.fromEntries(Object.entries(parsed.values).filter((entry): entry is [string, string[]] => Array.isArray(entry[1])))
     if (!existsSync(root)) throw new UsageError(`There is no folder ${root}.`)
     loadProjectEnv(root)
+    useDevelopmentSecret(root, { create: command.name === 'dev' })
     const args = PASSTHROUGH.has(command.name) ? rest : parsed.positionals
     return finish(await command.run({ root, args, flags, lists, json }))
   } catch (cause) {

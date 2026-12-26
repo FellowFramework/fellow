@@ -16,18 +16,9 @@ const lowerFirst = (text: string) => (text && /^[A-Z](?:[a-z]|\s)/.test(text) ? 
 /** Default `{{key}}` placeholder values derived from a Fellow Framework manifest. */
 export function manifestPlaceholders(manifest: FrameworkManifest): Record<string, string> {
   const qs = quickstartCommands(manifest)
-  const shortQs = [
-    qs.commands[0]!,
-    `cd ${manifest.quickstart.defaultName} && bun install && cp .env.example .env`,
-    'bun fellow migrate && bun fellow dev',
-  ]
-  const homeQs = [
-    qs.commands[0]!,
-    `cd ${manifest.quickstart.defaultName} && bun install && cp .env.example .env`,
-    'bun fellow skills:install',
-    'bun fellow doctor && bun fellow migrate',
-    'bun fellow dev',
-  ]
+  const start = `cd ${manifest.quickstart.defaultName} && bun install && cp .env.example .env`
+  const shortQs = [qs.commands[0]!, start, 'docker compose up -d --wait', 'bun fellow migrate && bun fellow dev']
+  const homeQs = [qs.commands[0]!, start, 'docker compose up -d --wait', 'bun fellow skills:install', 'bun fellow doctor && bun fellow migrate', 'bun fellow dev']
   const exitRows = manifest.exitCodes.map((entry) => `| ${entry.code} | ${entry.summary} |`).join('\n')
   const exitInline = manifest.exitCodes.map((entry) => `\`${entry.code}\` ${entry.summary.split(/[:,]/)[0]!.toLowerCase()}`).join(', ')
   const exitHtml = manifest.exitCodes.map((entry) => `<div><dt class="mono">${entry.code}</dt><dd>${escapeHtml(entry.summary)}</dd></div>`).join('\n        ')

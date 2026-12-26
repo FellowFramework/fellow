@@ -245,7 +245,8 @@ export async function createTestApp(options: { root?: string; migrate?: boolean;
   if (project.diagnostics.length > 0) {
     throw new FellowError('testing.project_invalid', 'Project failed to load.', { details: project.diagnostics })
   }
-  process.env.FELLOW_SECRET ??= 'fellow-test-secret-not-for-production-use'
+  // Empty counts as missing: it is how `.env.example` leaves it.
+  process.env.FELLOW_SECRET ||= 'fellow-test-secret-not-for-production-use'
   resetApp()
   // Configuration is cached on first read: each test app sees the environment as it is now.
   resetEnv()
