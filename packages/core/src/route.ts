@@ -65,6 +65,13 @@ export interface RouteContract<
   flag?: string
   /** Honour the `Idempotency-Key` header: a retried request gets the first response instead of running again. */
   idempotent?: boolean | IdempotencyOptions
+  /**
+   * The handler runs in one transaction, with what the contract adds to it: its `audit`, and the answer kept for a retry
+   * (`idempotent`). All of it is saved, or nothing is, and an answer from 400 on saves nothing. What is inside
+   * `runAsTenant()` has a transaction of its own: send it to the other tenant in a job. Not for a handler that waits for
+   * another service: a connection and the rows it changed would wait too. *Preview.*
+   */
+  atomic?: boolean
   handler: (args: {
     input: { params: Infer<P>; query: Infer<Q>; body: Infer<B> }
     identity: Identity | null

@@ -1,6 +1,6 @@
-import { SQL } from 'bun'
+import type { SQL } from 'bun'
 import { getEnv, requireEnv } from './config'
-import { getPool } from './db'
+import { connect, getPool } from './db'
 
 /** PostgreSQL refuses a NOTIFY payload of 8000 bytes or more. */
 export const NOTIFY_MAX_BYTES = 7_999
@@ -19,6 +19,6 @@ let client: { url: string; sql: SQL } | undefined
  */
 export function listen(channel: string, onNotify: (payload: string) => void, onReady?: () => void): Promise<SQL.ListenSubscription> {
   const url = getEnv().DATABASE_DIRECT_URL ?? requireEnv('DATABASE_URL')
-  if (client?.url !== url) client = { url, sql: new SQL({ url, max: 1 }) }
+  if (client?.url !== url) client = { url, sql: connect(url, { max: 1 }) }
   return client.sql.listen(channel, onNotify, onReady)
 }

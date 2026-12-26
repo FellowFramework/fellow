@@ -43,6 +43,8 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-ROUTE-014 | warning | In the test of contracts, a route answered with an error that its contract does not declare (*Preview*) |
 | FW-ROUTE-015 | warning | Route that changes data, asks for a permission to read and never looks at who is calling (*Preview*) |
 | FW-ROUTE-016 | warning | `output`, `props`, `body` or `query` that takes anything (`z.any()`, `z.unknown()`), so the contract says nothing (*Preview*) |
+| FW-ROUTE-017 | warning | `apiKeyBearer()` without `permissionsOnly` in an application with routes that ask only for a login (`access: 'authenticated'`) or channels without a permission: a key enters them whatever permissions it has (*Preview*) |
+| FW-ROUTE-018 | warning | In an application with `atomicAudit`, a route that changes data and records it outside the transaction of the change; or an `atomic` route that saves something inside `runAsTenant()`, which has a transaction of its own (*Preview*) |
 | FW-ROUTE-019 | error | Address the router of the server does not take (`/api/records/:`, `:id` twice), so nothing would start |
 | FW-DEPR-001 | warning | Use of a deprecated API |
 | FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |

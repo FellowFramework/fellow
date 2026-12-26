@@ -1,5 +1,5 @@
 import { resolveAuth } from './auth'
-import { hasPermission } from './context'
+import { assertAccess } from './context'
 import { FellowError, errors, toErrorBody } from './errors'
 import { clientIp, resolveSecurityHeaders } from './middleware'
 import type { RouteAccess } from './pipeline'
@@ -127,11 +127,7 @@ export async function openApiHandler(request: Request, options: { ip?: string } 
     if (!config) throw errors.notFound('openapi.disabled', 'OpenAPI endpoint is not enabled for this application.')
     if (config.access !== 'public') {
       const ip = clientIp(request, options.ip ?? (request as Request & { ip?: string }).ip)
-      const { identity } = await resolveAuth(request, { ip })
-      if (!identity) throw errors.unauthenticated()
-      if (typeof config.access === 'object' && !hasPermission(identity, config.access.permission)) {
-        throw errors.forbidden(config.access.permission)
-      }
+      assertAccess((await resolveAuth(request, { ip })).identity, config.access)
     }
     if (!document) {
       throw errors.notFound('openapi.unavailable', 'OpenAPI document has not been loaded for this application.')

@@ -475,5 +475,7 @@ export function testIdentity(overrides: Partial<Identity> = {}): Identity {
     roles: overrides.roles ?? [],
     via: overrides.via ?? 'test',
     ...(overrides.name !== undefined && { name: overrides.name }),
+    ...(overrides.permissionsOnly && { permissionsOnly: true }),
+    signIn: overrides.signIn ?? { at: new Date() },
   })
 }

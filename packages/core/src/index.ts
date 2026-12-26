@@ -57,6 +57,8 @@ export {
   resolveSession,
   startSession,
   SESSION_COOKIE,
+  type SavedSession,
+  type SessionAccess,
   type SessionOptions,
   type StartSessionInput,
   type StartSessionOptions,
@@ -68,6 +70,7 @@ export { defineApp, type AppSetup } from './app'
 export {
   defineMiddleware,
   rateLimit,
+  recentSignIn,
   resolveSecurityHeaders,
   SECURITY_HEADERS,
   type Middleware,

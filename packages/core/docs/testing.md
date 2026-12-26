@@ -220,9 +220,13 @@ The file is yours to edit. It goes to the top of the repository, which is where 
 `api.yml`, which runs there, and one in `shop/api` too gets `shop-api.yml`. A `ci.yml` that somebody else wrote stays as it is, and this one is `fellow.yml`; neither
 cancels the other. What `bunfig.toml` says stays too: the rules go below it. The image of PostgreSQL has the extensions that the migrations create, and the command says which one it does not know where to find. In another CI, do the same steps: a role with `nosuperuser nobypassrls`, `fellow migrate`, `bun run check`, `fellow build`.
 
+In a new project the tables belong to a second role, which only the step of `fellow migrate` has, and the tests run without it as the application does (`fellow docs deployment`, "Two roles"). `fellow make:ci` does the same in an application whose
+`.env.example` names `FELLOW_MIGRATE_DATABASE_URL`.
+
 ## Running
 
 - `fellow test [bun test args]`: runs tests. When `.env.test` exists in the project root, its variables override
   values that Bun loaded from `.env` (while explicit shell overrides like `DATABASE_URL=... fellow test` still win).
+  With another `DATABASE_URL`, the `FELLOW_MIGRATE_DATABASE_URL` and `DATABASE_DIRECT_URL` of `.env` are left out: they lead to the first one.
   Exit 1 means tests failed (code); exit 3 means they could not run (environment, e.g. database unreachable).
 - `fellow check --tests`: architecture rules, the type checker (TypeScript 7.1 of the application), the comparison of the code with the database (`fellow docs diagnostics`) and tests in one command; add `--affected` during agent iteration loops to run only affected tests.

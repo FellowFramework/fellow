@@ -140,6 +140,13 @@ describe('an error of the application is told with its place, and not as a failu
   test('an import that leads nowhere is of who wrote it', async () => {
     expect(await failing('/import', { 'app.ts': "import { defineApp } from '@fellowframework/core'\nimport { key } from './not-there'\nexport default defineApp({ ssr: key })\n" })).toMatchObject({ exitCode: 1, id: 'FW-CLI-071', file: 'app.ts', line: 2, message: expect.stringContaining('./not-there') })
   })
+  test('so is a name that nobody exports, of a file or of Fellow', async () => {
+    const asks = (line: string) => failing('/name', { 'app.ts': `import { defineApp } from '@fellowframework/core'\n${line}\nexport default defineApp({ ssr: !!key })\n`, 'lib/key.ts': 'export const other = true\n' })
+    for (const line of ["import { key } from './lib/key'", "import key from './lib/key'"]) expect(await asks(line)).toMatchObject({ exitCode: 1, id: 'FW-CLI-071', file: 'lib/key.ts' })
+    const ofFellow = await asks("import { defineThing as key } from '@fellowframework/core'")
+    expect(ofFellow).toMatchObject({ exitCode: 1, id: 'FW-CLI-071', message: expect.stringContaining("'defineThing'") })
+    expect(ofFellow).not.toHaveProperty('file')
+  })
   test('a schema that refuses the environment says which field', async () => {
     expect(await failing('/schema', { 'app.ts': "import { defineApp, z } from '@fellowframework/core'\nz.object({ PARTNER: z.string() }).parse({})\nexport default defineApp({})\n" })).toMatchObject({ exitCode: 1, id: 'FW-CLI-071', message: expect.stringContaining('PARTNER: ') })
   })

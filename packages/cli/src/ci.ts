@@ -53,9 +53,9 @@ function yamlText(text: string): string {
 /**
  * What a change has to pass before it is merged, for GitHub Actions. `folder` is where the application is in its
  * repository, when that is not the top of it. A group that cancels is of the whole repository, so `name`, the one of the
- * file, is in it.
+ * file, is in it. `owner`: the tables belong to a role that only the migrations use, and the tests run without it.
  */
-function ciWorkflow(options: { name: string; astro?: boolean; extensions?: string[]; folder?: string }): string {
+function ciWorkflow(options: { name: string; astro?: boolean; extensions?: string[]; folder?: string; owner?: boolean }): string {
   const extensions = (options.extensions ?? []).filter((name) => /^[\w-]+$/.test(name)).sort()
   const [own, ...others] = IMAGES.filter(({ has }) => extensions.some((name) => has.test(name)))
   const head = `# What a change has to pass before it is merged. ${WRITTEN_BY}, and it is yours to edit.
@@ -98,15 +98,19 @@ jobs:
 ${setup}${others.length > 0 ? `      - name: Add the extensions that the image does not have
         run: docker exec \${{ job.services.postgres.id }} bash -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends ${others.map((other) => other.package).join(' ')}'
 ` : ''}      # Row-level security does not apply to a superuser: with one, a test of isolation proves nothing.
-      - name: Create the role and the database of the application
+      - name: Create the ${options.owner ? 'roles' : 'role'} and the database of the application
         run: |
           echo "FELLOW_SECRET=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
           docker exec -i \${{ job.services.postgres.id }} psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
           create role app login password 'app' nosuperuser nocreatedb nocreaterole nobypassrls;
-          create database app owner app;
+${options.owner ? `          create role app_owner login password 'app' nosuperuser nocreatedb nocreaterole nobypassrls;
+          create database app owner app_owner;` : '          create database app owner app;'}
 ${extensions.length > 0 ? `          \\c app\n${extensions.map((name) => `          create extension if not exists "${name}";\n`).join('')}` : ''}          SQL
       - run: bun fellow migrate
-      - run: bun run check
+${options.owner ? `        env:
+          # The role that owns the tables. The tests run without it, as the application does.
+          FELLOW_MIGRATE_DATABASE_URL: postgres://app_owner:app@127.0.0.1:5432/app
+` : ''}      - run: bun run check
       - run: bun fellow build
 `
 }
@@ -143,7 +147,7 @@ function workflowFile(root: string, folder: string): string {
 }
 
 /** What checks each change of a project, beside what is there: the workflow, and the rules of the linter in `bunfig.toml`. */
-export function ciFiles(root: string, options: { astro?: boolean; react?: boolean; extensions?: string[] }): PlannedFile[] {
+export function ciFiles(root: string, options: { astro?: boolean; react?: boolean; extensions?: string[]; owner?: boolean }): PlannedFile[] {
   const folder = folderInRepository(root)
   const path = workflowFile(root, folder)
   const files: PlannedFile[] = [{ path, content: ciWorkflow({ ...options, folder, name: basename(path, '.yml') }) }]
@@ -169,7 +173,14 @@ export const ciCommands: Command[] = [
       const astro = isAstroSite(context.root) && !existsSync(join(context.root, 'modules'))
       const extensions = extensionsOf(context.root)
       const manifest = join(context.root, 'package.json')
-      const files = ciFiles(context.root, { astro, extensions, react: existsSync(manifest) && /"react":/.test(readFileSync(manifest, 'utf8')) })
+      const example = join(context.root, '.env.example')
+      const files = ciFiles(context.root, {
+        astro,
+        extensions,
+        react: existsSync(manifest) && /"react":/.test(readFileSync(manifest, 'utf8')),
+        // An application whose code still changes tables while it runs would fail with two roles.
+        owner: existsSync(example) && readFileSync(example, 'utf8').includes('FELLOW_MIGRATE_DATABASE_URL'),
+      })
       const unknown = extensions.filter((name) => !isKnown(name))
       const notes: Diagnostic[] = unknown.length === 0 || astro ? [] : [{ id: 'FW-GEN-002', severity: 'warning', rule: 'ci-has-the-extensions', file: files[0]!.path, message: `The migrations create ${unknown.join(', ')}, which the image of PostgreSQL in the workflow does not have.`, suggestion: 'Change `image:` to one that has it, or add a step that installs it.' }]
       return executePlan(context, files, notes)

@@ -15,6 +15,10 @@ export interface Identity {
   via?: 'token' | 'session' | 'test' | 'system'
   /** Optional display name, never used for authorization. */
   name?: string
+  /** Enters only where the contract names a permission: `access: 'authenticated'` answers 403. */
+  permissionsOnly?: boolean
+  /** When the person signed in, and how. Only of a session. */
+  signIn?: { at: Date; method?: string }
 }
 
 export interface SessionInfo {
@@ -30,6 +34,8 @@ export interface ExecutionContext {
   tx?: unknown
   /** Callbacks run once the active transaction commits (see `afterCommit`). */
   afterCommit?: (() => unknown)[]
+  /** Adds one of the last statements of the active transaction. One that fails undoes it. False when it is too late. */
+  beforeCommit?: (write: () => Promise<unknown>) => boolean
   /** Current HTTP request, when running inside one. */
   request?: Request
   /** Headers appended to the HTTP response (cookies, cache control). */
@@ -91,6 +97,15 @@ export function hasPermission(identity: Identity, permission: string): boolean {
     (granted) =>
       granted === '*' || granted === permission || (granted.endsWith('.*') && permission.startsWith(granted.slice(0, -1))),
   )
+}
+
+/** Refuses whoever the `access` of a contract does not let in. */
+export function assertAccess(identity: Identity | null, access: 'public' | 'authenticated' | { permission: string }): void {
+  if (access === 'public') return
+  if (!identity) throw errors.unauthenticated()
+  if (access === 'authenticated') {
+    if (identity.permissionsOnly) throw errors.forbidden()
+  } else if (!hasPermission(identity, access.permission)) throw errors.forbidden(access.permission)
 }
 
 /** Appends a header to the current HTTP response. No-op outside a request. */

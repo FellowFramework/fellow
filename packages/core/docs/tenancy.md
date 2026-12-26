@@ -62,6 +62,12 @@ await audit('records.document.archived', { resource: { type: 'records.document',
 - Each entry is **hash-chained** to the previous one of the same tenant. `fellow audit <tenant> --verify`
   recomputes the chain and reports the first altered entry (FW-AUDIT-001), even when someone bypassed the trigger.
 - `audit()` writes in its own transaction (an audited denial survives the rollback of the operation) and never throws.
+- **With `atomicAudit: true` in `app.ts`** (*Preview*; new applications have it), what succeeded is recorded by the transaction that did it: the
+  change and its record are both there, or neither is. What was refused or failed is still written apart. Give the route
+  `atomic: true` (`fellow docs routes`), or open the transaction yourself: FW-ROUTE-018 says where a change is recorded apart.
+  API keys and sessions belong to the open transaction too, as jobs, events and workflows always do. A tenant, a module that is turned on,
+  an entitlement and a flag are saved at once, each with its record: the rest of the transaction already needs them.
+- With two database roles the application adds entries and cannot change or remove one (`fellow docs deployment`, "Two roles").
 - Routes audit declaratively: `audit: true` records successful executions with the route id as the action;
   every 403 of a tenant identity is recorded as `access.denied` (turn off with `auditDenials: false` in `app.ts`).
 - The `accounts` module records `accounts.login` successes and failures.
@@ -123,7 +129,8 @@ retention: [{ table: 'records_access_logs', days: 365, column: 'created_at', des
 `retention: false` turns it off), per registered tenant, inside its context, and audits each deletion as
 `retention.applied`; `fellow retention:run [--dry-run]` does it on demand (`fellow docs operations`). It also prunes
 expired sessions, idempotency keys, and expired/revoked service API keys (`fellow_api_keys`). A module can
-only expire its own tables (FW-MOD-009). `FELLOW_AUDIT_RETENTION_DAYS` also prunes the audit log.
+only expire its own tables (FW-MOD-009). `FELLOW_AUDIT_RETENTION_DAYS` also prunes the audit log; with two database
+roles, set it where `fellow migrate` runs too.
 
 ## Export
 

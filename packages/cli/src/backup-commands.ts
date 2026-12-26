@@ -1,11 +1,10 @@
-import { SQL } from 'bun'
 import { createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { devNull, tmpdir } from 'node:os'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { FELLOW_VERSION, closeDb, dbHealth, getPool, type Diagnostic } from '@fellowframework/core'
-import { backupState, declaredOperations, durationMs, invalidOperations, loadProject, migrationStatus, openAlert, type Operations } from '@fellowframework/core/project'
+import { backupState, connect, declaredOperations, durationMs, invalidOperations, loadProject, migrationStatus, openAlert, restoring, type Operations } from '@fellowframework/core/project'
 import { findApproval, recordApproval, restoreDigest, useUpApproval, type Approval } from './agent/approvals'
-import { databaseId, directProblem, placeOf } from './database-address'
+import { addressOf, databaseId, directProblem, ownerProblem, placeOf } from './database-address'
 import { EXIT, UsageError, paint, requireArg, type Command, type CommandContext, type CommandResult } from './runtime'
 
 async function sha256File(path: string): Promise<string> {
@@ -43,7 +42,7 @@ async function runTool(command: string[], env: Record<string, string> = {}, inpu
 
 /** For pg_dump and pg_restore, with the password in the environment: every user of the machine reads arguments in `ps`. */
 function connection(url: string): { address: string; env: Record<string, string> } {
-  const address = new URL(url)
+  const address = addressOf(url)
   const password = decodeURIComponent(address.password)
   address.password = ''
   return { address: address.href, env: password ? { PGPASSWORD: password } : {} }
@@ -93,13 +92,13 @@ type Kind = Pick<Manifest, 'schemaOnly' | 'due' | 'databaseId'>
 
 /** Writes beside `path` what is known of the copy, which is still in `partial`: a copy with its own name has its manifest. */
 async function writeManifest(context: CommandContext, partial: string, path: string, kind: Kind): Promise<Manifest> {
-  const migrations = await loadProject(context.root).then(migrationStatus).then((states) => states.filter((s) => s.status === 'applied').length).catch(() => null)
+  const migrations = await loadProject(context.root).then((project) => migrationStatus(project, { readOnly: true })).then((states) => states.filter((s) => s.status === 'applied').length).catch(() => null)
   const manifest: Manifest = {
     file: basename(path),
     sha256: await sha256File(partial),
     bytes: statSync(partial).size,
     ...kind,
-    database: new URL(backupUrl()!).pathname.slice(1),
+    database: addressOf(backupUrl()!).pathname.slice(1),
     migrations,
     fellow: FELLOW_VERSION,
     createdAt: new Date().toISOString(),
@@ -150,7 +149,7 @@ export function reserve(out: string, at: Date, schemaOnly = false): { path: stri
  * process gets it in between, that one discards the unfinished file of this one, which then fails.
  */
 export async function hold(pulse = 20_000, key = 'fellow_backups'): Promise<{ release(): Promise<void> } | null> {
-  const client = new SQL({ url: process.env.DATABASE_DIRECT_URL || process.env.DATABASE_URL!, max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 10 })
+  const client = connect(process.env.DATABASE_DIRECT_URL || process.env.DATABASE_URL!, { max: 1, idleTimeout: 0, maxLifetime: 0, connectionTimeout: 10 })
   const take = async () => ((await client`select pg_try_advisory_lock(hashtext(${key})) as held`) as { held: boolean }[])[0]!.held
   // With a limit: on a connection that went silent, the last question never has an answer.
   const close = () => client.close({ timeout: 5 })
@@ -407,7 +406,7 @@ async function backupIfDue(context: CommandContext, operations: Operations): Pro
  * the administrator, and so do its tables, such as `spatial_ref_sys` of PostGIS: the archive fills them and does not create
  * them (`foreign`). The rest is the application's.
  */
-function entriesOf(listing: string): { extensions: string[]; own: string[]; foreign: string[]; empty: boolean } {
+function entriesOf(listing: string): { extensions: string[]; own: string[]; foreign: string[]; empty: boolean; twoRoles: boolean } {
   const entries = listing.split('\n').map((line) => {
     const [, kind = '', what] = /^\d+; \d+ \d+ (EXTENSION -|COMMENT - EXTENSION|TABLE DATA|SEQUENCE SET|TABLE|SEQUENCE) (.+)$/.exec(line) ?? []
     return { line, kind, what }
@@ -419,6 +418,8 @@ function entriesOf(listing: string): { extensions: string[]; own: string[]; fore
     own: entries.filter((entry) => !entry.kind.includes('EXTENSION') && (!fills(entry) || created.has(entry.what))).map(({ line }) => line),
     foreign: entries.filter((entry) => entry.kind === 'TABLE DATA' && !created.has(entry.what)).map(({ line }) => line),
     empty: entries.some(({ kind }) => kind === 'TABLE') && !entries.some(fills),
+    // What `fellow migrate` leaves in force for the tables to come, when another role owns them.
+    twoRoles: /^\d+; \d+ \d+ DEFAULT ACL - DEFAULT PRIVILEGES FOR TABLES /m.test(listing),
   }
 }
 
@@ -554,10 +555,11 @@ export const backupCommands: Command[] = [
       // The role that runs `fellow migrate`: whoever restores owns the tables, and the one made for the copies would leave the
       // application without them.
       const database = process.env.DATABASE_URL
-      if (!database) return failed('DATABASE_URL is not set.', 'Set it to the role that runs `fellow migrate`, which owns the tables.', EXIT.ENVIRONMENT)
+      if (!database) return failed('DATABASE_URL is not set.', 'Set it to the role of the application, and FELLOW_MIGRATE_DATABASE_URL to the one that owns the tables, if there is one.', EXIT.ENVIRONMENT)
       const place = placeOf(database)
-      const wrong = await directProblem({ sameRole: true })
-      if (wrong) return failed(wrong, 'Nothing was changed. Set both to the database to restore, with the role that runs `fellow migrate`, or leave the direct one empty: `DATABASE_DIRECT_URL= fellow restore ...`.', EXIT.ENVIRONMENT)
+      const owner = process.env.FELLOW_MIGRATE_DATABASE_URL
+      const wrong = owner ? await ownerProblem() : await directProblem({ sameRole: true })
+      if (wrong) return failed(wrong, owner ? 'Nothing was changed. Set FELLOW_MIGRATE_DATABASE_URL to the role that owns the tables of DATABASE_URL, without the pooler.' : 'Nothing was changed. Set both to the database to restore, with the role that runs `fellow migrate`, or leave the direct one empty: `DATABASE_DIRECT_URL= fellow restore ...`.', EXIT.ENVIRONMENT)
       const digest = restoreDigest(context.root, target, database)!
       const approved = () => findApproval(context.root, 'backup.restore', target, digest)
       const notApproved: CommandResult = {
@@ -565,10 +567,10 @@ export const backupCommands: Command[] = [
         diagnostics: [{ id: 'FW-APPROVAL-001', severity: 'error', rule: 'approval-required', message: `Restoring "${target}" replaces the data of the database ${place} and needs a human approval, which is for this copy, this database and one time.`, suggestion: `Verify it with \`fellow backup:verify ${target}\`, then ask a person to run \`fellow approve backup.restore ${target}\`.`, data: { action: 'backup.restore', target, database: place } }],
       }
       if (!approved()) return notApproved
-      const { address, env } = connection(process.env.DATABASE_DIRECT_URL || database)
+      const { address, env } = connection(owner || process.env.DATABASE_DIRECT_URL || database)
       const listing = await runTool(['pg_restore', '--list', file])
       if (listing.code !== 0) return failed(`pg_restore cannot read the archive: ${reason(listing.stderr)}`, unreadable(listing), listing.code === 127 ? EXIT.ENVIRONMENT : EXIT.FAILED)
-      const { extensions, own, foreign, empty } = entriesOf(listing.stdout)
+      const { extensions, own, foreign, empty, twoRoles } = entriesOf(listing.stdout)
       if (empty) return failed('The copy has the tables without their rows: restoring it would empty the database.', 'Use a complete copy. To create the tables, run `fellow migrate`.')
       const scratch = mkdtempSync(join(tmpdir(), 'fellow-restore-'))
       const list = join(scratch, 'entries')
@@ -617,9 +619,12 @@ export const backupCommands: Command[] = [
         const missing = homes.filter(({ name }) => !there.includes(name)).flatMap(({ entries }) => entries)
         const theirs = homes.flatMap(({ entries }) => entries)
         // Without --clean: one that is missing is created, and one that is there is not touched.
-        const refused =
-          (extensions.length > 0 ? await restore(approval, [...missing, ...extensions], [], 'Have the administrator of the database install the extensions the copy uses, and try again.') : null) ??
-          (await restore(approval, own.filter((line) => !theirs.includes(line)), ['--clean', '--if-exists'], 'Restore into an empty database and point the application to it. Over the one in use, DATABASE_URL must be the role that runs `fellow migrate`, which owns the tables, and nothing newer than the copy may refer to them.'))
+        const refused = await restoring(
+          async () =>
+            (extensions.length > 0 ? await restore(approval, [...missing, ...extensions], [], 'Have the administrator of the database install the extensions the copy uses, and try again.') : null) ??
+            (await restore(approval, own.filter((line) => !theirs.includes(line)), ['--clean', '--if-exists'], 'Restore into an empty database and point the application to it. Over the one in use, the role has to be the one that runs `fellow migrate`, which owns the tables, and nothing newer than the copy may refer to them.')),
+          (problem) => problem === null && twoRoles,
+        )
         if (refused) return refused
         leftOut = await rowsOf(file, foreign, list)
       } finally {

@@ -1,8 +1,8 @@
-import { audit } from './audit'
+import { audit, writer } from './audit'
 import type { BearerAuthenticator, BearerIdentity } from './auth'
 import { cache } from './cache'
 import { getContext, useTenant } from './context'
-import { getPool, sql, transaction } from './db'
+import { afterCommit, getPool, sql, transaction } from './db'
 import { FellowError } from './errors'
 
 export const DEFAULT_API_KEY_PREFIX = 'flw_live_'
@@ -79,6 +79,12 @@ export interface ApiKeyBearerOptions {
   touchLastUsed?: boolean
   /** Minimum interval in seconds between `last_used_at` writes for the same key. Default: `60`. */
   updateLastUsedIntervalSeconds?: number
+  /**
+   * `true`: a key enters only where the contract names a permission. Without it, a key that was given one permission
+   * enters every route with `access: 'authenticated'` too, which is what a person who signed in can do (`fellow check`
+   * says which: FW-ROUTE-017). `false` says that this is what the application wants. *Preview.*
+   */
+  permissionsOnly?: boolean
 }
 
 interface ApiKeyRow {
@@ -142,6 +148,9 @@ function normalizeScope(values: readonly string[] | undefined): string[] {
   return [...new Set((values ?? []).map((entry) => entry.trim()).filter(Boolean))]
 }
 
+/** Inside a transaction the key is still good for the others until it ends: forgotten before, it would be kept again. */
+const forget = (keyHash: string) => afterCommit(() => cache.global.delete(cacheKeyOf(keyHash)).catch(() => {}))
+
 /**
  * Creates a tenant-scoped, revocable service API key for the active tenant (`useTenant()`).
  * Only the SHA-256 hash is stored in `fellow_api_keys`; the plaintext `secret` is returned once and audited
@@ -168,7 +177,7 @@ export async function createApiKey(input: CreateApiKeyInput): Promise<CreatedApi
   const keyHash = hashKey(secret)
   const createdBy = getContext()?.identity?.subject ?? null
 
-  const [row] = (await getPool()`
+  const [row] = (await writer()`
     insert into fellow_api_keys (id, tenant_id, name, prefix, key_hash, subject, roles, permissions, created_by, expires_at)
     values (${id}, ${tenantId}, ${name}, ${displayPrefix}, ${keyHash}, ${subject}, ${roles}, ${permissions}, ${createdBy}, ${expiresAt})
     returning id, tenant_id, name, prefix, subject, roles, permissions, created_by, last_used_at, expires_at, revoked_at, created_at`) as ApiKeyRow[]
@@ -185,10 +194,10 @@ export async function createApiKey(input: CreateApiKeyInput): Promise<CreatedApi
 export async function listApiKeys(options: { includeRevoked?: boolean } = {}): Promise<ApiKeyRecord[]> {
   const tenantId = useTenant()
   const rows = (options.includeRevoked
-    ? await getPool()`
+    ? await writer()`
         select id, tenant_id, name, prefix, subject, roles, permissions, created_by, last_used_at, expires_at, revoked_at, created_at
         from fellow_api_keys where tenant_id = ${tenantId} order by created_at desc`
-    : await getPool()`
+    : await writer()`
         select id, tenant_id, name, prefix, subject, roles, permissions, created_by, last_used_at, expires_at, revoked_at, created_at
         from fellow_api_keys where tenant_id = ${tenantId} and revoked_at is null order by created_at desc`) as ApiKeyRow[]
   return rows.map(toRecord)
@@ -202,12 +211,12 @@ export async function listApiKeys(options: { includeRevoked?: boolean } = {}): P
 export async function revokeApiKey(id: string): Promise<boolean> {
   const tenantId = useTenant()
   if (!UUID_PATTERN.test(id)) return false
-  const [row] = (await getPool()`
+  const [row] = (await writer()`
     update fellow_api_keys set revoked_at = now()
     where id = ${id} and tenant_id = ${tenantId} and revoked_at is null
     returning key_hash, name, prefix`) as { key_hash: string; name: string; prefix: string }[]
   if (!row) return false
-  await cache.global.delete(cacheKeyOf(row.key_hash)).catch(() => {})
+  await forget(row.key_hash)
   await audit('api_key.revoked', {
     resource: { type: 'api_key', id },
     data: { name: row.name, prefix: row.prefix },
@@ -254,7 +263,7 @@ export async function rotateApiKey(id: string, options: RotateApiKeyOptions = {}
   })
   if (!rotated) return null
 
-  await cache.global.delete(cacheKeyOf(rotated.old.key_hash)).catch(() => {})
+  await forget(rotated.old.key_hash)
   await audit('api_key.revoked', {
     resource: { type: 'api_key', id },
     data: { name: rotated.old.name, prefix: rotated.old.prefix, rotatedTo: rotated.key.id },
@@ -316,7 +325,7 @@ export function apiKeyBearer(options: ApiKeyBearerOptions = {}): BearerAuthentic
           await cache.global.delete(key).catch(() => {})
           return null
         }
-        return cached.identity
+        return { ...cached.identity, permissionsOnly: options.permissionsOnly }
       }
     }
 
@@ -344,6 +353,7 @@ export function apiKeyBearer(options: ApiKeyBearerOptions = {}): BearerAuthentic
       roles: row.roles ?? [],
       permissions: row.permissions ?? [],
       name: row.name,
+      permissionsOnly: options.permissionsOnly,
     }
     if (cacheTtlSeconds > 0) {
       const ttl = expiresAtMs !== null ? Math.min(cacheTtlSeconds, Math.max(1, Math.floor((expiresAtMs - Date.now()) / 1000))) : cacheTtlSeconds

@@ -31,6 +31,22 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.10
+
+Nothing to change in the code. What follows is for who wants the locks of a new project ([ADR 0058](adr/0058-locks-that-hold-while-the-application-runs.md)); each one stands alone.
+
+- **A role that is taken away, gone at the next request:** `session: { current }` in `app.ts` (`fellow docs auth`, "A role that is taken away"). It is one more query on every request.
+- **API keys that enter only by their permissions:** `apiKeyBearer({ permissionsOnly: true })`. FW-ROUTE-017 (warning) says which routes and channels a key enters today without one. Look at who uses them
+  before turning it on: a call that worked is answered with 403.
+- **A change and its record together:** `atomicAudit: true` in `app.ts`, and `atomic: true` in the routes that FW-ROUTE-018 (warning) names. A failure to record then undoes the change, and the
+  caller gets the error. Not in a handler that waits for another service.
+- **Two database roles:** `fellow docs deployment`, "Two roles". The database changes owner once, with the application stopped. Set `FELLOW_AUDIT_RETENTION_DAYS`, if you use it, where `fellow migrate` runs too.
+- **The limit of the sign-in by account:** in `session.create.ts`, `[rateLimit({ limit: 60, window: 60, by: 'ip' }), rateLimit({ limit: 5, window: 60, by: ['ip', 'body.email'] })]`.
+- **`fellow build` asks for an approval** when `session.current` or `permissionsOnly` is turned on in an application with `approvals: ['auth.change']`: they say who may do what, and so does each function that `current` runs.
+- **An open real-time stream ends within a minute** of the session, the key or the token it was opened with. The browser asks for it again by itself, and is answered as any request would be. A `bearer` function of yours is called once a minute for each open stream.
+- **`identity.signIn` is new.** A test that compares a whole identity (`toEqual`) has one more field to expect.
+- **With `approvals: ['auth.change']`, channels with `access: 'public'` are asked about once:** the approval had them as channels of the tenant.
+
 ## 1.0.0-beta.9
 
 Nothing to change in the code.

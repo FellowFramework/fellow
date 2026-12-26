@@ -1,6 +1,6 @@
-import { SQL } from 'bun'
 import { requireEnv } from './config'
 import { getContext } from './context'
+import { connect } from './db'
 import { FellowError } from './errors'
 import { log } from './logger'
 import { openRedis } from './redis'
@@ -81,7 +81,7 @@ const postgresKey = (key: string): string =>
  * transactions, waiting for the same thing, are holding.
  */
 export function postgresStore(url = requireEnv('DATABASE_URL')): CacheStore {
-  const db = new SQL({ url, max: 4 })
+  const db = connect(url, { max: 4 })
   let pruned = Date.now()
   /** Deletes expired entries, at most once a minute per process and without waiting for it. */
   const prune = () => {

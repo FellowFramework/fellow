@@ -10,7 +10,7 @@ import {
   type StackBlueprint,
 } from '@fellowframework/core/stack'
 import { STACK_BLUEPRINT_FILE, loadProject } from '@fellowframework/core/project'
-import { DEFAULT_APP, UI_COPY, authFiles, detectLocale, oidcAuthFiles, withAppTypes, type UiLocale } from './generators-app'
+import { UI_COPY, appFile, authFiles, detectLocale, oidcAuthFiles, withAppTypes, type UiLocale } from './generators-app'
 import { TYPESCRIPT_RANGE, VUE_MAPPER } from './agent/types'
 import { FELLOW_RANGE, moduleFiles, withContracts } from './generators'
 import { ciFiles, folderInRepository } from './ci'
@@ -22,13 +22,6 @@ import { writeClientTypes } from './commands'
 import { MCP_CONFIG, MCP_CONFIG_FILE } from './agent/mcp-config'
 import { startAccess } from './agent/access'
 import { renderAgentLayer } from './agent/layer'
-
-/** The first lines of `defineApp` in a new application. */
-const ACCESS_LOCK = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
-  approvals: ['auth.change'],`
-const TENANT_LOCK = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`, and the commands
-  // that change what a tenant has ask first.
-  approvals: ['auth.change', 'entitlement.change'],`
 
 const GITIGNORE = `node_modules
 .output
@@ -71,8 +64,15 @@ function defaultAnswersForTemplate(
   }
 }
 
+/** The role that owns the tables. `created`: the files of the project create it, and the example is ready to use. */
+const ownerExample = (name: string, created: boolean) => `# The role that owns the tables, for \`fellow migrate\` alone: the running application does not need it, and then cannot
+# switch off what protects the rows (\`fellow docs deployment\`, "Two roles").
+${created ? '' : '# '}FELLOW_MIGRATE_DATABASE_URL=postgres://${name}_owner:${name}_owner@localhost:5432/${name}`
+
 const POSTGRES_ENV_EXAMPLE = (name: string) => `# PostgreSQL 19 connection. Use a role that is NOT a superuser, otherwise row-level security is bypassed.
 DATABASE_URL=postgres://${name}:${name}@localhost:5432/${name}
+
+${ownerExample(name, false)}
 
 # Secret used to sign access tokens. At least 32 characters. Generate with: openssl rand -hex 32
 FELLOW_SECRET=
@@ -197,7 +197,7 @@ void createFellowApp({
 })
 `,
     },
-    { path: 'app.ts', content: DEFAULT_APP },
+    { path: 'app.ts', content: appFile() },
     {
       path: 'modules/home/module.ts',
       content: `import { defineModule } from '@fellowframework/core'
@@ -421,7 +421,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
         2,
       )}\n`,
     },
-    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
+    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL, FELLOW_MIGRATE_DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
     { path: '.gitignore', content: GITIGNORE },
     { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
     {
@@ -440,10 +440,7 @@ bun fellow build            # build .output/aot/${executable} (AOT executable)
 \`\`\`
 `,
     },
-    {
-      path: 'app.ts',
-      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({\n${ACCESS_LOCK}\n})\n`,
-    },
+    { path: 'app.ts', content: appFile({ database: false }) },
     ...healthModuleFiles(name),
   ]
 }
@@ -518,7 +515,7 @@ function reactFiles(name: string, workspace: boolean, ask: boolean, locale: UiLo
         2,
       )}\n`,
     },
-    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
+    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL, FELLOW_MIGRATE_DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
     { path: '.gitignore', content: GITIGNORE },
     { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
     {
@@ -588,10 +585,7 @@ declare module '*.scss' {}
 declare module '*.sass' {}
 `,
     },
-    {
-      path: 'app.ts',
-      content: `import { defineApp } from '@fellowframework/core'\n\nexport default defineApp({\n${ACCESS_LOCK}\n})\n`,
-    },
+    { path: 'app.ts', content: appFile({ database: false }) },
     {
       path: 'modules/home/module.ts',
       content: `import { defineModule } from '@fellowframework/core'
@@ -862,57 +856,44 @@ function renderEnvExample(blueprint: StackBlueprint): string {
   if (blueprint.env.length === 0) {
     return '# No required environment variables for this stack.\n'
   }
-  return `${blueprint.env.map((v) => `# ${v.description}\n${v.name}=${v.example}`).join('\n\n')}\n`
+  const { answers, name } = blueprint
+  return `${blueprint.env.flatMap((v) => [`# ${v.description}\n${v.name}=${v.example}`, ...(v.name === 'DATABASE_URL' ? [ownerExample(name, answers.docker)] : [])]).join('\n\n')}\n`
 }
 
 function renderAppTs(blueprint: StackBlueprint): string {
   const { answers } = blueprint
-  const hasPages = blueprint.template === 'web' || blueprint.template === 'saas' || blueprint.template === 'module'
-  const imports = ['defineApp']
-  const bootLines: string[] = []
-
-  if (answers.notifications.length > 0) {
-    imports.push('configureNotifications')
-    const entries: string[] = []
-    if (answers.notifications.includes('database')) {
-      imports.push('databaseChannel')
-      entries.push('      database: databaseChannel(),')
-    }
-    if (answers.notifications.includes('smtp')) {
-      imports.push('smtpChannel')
-      entries.push("      ...(process.env.SMTP_URL ? { mail: smtpChannel({ url: process.env.SMTP_URL, from: process.env.MAIL_FROM ?? 'no-reply@example.com' }) } : {}),")
-    }
-    if (answers.notifications.includes('webhook')) {
-      imports.push('webhookChannel')
-      entries.push('      ...(process.env.NOTIFICATION_WEBHOOK_URL ? { sms: webhookChannel({ url: process.env.NOTIFICATION_WEBHOOK_URL }) } : {}),')
-    }
-    bootLines.push('    configureNotifications({', ...entries, '    })')
+  const imports: string[] = []
+  const channels: string[] = []
+  if (answers.notifications.includes('database')) {
+    imports.push('databaseChannel')
+    channels.push('      database: databaseChannel(),')
   }
-
-  const body: string[] = [answers.tenancy === 'multi' ? TENANT_LOCK : ACCESS_LOCK]
-  if (hasPages && answers.auth === 'oidc') {
-    body.push('  // Unauthenticated page visits are redirected here (see modules/oidc).', "  loginPath: '/api/oidc/login',")
-  } else if (hasPages && answers.auth === 'sessions') {
-    body.push('  // Unauthenticated page visits are redirected here (see modules/accounts).', "  loginPath: '/login',")
+  if (answers.notifications.includes('smtp')) {
+    imports.push('smtpChannel')
+    channels.push("      ...(process.env.SMTP_URL ? { mail: smtpChannel({ url: process.env.SMTP_URL, from: process.env.MAIL_FROM ?? 'no-reply@example.com' }) } : {}),")
   }
-  if (answers.tenancy === 'multi') {
-    body.push(
-      '  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.',
-      '  tenancy: { verifyStatus: true },',
-      '  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.',
-      '  moduleActivation: true,',
-    )
+  if (answers.notifications.includes('webhook')) {
+    imports.push('webhookChannel')
+    channels.push('      ...(process.env.NOTIFICATION_WEBHOOK_URL ? { sms: webhookChannel({ url: process.env.NOTIFICATION_WEBHOOK_URL }) } : {}),')
   }
+  const fields: string[] = []
   if (answers.knowledge !== 'none') {
-    const sources = answers.knowledge === 'docs' ? "['docs']" : "['docs', 'contracts']"
-    const access = answers.auth === 'none' ? "'public'" : "'authenticated'"
-    body.push(`  knowledge: { sources: ${sources}, access: ${access} },`)
+    fields.push(`  knowledge: { sources: ${answers.knowledge === 'docs' ? "['docs']" : "['docs', 'contracts']"}, access: ${answers.auth === 'none' ? "'public'" : "'authenticated'"} },`)
   }
-  if (bootLines.length > 0) {
-    body.push('  boot() {', ...bootLines, '  },')
+  if (channels.length > 0) {
+    imports.unshift('configureNotifications')
+    fields.push('  boot() {', '    configureNotifications({', ...channels, '    })', '  },')
   }
-
-  return `import { ${imports.join(', ')} } from '@fellowframework/core'\n\n// Application-level configuration: global middleware, shared page props, notification channels.\nexport default defineApp({\n${body.join('\n')}${body.length ? '\n' : ''}})\n`
+  const hasPages = blueprint.template !== 'api' && blueprint.template !== 'astro'
+  return appFile({
+    database: answers.database === 'postgres',
+    tenancy: answers.tenancy === 'multi',
+    activation: answers.tenancy === 'multi',
+    sessions: answers.auth === 'sessions',
+    loginPath: !hasPages ? undefined : answers.auth === 'oidc' ? '/api/oidc/login' : answers.auth === 'sessions' ? '/login' : undefined,
+    imports,
+    fields,
+  })
 }
 
 function renderDockerFiles(blueprint: StackBlueprint): PlannedFile[] {
@@ -974,12 +955,12 @@ ${volumes.length ? `\nvolumes:\n${volumes.join('\n')}\n` : ''}`
     files.push({
       path: 'docker/postgres-init.sql',
       content: `-- Runs once as superuser during container initialization.
-${answers.pgvector ? '-- Install pgvector as superuser (application migrations run under a non-superuser role).\nCREATE EXTENSION IF NOT EXISTS vector;\n\n' : ''}-- Creates a non-superuser role so PostgreSQL 19 enforces row-level security (required by \`fellow doctor\`).
+${answers.pgvector ? '-- Install pgvector as superuser (application migrations run under a non-superuser role).\nCREATE EXTENSION IF NOT EXISTS vector;\n\n' : ''}-- Two roles, and no superuser, so that PostgreSQL enforces row-level security. The first owns the tables, and only
+-- \`fellow migrate\` enters with it, which opens them to the second: the application reads and writes rows, and
+-- cannot change what protects them.
+CREATE ROLE "${blueprint.name}_owner" LOGIN PASSWORD '${blueprint.name}_owner' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
 CREATE ROLE "${blueprint.name}" LOGIN PASSWORD '${blueprint.name}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
-GRANT ALL PRIVILEGES ON DATABASE "${blueprint.name}" TO "${blueprint.name}";
-GRANT ALL ON SCHEMA public TO "${blueprint.name}";
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO "${blueprint.name}";
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO "${blueprint.name}";
+ALTER DATABASE "${blueprint.name}" OWNER TO "${blueprint.name}_owner";
 `,
     })
   }
@@ -1072,12 +1053,14 @@ export function templateFiles(
   if (template === 'saas' && (!bp || bp.answers.auth === 'sessions')) {
     add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
     if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
-    const app = files.get('app.ts')!
-    files.set('app.ts', { path: 'app.ts', content: app.content.replace(ACCESS_LOCK, TENANT_LOCK).replace(/\n\}\)\n$/, "\n  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.\n  moduleActivation: true,\n})\n") })
+    files.set('app.ts', { path: 'app.ts', content: appFile({ activation: true, sessions: true, loginPath: '/login' }) })
   }
   if (template === 'module') {
     const id = options.module ?? name.replaceAll('-', '_')
-    if (frontend === 'react') files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
+    if (frontend === 'react') {
+      files.set('.env.example', { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) })
+      files.set('app.ts', { path: 'app.ts', content: appFile() })
+    }
     add(moduleFiles(id, `${id} module.`))
     add([
       { path: `modules/${id}/README.md`, content: MODULE_README(id) },
@@ -1149,7 +1132,7 @@ export function templateFiles(
   }
   // Inside a repository, GitHub reads the workflow at the top: `fellow make:ci` writes it there, in the next steps.
   const inside = folderInRepository(options.root) !== ''
-  for (const file of ciFiles(options.root, { astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [] })) {
+  for (const file of ciFiles(options.root, { astro: template === 'astro', react: frontend === 'react', extensions: bp?.answers.pgvector ? ['vector'] : [], owner: true })) {
     if (!inside || file.path === 'bunfig.toml') files.set(file.path, file)
   }
 

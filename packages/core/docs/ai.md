@@ -93,6 +93,11 @@ export default defineRoute({
 
 Read it with `useAiStream('/api/records/assistant')` (`fellow docs vue`, `fellow docs react`).
 
+## Stopping a run
+
+`agent.run(prompt, { signal })` ends when the signal does (*Preview*): the request to the provider is dropped, no other step or tool begins, and the
+error is `ai.aborted` (499). A tool that has begun goes to its end. Without a signal, only the time limit ends a run.
+
 ## FAQ
 
 **Does `@fellowframework/core/ai` pull in vendor SDKs?**

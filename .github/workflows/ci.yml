@@ -148,8 +148,12 @@ jobs:
           CREATE ROLE fellow_app LOGIN PASSWORD 'fellow_pass' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
           ALTER DATABASE fellow_test OWNER TO fellow_app;
           ALTER SCHEMA public OWNER TO fellow_app;
+          -- The tests of two roles have a database whose tables do not belong to the application.
+          CREATE ROLE fellow_owner LOGIN PASSWORD 'fellow_pass' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+          CREATE DATABASE fellow_owned OWNER fellow_owner;
           SQL
           export DATABASE_URL="postgres://fellow_app:fellow_pass@127.0.0.1:5432/fellow_test"
+          export FELLOW_TEST_OWNER_DATABASE_URL="postgres://fellow_owner:fellow_pass@127.0.0.1:5432/fellow_owned"
           export FELLOW_SECRET="ci-fellow-test-secret-0123456789abcdef0123456789abcdef"
           (cd examples/records && bun fellow migrate)
           bun --no-env-file test packages

@@ -4,7 +4,7 @@ Server-side sessions with CSRF, signed bearer tokens, service API keys, OIDC/SSO
 
 ## Identities
 
-An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It comes from one of:
+An `Identity` is `{ subject, tenantId, permissions, roles, via, name?, signIn? }`. It comes from one of:
 
 - **Session cookie** (browsers). `startSession({ subject, tenantId, roles })` inside a route sets
   `fellow_session` (`HttpOnly`, `SameSite=Lax` by default, `Secure` over HTTPS). The cookie holds a random id; only its
@@ -50,6 +50,9 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
   When the provider cannot be reached both methods throw `503 auth.idp_unavailable`; nothing is remembered, so the next
   attempt works as soon as the provider is back, and a callback that hit the outage can be reloaded.
   Use `redirect(url.href)` in login/callback routes (see `fellow docs routes`), map the claims to a user, then call `startSession`.
+  `endSession()` ends the session here and not in the provider, where the next person at the same browser enters with one click:
+  `endSessionUrl({ returnTo?, idToken? })` gives the address that ends both, or `null` when the provider has none (*Preview*). `returnTo`
+  has to be registered in the provider, and `/login` is taken at the host of `redirectUri`.
 - **Edge OAuth (Google & GitHub)**. `@fellowframework/core/edge` exports `createEdgeAuth` (pure Web Crypto + `fetch`,
   zero Bun/Node imports — runs identically in Cloudflare Workers and Bun) with PKCE S256 for Google and GitHub,
   HMAC-SHA256 signed `HttpOnly` cookies, open-redirect protection (`safeRedirectPath`) and `x-csrf-token` verification
@@ -57,12 +60,52 @@ An `Identity` is `{ subject, tenantId, permissions, roles, via, name? }`. It com
 
 `fellow make:auth` creates the `accounts` module: users (argon2id via `Bun.password`), tenant memberships,
 `POST /api/accounts/session` (rate limited), `DELETE /api/accounts/session`, `GET /api/accounts/me`, the `/login`
-page and tests. Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modules/oidc` PKCE module wired to
+page and tests. A role that is taken away is gone at the next request, and each account has its own attempts at the sign-in.
+Pass `--oidc` (`fellow make:auth --oidc`) to scaffold the `modules/oidc` PKCE module wired to
 `OIDC_ISSUER`, `OIDC_CLIENT_ID`, optional `OIDC_CLIENT_SECRET`, and `OIDC_REDIRECT_URI`, and adds the variables
 `.env.example` does not list yet. It is application code: edit it. Copy the new lines to `.env` and fill them in:
 `fellow doctor` reports the ones still missing. The generated `mapOidcClaims()` leaves `tenantId: null` on purpose —
 never derive a session's tenant directly from a token claim; resolve it from a database mapping table so an identity
 provider user or newly created organization can never pick which tenant they enter.
+
+## A role that is taken away
+
+*Preview.* A session keeps the roles that the sign-in saved. With `session.current` in `app.ts`, the application says on every request
+what the person may do now: a role that is taken away is gone at the next one, and `null` ends the session.
+
+```ts
+import { defineApp, sql } from '@fellowframework/core'
+
+export default defineApp({
+  session: {
+    current: async ({ subject, tenantId }) => {
+      const [membership] = await sql<{ roles: string[] }>`
+        select roles from accounts_memberships where user_id = ${subject} and tenant_id = ${tenantId}`
+      return membership ?? null
+    },
+    ttlSeconds: 30 * 60, // ends after half an hour without use
+    maxSeconds: 10 * 60 * 60, // and ten hours after the sign-in in any case
+  },
+})
+```
+
+- It receives the session as it was saved (`subject`, `tenantId`, `roles`, `permissions`, `name`, `method`), and giving it back keeps what it
+  says: for people whose roles come from the provider of the sign-in, for example.
+- It runs without a tenant, as the sign-in does. One query by a key is enough; a table with row-level security needs
+  `runAsTenant(tenantId, ...)`, and costs a transaction on every request.
+- Without `maxSeconds` the session ends `ttlSeconds` after the sign-in, used or not. With it, each use puts the end ahead.
+- A real-time channel and the operations dashboard stay open for hours, so who is there is asked again every minute, and the stream ends when
+  they may not any more. An open page alone does not count as use.
+- `fellow make:auth` writes it (`currentMembership` in `modules/accounts/public.ts`).
+
+`identity.signIn` has when the person signed in and how (`method` of `startSession`). Before what deserves to be sure of who is there (a
+signature, a new password, an API key), ask for a recent one: older than that, the answer is `403 auth.sign_in_again`. Say `method`
+(`'password'`, `'oidc'`) at each sign-in: a session started without it, to change the tenant of who is already in, keeps the time and the
+method of the one it replaces.
+
+```ts
+export default defineRoute({ /* ... */ middleware: [recentSignIn(5 * 60)] })
+```
 
 ## External Bearer tokens (`bearer` in `app.ts`)
 
@@ -142,7 +185,7 @@ import { apiKeyBearer, createApiKey, defineApp, listApiKeys, revokeApiKey, rotat
 
 // Place local authenticators (apiKeyBearer, jwksBearer) before remote ones (userinfoBearer):
 export default defineApp({
-  bearer: [apiKeyBearer(), userinfoBearer({ issuer: process.env.OIDC_ISSUER!, resolve })],
+  bearer: [apiKeyBearer({ permissionsOnly: true }), userinfoBearer({ issuer: process.env.OIDC_ISSUER!, resolve })],
 })
 
 // Inside a tenant-scoped admin route (requires an active tenant via useTenant()):
@@ -157,6 +200,9 @@ const replacement = await rotateApiKey(key.id)
 await revokeApiKey(replacement!.key.id)
 ```
 
+- **`permissionsOnly: true`** (*Preview*)**:** a key enters only where the contract names a permission. Without it, a key made with one
+  permission also enters every route with `access: 'authenticated'`, which may be the one that creates keys, and listens to every channel
+  without a `permission`: FW-ROUTE-017 says which they are. `false` says that this is what the application wants.
 - `apiKeyBearer({ prefix?, cacheTtlSeconds?, touchLastUsed?, updateLastUsedIntervalSeconds? })` short-circuits any
   token not starting with `prefix` (`'flw_'` by default) with zero database queries, reads `fellow_api_keys` by its
   unique `key_hash` index (instant revocation across instances by default), and throttles `last_used_at` updates to
@@ -175,7 +221,7 @@ of them tried in order (for example `[apiKeyBearer(), jwksBearer(...)]`; put che
 Fellow's built-in `FELLOW_SECRET` HS256 tokens (`signToken` / `fellow token`) stay accepted automatically alongside
 configured authenticators.
 
-- Return `{ subject, tenantId, roles?, permissions?, name? }` to authenticate (`roles` are expanded from installed
+- Return `{ subject, tenantId, roles?, permissions?, name?, permissionsOnly? }` to authenticate (`roles` are expanded from installed
   manifests on every request, and `via` is `'token'`). **Never read `tenantId` from request headers, query or body**:
   derive it only from verified token claims or a server-side lookup.
 - Return `null` (or `undefined`) when an authenticator does not recognize or accept the token; Fellow tries the next
@@ -202,7 +248,7 @@ roles: { 'records.clerk': { description: 'Registers documents', permissions: ['r
 ```
 
 Sessions and tokens store roles; permissions are expanded from the installed manifests on every request, so
-changing a role takes effect immediately. Routes and pages declare `access: { permission }`.
+changing what a role may do takes effect immediately. Taking a role from a person does too with `session.current`. Routes and pages declare `access: { permission }`.
 
 ## Policies (per record)
 

@@ -1,7 +1,8 @@
 import { validate, type Schema, type ValidationIssue } from './validation'
-import { audit } from './audit'
+import { audit, record } from './audit'
 import { resolveAuth } from './auth'
-import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
+import { assertAccess, runWithContext, type Identity, type SessionInfo } from './context'
+import { transaction } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
 import { clientIp, resolveSecurityHeaders, runMiddleware, type Middleware } from './middleware'
 import { log } from './logger'
@@ -11,7 +12,7 @@ import { verifyTenant } from './tenants'
 import { isEnabled } from './flags'
 import { assertModuleAccess, assertModuleEnabled } from './lifecycle'
 import { recordError } from './error-groups'
-import { completeIdempotencyKey, releaseIdempotencyKey, reserveIdempotencyKey, type IdempotencyOptions, type Reservation } from './idempotency'
+import { completeIdempotencyKey, onceInTransaction, releaseIdempotencyKey, reserveIdempotencyKey, type IdempotencyOptions, type Reservation } from './idempotency'
 import { SpanKind, instruments, withRemoteParent, withSpan } from './telemetry'
 import { recordMetric } from './metrics'
 import { countRequest } from './operations'
@@ -67,6 +68,12 @@ export interface BaseContract {
   flag?: string
   /** Honour the `Idempotency-Key` header: retries get the first response instead of running twice. */
   idempotent?: boolean | IdempotencyOptions
+  /**
+   * The handler runs in one transaction, with what the contract adds to it: its `audit`, and the answer kept for a retry
+   * (`idempotent`). All of it is saved, or nothing is. Not for a handler that waits for another service: a connection and
+   * the rows it changed would wait too. *Preview.*
+   */
+  atomic?: boolean
   /** Maximum accepted request body in bytes. Default: 1 MiB for JSON/raw, 10 MiB for multipart. */
   maxBodyBytes?: number
   /** Maximum fields and files in a multipart body. Default: 1000. More answers 413 `request.too_many_parts`. */
@@ -294,12 +301,7 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
             afterAuth,
             { request, requestId, identity, routeId: contract.id, ip, params: rawParams },
             async () => {
-          if (contract.access !== 'public') {
-            if (!identity) throw errors.unauthenticated()
-            if (contract.access !== 'authenticated' && !hasPermission(identity, contract.access.permission)) {
-              throw errors.forbidden(contract.access.permission)
-            }
-          }
+          assertAccess(identity, contract.access)
           const moduleId = contract.id.split('.')[0]!
           if (getApp().moduleActivation && !warnedOrphans.has(contract.id) && !getApp().modules.some((module) => module.id === moduleId)) {
             // Without this the route answers 404 like an inactive module, and nothing says why (`fellow check`: FW-ROUTE-001).
@@ -352,37 +354,52 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
             async () => {
               if (contract.flag && !(await isEnabled(contract.flag))) throw new FellowError('route.not_found', 'Not found.', { status: 404 })
               if (contract.authorize && !(await contract.authorize({ identity, input, request: handlerRequest }))) throw errors.forbidden()
-              const reservation: Reservation =
-                contract.idempotent && !SAFE_METHODS.has(request.method)
-                  ? await reserveIdempotencyKey(request, `${identity?.tenantId ?? '-'}:${identity?.subject ?? `ip:${ip}`}:${contract.id}`, input, contract.idempotent === true ? {} : contract.idempotent)
-                  : { kind: 'none' }
-              if (reservation.kind === 'replay') return reservation.response
-              let response: Response
-              let outputValue: unknown
-              try {
+              const run = async (): Promise<{ response: Response; output?: unknown }> => {
                 const ran = await hooks.run({ identity, input, rawBody, request: handlerRequest }, contract)
-                const rawResponse = ran instanceof Response ? ran : ran.response
-                outputValue = ran instanceof Response ? undefined : ran.output
-                response = await completeIdempotencyKey(reservation, rawResponse)
+                return ran instanceof Response ? { response: ran } : ran
+              }
+              const recordAudit = async (response: Response, output: unknown) => {
+                if (!contract.audit || response.status >= 400) return
+                const auditCfg = typeof contract.audit === 'object' ? contract.audit : undefined
+                const action = typeof contract.audit === 'string' ? contract.audit : auditCfg?.action ?? contract.id
+                const rawId = auditCfg?.resourceId
+                  ? auditCfg.resourceId(output, input)
+                  : (input.params as { id?: unknown } | undefined)?.id ??
+                    (output && typeof output === 'object' ? (output as { id?: unknown }).id : undefined)
+                const resourceId = typeof rawId === 'string' ? rawId : typeof rawId === 'number' ? String(rawId) : null
+                const resource = { type: contract.id.split('.').slice(0, 2).join('.'), id: resourceId }
+                await record(action, { resource, ip, data: { route: contract.id, method: contract.method, status: response.status } }, true)
+              }
+              const scope = `${identity?.tenantId ?? '-'}:${identity?.subject ?? `ip:${ip}`}:${contract.id}`
+              const idempotent = SAFE_METHODS.has(request.method) || !contract.idempotent ? null : contract.idempotent === true ? {} : contract.idempotent
+              if (contract.atomic) {
+                let refused: Response | undefined
+                const once = async () => {
+                  const { response, output } = await run()
+                  // An answer that says it failed undoes what the handler wrote, as an error does.
+                  if (response.status >= 400) throw (refused = response)
+                  await recordAudit(response, output)
+                  return response
+                }
+                try {
+                  return await transaction(() => (idempotent ? onceInTransaction(request, scope, input, idempotent, once) : once()))
+                } catch (cause) {
+                  if (refused && cause === refused) return refused
+                  throw cause
+                }
+              }
+              const reservation: Reservation = idempotent ? await reserveIdempotencyKey(request, scope, input, idempotent) : { kind: 'none' }
+              if (reservation.kind === 'replay') return reservation.response
+              let ran: Awaited<ReturnType<typeof run>>
+              try {
+                ran = await run()
+                ran.response = await completeIdempotencyKey(reservation, ran.response)
               } catch (cause) {
                 await releaseIdempotencyKey(reservation)
                 throw cause
               }
-              if (contract.audit && response.status < 400) {
-                const auditCfg = typeof contract.audit === 'object' ? contract.audit : undefined
-                const action = typeof contract.audit === 'string' ? contract.audit : auditCfg?.action ?? contract.id
-                const rawId = auditCfg?.resourceId
-                  ? auditCfg.resourceId(outputValue, input)
-                  : (input.params as { id?: unknown } | undefined)?.id ??
-                    (outputValue && typeof outputValue === 'object' ? (outputValue as { id?: unknown }).id : undefined)
-                const resourceId = typeof rawId === 'string' ? rawId : typeof rawId === 'number' ? String(rawId) : null
-                await audit(action, {
-                  resource: { type: contract.id.split('.').slice(0, 2).join('.'), id: resourceId },
-                  ip,
-                  data: { route: contract.id, method: contract.method, status: response.status },
-                })
-              }
-              return response
+              await recordAudit(ran.response, ran.output)
+              return ran.response
             },
           )
         },

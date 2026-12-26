@@ -17,10 +17,15 @@ export const DI_CONTAINERS = ['inversify', 'tsyringe', 'typedi', 'awilix', 'inje
 const lineAt = (code: string, index: number) => code.slice(0, index).split('\n').length
 
 /** Strips comments so rules do not match documentation examples. Keeps line breaks for line numbers. */
-function withoutComments(code: string): string {
+export function withoutComments(code: string): string {
   return code
     .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, ' '))
     .replace(/(^|[^:'"`])\/\/.*$/gm, (_, before: string) => before)
+}
+
+/** The code alone, for a rule that looks for a call: a comment and a text that show it are not one. Keeps line breaks. */
+export function withoutTexts(code: string): string {
+  return withoutComments(code).replace(/(['"])(?:\\.|(?!\1)[^\\\n])*\1|`(?:\\[\s\S]|[^\\`])*`/g, (text) => text[0] + text.slice(1, -1).replace(/[^\n]/g, ' ') + text[0])
 }
 
 const isBarrel = (code: string) => {

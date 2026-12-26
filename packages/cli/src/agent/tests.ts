@@ -87,13 +87,17 @@ function parseEnvFile(file: string): Record<string, string> {
  */
 export function resolveTestEnv(root: string, baseEnv: NodeJS.ProcessEnv = process.env): Record<string, string | undefined> {
   const testFile = parseEnvFile(join(root, '.env.test'))
-  if (Object.keys(testFile).length === 0) return { ...baseEnv }
   const devFile = parseEnvFile(join(root, '.env'))
   const env: Record<string, string | undefined> = { ...baseEnv }
   for (const [key, value] of Object.entries(testFile)) {
     if (!(key in baseEnv) || baseEnv[key] === undefined || (key in devFile && baseEnv[key] === devFile[key])) {
       env[key] = value
     }
+  }
+  // The other ways into the database of `.env` do not lead to the one of the tests. Empty, and not left out: `bun test` reads
+  // `.env` again, and gives whatever is missing.
+  if (devFile.DATABASE_URL !== undefined && env.DATABASE_URL !== devFile.DATABASE_URL) {
+    for (const key of ['FELLOW_MIGRATE_DATABASE_URL', 'DATABASE_DIRECT_URL']) if (!(key in testFile) && devFile[key] && env[key] === devFile[key]) env[key] = ''
   }
   return env
 }

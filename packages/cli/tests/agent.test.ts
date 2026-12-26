@@ -795,20 +795,26 @@ describe('test orchestrator', () => {
     const scratch = join(import.meta.dir, `.tmp-env-test-${process.pid}`)
     try {
       mkdirSync(scratch, { recursive: true })
-      writeFileSync(join(scratch, '.env'), 'DATABASE_URL=postgres://dev\nFELLOW_SECRET=dev-secret\nONLY_DEV=1\n')
+      writeFileSync(join(scratch, '.env'), 'DATABASE_URL=postgres://dev\nFELLOW_MIGRATE_DATABASE_URL=postgres://dev-owner\nFELLOW_SECRET=dev-secret\nONLY_DEV=1\n')
       writeFileSync(join(scratch, '.env.test'), 'DATABASE_URL=postgres://test\nFELLOW_SECRET=test-secret\nONLY_TEST=2\n')
 
       // Simulate Bun having loaded .env into process.env before running `fellow test`.
-      const envFromDev = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://dev', FELLOW_SECRET: 'dev-secret', ONLY_DEV: '1' })
+      const envFromDev = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://dev', FELLOW_MIGRATE_DATABASE_URL: 'postgres://dev-owner', FELLOW_SECRET: 'dev-secret', ONLY_DEV: '1' })
       expect(envFromDev.DATABASE_URL).toBe('postgres://test')
       expect(envFromDev.FELLOW_SECRET).toBe('test-secret')
       expect(envFromDev.ONLY_TEST).toBe('2')
       expect(envFromDev.ONLY_DEV).toBe('1')
+      // The owner of the tables of `.env` has nothing to do with the database of the tests.
+      expect(envFromDev.FELLOW_MIGRATE_DATABASE_URL).toBe('')
 
       // Explicit shell override (different from .env) still wins over .env.test.
-      const envFromShell = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://explicit-shell', FELLOW_SECRET: 'dev-secret' })
+      const envFromShell = resolveTestEnv(scratch, { DATABASE_URL: 'postgres://explicit-shell', FELLOW_MIGRATE_DATABASE_URL: 'postgres://dev-owner', FELLOW_SECRET: 'dev-secret' })
       expect(envFromShell.DATABASE_URL).toBe('postgres://explicit-shell')
       expect(envFromShell.FELLOW_SECRET).toBe('test-secret')
+      expect(envFromShell.FELLOW_MIGRATE_DATABASE_URL).toBe('')
+      expect(resolveTestEnv(scratch, { DATABASE_URL: 'postgres://explicit-shell', FELLOW_MIGRATE_DATABASE_URL: 'postgres://its-owner' }).FELLOW_MIGRATE_DATABASE_URL).toBe('postgres://its-owner')
+      rmSync(join(scratch, '.env.test'))
+      expect(resolveTestEnv(scratch, { DATABASE_URL: 'postgres://dev', FELLOW_MIGRATE_DATABASE_URL: 'postgres://dev-owner' }).FELLOW_MIGRATE_DATABASE_URL).toBe('postgres://dev-owner')
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }

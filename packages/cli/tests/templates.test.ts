@@ -199,6 +199,8 @@ test('every template scaffolds an application that passes check (rules and types
   expect(createdReactMod.result.data).toMatchObject({ template: 'module', frontend: 'react' })
   expect(existsSync(join(reactModDir, 'modules/billing/module.ts'))).toBe(true)
   expect(existsSync(join(reactModDir, 'src/main.tsx'))).toBe(true)
+  // It has a database, and what a project with one is born with.
+  expect(readFileSync(join(reactModDir, 'app.ts'), 'utf8')).toMatch(/atomicAudit: true,[\s\S]*tenancy: \{ verifyStatus: true \}/)
   linkReactModules(reactModDir)
   const reactModCheck = await fellow(reactModDir, 'check')
   expect({ exitCode: reactModCheck.exitCode, diagnostics: reactModCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
@@ -244,6 +246,10 @@ test('every template scaffolds an application that passes check (rules and types
     saasStackDir,
   )
   expect(createdSaasStack.exitCode).toBe(0)
+  // Whichever way it is made, a new application has the same locks.
+  const locks = ["approvals: ['auth.change', 'entitlement.change']", 'atomicAudit: true', 'session: { current: currentMembership }', "loginPath: '/login'", 'moduleActivation: true', 'verifyStatus: true']
+  const saasApp = readFileSync(join(saasStackDir, 'app.ts'), 'utf8')
+  expect(locks.filter((lock) => !saasApp.includes(lock))).toEqual([])
   expect(existsSync(join(saasStackDir, 'docker-compose.yml'))).toBe(true)
   expect(existsSync(join(saasStackDir, 'docker/postgres-init.sql'))).toBe(true)
   const compose = readFileSync(join(saasStackDir, 'docker-compose.yml'), 'utf8')
@@ -254,7 +260,11 @@ test('every template scaffolds an application that passes check (rules and types
   expect(compose).toContain('127.0.0.1:9000:9000')
   expect(compose).toContain('pgdata:/var/lib/postgresql\n')
   expect(compose).not.toContain('/var/lib/postgresql/data')
-  expect(initSql).toContain('NOSUPERUSER')
+  // The example of the environment enters with the two roles that the container creates, and the owner is not the application.
+  const owner = new URL(/^FELLOW_MIGRATE_DATABASE_URL=(.+)$/m.exec(readFileSync(join(saasStackDir, '.env.example'), 'utf8'))![1]!)
+  expect(initSql).toContain(`CREATE ROLE "${owner.username}" LOGIN PASSWORD '${owner.password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;`)
+  expect(initSql).toContain(`CREATE ROLE "clinic" LOGIN PASSWORD 'clinic' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;`)
+  expect(initSql).toContain(`ALTER DATABASE "clinic" OWNER TO "${owner.username}";`)
   expect(initSql).toContain('CREATE EXTENSION IF NOT EXISTS vector;')
   expect(initSql).not.toContain('Identifier alias when connecting with underscores')
   expect(compose).toContain('valkey/valkey:9-alpine')

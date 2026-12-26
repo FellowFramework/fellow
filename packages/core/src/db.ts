@@ -8,7 +8,7 @@ import { recordMetric } from './metrics'
 
 type Row = Record<string, unknown>
 type CancelablePromise<T> = Promise<T> & { cancel?(): void }
-type Executor = (strings: TemplateStringsArray, ...values: unknown[]) => CancelablePromise<unknown>
+export type Executor = (strings: TemplateStringsArray, ...values: unknown[]) => CancelablePromise<unknown>
 
 const DEFAULT_HEALTH_TIMEOUT_MS = 3_000
 
@@ -60,6 +60,8 @@ export function withQueryTimeout<T>(
 
 /** The shared pool, and one for what runs inside a transaction and apart from it, by how many transactions are around it. */
 let pools: SQL[] = []
+/** Where they lead, when it is not DATABASE_URL. */
+let address: string | undefined
 const DEEPEST = 3
 const APART_MAX = 4
 
@@ -68,6 +70,23 @@ const APART_MAX = 4
  * own, which PostgreSQL does not take there.
  */
 export const jsonText = (value: unknown): string | null => (value == null ? null : JSON.stringify(value))
+
+const ADDRESSES = ['DATABASE_URL', 'FELLOW_MIGRATE_DATABASE_URL', 'DATABASE_DIRECT_URL', 'FELLOW_BACKUP_DATABASE_URL']
+
+/** Which variable has an address that cannot be read. Never the address, which has a password. */
+export const invalidAddress = (url: string): FellowError => {
+  const variable = ADDRESSES.find((name) => process.env[name] === url) ?? 'DATABASE_URL'
+  return new FellowError('config.invalid', `${variable} is not the address of a database, which is postgres://user:password@host:5432/name. A # / ? % or @ in the password is written as encodeURIComponent() gives it.`, { details: { variable } })
+}
+
+/** The connections of an address. Bun reads it at once, and says only that a URL is invalid. */
+export function connect(url: string, options: { max?: number; idleTimeout?: number; maxLifetime?: number; connectionTimeout?: number }): SQL {
+  try {
+    return new SQL({ url, ...options })
+  } catch {
+    throw invalidAddress(url)
+  }
+}
 
 /**
  * Returns the shared connection pool, creating it on first use. Prefer `sql` and `transaction`.
@@ -79,7 +98,7 @@ export const jsonText = (value: unknown): string | null => (value == null ? null
 export function getPool(): SQL {
   const depth = Math.min(openTransactions(), DEEPEST)
   const max = getEnv().FELLOW_DB_POOL_MAX
-  return (pools[depth] ??= new SQL({ url: requireEnv('DATABASE_URL'), ...(depth === 0 ? { max } : { max: Math.min(max, APART_MAX), idleTimeout: 30 }) }))
+  return (pools[depth] ??= connect(address ?? requireEnv('DATABASE_URL'), depth === 0 ? { max } : { max: Math.min(max, APART_MAX), idleTimeout: 30 }))
 }
 
 /** Closes the connections. `timeout` is how many seconds running queries have to finish (default: Bun's, 0). */
@@ -87,6 +106,24 @@ export async function closeDb(options?: { timeout?: number }): Promise<void> {
   const open = pools
   pools = []
   await Promise.all(open.map((pool) => pool.close(options)))
+}
+
+/**
+ * Runs with the connections of another role: what `fellow migrate` does as the one that owns the tables. Everything in
+ * the process goes through them meanwhile, so it is for a command, and never for a server.
+ */
+export async function withDatabase<T>(url: string, fn: () => Promise<T>): Promise<T> {
+  const before = { pools, address }
+  pools = []
+  address = url
+  try {
+    return await fn()
+  } finally {
+    const mine = pools
+    pools = before.pools
+    address = before.address
+    await Promise.all(mine.map((pool) => pool.close()))
+  }
 }
 
 async function bindTenant(tx: Executor, tenantId: string | null): Promise<void> {
@@ -123,9 +160,16 @@ export async function transaction<T>(fn: () => Promise<T>): Promise<T> {
     pending = []
     return getPool().begin(async (tx) => {
       await bindTenant(tx as unknown as Executor, context.tenantId)
-      const inside: ExecutionContext = { ...context, tx, afterCommit: pending }
+      const last: (() => Promise<unknown>)[] = []
+      let ended = false
+      const inside: ExecutionContext = { ...context, tx, afterCommit: pending, beforeCommit: (write) => !ended && last.push(write) > 0 }
       try {
-        return await runWithContext(inside, fn)
+        return await runWithContext(inside, async () => {
+          const value = await fn()
+          for (const write of last) await write()
+          ended = true
+          return value
+        })
       } finally {
         // A `redirect()` made inside is of the response too.
         if (inside.redirectStatus) context.redirectStatus = inside.redirectStatus

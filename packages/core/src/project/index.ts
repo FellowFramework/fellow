@@ -14,6 +14,7 @@ export {
 } from './discovery'
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 export { validateProject } from './validator'
+export { withoutComments } from './code-shape'
 export {
   STACK_BLUEPRINT_FILE,
   buildIntelligence,
@@ -25,7 +26,8 @@ export {
 } from './intelligence'
 export { buildKnowledge, contractsKnowledge, docsKnowledge, documentSections } from './knowledge'
 export { CLIENT_TYPES_FILE, detectClientAdapter, generateClientTypes, type ClientAdapter } from './client-types'
-export { migrate, migrationStatus, orderedMigrations, planModuleChanges, type MigrateResult, type MigrationState, type ModuleChange } from './migrations'
+export { connect, invalidAddress } from '../db'
+export { asOwner, migrate, migrationStatus, orderedMigrations, planModuleChanges, restoring, tableAccess, type MigrateResult, type MigrationState, type ModuleChange, type TableAccess } from './migrations'
 export { tenantIsolationReport, type IsolationReport, type TableIsolation } from './isolation'
 export {
   databaseSchemaReport,

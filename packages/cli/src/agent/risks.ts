@@ -8,7 +8,7 @@ import type { AstNode } from './types'
  * looks for them (ADR 0056). Each rule follows a value or a call from where it starts, so it says little and has a reason.
  */
 
-export const RISK_RULES = ['FW-SQL-004', 'FW-SQL-005', 'FW-SQL-006', 'FW-SQL-007', 'FW-CODE-007', 'FW-CODE-008', 'FW-ROUTE-015', 'FW-PAGE-004']
+export const RISK_RULES = ['FW-SQL-004', 'FW-SQL-005', 'FW-SQL-006', 'FW-SQL-007', 'FW-CODE-007', 'FW-CODE-008', 'FW-ROUTE-015', 'FW-ROUTE-018', 'FW-PAGE-004']
 
 export interface Reading extends Code {
   /** The function whose code has the node. */
@@ -20,8 +20,11 @@ export interface Reading extends Code {
   /** Queries with a whole text, and what goes in each `$n`. */
   statements: readonly { node: AstNode; text: string; values: readonly AstNode[] }[]
   queries: readonly { file: string; line: number; text: string }[]
-  /** Routes that change data: the permission they ask for, whether the code writes in the database, and whether it looks at who is calling. */
-  changes: readonly { file: string; name: string; method: string; permission: string; writes: boolean; asksWho: boolean }[]
+  /**
+   * Routes that change data: the permission they ask for, whether the code writes in the database, whether it looks at who
+   * is calling, and whether the audit row is saved apart from the change in an application that wants them together.
+   */
+  changes: readonly { file: string; name: string; method: string; permission: string | null; writes: boolean; asksWho: boolean; recordsApart: boolean; leaves: boolean }[]
   /** A call of the framework that runs what it receives inside a tenant. */
   opensTenant(call: AstNode): boolean
   sources: readonly { file: string; source: AstNode }[]
@@ -321,8 +324,22 @@ export async function readRisks(reading: Reading): Promise<Diagnostic[]> {
       })
     }
   }
-  for (const { file, name, method, permission, writes, asksWho } of reading.changes) {
-    if (asksWho || !READS.has(words(permission.split('.').at(-1)!))) continue
+  for (const { file, name, method, permission, writes, asksWho, recordsApart, leaves } of reading.changes) {
+    if (leaves) {
+      found.push({
+        id: 'FW-ROUTE-018', severity: 'warning', rule: 'a-change-and-its-record-are-one', file,
+        message: `${name} is \`atomic\`, and part of what it saves is inside \`runAsTenant()\`, which has a transaction of its own: it stays when the rest is undone.`,
+        suggestion: 'Send that part to the other tenant in a job (`dispatch` with its `envelope`), which leaves only when the route is saved.',
+      })
+    }
+    if (writes && recordsApart) {
+      found.push({
+        id: 'FW-ROUTE-018', severity: 'warning', rule: 'a-change-and-its-record-are-one', file,
+        message: `${name} changes data in one transaction and records it in another: when the second fails, the change stays without its record.`,
+        suggestion: 'Add `atomic: true` to the route: what the handler writes, `audit()` and the answer of `idempotent` are then saved together or not at all.',
+      })
+    }
+    if (permission === null || asksWho || !READS.has(words(permission.split('.').at(-1)!))) continue
     if (method === 'POST' && !writes) continue
     found.push({
       id: 'FW-ROUTE-015', severity: 'warning', rule: 'changes-need-their-permission', file,

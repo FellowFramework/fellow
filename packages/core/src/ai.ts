@@ -1,4 +1,4 @@
-import { audit, type AuditOutcome } from './audit'
+import { record, type AuditOutcome } from './audit'
 import { HEARTBEAT_MS } from './broadcast'
 import { cache } from './cache'
 import { getContext, hasPermission, runAsTenant, type Identity } from './context'
@@ -153,7 +153,7 @@ export interface AiAgentConfig {
 export interface AiRunOptions<TOutput = unknown> {
   identity?: Identity | null
   tenantId?: string | null
-  /** Optional abort signal forwarded to provider requests and streams. */
+  /** Cancels the run: the request to the provider ends, and no other provider, step or tool starts. */
   signal?: AbortSignal
   /** Tool names explicitly approved by a human for this run. */
   approvedTools?: string[]
@@ -469,7 +469,8 @@ export function defineAgent(config: AiAgentConfig) {
     }
     if (!tenantId || !process.env.DATABASE_URL) return
     try {
-      await audit(action, { outcome, resource: { type: 'ai_agent', id: config.id }, data: safeData })
+      // The provider was called, whatever happens to the transaction around it.
+      await record(action, { outcome, resource: { type: 'ai_agent', id: config.id }, data: safeData }, false)
     } catch (cause) {
       log.warn('ai.audit_failed', { agent: config.id, error: cause instanceof Error ? cause.message : String(cause) })
     }
@@ -538,12 +539,12 @@ export function defineAgent(config: AiAgentConfig) {
     for (let i = 0; i < providers.length; i++) {
       const provider = providers[i]!
       try {
-        const signal = request.signal ?? AbortSignal.timeout(timeoutMs)
+        const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(request.signal ? [request.signal] : [])])
         const response = await provider.generate({ ...request, signal })
         return { response, provider }
       } catch (cause) {
         lastError = cause
-        if (i === providers.length - 1 || !isRetryableProviderError(cause, failoverOnNotFound)) throw cause
+        if (request.signal?.aborted || i === providers.length - 1 || !isRetryableProviderError(cause, failoverOnNotFound)) throw cause
         log.warn('ai.provider_failover', {
           agent: config.id,
           from: provider.name,
@@ -582,7 +583,8 @@ export function defineAgent(config: AiAgentConfig) {
         await checkQuota(tenantId, reserved, options)
 
         for (steps = 1; steps <= maxSteps; steps++) {
-          const { response, provider } = await callWithFailover({ messages, tools: toolSpecs })
+          options.signal?.throwIfAborted()
+          const { response, provider } = await callWithFailover({ messages, tools: toolSpecs, signal: options.signal })
           lastProvider = provider
           const stepUsage = normalizeUsage(response.usage, reserved, estimateTokens(response.text ?? ''))
           usage.inputTokens += stepUsage.inputTokens
@@ -596,6 +598,7 @@ export function defineAgent(config: AiAgentConfig) {
           if (calls.length === 0) break
 
           for (const call of calls) {
+            options.signal?.throwIfAborted()
             const tool = tools.get(call.name)
             if (!tool) {
               toolCalls.push({ name: call.name, ok: false, status: 'error' })
@@ -687,8 +690,8 @@ export function defineAgent(config: AiAgentConfig) {
         }
       } catch (cause) {
         const durationMs = Math.round(performance.now() - started)
-        const status = cause instanceof FellowError ? cause.status : 500
-        const code = cause instanceof FellowError ? cause.code : 'ai.run_failed'
+        // 499: whoever asked is not waiting any more.
+        const [code, status] = cause instanceof FellowError ? [cause.code, cause.status] : options.signal?.aborted ? ['ai.aborted', 499] : ['ai.run_failed', 500]
         const message = cause instanceof Error ? cause.message : String(cause)
         await emitAudit(
           'ai.run',

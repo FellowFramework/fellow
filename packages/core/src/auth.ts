@@ -84,6 +84,11 @@ export interface BearerIdentity {
   permissions?: string[]
   /** Optional display name, never used for authorization. */
   name?: string
+  /**
+   * For a program that was given some permissions, and is not a person: it enters only where the contract names a
+   * permission, and `access: 'authenticated'` answers 403. *Preview.*
+   */
+  permissionsOnly?: boolean
 }
 
 export interface BearerAuthenticatorContext {
@@ -94,6 +99,8 @@ export interface BearerAuthenticatorContext {
 export interface ResolveAuthOptions {
   /** Resolved client IP or socket IP (used for per-IP invalid-token rate limits). */
   ip?: string
+  /** Whether it is a use of the session, which `session.maxSeconds` counts. Default: `true`. */
+  seen?: boolean
 }
 
 /**
@@ -507,6 +514,7 @@ function toBearerIdentity(resolved: BearerIdentity): Identity {
     roles: resolved.roles,
     permissions: resolved.permissions,
     name: resolved.name,
+    permissionsOnly: resolved.permissionsOnly,
     via: 'token',
   })
 }
@@ -541,7 +549,7 @@ export async function resolveAuth(request: Request, options: ResolveAuthOptions 
     throw errors.unauthenticated('Invalid or expired access token.')
   }
   if (request.headers.get('cookie')?.includes('fellow_session=')) {
-    const resolved = await resolveSession(request)
+    const resolved = await resolveSession(request, options)
     if (resolved) return resolved
   }
   return { identity: null }

@@ -1,6 +1,6 @@
 import { audit, verifyAuditChain, type AuditVerification } from './audit'
 import { resolveAuth } from './auth'
-import { HEARTBEAT_MS } from './broadcast'
+import { ASK_AGAIN_MS, HEARTBEAT_MS } from './broadcast'
 import { hasPermission, runWithContext, type Identity, type SessionInfo } from './context'
 import { dbHealth, getPool, sql, type DbHealth } from './db'
 import { listErrorGroups, type ErrorGroup } from './error-groups'
@@ -139,11 +139,12 @@ async function authorizeOps(
   request: Request,
   requestId: string,
   ip?: string,
+  seen = true,
 ): Promise<{ identity: Identity; session?: SessionInfo; hours: number }> {
   const config = resolveOpsConfig()
   if (!config) throw errors.notFound('ops.disabled', 'Operations dashboard is not enabled for this application.')
   const resolvedIp = clientIp(request, ip ?? (request as Request & { ip?: string }).ip)
-  const { identity, session } = await resolveAuth(request, { ip: resolvedIp })
+  const { identity, session } = await resolveAuth(request, { ip: resolvedIp, seen })
   if (!identity) throw errors.unauthenticated()
   if (!hasPermission(identity, config.permission)) {
     if (getApp().auditDenials !== false && identity.tenantId) {
@@ -665,14 +666,18 @@ export async function opsDashboardHandler(request: Request, format: 'html' | 'js
   }
 }
 
-/** `GET /__fellow/ops/stream`: auth + permission gated Server-Sent Events stream of live operational snapshots. */
+/**
+ * `GET /__fellow/ops/stream`: auth + permission gated Server-Sent Events stream of live operational snapshots. Who is
+ * looking is asked again every minute, as another request would, and the stream ends when they may not any more.
+ */
 export async function opsDashboardStreamHandler(
   request: Request,
-  options: { ip?: string; intervalMs?: number; heartbeatMs?: number } = {},
+  options: { ip?: string; intervalMs?: number; heartbeatMs?: number; askAgainMs?: number } = {},
 ): Promise<Response> {
   const requestId = crypto.randomUUID()
   try {
-    const { identity, hours } = await authorizeOps(request, requestId, options.ip)
+    let { identity, hours } = await authorizeOps(request, requestId, options.ip)
+    let asked = performance.now()
     ;(request as Request & { runtime?: { bun?: { server?: { timeout(req: Request, seconds: number): void } } } }).runtime?.bun?.server?.timeout(request, 0)
     const encoder = new TextEncoder()
     const intervalMs = Math.max(1_000, Math.min(60_000, options.intervalMs ?? 5_000))
@@ -704,6 +709,19 @@ export async function opsDashboardStreamHandler(
           if (closed || inFlight) return
           inFlight = true
           try {
+            if (performance.now() - asked >= (options.askAgainMs ?? ASK_AGAIN_MS)) {
+              const again = await authorizeOps(request, requestId, options.ip, false).catch((cause: unknown) => {
+                // A database that did not answer says nothing about the person.
+                if (cause instanceof FellowError && cause.status < 500) return null
+                throw cause
+              })
+              if (!again) {
+                close()
+                return controller.close()
+              }
+              ;({ identity, hours } = again)
+              asked = performance.now()
+            }
             const snapshot = await collectOpsSnapshot(identity, hours)
             send(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`)
           } catch {

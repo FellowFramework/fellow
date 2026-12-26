@@ -244,7 +244,7 @@ import { subscribeChannel } from '@fellowframework/vue'
 subscribeChannel('records.documents', (message) => reload(), { onReconnect: reload })
 ```
 
-Browsers connect to `GET /__fellow/events?channel=...` (Server-Sent Events). By default (`access: 'tenant'`), the endpoint authenticates like any route, checks the channel permission (and `authorize` with the `{param}` values of names such as `records.document.{id}`) and only ever subscribes the caller's tenant.
+Browsers connect to `GET /__fellow/events?channel=...` (Server-Sent Events). By default (`access: 'tenant'`), the endpoint authenticates like any route, checks the channel permission (and `authorize` with the `{param}` values of names such as `records.document.{id}`) and only ever subscribes the caller's tenant. While the stream is open the same is asked again every minute.
 
 For unauthenticated visitors (such as a guest waiting room), declare `access: 'public'` with a mandatory `authorize` callback that verifies a guest token and returns either `{ tenantId }` (to receive tenant-scoped `broadcast()` calls for that exact channel) or `true` (for global public broadcasts):
 
@@ -521,7 +521,8 @@ The files are readable only by the user who runs it.
 
 `fellow restore` replaces the data of the database in `DATABASE_URL`, with the role in it: the one that runs `fellow migrate`,
 for whoever restores owns the tables. `DATABASE_DIRECT_URL` is used when it leads to that same database with the same role, and
-the command refuses to begin when it does not.
+the command refuses to begin when it does not. With two database roles it restores with `FELLOW_MIGRATE_DATABASE_URL` and opens the
+tables to the application again, except the ones that a migration had closed.
 
 A person approves it first. `fellow approve` shows the name of the database that will be replaced, and the approval is for
 that copy, that address (only the password may change) and one time. It is used up before the first write, and comes back only
@@ -559,7 +560,9 @@ cron, still queue it exactly once a day. The job, in one pass:
 
 1. deletes, for every registered tenant and inside its context (row-level security applies), the rows each module's
    `retention` declares (`fellow docs tenancy`), and audits every deletion as `retention.applied`;
-2. prunes the audit log of entries older than `FELLOW_AUDIT_RETENTION_DAYS`, when set (off by default);
+2. prunes the audit log of entries older than `FELLOW_AUDIT_RETENTION_DAYS`, when set (off by default). With two database roles the
+   application may not remove them by itself, and the owner says how many days are kept: set the variable where `fellow migrate` runs
+   too. Without that, `retention.audit_kept` is logged and the rest goes on;
 3. deletes completed and cancelled jobs and workflows and fully delivered events older than
    `FELLOW_OPERATIONS_RETENTION_DAYS` (default 30), expired idempotency keys and expired sessions. Dead jobs and
    failed workflows are kept for inspection, and alerts for at least 32 days.

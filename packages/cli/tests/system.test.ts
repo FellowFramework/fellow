@@ -97,7 +97,7 @@ create table fwsys_drafts (id uuid primary key, tenant_id uuid not null);
 do $$
 declare t text;
 begin
-  foreach t in array array['fwsys_drafts'] loop
+  for t in select relname from pg_class where relname like 'fwsys_draft%' and relkind = 'r' loop
     execute format('alter table %I enable row level security', t);
     execute format('alter table %I force row level security', t);
     execute format('create policy tenant_isolation on %I using (tenant_id = nullif(current_setting(''app.tenant_id'', true), '''')::uuid)', t);
@@ -210,7 +210,7 @@ describe('routes that reach a tenant table', () => {
     const report = await withoutDatabase(() => checkSystem(project, code))
     expect(accused(report.diagnostics, 'routes')).toEqual(Object.keys(FORGOTTEN).sort())
     expect(accused(report.diagnostics, 'schedules')).toEqual(['once'])
-    // Without a database the migrations say which tables belong to a tenant, and the rest is said to be unverified.
+    // Without a database the migrations say which tables belong to a tenant, unless a query chose them, and the rest is said to be unverified.
     expect(report.notVerified.map((item) => item.reason)).toEqual(['DATABASE_URL is not set'])
     expect(report.isolated).toBeNull()
     expect(report.diagnostics.every((item) => item.id === 'FW-ROUTE-013')).toBe(true)

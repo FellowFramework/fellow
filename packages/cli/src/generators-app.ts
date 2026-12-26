@@ -553,26 +553,54 @@ test('${id} rejects anonymous visits', async () => {
 
 // ── Accounts (authentication) ──────────────────────────────────────────────
 
-const DEFAULT_APP = `import { defineApp } from '@fellowframework/core'
+export interface AppFile {
+  /** It has a database. Default: true. */
+  database?: boolean
+  /** It has tenants. Default: when it has a database. */
+  tenancy?: boolean
+  /** Modules are turned on for each tenant, and what a tenant has is locked too. */
+  activation?: boolean
+  /** People sign in with the module `accounts`. */
+  sessions?: boolean
+  /** Where a visit to a page without signing in goes. */
+  loginPath?: string
+  /** More names of `@fellowframework/core`, and more fields of `defineApp`. */
+  imports?: string[]
+  fields?: string[]
+}
 
-// Application-level configuration: global middleware, shared page props, notification channels.
-export default defineApp({
-  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
-  approvals: ['auth.change'],
-  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
-  tenancy: { verifyStatus: true },
-})
-`
+/** `app.ts` of a new application, whichever way it is made. */
+export function appFile({ database = true, tenancy = database, activation = false, sessions = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
+  return [
+    `import { ${['defineApp', ...imports].join(', ')} } from '@fellowframework/core'`,
+    ...(sessions ? ["import { currentMembership } from './modules/accounts/public'"] : []),
+    '',
+    '// Application-level configuration: global middleware, shared page props, notification channels.',
+    'export default defineApp({',
+    ...(activation
+      ? ['  // `fellow build` refuses code that gives more access than a person approved with `fellow approve`, and the commands', '  // that change what a tenant has ask first.', "  approvals: ['auth.change', 'entitlement.change'],"]
+      : ['  // `fellow build` refuses code that gives more access than a person approved with `fellow approve`.', "  approvals: ['auth.change'],"]),
+    ...(database ? ['  // What an `atomic` route changes and the audit row that says who did it are saved together, or not at all.', '  atomicAudit: true,'] : []),
+    ...(loginPath ? [`  // Unauthenticated page visits are redirected here (see modules/${sessions ? 'accounts' : 'oidc'}).`, `  loginPath: '${loginPath}',`] : []),
+    ...(sessions ? ['  // Asked on every request: a role that is taken away is gone at the next one, and not when the session ends.', '  session: { current: currentMembership },'] : []),
+    ...(tenancy ? ['  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.', '  tenancy: { verifyStatus: true },'] : []),
+    ...(activation ? ['  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.', '  moduleActivation: true,'] : []),
+    ...fields,
+    '})',
+    '',
+  ].join('\n')
+}
 
-/** What `fellow new` wrote before 1.0.0-beta.6. */
-const DEFAULT_APP_BETA_5 = `import { defineApp } from '@fellowframework/core'
-
-// Application-level configuration: global middleware, shared page props, notification channels.
-export default defineApp({
-  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
-  tenancy: { verifyStatus: true },
-})
-`
+const LOCKED = `  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.\n  approvals: ['auth.change'],\n`
+const STATUS = '  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.\n  tenancy: { verifyStatus: true },\n'
+const APP_COMMENT = '// Application-level configuration: global middleware, shared page props, notification channels.\n'
+/** What `fellow new` wrote, now and before: `make:auth` replaces an `app.ts` that nobody has changed. */
+const UNTOUCHED = [
+  appFile(),
+  appFile({ database: false }),
+  // Up to 1.0.0-beta.9, and up to 1.0.0-beta.5. The second of each is of the templates for React and for an API.
+  ...[`${APP_COMMENT}export default defineApp({\n${LOCKED}${STATUS}})\n`, `export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${STATUS}})\n`, 'export default defineApp({})\n'].map((body) => `import { defineApp } from '@fellowframework/core'\n\n${body}`),
+]
 
 const APP_TYPES = `// The types of the browser say what is there: a date arrives as text, and a form has the fields of its route.
 declare module '@fellowframework/core' {
@@ -585,20 +613,7 @@ declare module '@fellowframework/core' {
 `
 
 /** app.ts as a new application has it. */
-export const withAppTypes = (app: string) => (app.includes('interface AppTypes') ? app : app.replace(/^import .+\n\n/, (first) => first + APP_TYPES))
-
-const AUTH_APP = `import { defineApp } from '@fellowframework/core'
-
-// Application-level configuration: global middleware, shared page props, notification channels.
-export default defineApp({
-  // \`fellow build\` refuses code that gives more access than a person approved with \`fellow approve\`.
-  approvals: ['auth.change'],
-  // Unauthenticated page visits are redirected here (see modules/accounts).
-  loginPath: '/login',
-  // Suspended tenants (\`fellow tenant:suspend\`) are refused. Add requireRegistered: true in production.
-  tenancy: { verifyStatus: true },
-})
-`
+export const withAppTypes = (app: string) => (app.includes('interface AppTypes') ? app : app.replace(/^(?:import .+\n)+\n/, (first) => first + APP_TYPES))
 
 export function authFiles(context: { root: string; frontend?: PageFrontend; locale?: UiLocale }, notes: Diagnostic[]): PlannedFile[] {
   const frontend = context.frontend ?? detectFrontend(context.root)
@@ -624,7 +639,7 @@ export default defineModule({
     {
       path: `${m}/public.ts`,
       content: `// Public API of the "accounts" module.
-export { addMembership, createUser, findUserByEmail } from './services/accounts'
+export { addMembership, createUser, currentMembership, findUserByEmail, removeMembership } from './services/accounts'
 export type { User } from './services/accounts'
 `,
     },
@@ -653,7 +668,7 @@ create table accounts_memberships (
     },
     {
       path: `${m}/services/accounts.ts`,
-      content: `import { FellowError, audit, errors, hashPassword, sql, verifyPassword } from '@fellowframework/core'
+      content: `import { FellowError, audit, errors, hashPassword, sql, verifyPassword, type SavedSession, type SessionAccess } from '@fellowframework/core'
 
 export interface User {
   id: string
@@ -686,6 +701,20 @@ export async function addMembership(userId: string, tenantId: string, roles: str
   await sql\`
     insert into accounts_memberships (user_id, tenant_id, roles) values (\${userId}, \${tenantId}, \${roles})
     on conflict (user_id, tenant_id) do update set roles = excluded.roles\`
+}
+
+/** Takes a person out of an organization: the sessions they have there end at their next request. */
+export async function removeMembership(userId: string, tenantId: string): Promise<void> {
+  await sql\`delete from accounts_memberships where user_id = \${userId} and tenant_id = \${tenantId}\`
+}
+
+/** What the person may do now (\\\`session.current\\\` in app.ts, on every request). \\\`null\\\` ends the session. */
+export async function currentMembership(session: SavedSession): Promise<SessionAccess | null> {
+  // The provider of \\\`fellow make:auth --oidc\\\` says the roles of this one.
+  if (session.method === 'oidc') return session
+  const [membership] = await sql<Membership>\`
+    select tenant_id, roles from accounts_memberships where user_id = \${session.subject} and tenant_id = \${session.tenantId}\`
+  return membership ?? null
 }
 
 /**
@@ -740,11 +769,12 @@ export default defineRoute({
   }),
   access: 'public',
   tenant: 'none',
-  middleware: [rateLimit({ limit: 5, window: 60, by: 'ip' })],
+  // Five attempts at each account, and sixty from one address: an office signs in, and a list of accounts does not go far.
+  middleware: [rateLimit({ limit: 60, window: 60, by: 'ip' }), rateLimit({ limit: 5, window: 60, by: ['ip', 'body.email'] })],
   errors: ['accounts.invalid_credentials', 'accounts.tenant_selection_required'],
   handler: async ({ input }) => {
     const { user, membership } = await authenticate(input.body.email, input.body.password, input.body.tenant_id)
-    const { csrf } = await startSession({ subject: user.id, tenantId: membership.tenant_id, roles: membership.roles, name: user.name })
+    const { csrf } = await startSession({ subject: user.id, tenantId: membership.tenant_id, roles: membership.roles, name: user.name, method: 'password' })
     return { user, tenant_id: membership.tenant_id, csrf_token: csrf }
   },
 })
@@ -938,7 +968,7 @@ await closeDb()
       content: `import { afterAll, beforeAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { listAudit, runAsTenant } from '@fellowframework/core'
 import { createTestApp, type TestApp } from '@fellowframework/core/testing'
-import { addMembership, createUser } from '../services/accounts'
+import { addMembership, createUser, removeMembership } from '../services/accounts'
 
 let app: TestApp
 const tenantA = crypto.randomUUID()
@@ -988,17 +1018,32 @@ describe('accounts.session.create', () => {
     expect(chosen.body.tenant_id).toBe(tenantB)
   })
 
-  test('throttles repeated sign-in attempts from the same address', async () => {
+  test('throttles repeated attempts at an account, and not the other people of the same address', async () => {
+    const colleague = \`bia-\${crypto.randomUUID()}@example.test\`
+    await addMembership((await createUser({ email: colleague, name: 'Bia', password })).id, tenantA, [])
     setSystemTime(new Date('2030-01-01T00:00:01Z')) // one fixed-window minute for the whole test
     try {
+      const attempt = async (address: string, secret: string) => (await app.call('accounts.session.create', { body: { email: address, password: secret }, ip: '192.0.2.99' })).status
       const statuses: number[] = []
-      for (let attempt = 0; attempt < 6; attempt++) {
-        statuses.push((await app.call('accounts.session.create', { body: { email, password: 'nope' }, ip: '192.0.2.99' })).status)
-      }
+      for (let time = 0; time < 6; time++) statuses.push(await attempt(email, 'nope'))
       expect(statuses).toEqual([401, 401, 401, 401, 401, 429])
+      expect(await attempt(colleague, password)).toBe(200)
     } finally {
       setSystemTime()
     }
+  })
+
+  test('a role is gone at the next request, and so is the session of who leaves the organization', async () => {
+    const user = await createUser({ email: \`leaves-\${crypto.randomUUID()}@example.test\`, name: 'Leaves', password })
+    await addMembership(user.id, tenantA, ['accounts.guest'])
+    const agent = app.agent()
+    await agent.request('POST', '/api/accounts/session', { body: { email: user.email, password } })
+    const roles = async () => (await agent.request('GET', '/api/accounts/me')).body.roles
+    expect(await roles()).toEqual(['accounts.guest'])
+    await addMembership(user.id, tenantA, [])
+    expect(await roles()).toEqual([])
+    await removeMembership(user.id, tenantA)
+    expect((await agent.request('GET', '/api/accounts/me')).status).toBe(401)
   })
 })
 
@@ -1034,9 +1079,12 @@ test('accounts.login.show never redirects outside the site', async () => {
   ]
   const appPath = join(context.root, 'app.ts')
   const app = existsSync(appPath) ? readFileSync(appPath, 'utf8') : null
-  if (app === null || [DEFAULT_APP, DEFAULT_APP_BETA_5].includes(app.replace(APP_TYPES, ''))) files.push({ path: 'app.ts', content: app?.includes(APP_TYPES) ? withAppTypes(AUTH_APP) : AUTH_APP, intent: 'update' })
+  if (app === null || UNTOUCHED.includes(app.replace(APP_TYPES, ''))) {
+    const signedIn = appFile({ sessions: true, loginPath: '/login' })
+    files.push({ path: 'app.ts', content: app?.includes(APP_TYPES) ? withAppTypes(signedIn) : signedIn, intent: 'update' })
+  }
   else if (!app.includes('loginPath')) {
-    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath was not added.', suggestion: "Add `loginPath: '/login'` to defineApp({...}) in app.ts." })
+    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath and session.current were not added.', suggestion: "Add `loginPath: '/login'` and `session: { current: currentMembership }` (from './modules/accounts/public') to defineApp({...}) in app.ts." })
   }
   return files
 }
@@ -1163,7 +1211,7 @@ export default defineRoute({
   tenant: 'none',
   handler: async ({ request }) => {
     const claims = await getOidcClient().callback(request.url)
-    await startSession(mapOidcClaims(claims))
+    await startSession({ ...mapOidcClaims(claims), method: 'oidc' })
     return redirect('/')
   },
 })
@@ -1272,8 +1320,6 @@ test('oidc.login.start and oidc.session.delete are wired', async () => {
     },
   ]
 }
-
-export { DEFAULT_APP }
 
 // ── Commands ───────────────────────────────────────────────────────────────
 

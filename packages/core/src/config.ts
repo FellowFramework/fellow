@@ -4,6 +4,11 @@ import { FellowError } from './errors'
 /** Environment contract of a Fellow application. Validated once, on first use. */
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1).optional().describe('PostgreSQL connection URL. Must not be a superuser role.'),
+  FELLOW_MIGRATE_DATABASE_URL: z
+    .string()
+    .min(1)
+    .optional()
+    .describe('PostgreSQL connection URL of the role that owns the tables, used only by the commands that change them (`fellow migrate`, `fellow restore`). The running application, in DATABASE_URL, then cannot switch off a policy or a trigger.'),
   DATABASE_DIRECT_URL: z
     .string()
     .min(1)

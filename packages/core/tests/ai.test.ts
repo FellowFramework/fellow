@@ -44,6 +44,41 @@ describe('@fellowframework/core/ai', () => {
     expect(badCalls).toEqual(['bad'])
   })
 
+  test('a run that is cancelled ends its request, and calls no other provider, step or tool', async () => {
+    const calls: string[] = []
+    const provider = (name: string, generate: (request: { signal?: AbortSignal }) => Promise<{ text: string; toolCalls?: { id: string; name: string; arguments: Record<string, unknown> }[] }>) => ({
+      name,
+      model: 'm',
+      generate: (request: { signal?: AbortSignal }) => {
+        calls.push(name)
+        return generate(request)
+      },
+    })
+    const waits = ({ signal }: { signal?: AbortSignal }) => new Promise<never>((_, reject) => signal!.addEventListener('abort', () => reject(signal!.reason)))
+    const cancelled = async (agent: ReturnType<typeof defineAgent>, after: (cancel: () => void) => void) => {
+      const controller = new AbortController()
+      const run = agent.run('Hello', { signal: controller.signal, onAudit: () => {} })
+      after(() => controller.abort())
+      return run.then(() => null, (cause) => ({ code: cause.code, status: cause.status }))
+    }
+
+    const waiting = defineAgent({ id: 'test.cancel', provider: [provider('first', waits), provider('second', async () => ({ text: 'too late' }))] })
+    expect(await cancelled(waiting, (cancel) => setTimeout(cancel, 10))).toEqual({ code: 'ai.aborted', status: 499 })
+    expect(calls).toEqual(['first'])
+
+    let ran = 0
+    let cancelNow = () => {}
+    const tool = defineAiTool({ name: 'test_count', description: 'Counts.', input: z.object({}), execute: () => { ran++; cancelNow(); return {} } })
+    const loops = defineAgent({ id: 'test.cancel_tools', tools: [tool], provider: [provider('asks', async () => ({ text: '', toolCalls: [{ id: '1', name: 'test_count', arguments: {} }, { id: '2', name: 'test_count', arguments: {} }] }))] })
+    calls.length = 0
+    expect(await cancelled(loops, (cancel) => (cancelNow = cancel))).toEqual({ code: 'ai.aborted', status: 499 })
+    expect({ ran, calls }).toEqual({ ran: 1, calls: ['asks'] })
+
+    // The time limit of a provider still holds when the caller gives a signal.
+    const slow = defineAgent({ id: 'test.slow', timeoutMs: 20, provider: [provider('slow', waits), provider('fast', async () => ({ text: 'here' }))] })
+    expect((await slow.run('Hello', { signal: new AbortController().signal, onAudit: () => {} })).text).toBe('here')
+  })
+
   test('enforces per-tenant token quota before invoking the LLM', async () => {
     let llmCalled = false
     const provider = createAiProvider({

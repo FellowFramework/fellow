@@ -3,6 +3,39 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.10 (2026-12-26)
+
+Locks that hold while the application runs ([ADR 0058](packages/core/docs/adr/0058-locks-that-hold-while-the-application-runs.md)). Everything new here is *Preview*: new projects have it, and the others change when they ask.
+
+### Added
+
+- **`session.current` in `app.ts`:** what a person may do is asked on every request, so a role that is taken away is gone at the next one, and not when the session ends. A real-time channel that stays open asks it every minute. `maxSeconds` lets a session go on while it is used, up to a limit.
+- **`recentSignIn(seconds)`** asks for a new sign-in before a signature, a new password or a key. `identity.signIn` says when the person signed in, and how.
+- **`apiKeyBearer({ permissionsOnly: true })`:** a key enters only the routes and channels whose permission it has. It entered everything that asks only for a login. FW-ROUTE-017 says what an application has of these.
+- **`atomic: true` in a route:** what the handler writes, its `audit` and the answer kept for a retry are saved together, or nothing is. An answer from 400 on saves nothing. With `atomicAudit` in `app.ts`, FW-ROUTE-018 says where a change is recorded apart.
+- **Two database roles:** with `FELLOW_MIGRATE_DATABASE_URL` the tables belong to a role that only the migrations know. The application reads and writes rows, and cannot switch off row-level security, nor change or remove an entry of the audit trail. `fellow doctor` says which arrangement a database has. New projects, their Docker database and their CI have both roles.
+- **`rateLimit({ by: ['ip', 'body.email'] })`** counts combinations, with fields of the input: each account has its own attempts, and a whole office signs in from one address.
+- **`endSessionUrl()` of the OpenID Connect client** gives the address that ends the session in the provider too.
+- **`agent.run(prompt, { signal })`** stops an AI run between steps and tools.
+
+### Changed
+
+- **A session is written to at most once a minute,** and not on every request. The same server answers about 43 thousand requests a second where it answered 20 to 28 thousand.
+- **An open real-time stream ends within a minute** of the session, the key or the token it was opened with. It went on for as long as the connection.
+- **`fellow make:auth`** writes `session.current`, a limit for each account and one for the address, and `removeMembership`. **`fellow make:resource`** records who created what, in the same transaction.
+- **The access a person approves** has the functions that `session.current` runs, and `permissionsOnly`.
+- **`fellow test` and `check --tests` leave out `FELLOW_MIGRATE_DATABASE_URL` and `DATABASE_DIRECT_URL` of `.env`** when the shell gives another `DATABASE_URL`: they are of another database.
+
+### Fixed
+
+- **The entries of an audit trail have the times of their order.** The time came from the application, before the lock of the chain, and two entries of the same moment could be the other way round.
+- **`audit()` inside a transaction without a tenant** is recorded in the tenant it names.
+- **Removing old audit entries never leaves a hole in the chain:** it takes them from the beginning, and stops at the first that is still kept.
+- **A workflow started inside a transaction** is saved with it, as a job already was.
+- **A wrong database address is told with the name of its variable,** and never with the address, which has the password.
+- **A channel that becomes public waits for a person** ([ADR 0054](packages/core/docs/adr/0054-what-waits-for-a-person.md)), as a route does. The approval took it for a channel of the tenant.
+- **A name that a file does not export** is told as an error of the application, with that file (FW-CLI-071), and not as a bug of Fellow.
+
 ## 1.0.0-beta.9 (2026-12-25)
 
 The check goes on to the screen ([ADR 0057](packages/core/docs/adr/0057-the-browser-side-is-checked-too.md)). What is new is *Preview*.

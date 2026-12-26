@@ -119,7 +119,7 @@ export interface DiscoveredModule {
   workflows: { file: string; name: string; version: number; definition: WorkflowDefinition }[]
   schedules: { file: string; name: string; cron: string; job: string; definition: ScheduleDefinition }[]
   /** Real-time channels (`channels/`). */
-  channels: { file: string; name: string; permission: string | null }[]
+  channels: { file: string; name: string; access: 'tenant' | 'public'; permission: string | null }[]
   /** Files imported at boot with the module recorded (listeners, jobs, workflows, schedules). */
   runtime: string[]
   factories: string[]
@@ -341,8 +341,8 @@ export async function loadProject(root = findProjectRoot(), { onFile }: LoadOpti
       if (definition) module.schedules.push({ file, name: definition.name, cron: definition.cron, job: definition.job.name, definition })
     }
     for (const file of await glob(root, `${dir}/channels/**/*.ts`)) {
-      const definition = await load<{ name: string; permission?: string }>(file, id, 'defineChannel({...})', (v) => !!v && typeof (v as { name?: unknown }).name === 'string' && !('handler' in (v as object)))
-      if (definition) module.channels.push({ file, name: definition.name, permission: definition.permission ?? null })
+      const definition = await load<{ name: string; access?: 'tenant' | 'public'; permission?: string }>(file, id, 'defineChannel({...})', (v) => !!v && typeof (v as { name?: unknown }).name === 'string' && !('handler' in (v as object)))
+      if (definition) module.channels.push({ file, name: definition.name, access: definition.access ?? 'tenant', permission: definition.permission ?? null })
     }
     module.runtime = [
       ...module.listeners,

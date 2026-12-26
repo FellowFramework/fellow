@@ -3,10 +3,10 @@ import { dirname, join, parse, relative, resolve } from 'node:path'
 import { compileOutput } from './compile'
 import { BUN_MINIMUM, FELLOW_VERSION, FellowError, bunIsSupported, type KnowledgeSource, type RouteAccess, knowledgeText, closeDb, dbHealth, getEnv, hasErrors, getPool, installedModules, listErrorGroups, queueStats, signToken, type Diagnostic } from '@fellowframework/core'
 import { FELLOW_MANIFEST } from '@fellowframework/core/manifest'
-import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, readPackageJson, sortModules, systemMap, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
+import { CLIENT_TYPES_FILE, bootProject, buildIntelligence, buildKnowledge, buildOpenApi, channelConfigured, checkSystem, databaseSchemaReport, declaredOperations, detectStackFromRoot, generateClientTypes, isProduction, loadProject, migrate, migrationStatus, operationsSince, operationsState, planModuleChanges, readPackageJson, sortModules, systemMap, tableAccess, tenantIsolationReport, validateProject, waitingWork, type Project, type SystemReport } from '@fellowframework/core/project'
 import { accessDiagnostics, accessState } from './agent/access'
 import { fileDigest, findApproval } from './agent/approvals'
-import { directProblem } from './database-address'
+import { directProblem, ownerProblem } from './database-address'
 import { takeAllowed, type Allowed } from './agent/allow'
 import { lint } from './agent/lint'
 import { writtenSecrets } from './agent/secrets'
@@ -263,7 +263,7 @@ export async function readProject(context: CommandContext, project: Project): Pr
   const [types, system, linter] = await Promise.all([deep ? typecheck(context) : [], systemReport(context, project), lint(root, deep)])
   // A module that did not load has no roles or routes to compare: its own error comes first.
   if (!hasErrors(project.diagnostics)) rules.push(...accessDiagnostics(accessState(project)))
-  // Row-level security enabled in a loop is not written out in the migration, and the catalog shows it.
+  // The catalog shows the tables that a migration protects without writing their names.
   const isolated = new Set(system.isolated)
   const said = rules.filter((item) => item.id !== 'FW-MIG-003' || !isolated.has(String(item.data?.table)))
   return { ...takeAllowed(root, [...said, ...types, ...system.diagnostics, ...linter.diagnostics, ...writtenSecrets(root)]), types, linted: linter.files, system }
@@ -459,8 +459,27 @@ export const projectCommands: Command[] = [
                   : { name: 'direct connection', status: 'ok', message: 'DATABASE_DIRECT_URL leads to the same database.' },
               )
             }
+            const problem = await ownerProblem()
+            if (problem) checks.push({ name: 'role of the migrations', status: 'fail', message: problem, suggestion: 'Set FELLOW_MIGRATE_DATABASE_URL to the role that owns the tables of DATABASE_URL.', environment: true })
             try {
-              const states = await migrationStatus(project)
+              const { tables, owned, closed, kept, creates } = await tableAccess()
+              const names = (tables: string[]) => `${tables.slice(0, 5).join(', ')}${tables.length > 5 ? ` and ${tables.length - 5} more` : ''}`
+              if (owned.length > 0) {
+                checks.push({ name: 'owner of the tables', status: 'warn', message: `Role "${health.role}" owns ${owned.length} table(s): code that runs in the application can switch off a policy or a trigger.`, suggestion: 'Let another role own them, with FELLOW_MIGRATE_DATABASE_URL for `fellow migrate` (`fellow docs deployment`, "Two roles").' })
+              } else if (closed.length > 0) {
+                checks.push({ name: 'owner of the tables', status: 'warn', message: `Role "${health.role}" cannot read ${names(closed)}.`, suggestion: 'Run `fellow migrate` with FELLOW_MIGRATE_DATABASE_URL: it opens to the application what nobody closed.' })
+              } else if (tables > 0 && creates.length === 0) {
+                checks.push({ name: 'owner of the tables', status: 'ok', message: `They belong to another role: "${health.role}" reads and writes rows, and cannot change what protects them.${kept.length > 0 ? ` Closed to it: ${names(kept)}.` : ''}` })
+              }
+              if (owned.length === 0 && tables > 0 && creates.length > 0) {
+                checks.push({ name: 'owner of the tables', status: 'warn', message: `Role "${health.role}" can create in the ${creates.join(' and in the ')}, and what it creates is its own.`, suggestion: `As a superuser: ${creates.map((place) => `revoke create on ${place} from "${health.role}", public;`).join(' ')}` })
+              }
+            } catch (cause) {
+              checks.push({ name: 'owner of the tables', status: 'fail', message: (cause as Error).message, environment: true })
+            }
+            try {
+              // Read only: a table that the application creates here would belong to it.
+              const states = await migrationStatus(project, { readOnly: true })
               const pending = states.filter((state) => state.status === 'pending').length
               const changed = states.filter((state) => state.status === 'changed')
               checks.push(
@@ -611,7 +630,7 @@ export const projectCommands: Command[] = [
     async run(context) {
       const project = await loadProject(context.root)
       try {
-        const states = await migrationStatus(project)
+        const states = await migrationStatus(project, { readOnly: true })
         return { data: { migrations: states }, text: states.map((state) => `${state.status.padEnd(8)} ${state.file}`).join('\n') || 'No migrations.' }
       } finally {
         await closeDb()

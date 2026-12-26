@@ -244,9 +244,10 @@ describe.skipIf(!enabled)('PostgreSQL transport', () => {
       const response = await eventStreamHandler(new Request('http://fellow.test/__fellow/events?channel=live.drop'))
       const reader = response.body!.getReader()
       await reader.read()
+      // One connection listens to everything, and another file of tests may have been the last one to ask it something.
       let dropped = 0
       for (const end = Date.now() + 5000; dropped === 0 && Date.now() < end; await Bun.sleep(10)) {
-        dropped = (await getPool()`select pg_terminate_backend(pid) from pg_stat_activity where usename = current_user and query ilike 'listen %fellow_broadcast%'`).length
+        dropped = (await getPool()`select pg_terminate_backend(pid) from pg_stat_activity where usename = current_user and query ~* '^(un)?listen '`).length
       }
       expect(dropped).toBeGreaterThan(0)
       const ended = (async () => {

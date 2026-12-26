@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { audit } from './audit'
 import { captureContext, getContext, type ContextEnvelope } from './context'
-import { getPool, jsonText } from './db'
+import { getPool, jsonText, type Executor } from './db'
 import { FellowError, errors } from './errors'
 import { log } from './logger'
 import { Later, defineJob, dispatch, tenantKey, type JobContext } from './queue'
@@ -126,6 +126,12 @@ const runJob = defineJob({
   handler: ({ workflowId, turn }, job) => advance(workflowId, job, turn),
 })
 
+/**
+ * What starts, signals or cancels a workflow is saved by the transaction it is in, as the job that runs it is: with the two
+ * apart, a transaction that was undone left a workflow that nobody would run, and a second start with its key found it.
+ */
+const here = (): Executor => (getContext()?.tx as Executor | undefined) ?? getPool()
+
 async function schedule(workflow: { id: string; envelope: ContextEnvelope }, runAt?: Date, turn?: number): Promise<void> {
   await dispatch(runJob, { workflowId: workflow.id, turn }, { runAt, envelope: workflow.envelope })
 }
@@ -140,18 +146,18 @@ export async function startWorkflow<I extends z.ZodType>(definition: WorkflowDef
   const key = options.idempotencyKey == null ? null : tenantKey(envelope.tenantId, options.idempotencyKey)
   if (key !== null && envelope.tenantId) {
     // Before 1.0.0-alpha.43 keys were stored as given: an instance this tenant started then is still the first one.
-    const [earlier] = (await getPool()`
+    const [earlier] = (await here()`
       select id from fellow_workflows
       where name = ${definition.name} and idempotency_key = ${options.idempotencyKey!} and tenant_id = ${envelope.tenantId}`) as { id: string }[]
     if (earlier) return { id: earlier.id, duplicate: true }
   }
-  const rows = (await getPool()`
+  const rows = (await here()`
     insert into fellow_workflows (id, tenant_id, name, version, status, input, envelope, deadline, idempotency_key)
     values (${id}, ${envelope.tenantId}, ${definition.name}, ${definition.version}, 'running', ${jsonText(parsed.data) ?? 'null'}::text::jsonb, ${envelope as unknown as object}, ${deadline}, ${key})
     on conflict (name, idempotency_key) where idempotency_key is not null do nothing
     returning id`) as { id: string }[]
   if (rows.length === 0) {
-    const [existing] = (await getPool()`select id from fellow_workflows where name = ${definition.name} and idempotency_key = ${key!}`) as { id: string }[]
+    const [existing] = (await here()`select id from fellow_workflows where name = ${definition.name} and idempotency_key = ${key!}`) as { id: string }[]
     return { id: existing!.id, duplicate: true }
   }
   await schedule({ id, envelope }, options.startAt)
@@ -160,7 +166,7 @@ export async function startWorkflow<I extends z.ZodType>(definition: WorkflowDef
 }
 
 async function load(id: string): Promise<WorkflowRow> {
-  const [row] = (await getPool()`select * from fellow_workflows where id = ${id}`) as WorkflowRow[]
+  const [row] = (await here()`select * from fellow_workflows where id = ${id}`) as WorkflowRow[]
   if (!row) throw new FellowError('workflow.not_found', 'Workflow not found.', { status: 404 })
   const tenant = getContext()?.tenantId ?? getContext()?.identity?.tenantId
   // Inside a tenant context, other tenants' workflows do not exist.
@@ -175,13 +181,13 @@ async function load(id: string): Promise<WorkflowRow> {
 export async function signalWorkflow(id: string, name: string, payload: unknown = null): Promise<{ delivered: boolean }> {
   const workflow = await load(id)
   if (['completed', 'failed', 'cancelled'].includes(workflow.status)) throw new FellowError('workflow.finished', `Workflow is ${workflow.status}.`, { status: 409 })
-  const updated = await getPool()`
+  const updated = (await here()`
     update fellow_workflow_steps set status = 'completed', output = ${json({ value: payload })}, finished_at = now()
-    where workflow_id = ${id} and step = ${name} and kind = 'signal' and status = 'waiting' returning 1`
+    where workflow_id = ${id} and step = ${name} and kind = 'signal' and status = 'waiting' returning 1`) as unknown[]
   if (updated.length === 0) {
-    const inserted = await getPool()`
+    const inserted = (await here()`
       insert into fellow_workflow_steps (workflow_id, step, kind, status, output, finished_at) values (${id}, ${name}, 'signal', 'completed', ${json({ value: payload })}, now())
-      on conflict (workflow_id, step) do nothing returning 1`
+      on conflict (workflow_id, step) do nothing returning 1`) as unknown[]
     if (inserted.length === 0) return { delivered: false }
   }
   if (workflow.tenant_id) await audit('workflow.signaled', { tenantId: workflow.tenant_id, resource: { type: 'workflow', id }, data: { signal: name } })
@@ -195,7 +201,7 @@ export async function cancelWorkflow(id: string): Promise<void> {
   const workflow = await load(id)
   if (['completed', 'failed', 'cancelled'].includes(workflow.status)) throw new FellowError('workflow.finished', `Workflow is ${workflow.status}.`, { status: 409 })
   // With an error beside it, what it says is that the workflow failed and is being undone.
-  await getPool()`update fellow_workflows set cancel_requested = true, error = case when cancel_requested then error end, updated_at = now() where id = ${id}`
+  await here()`update fellow_workflows set cancel_requested = true, error = case when cancel_requested then error end, updated_at = now() where id = ${id}`
   await schedule(workflow)
 }
 
@@ -472,13 +478,13 @@ async function advance(id: string, job: JobContext, turn = holding.turn): Promis
 
 export async function getWorkflow(id: string): Promise<WorkflowRow & { steps: StepRow[] }> {
   const workflow = await load(id)
-  const steps = (await getPool()`select * from fellow_workflow_steps where workflow_id = ${id} order by started_at, step`) as StepRow[]
+  const steps = (await here()`select * from fellow_workflow_steps where workflow_id = ${id} order by started_at, step`) as StepRow[]
   return { ...workflow, steps }
 }
 
 export async function listWorkflows(filter: { status?: WorkflowStatus; name?: string; tenantId?: string; limit?: number } = {}): Promise<WorkflowRow[]> {
   const tenant = filter.tenantId ?? getContext()?.tenantId ?? getContext()?.identity?.tenantId ?? null
-  return (await getPool()`
+  return (await here()`
     select * from fellow_workflows
     where (${tenant}::uuid is null or tenant_id = ${tenant}::uuid)
       and (${filter.status ?? null}::text is null or status = ${filter.status ?? null})

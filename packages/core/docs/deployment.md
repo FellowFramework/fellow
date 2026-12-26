@@ -177,6 +177,56 @@ always; a web process once a browser subscribes to a channel) and, with `FELLOW_
 What a transaction writes apart from itself, such as `audit()`, uses up to 4 more, closed after 30 seconds without use.
 Keep the sum over all processes below PostgreSQL's `max_connections` (default 100).
 
+## Two roles
+
+*Preview.* Row-level security does not protect a table from the role that owns it: the owner can switch the policy off,
+drop the trigger that keeps the audit trail as it was written, or drop the table. With a single role, so can whoever
+finds a way to run SQL in the application. Give the tables to a second role, which only `fellow migrate` and
+`fellow restore` use:
+
+```sql
+-- As a superuser, once.
+create role app_owner login password '…' nosuperuser nocreatedb nocreaterole nobypassrls;
+create role app login password '…' nosuperuser nocreatedb nocreaterole nobypassrls;
+create database app owner app_owner;
+```
+
+```bash
+DATABASE_URL=postgres://app:…@db:5432/app                       # the web process, `fellow work`, the tests
+FELLOW_MIGRATE_DATABASE_URL=postgres://app_owner:…@db:5432/app  # only where `fellow migrate` runs
+```
+
+`fellow migrate` opens each table and sequence it creates, in any schema of yours, to the role of `DATABASE_URL`: it reads and
+writes rows, and cannot change what protects them. Three things it cannot do even so:
+
+- **What a migration closed** with `revoke` stays closed, also after `fellow restore`.
+- **The audit trail** only grows. Old entries leave through a function of the owner, which keeps as many days as
+  `FELLOW_AUDIT_RETENTION_DAYS` said at the last `fellow migrate`, or all of them when it said nothing: give the variable to that step too.
+- **The list of applied migrations** is for it to read.
+
+`fellow doctor` says which of the two arrangements a database has, which tables are closed, and whether the application can still
+create something, which would be its own. Without the second variable everything works as before, with one role.
+
+New projects have both roles in `.env.example`, in the files of Docker and in the CI, whose tests run without the owner; name
+`FELLOW_MIGRATE_DATABASE_URL` in the `.env.example` of yours and `fellow make:ci` does the same.
+
+A database that is already in use changes owner once, with the application stopped, and in each database of the role:
+
+```sql
+-- As a superuser, connected to the database of the application.
+create role app_owner login password '…' nosuperuser nocreatedb nocreaterole nobypassrls;
+reassign owned by app to app_owner;
+alter database app owner to app_owner; -- who owns the database creates in the schema `public`
+revoke create on schema public from app, public;
+revoke create on database app from app, public;
+grant usage on schema public to app;
+grant select, insert, update, delete, maintain on all tables in schema public to app; -- `maintain`: PostgreSQL 17 or later
+grant usage, select, update on all sequences in schema public to app;
+```
+
+Then `fellow migrate`, with both variables, and `fellow doctor`. A `truncate`, or a table created while the application
+runs, is refused from then on: use `delete`, and a migration.
+
 ## Caching
 
 The client build writes every script, stylesheet and font under `public/_fellow/` with a content hash in its name,
@@ -191,6 +241,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | Variable | Required | Meaning |
 |---|---|---|
 | `DATABASE_URL` | yes | PostgreSQL with a role **without** `BYPASSRLS` (checked by `fellow doctor`) |
+| `FELLOW_MIGRATE_DATABASE_URL` | recommended (*Preview*) | The same database, with the role that owns the tables. Set it only where `fellow migrate` and `fellow restore` run ("Two roles") |
 | `FELLOW_SECRET` | yes | Signs bearer access tokens (HS256); at least 32 random bytes (sessions are random opaque IDs stored hashed in PostgreSQL) |
 | `NODE_ENV=production` | yes, in every process | Disables development tokens and verbose errors, and keeps undelivered messages out of the log. The ahead-of-time executable assumes it; `fellow work` runs from source and does not |
 | `DATABASE_DIRECT_URL` | behind a pooler in transaction mode | PostgreSQL without the pooler, to the same database as `DATABASE_URL`. Used to listen for notifications (real-time channels between processes, immediate start of jobs), to hold the lock of `fellow backup --due` and to restore |
@@ -203,7 +254,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 | `FELLOW_LOG_LEVEL` | optional | `debug`, `info` (default), `warn`, `error` |
 | `FELLOW_ZOD_COMPILE=0` | optional | Use Zod's runtime parser instead of the compiled fast path (diagnosis only; results are the same) |
 | `FELLOW_SLOW_QUERY_MS` | optional | Slow query threshold (default 500) |
-| `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows (default 30 days) and audit entries (off unless set), applied daily by `fellow work` |
+| `FELLOW_OPERATIONS_RETENTION_DAYS`, `FELLOW_AUDIT_RETENTION_DAYS` | optional | Retention of operations rows (default 30 days) and audit entries (off unless set), applied daily by `fellow work`. With two database roles, set the second where `fellow migrate` runs too |
 | `FELLOW_BACKUP_DATABASE_URL` | for backups | Separate `BYPASSRLS` role used only by `fellow backup`. Set it where that runs, never in the web process or in `fellow work` |
 | `OTEL_SERVICE_NAME`, `OTEL_EXPORTER_OTLP_ENDPOINT` | optional | OpenTelemetry export (see `fellow docs operations`) |
 
@@ -212,7 +263,7 @@ Pages get no long-lived cache header, so a deploy shows at once.
 1. `fellow migrate`, `fellow check --tests` and `fellow build` in CI, with PostgreSQL 19 as a service: with the migrations
    applied, the check also compares the code with the database (`fellow docs diagnostics`). `fellow upgrade:check` when the
    framework changes.
-2. `fellow doctor` against the production database once (RLS role, migrations, isolation).
+2. `fellow doctor` against the production database once (RLS role, owner of the tables, migrations, isolation).
 3. `fellow migrate` before rolling out; destructive migrations need `fellow approve`. Fellow automatically retries
    PostgreSQL `0A000` (`cached plan must not change result type`) if a running instance holds a cached `SELECT *` plan
    during a live `ADD COLUMN` migration, though listing explicit columns in queries remains best practice for zero-downtime rollouts.

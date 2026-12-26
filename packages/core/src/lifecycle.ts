@@ -1,4 +1,4 @@
-import { audit } from './audit'
+import { record, type AuditInput } from './audit'
 import { cache } from './cache'
 import { getContext } from './context'
 import { getPool } from './db'
@@ -24,6 +24,12 @@ export interface Entitlement {
   source: string | null
   granted_at: Date
 }
+
+/**
+ * What a tenant has is saved at once, and its record with it, also inside a transaction: what comes next in the same request
+ * asks for it on another connection.
+ */
+const recorded = (action: string, input: AuditInput) => record(action, input, false)
 
 /** Why a module cannot serve a tenant. `ok` when it can. */
 export type ModuleAccess = 'ok' | 'not_installed' | 'disabled' | 'updating' | 'inactive' | 'suspended' | 'not_entitled'
@@ -197,7 +203,7 @@ export async function activateModule(tenantId: string, id: string, manifests: Mo
     insert into fellow_tenant_modules (tenant_id, module, status) values (${tenantId}, ${id}, 'active')
     on conflict (tenant_id, module) do update set status = 'active', updated_at = now()`
   await invalidateModuleCache(tenantId)
-  await audit('module.activated', { tenantId, resource: { type: 'module', id }, data: { version: installed.version } })
+  await recorded('module.activated', { tenantId, resource: { type: 'module', id }, data: { version: installed.version } })
 }
 
 /** Deactivates a module for a tenant. Data is kept. Refused while active modules depend on it. */
@@ -210,7 +216,7 @@ export async function deactivateModule(tenantId: string, id: string, manifests: 
   if (dependents.length > 0) throw new FellowError('module.has_dependents', `Deactivate first: ${dependents.join(', ')}.`, { status: 409, details: { dependents } })
   await getPool()`delete from fellow_tenant_modules where tenant_id = ${tenantId} and module = ${id}`
   await invalidateModuleCache(tenantId)
-  await audit('module.deactivated', { tenantId, resource: { type: 'module', id } })
+  await recorded('module.deactivated', { tenantId, resource: { type: 'module', id } })
 }
 
 /** Suspends (or resumes) a module for a tenant, e.g. for non-payment. Users get 403 `module.suspended`. */
@@ -218,7 +224,7 @@ export async function suspendModule(tenantId: string, id: string, suspended = tr
   const rows = await getPool()`update fellow_tenant_modules set status = ${suspended ? 'suspended' : 'active'}, updated_at = now() where tenant_id = ${tenantId} and module = ${id} returning 1`
   if (rows.length === 0) throw new FellowError('module.inactive', `Module "${id}" is not active for this tenant.`, { status: 409 })
   await invalidateModuleCache(tenantId)
-  await audit(suspended ? 'module.suspended' : 'module.resumed', { tenantId, resource: { type: 'module', id } })
+  await recorded(suspended ? 'module.suspended' : 'module.resumed', { tenantId, resource: { type: 'module', id } })
 }
 
 export async function tenantModules(tenantId: string): Promise<{ module: string; status: TenantModuleStatus; activated_at: Date }[]> {
@@ -237,13 +243,13 @@ export async function grantEntitlement(tenantId: string, key: string, options: {
     insert into fellow_entitlements (tenant_id, key, expires_at, source) values (${tenantId}, ${key}, ${options.expiresAt ?? null}, ${options.source ?? null})
     on conflict (tenant_id, key) do update set expires_at = excluded.expires_at, source = excluded.source, granted_at = now()`
   await invalidateModuleCache(tenantId)
-  await audit('entitlement.granted', { tenantId, resource: { type: 'entitlement', id: key }, data: { expiresAt: options.expiresAt?.toISOString() ?? null, source: options.source ?? null } })
+  await recorded('entitlement.granted', { tenantId, resource: { type: 'entitlement', id: key }, data: { expiresAt: options.expiresAt?.toISOString() ?? null, source: options.source ?? null } })
 }
 
 export async function revokeEntitlement(tenantId: string, key: string): Promise<void> {
   await getPool()`delete from fellow_entitlements where tenant_id = ${tenantId} and key = ${key}`
   await invalidateModuleCache(tenantId)
-  await audit('entitlement.revoked', { tenantId, resource: { type: 'entitlement', id: key } })
+  await recorded('entitlement.revoked', { tenantId, resource: { type: 'entitlement', id: key } })
 }
 
 export async function listEntitlements(tenantId: string): Promise<Entitlement[]> {

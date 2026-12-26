@@ -155,6 +155,22 @@ const DESTRUCTIVE = [
 
 const name = String.raw`(?:"?[a-z_][a-z0-9_]*"?\.)?"?([a-z_][a-z0-9_]*)"?`
 
+const ROW_SECURITY = /\b(enable|force)\s+row\s+level\s+security\b/gi
+
+/**
+ * The loops of PL/pgSQL that go through names written in the migration, in the loop or in the variable it goes through:
+ * `foreach t in array array['notes_notes', 'notes_tags'] loop execute format('alter table %I …', t)`.
+ */
+function loops(sql: string): { tables: string[]; body: string }[] {
+  // `array['a', 'b']` and `'{a, b}'` say the same.
+  const names = (text: string) => [...text.replace(/'\{([^']*)\}'/g, (_, list: string) => list.split(',').map((one) => `'${one.trim()}'`).join()).matchAll(/'(?:[a-z_]\w*\.)?([a-z_]\w*)'/gi)].map(([, table]) => table!)
+  return [...sql.matchAll(/\bfor(?:each)?\s+\w+\s+in\s+([^;]*?)\bloop\b([\s\S]*?)\bend\s+loop\b/gi)].map(([, over, body]) => {
+    const variable = /^array\s+(\w+)\s*$/i.exec(over!)?.[1]
+    const declared = variable && new RegExp(String.raw`\b${variable}\s+(?:constant\s+)?\w+\s*\[\s*\]\s*(?::=|=|default)([^;]*)`, 'i').exec(sql)?.[1]
+    return { tables: names(declared || over!), body: body! }
+  })
+}
+
 /** Static analysis of a migration. Heuristic by design: it reads SQL text, it does not execute it. */
 export function analyzeMigration(source: string): MigrationAnalysis {
   const marked = (mark: string) => [...source.matchAll(new RegExp(String.raw`--\s*fellow:${mark}\s+([a-z_][a-z0-9_]*)`, 'gi'))].map((match) => match[1]!.toLowerCase())
@@ -172,9 +188,11 @@ export function analyzeMigration(source: string): MigrationAnalysis {
   }
   const enabled = new Set<string>()
   const forced = new Set<string>()
-  for (const match of sql.matchAll(new RegExp(String.raw`alter\s+table\s+(?:only\s+)?${name}\s+(enable|force)\s+row\s+level\s+security`, 'gi'))) {
-    ;(match[2]!.toLowerCase() === 'enable' ? enabled : forced).add(match[1]!.toLowerCase())
+  const isolates = (actions: string, tables: string[]) => {
+    for (const [, verb] of actions.matchAll(ROW_SECURITY)) for (const table of tables) (verb!.toLowerCase() === 'enable' ? enabled : forced).add(table.toLowerCase())
   }
+  for (const [, table, actions] of sql.matchAll(new RegExp(String.raw`\balter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?${name}\s+([^;]*)`, 'gi'))) isolates(actions!, [table!])
+  for (const { tables, body } of loops(sql)) for (const [statement] of body.matchAll(/\balter\s+table\b[^;]*/gi)) isolates(statement, tables)
   const destructive: MigrationAnalysis['destructive'] = []
   const dmlTargets: MigrationAnalysis['dmlTargets'] = []
   const hasTenantSession = /set_config\s*\(\s*['"]app\.tenant_id['"]/i.test(sql)

@@ -1,7 +1,9 @@
+import { AUDIT_OLDER_THAN } from '../audit'
 import { CORE_MIGRATIONS } from '../core-migrations'
-import { getPool } from '../db'
+import { getPool, withDatabase } from '../db'
 import { recordInstalled } from '../lifecycle'
 import { log } from '../logger'
+import { retentionOptionsFromEnv } from '../retention'
 import { analyzeMigration, isSameMigration, migrationChecksum, statementsChecksum } from './sql-analysis'
 import { FellowError } from '../errors'
 import { sortModules, type DiscoveredMigration, type Project } from './discovery'
@@ -16,7 +18,7 @@ export interface MigrationState {
 
 type Tx = {
   (strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]>
-  unsafe(sql: string): Promise<unknown>
+  unsafe(sql: string, values?: unknown[]): Promise<unknown>
 }
 
 async function ensureTable(): Promise<void> {
@@ -141,15 +143,186 @@ export async function planModuleChanges(project: Project, options: { upgrade?: s
   return changes
 }
 
+interface MigrateOptions {
+  dryRun?: boolean
+  allowDestructive?: boolean
+  upgrade?: string[]
+}
+
+/** Who answers at the end of the current connections: the same database has the same number in the same server. */
+const whoAnswers = async () =>
+  ((await getPool()`select current_user as role, extract(epoch from pg_postmaster_start_time()) || ' ' || oid as id from pg_database where datname = current_database()`) as { role: string; id: string }[])[0]!
+
+/**
+ * Runs as the role that owns the tables, when FELLOW_MIGRATE_DATABASE_URL says which one: then the running application
+ * reads and writes rows, and cannot switch off a policy, a trigger or the history of the audit. `application` is the
+ * role of DATABASE_URL, or `null` when it is the same.
+ */
+export async function asOwner<T>(fn: (application: string | null) => Promise<T>): Promise<T> {
+  const url = process.env.FELLOW_MIGRATE_DATABASE_URL
+  if (!url || url === process.env.DATABASE_URL) return fn(null)
+  const application = await whoAnswers()
+  return withDatabase(url, async () => {
+    const owner = await whoAnswers()
+    if (owner.id !== application.id) {
+      throw new FellowError('migrations.other_database', 'FELLOW_MIGRATE_DATABASE_URL leads to another database than DATABASE_URL. Nothing was changed.', { status: 409 })
+    }
+    return fn(owner.role === application.role ? null : application.role)
+  })
+}
+
+export interface TableAccess {
+  /** How many tables there are, in every schema of the application. */
+  tables: number
+  /** Tables the role of the application owns: it can also change what protects them. */
+  owned: string[]
+  /** Tables it cannot read, and nobody decided so: the next `fellow migrate` opens them. */
+  closed: string[]
+  /** Tables it cannot read because a migration closed them. */
+  kept: string[]
+  /** Where it can create tables, functions or schemas, which would be its own: `schema public`, `database records`. */
+  creates: string[]
+}
+
+/** Not the schemas of PostgreSQL, nor what extensions brought. */
+const OURS = `nspname !~ '^pg_' and nspname <> 'information_schema'`
+const notOfExtension = (catalog: string) => `not exists (select 1 from pg_depend where classid = '${catalog}'::regclass and objid = c.oid and deptype = 'e')`
+
+/** What the role of DATABASE_URL can do with the tables of the application. */
+export async function tableAccess(): Promise<TableAccess> {
+  const tables = (await getPool().unsafe(`
+    select case when n.oid = current_schema()::regnamespace then relname else nspname || '.' || relname end as name, pg_has_role(current_user, relowner, 'member') as owned,
+      has_schema_privilege(n.oid, 'usage') and has_table_privilege(c.oid, 'select') as readable, relacl is not null and has_schema_privilege(n.oid, 'usage') as decided
+    from pg_class c join pg_namespace n on n.oid = relnamespace
+    where relkind in ('r', 'p') and not relispartition and ${OURS} and ${notOfExtension('pg_class')} order by n.oid <> current_schema()::regnamespace, 1`)) as { name: string; owned: boolean; readable: boolean; decided: boolean }[]
+  const places = (await getPool().unsafe(`
+    select format('schema %I', nspname) as name from pg_namespace c where ${OURS} and has_schema_privilege(oid, 'create') and not pg_has_role(current_user, nspowner, 'member') and ${notOfExtension('pg_namespace')}
+    union all
+    select format('database %I', datname) from pg_database where datname = current_database() and has_database_privilege(oid, 'create') and not pg_has_role(current_user, datdba, 'member') order by 1 desc`)) as { name: string }[]
+  const names = (of: (table: (typeof tables)[number]) => boolean) => tables.filter(of).map(({ name }) => name)
+  return {
+    tables: tables.length,
+    owned: names(({ owned }) => owned),
+    closed: names(({ readable, decided }) => !readable && !decided),
+    kept: names(({ readable, decided }) => !readable && decided),
+    creates: places.map(({ name }) => name),
+  }
+}
+
+/** The commands a query wrote, one by one: their names are quoted by the database. */
+async function runWritten(tx: Tx, text: string, ...values: unknown[]): Promise<void> {
+  for (const { command } of (await tx.unsafe(text, values)) as { command: string }[]) await tx.unsafe(command)
+}
+
+const ROWS = `'select, insert, update, delete' || case when current_setting('server_version_num')::int >= 170000 then ', maintain' else '' end`
+const NUMBERS = `'usage, select, update'`
+
+/** `grant`: what the owner creates from now on is born open to the role, in any schema. `revoke`: it is born closed. */
+const newOnes = (tx: Tx, role: string, verb: 'grant' | 'revoke') =>
+  runWritten(tx, `
+    select format('alter default privileges ${verb} %s on %s ${verb === 'grant' ? 'to' : 'from'} %I', what, on_what, $1::text) as command
+    from (values (${ROWS}, 'tables'), (${NUMBERS}, 'sequences'), ('usage', 'schemas')) as open(what, on_what)`, role)
+
+/** What there is and never had its access decided, as in a copy of a database with one role: PostgreSQL has nothing written about it. */
+const UNDECIDED = `
+  select case relkind when 'S' then 'sequence' else 'table' end as kind, format('%I.%I', nspname, relname) as name
+  from pg_class c join pg_namespace n on n.oid = relnamespace
+  where relacl is null and relkind in ('r', 'p', 'v', 'm', 'f', 'S') and ${OURS} and pg_has_role(current_user, relowner, 'usage') and ${notOfExtension('pg_class')}
+  union all
+  select 'schema', format('%I', nspname) from pg_namespace c where nspacl is null and ${OURS} and pg_has_role(current_user, nspowner, 'usage') and ${notOfExtension('pg_namespace')}`
+
+/**
+ * What the role of the application may do: rows of tables and numbers of sequences, never the tables themselves. What a
+ * migration takes back with `revoke` stays closed.
+ */
+async function openTo(tx: Tx, role: string): Promise<void> {
+  await newOnes(tx, role, 'grant')
+  await runWritten(tx, `select format('grant %s on %s %s to %I', case kind when 'table' then ${ROWS} when 'sequence' then ${NUMBERS} else 'usage' end, kind, name, $1::text) as command from (${UNDECIDED}) as undecided`, role)
+}
+
+/**
+ * Two tables of Fellow are not for the application to change. What was applied, it reads. To the audit trail it adds, and what
+ * it deletes goes through a function of the owner, which knows how many days are kept (`FELLOW_AUDIT_RETENTION_DAYS`
+ * where `fellow migrate` runs) and begins at the oldest entry.
+ */
+async function keepOwn(tx: Tx, role: string): Promise<void> {
+  const [there] = (await tx`select to_regclass('fellow_migrations') is not null as history, to_regclass('fellow_audit_log') is not null as audit, current_schema() as schema`) as { history: boolean; audit: boolean; schema: string }[]
+  if (there!.history) {
+    await runWritten(tx, `select format(command, $1::text) as command from (values ('grant select on fellow_migrations to %I'), ('revoke insert, update, delete, truncate on fellow_migrations from %I')) as own(command)`, role)
+  }
+  if (!there!.audit) return
+  const days = retentionOptionsFromEnv().auditDays || null
+  await runWritten(tx, `
+    select format(command, $1::text, $2::text) as command from (values
+      ('revoke update, delete, truncate on fellow_audit_log from %1$I'),
+      ('create or replace function fellow_audit_prune(days integer) returns bigint language plpgsql security definer set search_path = %2$I, pg_temp as $prune$
+declare removed bigint;
+begin
+  if ${days === null} or days < ${days ?? 0} then
+    raise exception using errcode = ''FW001'', message = ''The audit trail is kept${days === null ? '' : ` for ${days} days`}'';
+  end if;
+  perform set_config(''fellow.audit_prune'', ''on'', true);
+  delete from fellow_audit_log where ${AUDIT_OLDER_THAN('days').replaceAll("'", "''")};
+  get diagnostics removed = row_count;
+  return removed;
+end $prune$'),
+      ('revoke all on function fellow_audit_prune(integer) from public'),
+      ('grant execute on function fellow_audit_prune(integer) to %1$I')) as own(command)`, role, there!.schema)
+}
+
+const alone = async (work: (tx: Tx) => Promise<void>) => {
+  await getPool().begin(async (raw) => {
+    const tx = raw as unknown as Tx
+    await tx`select pg_advisory_xact_lock(hashtext('fellow_migrations'))`
+    await work(tx)
+  })
+}
+
+/**
+ * Around a restore, which creates the tables again: what is in force for new tables would open the ones a migration closed.
+ * It is taken out before `restore`, and put back after it whatever happened. `decided` is whether the tables are now the ones
+ * of a copy of a database with two roles: there, one with nothing written about its access is one that was closed.
+ */
+export async function restoring<T>(restore: () => Promise<T>, decided: (result: T) => boolean): Promise<T> {
+  await asOwner(async (application) => {
+    if (application) await alone((tx) => newOnes(tx, application, 'revoke'))
+  })
+  let closed = false
+  try {
+    const result = await restore()
+    closed = decided(result)
+    return result
+  } finally {
+    await asOwner(async (application) => {
+      if (!application) return
+      await alone(async (tx) => {
+        // Written down as closed, so that no `fellow migrate` takes it for one nobody decided about.
+        if (closed) await runWritten(tx, `select format('revoke all on %s %s from %I', kind, name, $1::text) as command from (${UNDECIDED}) as undecided where kind <> 'schema'`, application)
+        await openTo(tx, application)
+        await keepOwn(tx, application)
+      })
+    })
+  }
+}
+
+/** A database that already existed when the owner got a role of its own may still belong to somebody else. */
+async function canCreate(application: string): Promise<void> {
+  const [answer] = (await getPool()`
+    select has_schema_privilege(current_schema(), 'create') as ok, current_user as owner, current_schema() as schema, format('alter database %1$I owner to %2$I; revoke create on schema %3$I from %4$I, public; revoke create on database %1$I from %4$I, public;', current_database(), current_user, current_schema(), ${application}::text) as command`) as { ok: boolean; owner: string; schema: string; command: string }[]
+  if (answer!.ok) return
+  throw new FellowError('migrations.cannot_create', `The role "${answer!.owner}" of FELLOW_MIGRATE_DATABASE_URL cannot create tables in the schema "${answer!.schema}". Nothing was changed. As a superuser, in this database: ${answer!.command}`, { status: 409 })
+}
+
 /**
  * Applies pending migrations, each in its own transaction, serialized by an advisory lock.
  * Refuses edited migrations and, unless explicitly allowed, destructive ones.
  */
-export async function migrate(
-  project: Project,
-  options: { dryRun?: boolean; allowDestructive?: boolean; upgrade?: string[] } = {},
-): Promise<MigrateResult> {
-  const states = await migrationStatus(project)
+export async function migrate(project: Project, options: MigrateOptions = {}): Promise<MigrateResult> {
+  return asOwner((application) => apply(project, options, application))
+}
+
+async function apply(project: Project, options: MigrateOptions, application: string | null): Promise<MigrateResult> {
+  const states = await migrationStatus(project, { readOnly: options.dryRun })
   const modules = await planModuleChanges(project, options)
   const changed = states.filter((state) => state.status === 'changed')
   if (changed.length > 0) {
@@ -171,6 +344,13 @@ export async function migrate(
   await recordStatements(project)
 
   const byKey = new Map(orderedMigrations(project).map((migration) => [`${migration.module}/${migration.name}`, migration]))
+  if (application) {
+    await canCreate(application)
+    await alone(async (tx) => {
+      await openTo(tx, application)
+      await keepOwn(tx, application)
+    })
+  }
   const applied: MigrationState[] = []
   for (const state of pending) {
     const migration = byKey.get(`${state.module}/${state.name}`)!
@@ -191,6 +371,7 @@ export async function migrate(
     }
     applied.push({ ...state, status: 'applied' })
   }
+  if (application && applied.length > 0) await alone((tx) => keepOwn(tx, application))
   for (const change of modules) if (change.action !== 'unchanged') await recordInstalled(change.module, change.to)
   return { applied, planned: [], modules, vacuumed: await vacuum(applied.flatMap((state) => byKey.get(`${state.module}/${state.name}`)!.analysis.vacuumTables)) }
 }

@@ -248,6 +248,9 @@ export default defineRoute({
   status: 201,
   access: { permission: '${perm}.create' },
   tenant: 'required',
+  // Who created it, saved with it or not at all.
+  audit: true,
+  atomic: true,
   handler: ({ input }) => create${n.Entity}(input.body),
 })
 `,

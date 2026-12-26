@@ -36,7 +36,7 @@ export interface AppDefinition {
   modules?: (ModuleManifest | ModuleManifestInput)[]
   /**
    * External `Authorization: Bearer <token>` authenticators, tried in order after Fellow's built-in HS256 token.
-   * Return `{ subject, tenantId, roles?, permissions?, name? }` (roles expand from installed manifests),
+   * Return `{ subject, tenantId, roles?, permissions?, name?, permissionsOnly? }` (roles expand from installed manifests),
    * `null` to decline the token, or throw a `FellowError` to fail immediately.
    */
   bearer?: BearerAuthenticator | BearerAuthenticator[]
@@ -69,6 +69,12 @@ export interface AppDefinition {
   /** Record every 403 of an identity bound to a tenant in the audit log (`access.denied`). Default: true. */
   auditDenials?: boolean
   /**
+   * `audit()` of what succeeded, called inside `transaction()`, is saved by that transaction: the change and its record
+   * are both there, or neither is. Without it the entry is written apart: it stays when the transaction is undone, and a
+   * failure to write it is only logged. New applications have it. *Preview.* See `atomic` of a route.
+   */
+  atomicAudit?: boolean
+  /**
    * Serve what the application knows about itself (`docs/` and the contracts) at `/__fellow/knowledge.txt`, for
    * `<fellow-ask>` and for agents. Off unless set. See `fellow docs knowledge`.
    */
@@ -84,7 +90,8 @@ export interface AppDefinition {
    */
   security?: SecurityOptions
   /**
-   * Server-side session cookie defaults (`sameSite`, `partitioned` for CHIPS cross-site embeds, `ttlSeconds`).
+   * Server-side sessions: how long they last (`ttlSeconds`, `maxSeconds`), what the person may do now (`current`), and
+   * the cookie (`sameSite`, `partitioned` for CHIPS cross-site embeds).
    * Defaults to `sameSite: 'Lax'`, `partitioned: false`, `ttlSeconds: 28800`.
    */
   session?: SessionOptions
@@ -190,6 +197,8 @@ export function buildIdentity(input: {
   roles?: string[]
   via?: Identity['via']
   name?: string
+  permissionsOnly?: boolean
+  signIn?: Identity['signIn']
 }): Identity {
   const roles = input.roles ?? []
   return {
@@ -199,6 +208,8 @@ export function buildIdentity(input: {
     permissions: [...new Set([...(input.permissions ?? []), ...resolveRoles(roles)])],
     via: input.via,
     ...(input.name && { name: input.name }),
+    ...(input.permissionsOnly && { permissionsOnly: true }),
+    ...(input.signIn && { signIn: input.signIn }),
   }
 }
 
@@ -219,12 +230,18 @@ export async function bootApp(setup: AppDefinition & { boot?: () => void | Promi
     resolveSecurityHeaders(definition.security)
   }
   if (definition.session) {
-    const { sameSite, ttlSeconds, partitioned } = definition.session
+    const { sameSite, ttlSeconds, maxSeconds, current, partitioned } = definition.session
     if (sameSite !== undefined && sameSite !== 'Lax' && sameSite !== 'Strict' && sameSite !== 'None') {
       throw new FellowError('app.invalid', `session.sameSite in app.ts must be 'Lax', 'Strict' or 'None', got ${String(sameSite)}.`)
     }
     if (ttlSeconds !== undefined && (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0)) {
       throw new FellowError('app.invalid', `session.ttlSeconds in app.ts must be a positive number, got ${String(ttlSeconds)}.`)
+    }
+    if (maxSeconds !== undefined && !(Number.isFinite(maxSeconds) && maxSeconds >= (ttlSeconds ?? 28_800))) {
+      throw new FellowError('app.invalid', `session.maxSeconds in app.ts must be a number of seconds, and not less than session.ttlSeconds, got ${String(maxSeconds)}.`)
+    }
+    if (current !== undefined && typeof current !== 'function') {
+      throw new FellowError('app.invalid', 'session.current in app.ts must be a function.')
     }
     if (partitioned !== undefined && typeof partitioned !== 'boolean') {
       throw new FellowError('app.invalid', 'session.partitioned in app.ts must be a boolean.')

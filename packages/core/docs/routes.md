@@ -33,6 +33,15 @@ For every request, in this order:
 9. The result is parsed through `output`. Fields not in the schema are dropped; a mismatch is a 500 `contract.output_invalid`. `status: 204` and 3xx redirects with `null` output send no body.
 10. `audit`: when enabled (`true`, a custom action string, or `{ action?, resourceId? }`), successful responses are written to `fellow_audit_log`. The audited resource id defaults to `input.params.id` and falls back to `output.id` (so `POST` creation routes automatically record the created id).
 
+**`atomic: true`** (*Preview*) puts steps 8 to 10 in one transaction: what the handler writes, its `audit` and the answer kept for a retry
+(`idempotent`) are saved together, or nothing is. An answer from 400 on saves nothing either, thrown or returned, and a retry runs again. Use
+it in what changes data.
+
+- **What waits for another service** (a payment, an AI model) should not be in it: a connection and the rows it changed would wait too. Queue
+  that part with `dispatch`, which a transaction holds back until it is saved.
+- **What is inside `runAsTenant()`** is saved by itself and stays when the rest is undone: another tenant is another transaction. Send that
+  part in a job, with the `envelope` of the other tenant. FW-ROUTE-018 says where it happens.
+
 ## Redirects
 
 Use `redirect(location, status?)` from `@fellowframework/core` (defaults to `302`) with `output: z.null()` (for example in OIDC login/callback routes):
@@ -244,7 +253,9 @@ Middleware supports three phases via `defineMiddleware(name, handle, { phase })`
 keyed by identity when authenticated or by client IP otherwise; exceeding it gives 429 `rate_limit.exceeded` with
 `Retry-After`. When `by: 'ip'` is set, `rateLimit` automatically runs in the `before-auth` phase so invalid-token
 floods are cut off before `resolveAuth` calls PostgreSQL or an external IdP (pass `beforeAuth: false` to override, or
-`defineMiddleware(name, handle, { phase: 'before-auth' })` for custom pre-auth middleware). The client IP comes from
+`defineMiddleware(name, handle, { phase: 'before-auth' })` for custom pre-auth middleware). A list counts each combination, and may have
+fields of the input (*Preview*): `by: ['ip', 'body.email']` gives each account its own attempts, so a whole office signs in from one address.
+Keep a wider limit `by: 'ip'` beside it. The client IP comes from
 the socket. Behind a reverse proxy, set `FELLOW_TRUST_PROXY` to the number of proxies every request passes through
 (`true` is one): the IP is then read from the right of `X-Forwarded-For`, where those proxies append what they saw,
 so entries a client writes on its own (to the left) never change its rate-limit counter or the audit IP.

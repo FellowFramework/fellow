@@ -61,14 +61,16 @@ function entry(access: RouteAccess, tenant?: string): string {
 export function accessOf(project: Project): AccessSurface {
   const surface = structuredClone(EMPTY)
   const own = new Set<string>()
+  const files = new Map<string, string>()
   for (const module of project.modules) {
     for (const [role, { permissions }] of Object.entries(module.manifest?.roles ?? {})) surface.roles[role] = [...permissions].sort()
     for (const { contract } of module.routes) surface.entries[contract.id] = entry(contract.access, contract.tenant)
-    for (const channel of module.channels) surface.entries[`channel ${channel.name}`] = channel.permission ?? 'tenant'
+    for (const channel of module.channels) surface.entries[`channel ${channel.name}`] = channel.access === 'public' ? 'public' : (channel.permission ?? 'tenant')
     const checks: string[] = []
     for (const { file, code } of module.sources) {
       own.add(file)
       const plain = withoutComments(code)
+      files.set(file, plain)
       for (const line of plain.split('\n')) if (CHECK.test(line)) checks.push(compact(line))
       readDeclarations(surface, file, plain)
     }
@@ -78,33 +80,75 @@ export function accessOf(project: Project): AccessSurface {
   for (const file of new Bun.Glob('src/**/*.ts').scanSync({ cwd: project.root })) {
     const path = file.replaceAll('\\', '/')
     if (own.has(path) || path === 'src/fellow.gen.ts' || /(?:^|\/)tests?\/|\.test\.ts$/.test(path)) continue
-    readDeclarations(surface, path, withoutComments(readFileSync(join(project.root, path), 'utf8')))
+    files.set(path, withoutComments(readFileSync(join(project.root, path), 'utf8')))
+    readDeclarations(surface, path, files.get(path)!)
   }
-  surface.app = optionsOf(project.root)
+  surface.app = optionsOf(project.root, files)
   const { roles, entries, checks, signIn, policies, app } = surface
   return { roles: sorted(roles), entries: sorted(entries), checks: sorted(checks), signIn: sorted(signIn), policies: sorted(policies), app: sorted(app) }
 }
 
+interface Named {
+  name: string
+  text: string
+  /** The name it has where it is written, when it is imported: `*` for a whole file. */
+  original?: string
+}
+
+/** What a file has a name for: what it imports and what it declares. */
+const namesOf = (code: string): Named[] => [
+  ...[...code.matchAll(/\bimport\s+(?:type\s+)?([\s\S]*?)\s+from\s+(['"][^'"]+['"])/g)].flatMap(([, names, from]) => [...names!.matchAll(/(?:([\w$]+|\*)\s+as\s+)?([\w$]+)\s*(?=[,}]|$)/g)].map(([, original, name]) => ({ name: name!, text: `${name} from ${from}`, original: original ?? name! }))),
+  ...declarationsOf(code),
+]
+const mentions = (text: string, name: string) => new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}(?![\\w$])`).test(text)
+
+/** The code of the application that runs when `text` does: what it names, and what that names in turn, in the files where it is. */
+function runs(text: string, around: Named[], files: ReadonlyMap<string, string>): string[] {
+  const known = new Map<string, Named[]>()
+  const inFile = (file: string) => known.get(file) ?? known.set(file, namesOf(files.get(file)!)).get(file)!
+  const found = new Set<string>()
+  const queue = [{ code: text, near: around }]
+  for (const { code, near } of queue) {
+    for (const item of near) {
+      if (!mentions(code, item.name)) continue
+      if (!item.original) {
+        if (!found.has(item.text)) queue.push({ code: item.text, near })
+        found.add(item.text)
+      } else if (/ from ['"][.~]/.test(item.text)) {
+        const wanted = item.original === '*' ? [...code.matchAll(new RegExp(`\\b${item.name.replaceAll('$', '\\$')}\\.([\\w$]+)`, 'g'))].map((match) => match[1]!) : [item.original]
+        for (const [file, whole] of files) {
+          if (!wanted.some((name) => whole.includes(name))) continue
+          for (const one of inFile(file)) {
+            if (one.original || !wanted.includes(one.name) || found.has(one.text)) continue
+            found.add(one.text)
+            queue.push({ code: one.text, near: inFile(file) })
+          }
+        }
+      }
+    }
+  }
+  return [...found].sort()
+}
+
 /**
  * The options of app.ts that decide access, each with the imports and declarations it names: `bearer: [partnerKey()]`
- * changes when `partnerKey` comes from somewhere else. An app.ts that cannot be read by option counts as a whole.
+ * changes when `partnerKey` comes from somewhere else. The function in `session.current` says the roles of everybody, so
+ * what it runs counts too, in the files where it is. An app.ts that cannot be read by option counts as a whole.
  */
-function optionsOf(root: string): Record<string, string> {
+function optionsOf(root: string, files: ReadonlyMap<string, string>): Record<string, string> {
   const file = join(root, 'app.ts')
   if (!existsSync(file)) return {}
   const code = withoutComments(readFileSync(file, 'utf8')).trim()
   const split = splitDefineApp(code)
   if (!split || split.options.some(({ key }) => key === null)) return { 'app.ts': hashContent(compact(code)) }
-  const imports = [...split.before.matchAll(/\bimport\s+(?:type\s+)?([\s\S]*?)\s+from\s+(['"][^'"]+['"])/g)]
-  const around = [
-    ...imports.flatMap(([, names, from]) => [...names!.matchAll(/([\w$]+)\s*(?=[,}]|$)/g)].map(([, name]) => ({ name: name!, text: `${name} from ${from}` }))),
-    ...declarationsOf(split.before),
-  ]
+  const around = namesOf(split.before)
   const options: Record<string, string> = {}
   for (const { key, text } of split.options) {
     if (!ACCESS_OPTIONS.has(key!)) continue
-    const named = around.filter(({ name }) => new RegExp(`(?<![\\w$.])${name.replaceAll('$', '\\$')}(?![\\w$])`).test(text))
-    options[key!] = hashContent([text, ...named.map((item) => item.text)].join('\n'))
+    const named = around.filter(({ name }) => mentions(text, name))
+    const does = key === 'session' ? runs(text, around, files) : []
+    const asked = [text, ...does].some((code) => mentions(code, 'current'))
+    options[key!] = hashContent([text, ...named.map((item) => item.text), ...(asked ? does : [])].join('\n'))
   }
   return options
 }
@@ -163,7 +207,7 @@ export function widenedAccess(approved: AccessSurface, now: AccessSurface): Acce
     for (const [subject, digest] of Object.entries(before)) if (!(subject in after) && !current.has(digest)) add(about, subject, `${what} left: ${declaration(subject)}`)
   }
   for (const key of new Set([...Object.keys(approved.app), ...Object.keys(now.app)])) {
-    if (approved.app[key] !== now.app[key]) add('app', key, key === 'app.ts' ? 'app.ts changed' : `\`${key}\` in app.ts ${!(key in now.app) ? 'was removed' : key in approved.app ? 'changed' : 'is new'}`)
+    if (approved.app[key] !== now.app[key]) add('app', key, key === 'app.ts' ? 'app.ts changed' : `\`${key}\` in app.ts ${!(key in now.app) ? 'was removed' : key in approved.app ? `changed${key === 'session' ? ', or what its `current` does' : ''}` : 'is new'}`)
   }
   return changes
 }

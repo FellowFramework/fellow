@@ -164,6 +164,17 @@ export function createOidcClient(options: OidcOptions) {
       }
     },
 
+    /**
+     * Where to send the browser after `endSession()` to sign out of the provider too: without it, whoever sits down next
+     * enters with one click. `returnTo` (`/login` is at the host of `redirectUri`) has to be registered in the provider,
+     * which may also ask for the `idToken` of `exchange()`. `null` when the provider has no such address. *Preview.*
+     */
+    async endSessionUrl({ returnTo, idToken }: { returnTo?: string; idToken?: string } = {}): Promise<URL | null> {
+      const config = await configure()
+      if (!config.serverMetadata().end_session_endpoint) return null
+      return client.buildEndSessionUrl(config, { ...(returnTo && { post_logout_redirect_uri: returnTo.startsWith('/') ? new URL(returnTo, options.redirectUri).href : returnTo }), ...(idToken && { id_token_hint: idToken }) })
+    },
+
     /** Validates the callback (state, browser, PKCE, nonce, ID token signature, issuer, audience) and returns the claims (enriched via userinfo by default). */
     async callback(callbackUrl: URL | string): Promise<OidcClaims> {
       return (await this.exchange(callbackUrl)).claims

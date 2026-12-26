@@ -208,6 +208,9 @@ export function failedInApplication(cause: unknown, root: string): { file?: stri
     const [, file, line] = /^\s*at (?:async )?(?:.*? \()?(?:file:\/\/)?(\/.*?):(\d+)(?::\d+)?\)?$/.exec(frame) ?? []
     if (file && !/\/node_modules\/(?!@fellowframework\/)/.test(file)) return place(file, Number(line))
   }
+  // A name that is not exported has no stack: the message says the file that was looked in, and not who asked.
+  const [, looked] = /\bmodule '([^']+)'(?:\.| does not have an export)/.exec(cause instanceof SyntaxError ? cause.message : '') ?? []
+  if (looked) return place(looked) ?? {}
   return typeof cause !== 'object' || Array.isArray(error?.issues) ? {} : null
 }
 

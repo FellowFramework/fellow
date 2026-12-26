@@ -167,6 +167,15 @@ test('opsDashboardStreamHandler emits SSE snapshot and closes cleanly on abort',
     expect(text).toContain('"subject":"ops-admin"')
     ac.abort()
     await reader.cancel()
+
+    // Who is looking is asked again: the stream ends when they may not any more.
+    let permissions = ['fellow.ops.view']
+    registerApp({ opsDashboard: true, bearer: [(token) => (token === 'by-hand' ? { subject: 'ops-guest', tenantId: null, permissions } : null)], modules: [] })
+    const watching = await opsDashboardStreamHandler(new Request('http://localhost/__fellow/ops/stream', { headers: { authorization: 'Bearer by-hand' } }), { intervalMs: 1_000, heartbeatMs: 5_000, askAgainMs: 0 })
+    const watched = watching.body!.getReader()
+    for (const _ of [1, 2]) expect(new TextDecoder().decode((await watched.read()).value)).toContain('"subject":"ops-guest"')
+    permissions = []
+    expect(await watched.read()).toEqual({ done: true, value: undefined })
   } finally {
     if (originalDb !== undefined) process.env.DATABASE_URL = originalDb
     resetEnv()

@@ -1,6 +1,8 @@
 import { getContext, runAsTenant } from './context'
-import { sql, transaction } from './db'
+import { getPool, query, sql, transaction, type Executor } from './db'
+import { FellowError } from './errors'
 import { log, redact } from './logger'
+import { getApp } from './registry'
 
 export type AuditOutcome = 'success' | 'denied' | 'failure'
 
@@ -60,10 +62,24 @@ const material = (row: { tenant_id: string; actor: string | null; action: string
 /**
  * Records an audit entry for the tenant. Entries are append-only (enforced by the database) and
  * hash-chained per tenant, so removed or altered entries are detectable with `verifyAuditChain`.
- * Written in its own transaction: an audit of a denied or failed operation survives its rollback.
- * Data is redacted. Never throws: a failure to audit is logged as an error.
+ * Written in its own transaction: an audit of a denied or failed operation survives its rollback, and a failure to write
+ * it is logged and does not throw. With `atomicAudit` in `app.ts`, a success inside `transaction()` belongs to that
+ * transaction: it is its last statement, and without it nothing is saved.
+ * Data is redacted.
  */
-export async function audit(action: string, input: AuditInput = {}): Promise<void> {
+export const audit = (action: string, input: AuditInput = {}): Promise<void> => record(action, input, getApp().atomicAudit === true)
+
+/**
+ * Where Fellow writes a key or a session: with `atomicAudit`, in the transaction that asked for it, as its record is.
+ * Without it, on a connection of its own, as always.
+ */
+export const writer = (): Executor => (getApp().atomicAudit === true && (getContext()?.tx as Executor | undefined)) || getPool()
+
+/**
+ * `joins`: whether a success belongs to the transaction it is in. It does not when what it tells was saved at once, or
+ * cannot be undone: a tenant that got a module, a call to an AI provider.
+ */
+export async function record(action: string, input: AuditInput, joins: boolean): Promise<void> {
   const context = getContext()
   const tenantId = input.tenantId ?? context?.tenantId ?? context?.identity?.tenantId ?? null
   const actor = input.actor !== undefined ? input.actor : (context?.identity?.subject ?? null)
@@ -92,20 +108,23 @@ export async function audit(action: string, input: AuditInput = {}): Promise<voi
     ip: input.ip ?? null,
     request_id: context?.requestId ?? null,
     data: redactedData,
-    created_at: new Date().toISOString(),
   }
+  // Entries of a tenant are written one at a time, so the lock is taken as late as possible. The time comes after it, and
+  // from the database: the order of the entries is the order of their times, whichever process writes them.
+  const write = async () => {
+    await sql`select set_config('app.tenant_id', ${tenantId}, true), pg_advisory_xact_lock(hashtext(${`fellow_audit:${tenantId}`}))`
+    const [last] = await sql<{ hash: string | null; now: Date }>`
+      select (select hash from fellow_audit_log where tenant_id = ${tenantId} order by id desc limit 1) as hash, clock_timestamp() as now`
+    const entry = { ...row, created_at: last!.now.toISOString() }
+    const prev = last!.hash ?? GENESIS
+    const hash = digest(prev, material(entry))
+    await sql`
+      insert into fellow_audit_log (tenant_id, actor, action, resource_type, resource_id, outcome, ip, request_id, data, prev_hash, hash, created_at)
+      values (${row.tenant_id}, ${row.actor}, ${row.action}, ${row.resource_type}, ${row.resource_id}, ${row.outcome}, ${row.ip}, ${row.request_id}, ${row.data}, ${prev}, ${hash}, ${entry.created_at})`
+  }
+  if (joins && outcome === 'success' && context?.beforeCommit?.(write)) return
   try {
-    await runAsTenant(tenantId, () =>
-      transaction(async () => {
-        await sql`select pg_advisory_xact_lock(hashtext(${`fellow_audit:${tenantId}`}))`
-        const [last] = await sql<{ hash: string }>`select hash from fellow_audit_log where tenant_id = ${tenantId} order by id desc limit 1`
-        const prev = last?.hash ?? GENESIS
-        const hash = digest(prev, material(row))
-        await sql`
-          insert into fellow_audit_log (tenant_id, actor, action, resource_type, resource_id, outcome, ip, request_id, data, prev_hash, hash, created_at)
-          values (${row.tenant_id}, ${row.actor}, ${row.action}, ${row.resource_type}, ${row.resource_id}, ${row.outcome}, ${row.ip}, ${row.request_id}, ${row.data}, ${prev}, ${hash}, ${row.created_at})`
-      }),
-    )
+    await runAsTenant(tenantId, () => transaction(write))
   } catch (cause) {
     log.error('audit.write_failed', { action, tenantId, error: (cause as Error).message })
   }
@@ -134,7 +153,9 @@ export interface AuditVerification {
 
 /**
  * Recomputes the hash chain of the current tenant. The oldest remaining entry is the trust anchor
- * (retention may have pruned older ones).
+ * (retention may have pruned older ones). An entry that was changed, or taken from the middle, breaks it. The newest
+ * ones have nothing after them: that they cannot be deleted is for the database to keep, with two roles
+ * (`fellow docs deployment`).
  */
 export async function verifyAuditChain(): Promise<AuditVerification> {
   const rows = await sql<AuditEntry & { created_at: Date }>`select * from fellow_audit_log order by id`
@@ -148,11 +169,31 @@ export async function verifyAuditChain(): Promise<AuditVerification> {
   return { ok: true, entries: rows.length }
 }
 
-/** Deletes audit entries of the current tenant older than `days` (retention). Returns how many. */
+/**
+ * The entries that retention deletes. Only from the start of the chain: before 1.0.0-beta.10 two entries written together could
+ * have their times in the other order, and one deleted from the middle looks like one that somebody removed.
+ */
+export const AUDIT_OLDER_THAN = (days: string) =>
+  `id < coalesce((select id from fellow_audit_log where created_at >= now() - make_interval(days => ${days}) order by id limit 1), 9223372036854775807)`
+
+/**
+ * Deletes audit entries of the current tenant older than `days` (retention). Returns how many. When another role owns the
+ * tables, it is the one that deletes, and only what is older than `FELLOW_AUDIT_RETENTION_DAYS` was in its last `fellow migrate`:
+ * anything newer is refused with `audit.kept`.
+ */
 export async function pruneAudit(days: number): Promise<number> {
   return transaction(async () => {
-    await sql`select set_config('fellow.audit_prune', 'on', true)`
-    const rows = await sql`delete from fellow_audit_log where created_at < now() - ${`${days} days`}::interval returning 1`
-    return rows.length
+    const [may] = await sql<{ delete: boolean }>`select has_table_privilege('fellow_audit_log', 'delete') as delete`
+    if (may!.delete) {
+      await sql`select set_config('fellow.audit_prune', 'on', true)`
+      return (await query(`delete from fellow_audit_log where ${AUDIT_OLDER_THAN('$1')} returning 1`, [days])).length
+    }
+    try {
+      const [done] = await sql<{ rows: number }>`select fellow_audit_prune(${days})::int as rows`
+      return done!.rows
+    } catch (cause) {
+      if ((cause as { errno?: unknown }).errno !== 'FW001') throw cause
+      throw new FellowError('audit.kept', `${(cause as Error).message}, and ${days} were asked for. Who says it is FELLOW_AUDIT_RETENTION_DAYS where \`fellow migrate\` runs.`, { status: 409, cause })
+    }
   })
 }

@@ -69,13 +69,21 @@ export function trustedProxyHops(value = process.env.FELLOW_TRUST_PROXY): number
   return raw && /^\d+$/.test(raw) ? Math.min(Number(raw), 32) : 0
 }
 
+/** Who is calling, or a field of the validated input (`body.email`). */
+export type RateLimitSource = 'identity' | 'ip' | 'tenant' | `${'body' | 'query' | 'params'}.${string}`
+
 export interface RateLimitOptions {
   /** Maximum requests per window. */
   limit: number
   /** Window length in seconds. */
   window: number
-  /** What a counter is attached to. Default: the identity when authenticated, otherwise the IP. */
-  by?: 'identity' | 'ip' | 'tenant'
+  /**
+   * What a counter is attached to. Default: the identity when authenticated, otherwise the IP. A list counts each
+   * combination: `['ip', 'body.email']` gives every account its own attempts, so an office behind one address still
+   * signs in. Keep a wider limit `by: 'ip'` beside it, for whoever tries one password in many accounts. With a field of
+   * the input it runs after the validation. *Preview: the list and the fields.*
+   */
+  by?: RateLimitSource | RateLimitSource[]
   /** Counter namespace. Default: the route id (each route has its own budget). */
   name?: string
   /**
@@ -87,17 +95,27 @@ export interface RateLimitOptions {
 
 /** Fixed-window rate limiting on the cache store. Responds 429 `rate_limit.exceeded` with Retry-After. */
 export function rateLimit(options: RateLimitOptions): Middleware {
-  const phase: MiddlewarePhase | undefined = (options.beforeAuth ?? options.by === 'ip') ? 'before-auth' : undefined
+  const sources = [options.by ?? []].flat()
+  const ofInput = sources.some((source) => source.includes('.'))
+  if (ofInput && options.beforeAuth) throw new FellowError('app.invalid', 'rateLimit cannot count by a field of the input before the authentication: the input is not validated yet.')
+  const phase: MiddlewarePhase | undefined = ofInput ? 'after-input' : (options.beforeAuth ?? (sources.length > 0 && sources.every((source) => source === 'ip'))) ? 'before-auth' : undefined
   return defineMiddleware(
     'rateLimit',
     async (context, next) => {
-      const by = options.by ?? (context.identity ? 'identity' : 'ip')
-      const subject =
-        by === 'tenant'
-          ? (context.identity?.tenantId ?? `ip:${context.ip}`)
-          : by === 'identity' && context.identity
-            ? `${context.identity.tenantId ?? '-'}:${context.identity.subject}`
-            : `ip:${context.ip}`
+      const subject = (sources.length > 0 ? sources : [context.identity ? 'identity' : 'ip'] as const)
+        .map((by) => {
+          if (by.includes('.')) {
+            const value = by.split('.').reduce<unknown>((inside, key) => (inside as Record<string, unknown> | null | undefined)?.[key], context.input)
+            // A field that did not come is not one counter for everybody.
+            if (value === undefined || value === null || value === '') return `ip:${context.ip}`
+            // The same account however it is written, and never the address of a person in the cache.
+            return `${by}:${new Bun.CryptoHasher('sha256').update(String(value).trim().toLowerCase()).digest('hex')}`
+          }
+          if (by === 'tenant' && context.identity?.tenantId) return context.identity.tenantId
+          if (by === 'identity' && context.identity) return `${context.identity.tenantId ?? '-'}:${context.identity.subject}`
+          return `ip:${context.ip}`
+        })
+        .join('|')
       const window = Math.floor(Date.now() / 1000 / options.window)
       const key = `ratelimit:${options.name ?? context.routeId}:${subject}:${window}`
       const count = await cache.global.increment(key, options.window)
@@ -117,6 +135,18 @@ export function rateLimit(options: RateLimitOptions): Middleware {
     },
     phase ? { phase } : undefined,
   )
+}
+
+/**
+ * For what deserves to be sure of who is there (a signature, a new password, a key): a session whose sign-in is older
+ * than `seconds` gets 403 `auth.sign_in_again`, and so does a token. *Preview.*
+ */
+export function recentSignIn(seconds: number): Middleware {
+  return defineMiddleware('recentSignIn', async ({ identity }, next) => {
+    const at = identity?.signIn?.at.getTime() ?? 0
+    if (identity && Date.now() - at > seconds * 1000) throw new FellowError('auth.sign_in_again', 'Sign in again to do this.', { status: 403 })
+    return next()
+  })
 }
 
 /** Headers applied to every Fellow response by default. */

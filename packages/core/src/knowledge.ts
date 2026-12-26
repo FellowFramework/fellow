@@ -1,5 +1,5 @@
 import { resolveAuth } from './auth'
-import { hasPermission } from './context'
+import { assertAccess } from './context'
 import { FellowError, errors, toErrorBody } from './errors'
 import { clientIp } from './middleware'
 import type { RouteAccess } from './pipeline'
@@ -49,9 +49,7 @@ export async function knowledgeHandler(request: Request, handlerOptions: { ip?: 
     const access = options.access ?? 'authenticated'
     if (access !== 'public') {
       const ip = clientIp(request, handlerOptions.ip ?? (request as Request & { ip?: string }).ip)
-      const { identity } = await resolveAuth(request, { ip })
-      if (!identity) throw errors.unauthenticated()
-      if (typeof access === 'object' && !hasPermission(identity, access.permission)) throw errors.forbidden(access.permission)
+      assertAccess((await resolveAuth(request, { ip })).identity, access)
     }
     return new Response(knowledgeText(parts, options.sources), {
       headers: {

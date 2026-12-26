@@ -3,7 +3,7 @@ import type { Diagnostic } from '../diagnostics'
 import { FELLOW_VERSION } from '../version'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RouteContract } from '../route'
-import { validateCodeShape } from './code-shape'
+import { validateCodeShape, withoutComments, withoutTexts } from './code-shape'
 
 /** Lockfiles written by Node package managers (FW-RUNTIME-001). */
 const NODE_LOCKFILES = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml']
@@ -90,6 +90,21 @@ function resolveAppFile(root: string, from: string, specifier: string): string |
     if (/\.(ts|tsx|vue)$/.test(candidate) && existsSync(join(root, candidate))) return candidate
   }
   return null
+}
+
+/** Code of the application that is in no module and that these files import, as `lib/keys.ts`. */
+function besidesModules(root: string, from: { file: string; code: string }[]): { file: string; code: string }[] {
+  const known = new Set(from.map(({ file }) => file))
+  const queue = [...from]
+  for (const { file, code } of queue) {
+    for (const { specifier } of valueImports(code)) {
+      const target = resolveAppFile(root, file, specifier)
+      if (!target || known.has(target) || /^(?:modules|node_modules)\//.test(target)) continue
+      known.add(target)
+      queue.push({ file: target, code: readFileSync(join(root, target), 'utf8') })
+    }
+  }
+  return queue.slice(from.length)
 }
 
 /** The first server-only import a browser file reaches through value imports of other application files. */
@@ -267,6 +282,34 @@ export function validateProject(project: Project): Diagnostic[] {
   const appCode = existsSync(appFile) ? readFileSync(appFile, 'utf8') : null
   if (appCode !== null && exportsDefault(appCode) === false) {
     add({ id: 'FW-LOAD-002', severity: 'error', rule: 'default-export-contract', file: 'app.ts', line: 1, message: 'File must default-export defineApp({...}).', suggestion: 'Export the value returned by defineApp({...}) as the default export: the application does not start without it.' })
+  }
+
+  // ── API keys ─────────────────────────────────────────────────────────────
+  const askForLogin = project.modules.flatMap((module) => [
+    ...module.routes.filter(({ contract }) => contract.access === 'authenticated').map(({ contract }) => String(contract.id)),
+    ...module.channels.filter(({ access, permission }) => access === 'tenant' && permission === null).map(({ name }) => `channel ${name}`),
+  ])
+  if (askForLogin.length > 0) {
+    const sources = [{ module: undefined, file: 'app.ts', code: appCode ?? '' }, ...project.modules.flatMap((module) => module.sources.map((source) => ({ module: module.id, ...source })))]
+    for (const { module, file, code } of [...sources, ...besidesModules(project.root, sources).map((source) => ({ module: undefined, ...source }))]) {
+      if (!code.includes('apiKeyBearer(')) continue
+      const read = withoutTexts(code)
+      for (const call of read.matchAll(/\bapiKeyBearer\(\s*(?:(\)|\{(?:[^{}]|\{[^{}]*\})*\})|(\w+)\s*\))/g)) {
+        const given = call[1] ?? new RegExp(`\\bconst\\s+${call[2]}\\b[^=\\n]*=\\s*(\\{(?:[^{}]|\\{[^{}]*\\})*\\})`).exec(read)?.[1]
+        // Options that come from another place may say it there.
+        if (given === undefined || /\bpermissionsOnly\b|\.\.\./.test(given)) continue
+        add({
+          id: 'FW-ROUTE-017',
+          severity: 'warning',
+          rule: 'a-key-enters-by-its-permissions',
+          module,
+          file,
+          line: read.slice(0, call.index).split('\n').length,
+          message: `An API key also enters the ${askForLogin.length} route(s) and channel(s) that ask only for a login, whatever permissions it was made with: ${askForLogin.slice(0, 5).join(', ')}${askForLogin.length > 5 ? '…' : ''}.`,
+          suggestion: 'Add `permissionsOnly: true` to `apiKeyBearer`, and a key enters only where the contract names a permission that it has.',
+        })
+      }
+    }
   }
 
   // ── Routes ───────────────────────────────────────────────────────────────
@@ -666,7 +709,7 @@ export function validateProject(project: Project): Diagnostic[] {
             file: migration.file,
             line,
             message: `Table "${table}" has tenant_id but row-level security is not enabled and forced.`,
-            suggestion: `Add "alter table ${table} enable row level security;", "alter table ${table} force row level security;" and a tenant isolation policy. If the table is intentionally read across tenants, mark it with "-- fellow:global ${table}". Only statements written out are read: RLS enabled through "execute format(...)" in a loop is not seen.`,
+            suggestion: `Add "alter table ${table} enable row level security;", "alter table ${table} force row level security;" and a tenant isolation policy. If the table is intentionally read across tenants, mark it with "-- fellow:global ${table}". A loop is read when the names of its tables are written in the migration; names that a query finds are not seen.`,
             data: { table },
           })
         } else if (!migration.analysis.tenantTables.includes(table) && !global) {

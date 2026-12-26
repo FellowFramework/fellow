@@ -1,6 +1,6 @@
 import { resolveAuth } from './auth'
 import { clientIp } from './middleware'
-import { getContext, hasPermission, runWithContext, type Identity } from './context'
+import { assertAccess, getContext, runWithContext, type Identity } from './context'
 import { afterCommit } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
 import { isModuleActive } from './lifecycle'
@@ -339,7 +339,7 @@ async function authorizeSubscription(
   if (!identity) throw errors.unauthenticated()
   if (!identity.tenantId) throw errors.tenantRequired()
   await ensureTenantVerified(identity.tenantId)
-  if (channel.permission && !hasPermission(identity, channel.permission)) throw errors.forbidden(channel.permission)
+  assertAccess(identity, channel.permission ? { permission: channel.permission } : 'authenticated')
   if (getApp().moduleActivation && !(await isModuleActive(name.split('.')[0]!, identity.tenantId))) {
     throw new FellowError('broadcast.unknown_channel', `Channel "${name}" is not defined.`, { status: 404 })
   }
@@ -354,12 +354,17 @@ async function authorizeSubscription(
  */
 export const HEARTBEAT_MS = 5_000
 
+/** How long somebody who left, or lost a role, may go on hearing in a stream that was open. */
+export const ASK_AGAIN_MS = 60_000
+
 /**
  * Server-Sent Events endpoint: `GET /__fellow/events?channel=a&channel=b`.
  * Tenant channels require authentication (session cookie or bearer token) and subscribe only to the caller's tenant;
  * public channels (`access: 'public'`) authorize unauthenticated visitors through their `authorize` callback.
+ * While the stream is open, who is listening is asked again every minute, as another request would, and the stream ends
+ * when they may not any more.
  */
-export async function eventStreamHandler(request: Request, options: { heartbeatMs?: number; ip?: string } = {}): Promise<Response> {
+export async function eventStreamHandler(request: Request, options: { heartbeatMs?: number; askAgainMs?: number; ip?: string } = {}): Promise<Response> {
   const requestId = crypto.randomUUID()
   let unsubscribers: (() => Promise<void>)[] = []
   try {
@@ -379,6 +384,19 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
     const subscriptions: { scope: string; name: string }[] = []
     for (const name of names) {
       subscriptions.push(await authorizeSubscription(identity, name, request, requestId, verifiedTenants))
+    }
+
+    const mayStillListen = async (): Promise<boolean> => {
+      try {
+        // A page that is only open is not somebody using it.
+        const now = await resolveAuth(request, { ip, seen: false })
+        const verified = new Set<string>()
+        for (const { name, scope } of subscriptions) if ((await authorizeSubscription(now.identity, name, request, requestId, verified)).scope !== scope) return false
+        return true
+      } catch (cause) {
+        // A database that did not answer says nothing about the person: the next minute asks again.
+        return !(cause instanceof FellowError && cause.status < 500)
+      }
     }
 
     const encoder = new TextEncoder()
@@ -420,7 +438,15 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
           await close() // the browser hears that the stream broke, and connects again
           throw cause
         }
-        timer = setInterval(() => send(': ping\n\n'), options.heartbeatMs ?? HEARTBEAT_MS)
+        let asked = performance.now()
+        timer = setInterval(() => {
+          send(': ping\n\n')
+          if (!identity || performance.now() - asked < (options.askAgainMs ?? ASK_AGAIN_MS)) return
+          asked = performance.now()
+          void mayStillListen().then((may) => {
+            if (!may) end()
+          })
+        }, options.heartbeatMs ?? HEARTBEAT_MS)
         request.signal.addEventListener('abort', end)
         // It ended while the subscriptions were still opening.
         if (!openStreams.has(end)) await close()

@@ -135,6 +135,74 @@ describe('in an application', () => {
     comment()
   }, 60_000)
 
+  test('what says the roles of a session waits when it changes, wherever it is written', async () => {
+    const service = 'modules/accounts/services/accounts.ts'
+    const says = "`session` in app.ts changed, or what its `current` does"
+    // `currentMembership` is written in the service, and app.ts takes it from `public.ts` of its module.
+    const more = edit(service, 'return membership ?? null', "return membership ? { ...membership, roles: [...membership.roles, 'accounts.owner'] } : null")
+    expect(await waiting()).toEqual([expect.stringContaining(says)])
+    more()
+    expect(await waiting()).toEqual([])
+
+    // The same one under another name, called by a function of app.ts.
+    const written = edit(service, /$/, "\nexport const greeting = () => 'Good morning'\n")
+    const imported = edit('app.ts', 'import { currentMembership } from', 'import { currentMembership as rolesNow } from')
+    const called = edit('app.ts', 'session: { current: currentMembership }', 'session: { current: (session) => rolesNow(session) }')
+    expect(await waiting()).toEqual([expect.stringContaining(says)])
+    expect((await person('y', 'approve')).exitCode).toBe(0)
+    expect(await waiting()).toEqual([])
+    edit(service, 'return membership ?? null', "return membership ? { ...membership, roles: [...membership.roles, 'accounts.owner'] } : null")
+    expect(await waiting()).toEqual([expect.stringContaining(says)])
+    edit(service, "{ ...membership, roles: [...membership.roles, 'accounts.owner'] }", 'membership')
+    edit(service, 'return membership ? membership : null', 'return membership ?? null')
+    expect(await waiting()).toEqual([])
+    edit(service, 'Good morning', 'Good evening')
+    expect(await waiting()).toEqual([])
+
+    for (const undo of [called, imported, written]) undo()
+    // What it calls counts, in the file where that is, and `session` may be a constant or come with its whole module.
+    writeFileSync(join(root, 'modules/accounts/services/ranks.ts'), 'export const ranked = (roles: string[]) => roles\nexport const unrelated = 1\n')
+    const helped = edit(service, 'return membership ?? null', 'return membership ? { ...membership, roles: ranked(membership.roles) } : null')
+    const helper = edit(service, /^/, "import { ranked } from './ranks'\n")
+    const app = readFileSync(join(root, 'app.ts'), 'utf8')
+    for (const [from, option, before] of [
+      ['{ currentMembership }', 'session: { current: currentMembership }', ''],
+      ['{ currentMembership }', 'session', 'const session = { current: currentMembership }\n'],
+      ['* as accounts', 'session: { current: accounts.currentMembership }', ''],
+    ] as const) {
+      writeFileSync(join(root, 'app.ts'), app.replace('import { currentMembership } from', `import ${from} from`).replace('session: { current: currentMembership }', option).replace('// Application-level', `${before}// Application-level`))
+      expect((await person('y', 'approve')).exitCode).toBe(0)
+      expect(await waiting()).toEqual([])
+      const owner = edit('modules/accounts/services/ranks.ts', '=> roles', "=> [...roles, 'accounts.owner']")
+      expect(await waiting()).toEqual([expect.stringContaining(says)])
+      owner()
+      const other = edit('modules/accounts/services/ranks.ts', 'unrelated = 1', 'unrelated = 2')
+      expect(await waiting()).toEqual([])
+      other()
+    }
+    writeFileSync(join(root, 'app.ts'), app)
+    helper()
+    helped()
+    rmSync(join(root, 'modules/accounts/services/ranks.ts'))
+
+    const without = edit('app.ts', '  session: { current: currentMembership },\n', '')
+    expect(await waiting()).toEqual([expect.stringContaining('`session` in app.ts was removed')])
+    without()
+    expect((await person('y', 'approve')).exitCode).toBe(0)
+    expect(await waiting()).toEqual([])
+  }, 60_000)
+
+  test('a key that enters more places waits, in a service too', async () => {
+    const service = 'modules/accounts/services/keys.ts'
+    writeFileSync(join(root, service), "import { apiKeyBearer } from '@fellowframework/core'\n\nexport const partnerKeys = apiKeyBearer({ prefix: 'part_', permissionsOnly: true })\n")
+    expect(await waiting()).toEqual([expect.stringContaining(`sign-in code is new: partnerKeys in ${service}`)])
+    expect((await person('y', 'approve')).exitCode).toBe(0)
+    edit(service, ', permissionsOnly: true', '')
+    expect(await waiting()).toEqual([expect.stringContaining(`sign-in code changed: partnerKeys in ${service}`)])
+    rmSync(join(root, service))
+    expect((await person('y', 'approve')).exitCode).toBe(0)
+  }, 60_000)
+
   test('a new public route and a new role wait; a route with a permission does not', async () => {
     await fellow('make:module', 'notes', '--description', 'Notes.')
     await fellow('make:route', 'notes.note.list', '--method', 'GET', '--path', '/api/notes')
@@ -146,6 +214,11 @@ describe('in an application', () => {
     const role = edit('modules/notes/module.ts', /permissions: \{/, "roles: { 'notes.reader': { description: 'Reads.', permissions: ['notes.note.list'] } },\n  permissions: {")
     expect(await waiting()).toEqual([expect.stringContaining('role notes.reader is new and gets notes.note.list')])
     role()
+    mkdirSync(join(root, 'modules/notes/channels'))
+    writeFileSync(join(root, 'modules/notes/channels/board.ts'), "import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'notes.board' })\n")
+    expect(await waiting()).toEqual([])
+    edit('modules/notes/channels/board.ts', "name: 'notes.board'", "name: 'notes.board', access: 'public', authorize: () => true")
+    expect(await waiting()).toEqual([expect.stringContaining('channel notes.board is new and public')])
     rmSync(join(root, 'modules/notes'), { recursive: true, force: true })
   }, 60_000)
 

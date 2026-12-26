@@ -1,6 +1,7 @@
-import { relative } from 'node:path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
-import { isPage, type CodeEntry, type CodeQuery, type Project, type RowField, type SentAs, type SystemCode, type ValueKind } from '@fellowframework/core/project'
+import { isPage, withoutComments, type CodeEntry, type CodeQuery, type Project, type RowField, type SentAs, type SystemCode, type ValueKind } from '@fellowframework/core/project'
 import { ANSWERED_AT } from './allow'
 import { type Asking, EACH } from './origins'
 import { propsFindings } from './props'
@@ -21,7 +22,7 @@ const CONTRACT = new Set(['object', 'strictObject', 'looseObject', 'extend', 'sa
 
 /** Framework functions that run their second argument inside a tenant. */
 const OPENS_TENANT = ['runAsTenant', 'runAsServedTenant', 'runWithEnvelope', 'runWithContext'] as const
-const FRAMEWORK = [...OPENS_TENANT, 'sql', 'query', 'dispatch', 'startWorkflow', 'emitEvent'] as const
+const FRAMEWORK = [...OPENS_TENANT, 'sql', 'query', 'transaction', 'audit', 'dispatch', 'startWorkflow', 'emitEvent'] as const
 type FrameworkName = (typeof FRAMEWORK)[number]
 
 /** An argument of a call: what is written inside it runs when the called function decides. */
@@ -458,13 +459,14 @@ async function readProject(view: ProjectView, project: Project): Promise<{ code:
   // ── From each entry to what it reaches ───────────────────────────────
   const opening = new Map<string, boolean>()
   const ids = new Map([...units.values()].map((unit, position) => [unit, position]))
-  /** True when `unit` runs the function it receives at `position` inside a tenant. */
-  const opensParameter = (unit: Unit, position: number): boolean => {
-    const key = `${ids.get(unit)}:${position}`
+  /** True when `unit` runs the function it receives at `position` inside a tenant, or inside a transaction. */
+  const opensParameter = (unit: Unit, position: number, what: 'tenant' | 'transaction' = 'tenant'): boolean => {
+    const key = `${ids.get(unit)}:${position}:${what}`
     const done = opening.get(key)
     if (done !== undefined) return done
     opening.set(key, false)
-    const opened = unit.references.some((reference) => reference.node.kind === K.Identifier && unit.parameters.get(reference.node.text!) === position && reference.within.some(opens))
+    const inside = ({ within }: Reference) => (what === 'tenant' ? within.some(opens) : inTransaction(within, false))
+    const opened = unit.references.some((reference) => reference.node.kind === K.Identifier && unit.parameters.get(reference.node.text!) === position && inside(reference))
     opening.set(key, opened)
     return opened
   }
@@ -477,6 +479,21 @@ async function readProject(view: ProjectView, project: Project): Promise<{ code:
     if (target.framework !== 'dispatch' || argument.position !== 0 || !argument.all[2]) return false
     const options = objectOf(argument.all[2])
     return !options || (options.properties ?? []).some((property) => property.kind === K.SpreadAssignment || property.name?.text === 'envelope')
+  }
+  /** Whether what is within these calls is in the transaction that was open, or in one opened on the way. Another tenant has its own. */
+  function inTransaction(within: readonly Argument[], open: boolean): boolean {
+    return within.reduce((inside, argument) => {
+      const target = calleeOf(argument.callee)
+      if (!target) return inside
+      if ('unit' in target) return opensParameter(target.unit, argument.position, 'transaction') || (inside && !opensParameter(target.unit, argument.position))
+      if (target.framework === 'transaction') return argument.position === 0 || inside
+      return inside && !((OPENS_TENANT as readonly string[]).includes(target.framework) && argument.position === 1)
+    }, open)
+  }
+  /** `audit('…', { outcome: 'failure' })` is always recorded apart: it is about what was not saved. */
+  const recordsFailure = (call: AstNode): boolean => {
+    const outcome = objectOf(call.arguments?.[1])?.properties?.find((property) => property.name?.text === 'outcome')?.initializer
+    return !!outcome && outcome.kind === K.StringLiteral && outcome.text !== 'success'
   }
   const handlers = new Map<Unit, Unit[]>()
   for (const { event, unit } of listeners) {
@@ -495,10 +512,13 @@ async function readProject(view: ProjectView, project: Project): Promise<{ code:
   const readers = new Set<Unit>()
   /** Routes whose code looks at who is calling, besides what the contract asks. */
   const asksWho = new Set<string>()
+  /** Routes that call `audit()` outside a transaction, and the ones that write there. */
+  const recordsAlone = new Set<string>()
+  const writesAlone = new Set<string>()
   /** Routes that write with a text that is only complete at run time. */
   const writesAtRunTime = new Set<string>()
 
-  const entry = (kind: CodeEntry['kind'], module: string, file: string, name: string, tenant: boolean, starts: CodeEntry['starts'] = []): CodeEntry | null => {
+  const entry = (kind: CodeEntry['kind'], module: string, file: string, name: string, tenant: boolean, starts: CodeEntry['starts'] = [], atomic = false): CodeEntry | null => {
     const contract = files.get(file)?.statements?.find((statement) => statement.kind === K.ExportAssignment)
     const start = contract && units.get(contract)
     if (!start) {
@@ -507,35 +527,45 @@ async function readProject(view: ProjectView, project: Project): Promise<{ code:
     }
     const result: CodeEntry = { kind, name, module, file, tenant, queries: [], starts }
     const seen = new Set<string>()
-    const walk = (unit: Unit, inTenant: boolean, path: string[]): void => {
-      const key = `${ids.get(unit)}:${inTenant}`
+    // `together`: whether what `unit` saves is in the transaction of the change. Work that is started has its own, later.
+    const walk = (unit: Unit, inTenant: boolean, together: boolean | undefined, path: string[]): void => {
+      const key = `${ids.get(unit)}:${inTenant}:${together}`
       if (seen.has(key)) return
       seen.add(key)
       if (kind === 'page' || name.startsWith('GET ')) readers.add(unit)
-      if (unit.references.some(({ node }) => WHO.has(node.text ?? node.name?.text ?? ''))) asksWho.add(file)
+      for (const { node } of unit.references) {
+        const name = node.text ?? node.name?.text ?? ''
+        if (WHO.has(name)) asksWho.add(file)
+      }
       if (unit.asked.some(({ whole, text }) => !whole && WRITES.test(text))) writesAtRunTime.add(file)
       const inside = inTenant || unit.bindsTenant
-      for (const { index: query, within } of unit.queries) result.queries.push({ query, inTenant: inside || within.some(opens), path })
+      for (const { index: query, within } of unit.queries) {
+        result.queries.push({ query, inTenant: inside || within.some(opens), path })
+        if (together !== undefined && WRITES.test(queries[query]!.text) && !inTransaction(within, together)) writesAlone.add(file)
+      }
       for (const { node, within } of unit.references) {
         const target = targets.get(node)
+        const call = node.parent
+        if (target && 'framework' in target && target.framework === 'audit' && call?.expression === node && together !== undefined && !recordsFailure(call) && !inTransaction(within, together)) recordsAlone.add(file)
         if (!target || !('unit' in target) || target.unit === unit) continue
         const opened = inside || within.some(opens)
         const direct = within.at(-1)
         const verb = direct?.position === 0 ? calls(direct) : undefined
-        if (verb && verb in startedBy) {
+        const isStarted = !!verb && verb in startedBy
+        if (isStarted) {
           const what = startedBy[verb as keyof typeof startedBy]
           const started = contracts.get(target.unit.file) ?? target.unit.name
           if (!result.starts.some((item) => item.kind === what && item.name === started)) result.starts.push({ kind: what, name: started })
-          if (what === 'event') for (const handler of handlers.get(target.unit) ?? []) walk(handler, opened, [...path, started])
+          if (what === 'event') for (const handler of handlers.get(target.unit) ?? []) walk(handler, opened, undefined, [...path, started])
         }
-        walk(target.unit, opened, [...path, nameOf(target.unit)])
+        walk(target.unit, opened, together === undefined || isStarted ? undefined : inTransaction(within, together), [...path, nameOf(target.unit)])
       }
     }
-    walk(start, tenant, [])
+    walk(start, tenant, atomic, [])
     return result
   }
   const entries = project.modules.flatMap((module) => [
-    ...module.routes.map(({ file, contract }) => entry(isPage(contract) ? 'page' : 'route', module.id, file, `${isPage(contract) ? 'GET' : contract.method} ${contract.path}`, contract.tenant === 'required')),
+    ...module.routes.map(({ file, contract }) => entry(isPage(contract) ? 'page' : 'route', module.id, file, `${isPage(contract) ? 'GET' : contract.method} ${contract.path}`, contract.tenant === 'required', [], !isPage(contract) && contract.atomic === true)),
     ...module.schedules.map((schedule) => entry('schedule', module.id, schedule.file, schedule.name, schedule.definition.tenants !== 'none', [{ kind: 'job', name: schedule.job }])),
     ...module.jobs.map((job) => entry('job', module.id, job.file, job.name, true)),
     ...module.workflows.map((workflow) => entry('workflow', module.id, workflow.file, workflow.name, true)),
@@ -585,11 +615,22 @@ async function readProject(view: ProjectView, project: Project): Promise<{ code:
     }
     return { file: fileOf.get(top)!, line: lineAt(node), [ANSWERED_AT]: [node, ...others].flatMap((one) => [lineAt(one), lineOf(top, one.end), lineAt(statement(one))]) }
   }
+  const app = existsSync(join(project.root, 'app.ts')) ? withoutComments(readFileSync(join(project.root, 'app.ts'), 'utf8')) : ''
+  const atomicAudit = /\batomicAudit\s*:\s*true\b/.test(app)
   const changes = project.modules.flatMap((module) => module.routes.flatMap(({ file, contract }) => {
-    if (isPage(contract) || contract.method === 'GET' || typeof contract.access === 'string') return []
+    if (isPage(contract) || contract.method === 'GET') return []
     const name = `${contract.method} ${contract.path}`
     const asked = entries.find((item) => item.file === file)?.queries ?? []
-    return [{ file, name, method: contract.method, permission: contract.access.permission, writes: writesAtRunTime.has(file) || asked.some(({ query }) => WRITES.test(queries[query]!.text)), asksWho: asksWho.has(file) }]
+    return [{
+      file, name, method: contract.method,
+      permission: typeof contract.access === 'string' ? null : contract.access.permission,
+      writes: writesAtRunTime.has(file) || asked.some(({ query }) => WRITES.test(queries[query]!.text)),
+      asksWho: asksWho.has(file),
+      // The record that the contract asks for is saved after the handler, whatever transaction it opened.
+      recordsApart: atomicAudit && contract.atomic !== true && (!!contract.audit || recordsAlone.has(file)),
+      // What another tenant gets is saved by itself, and stays when the rest is undone.
+      leaves: contract.atomic === true && (writesAlone.has(file) || recordsAlone.has(file)),
+    }]
   }))
   const risks = await readRisks({
     view, sources, statements, queries, glued, asks, calls: called, lists, readers, changes, real, at,

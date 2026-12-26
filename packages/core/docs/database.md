@@ -194,10 +194,10 @@ Plain SQL files in `modules/<id>/migrations/NNNN_description.sql` (create one wi
 - **What the migration analysis reads:** the tenant check of `UPDATE` and `DELETE` (`FW-MIG-006`) skips the body of
   `create function` and `create procedure`, which runs later with the tenant of the caller; a `DO` block is read.
   Destructive statements (`FW-MIG-004`) are looked for everywhere, function bodies included, because a migration can
-  call the function it creates. `truncate` as a trigger event or as a privilege is not one. Only statements
-  written out are seen: RLS enabled through `execute format(...)` in a loop is not, so `FW-MIG-003` asks for the
-  literal `alter table ... enable/force row level security`, unless `fellow check` finds the table protected in a
-  database with the migrations applied.
+  call the function it creates. `truncate` as a trigger event or as a privilege is not one. RLS
+  enabled in a loop (`foreach t in array array['notes_notes', 'notes_tags'] loop execute format(...)`) is read when the
+  migration writes the names of the tables. When a query finds them, `FW-MIG-003` asks for the literal `alter table ...
+  enable/force row level security`, unless `fellow check` finds the table protected in a database with the migrations applied.
 - **A separate role for the application:** `fellow migrate` creates `fellow_migrations` only when it is missing, so a
   role with data privileges only (no `CREATE` on the schema) can run the application, the tests and `fellow doctor`
   on a database that another role migrated.

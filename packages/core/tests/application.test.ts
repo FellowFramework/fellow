@@ -217,6 +217,34 @@ describe('routes', () => {
     expect(other.status).toBe(200)
   })
 
+  test('attempts are counted for each account, so an office behind one address still signs in', async () => {
+    const signIn = defineRoute({
+      id: 'accounts.session.create',
+      method: 'POST',
+      path: '/login',
+      input: { body: z.object({ email: z.string(), name: z.string().optional() }) },
+      output: z.object({ ok: z.boolean() }),
+      access: 'public',
+      tenant: 'none',
+      middleware: [rateLimit({ limit: 6, window: 60, by: 'ip' }), rateLimit({ limit: 2, window: 60, by: ['ip', 'body.email'] })],
+      handler: () => ({ ok: true }),
+    })
+    const office = '203.0.113.9'
+    const as = async (email: string, ip = office) =>
+      (await executeRoute(signIn.contract, new Request('http://x/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email }) }), { identity: null, ip })).status
+    expect([await as('ana@example.org'), await as(' ANA@example.org '), await as('ana@example.org')]).toEqual([200, 200, 429])
+    expect([await as('bruno@example.org'), await as('ana@example.org', '203.0.113.10')]).toEqual([200, 200])
+    // Whoever tries one password in many accounts meets the other limit: this is the 5th and 6th of the address.
+    expect([await as('carla@example.org'), await as('davi@example.org'), await as('eva@example.org')]).toEqual([200, 200, 429])
+
+    // A field that did not come does not make one counter for everybody.
+    const byName = defineRoute({ ...signIn.contract, id: 'accounts.named.create', middleware: [rateLimit({ limit: 1, window: 60, by: 'body.name' })] })
+    const unnamed = async (ip: string) =>
+      (await executeRoute(byName.contract, new Request('http://x/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"email":"a"}' }), { identity: null, ip })).status
+    expect([await unnamed('203.0.113.1'), await unnamed('203.0.113.2'), await unnamed('203.0.113.1')]).toEqual([200, 200, 429])
+    expect(() => rateLimit({ limit: 1, window: 60, by: 'body.email', beforeAuth: true })).toThrow('before the authentication')
+  })
+
   test("roles expand into permissions; 'authenticated' needs only an identity", async () => {
     const write = defineRoute({
       id: 'notes.notes.write',

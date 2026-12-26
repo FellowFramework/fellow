@@ -68,6 +68,7 @@ export async function applyRetention(modules: readonly { id: string; retention?:
   const allTenants = await listTenants()
   const filter = options.tenantIds ? new Set(options.tenantIds) : null
   const tenants = filter ? allTenants.filter((tenant) => filter.has(tenant.id) || filter.has(tenant.slug)) : allTenants
+  let kept = false
   for (const tenant of tenants) {
     for (const module of modules) {
       for (const policy of module.retention ?? []) {
@@ -83,9 +84,17 @@ export async function applyRetention(modules: readonly { id: string; retention?:
         results.push({ tenant: tenant.slug, module: module.id, table: policy.table, days: policy.days, rows })
       }
     }
-    if (options.auditDays && !options.dryRun) {
-      const rows = await runAsTenant(tenant.id, () => pruneAudit(options.auditDays!))
-      results.push({ tenant: tenant.slug, module: 'fellow', table: 'fellow_audit_log', days: options.auditDays, rows })
+    if (options.auditDays && !options.dryRun && !kept) {
+      const { auditDays: days } = options
+      try {
+        const rows = await runAsTenant(tenant.id, () => pruneAudit(days))
+        results.push({ tenant: tenant.slug, module: 'fellow', table: 'fellow_audit_log', days, rows })
+      } catch (cause) {
+        // The owner of the tables keeps it for longer, and the rest of the retention has nothing to do with that.
+        if (!(cause instanceof FellowError && cause.code === 'audit.kept')) throw cause
+        kept = true
+        log.warn('retention.audit_kept', { message: cause.message })
+      }
     }
   }
   // Operational records of every tenant: finished jobs and workflows, delivered events, expired keys and sessions.

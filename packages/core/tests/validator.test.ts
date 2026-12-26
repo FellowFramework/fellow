@@ -289,3 +289,68 @@ end $$;
   expect(analysis.dmlTargets.map((item) => [item.action, item.table, item.line])).toEqual([['update', 'plenario_itens', 21]])
   expect(analysis.rlsTables).toEqual(['plenario_itens'])
 })
+
+test('row-level security is read in one statement, and in a loop over names that the migration writes', () => {
+  const isolated = (sql: string) => analyzeMigration(sql).rlsTables
+  const loop = (over: string, body = "execute format('alter table %I enable row level security', t);\n    execute format('alter table %I force row level security', t);", variable = '') =>
+    `do $$\ndeclare t text;${variable}\nbegin\n  ${over} loop\n    ${body}\n  end loop;\nend $$;`
+  expect(isolated('alter table notes_notes enable row level security, force row level security;')).toEqual(['notes_notes'])
+  expect(isolated(loop("foreach t in array array['notes_notes', 'public.notes_tags']"))).toEqual(['notes_notes', 'notes_tags'])
+  expect(isolated(loop("foreach t in array '{notes_notes, notes_tags}'::text[]"))).toEqual(['notes_notes', 'notes_tags'])
+  expect(isolated(loop("for t in select unnest(array['notes_notes'])", "execute 'alter table ' || quote_ident(t) || ' enable row level security, force row level security';"))).toEqual(['notes_notes'])
+  expect(isolated(loop('foreach t in array names', undefined, "\n  names constant text[] := array['notes_notes'];"))).toEqual(['notes_notes'])
+  // Not forced, another loop, and names that only a query knows.
+  expect(isolated(loop("foreach t in array array['notes_notes']", "execute format('alter table %I enable row level security', t);"))).toEqual([])
+  expect(isolated(`${loop("foreach t in array array['notes_notes']", "execute format('grant select on %I to reader', t);")}\n${loop("foreach t in array array['notes_tags']")}`)).toEqual(['notes_tags'])
+  expect(isolated(loop("for t in select tablename from pg_tables where tablename like 'notes_%'"))).toEqual([])
+})
+
+test('an API key that enters the routes that ask only for a login is said, where it is put together', async () => {
+  const dir = join(import.meta.dir, `.tmp-keys-${process.pid}`)
+  const route = (name: string, access: string) => `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'keys.${name}', method: 'GET', path: '/api/keys/${name}', access: ${access}, tenant: 'required', output: z.object({}), handler: () => ({}) })\n`
+  const app = (options: string) => `import { apiKeyBearer, defineApp } from '@fellowframework/core'\n\n// A key enters with apiKeyBearer().\nexport default defineApp({ bearer: [apiKeyBearer(${options})] })\n`
+  const said = async () => validateProject(await loadProject(dir)).filter(({ id }) => id === 'FW-ROUTE-017')
+  try {
+    mkdirSync(join(dir, 'modules/keys/routes'), { recursive: true })
+    mkdirSync(join(dir, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '..'), join(dir, 'node_modules/@fellowframework/core'))
+    writeFileSync(join(dir, 'package.json'), '{ "name": "keys-app", "private": true, "type": "module" }')
+    writeFileSync(join(dir, 'modules/keys/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'keys', version: '0.1.0', name: 'Keys', fellow: '*', permissions: { 'keys.note.read': 'Read' } })\n")
+    writeFileSync(join(dir, 'modules/keys/routes/list.ts'), route('list', "{ permission: 'keys.note.read' }"))
+    writeFileSync(join(dir, 'app.ts'), app(''))
+    // Every route asks for a permission: a key has nothing more than its own.
+    expect(await said()).toEqual([])
+    writeFileSync(join(dir, 'modules/keys/routes/create.ts'), route('create', "'authenticated'"))
+    for (const options of ['', '{}', "{ prefix: 'acme_', cacheTtlSeconds: 5 }"]) {
+      writeFileSync(join(dir, 'app.ts'), app(options))
+      expect(await said()).toMatchObject([{ severity: 'warning', file: 'app.ts', line: 4, message: expect.stringContaining('the 1 route(s) and channel(s) that ask only for a login, whatever permissions it was made with: keys.create') }])
+    }
+    for (const options of ['{ permissionsOnly: true }', "{ prefix: 'acme_', permissionsOnly: false }", '{ ...options }', 'options', 'asked']) {
+      writeFileSync(join(dir, 'app.ts'), app(options).replace('// A key', 'const asked = { permissionsOnly: true }\n// A key'))
+      expect(await said()).toEqual([])
+    }
+    writeFileSync(join(dir, 'app.ts'), app('options').replace('// A key', "const options = {\n  prefix: 'acme_',\n}\nconst help = 'enters with apiKeyBearer()'\n// A key"))
+    expect(await said()).toMatchObject([{ file: 'app.ts', line: 8 }])
+    // Put together in a module, as an application with many of them does.
+    writeFileSync(join(dir, 'app.ts'), "import { defineApp } from '@fellowframework/core'\nimport { bearer } from './modules/keys/services/bearer'\nexport default defineApp({ bearer })\n")
+    mkdirSync(join(dir, 'modules/keys/services'))
+    writeFileSync(join(dir, 'modules/keys/services/bearer.ts'), "import { apiKeyBearer } from '@fellowframework/core'\nexport const bearer = [apiKeyBearer()]\n")
+    expect(await said()).toMatchObject([{ module: 'keys', file: 'modules/keys/services/bearer.ts', line: 2 }])
+    // Or in a folder of its own. A channel without a permission asks only for a login, too.
+    rmSync(join(dir, 'modules/keys/services'), { recursive: true })
+    rmSync(join(dir, 'modules/keys/routes/create.ts'))
+    mkdirSync(join(dir, 'modules/keys/channels'))
+    mkdirSync(join(dir, 'lib'))
+    writeFileSync(join(dir, 'app.ts'), "import { defineApp } from '@fellowframework/core'\nimport { bearer } from './lib/bearer'\nexport default defineApp({ bearer })\n")
+    writeFileSync(join(dir, 'lib/bearer.ts'), "import { apiKeyBearer } from '@fellowframework/core'\nexport const bearer = [apiKeyBearer()]\n")
+    expect(await said()).toEqual([])
+    writeFileSync(join(dir, 'modules/keys/channels/board.ts'), "import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'keys.board' })\n")
+    expect(await said()).toMatchObject([{ file: 'lib/bearer.ts', line: 2, message: expect.stringContaining('channel keys.board') }])
+    // A public one asks for nothing.
+    rmSync(join(dir, 'modules/keys/channels/board.ts'))
+    writeFileSync(join(dir, 'modules/keys/channels/open.ts'), "import { defineChannel } from '@fellowframework/core'\nexport default defineChannel({ name: 'keys.open', access: 'public', authorize: () => true })\n")
+    expect(await said()).toEqual([])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

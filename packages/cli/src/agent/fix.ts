@@ -26,7 +26,7 @@ create policy tenant_isolation on ${table}
 async function pendingMigrations(project: Project): Promise<Set<string> | null> {
   try {
     if (!getEnv().DATABASE_URL) return null
-    return new Set((await migrationStatus(project)).filter((state) => state.status === 'pending').map((state) => state.file))
+    return new Set((await migrationStatus(project, { readOnly: true })).filter((state) => state.status === 'pending').map((state) => state.file))
   } catch {
     return null
   } finally {

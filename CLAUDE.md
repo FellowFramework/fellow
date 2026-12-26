@@ -9,7 +9,8 @@ present, says what a framework change owes the site.
 Without `DATABASE_URL` in `.env`, the database tests are skipped and the suite still reports success. To run them
 all, use a PostgreSQL 19 role that is not a superuser, and apply the migrations to that same database with
 `cd examples/records && bun fellow migrate` (its `.env` pointing at it). A disposable `postgres:19-alpine` container
-with a `NOSUPERUSER NOBYPASSRLS` role is enough.
+with a `NOSUPERUSER NOBYPASSRLS` role is enough. The tests of two roles (`packages/cli/tests/roles.test.ts`) also need
+`FELLOW_TEST_OWNER_DATABASE_URL`: an empty database that belongs to another role like that one, which they erase.
 
 Tests that spawn the CLI in `examples/records` read that app's `.env`, so they can pass here and fail in CI, which has
 none. To reproduce CI, move `examples/records/.env` away and run `bun --no-env-file test packages`; a test that needs

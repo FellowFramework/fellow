@@ -23,7 +23,7 @@ async function makeCi(root: string, ...args: string[]) {
   const { data, diagnostics } = JSON.parse(await new Response(child.stdout).text()) as { data: { steps: { path: string; action: string }[] } | null; diagnostics: Diagnostic[] }
   return { exitCode: await child.exited, steps: data?.steps?.map(({ path, action }) => `${action} ${path}`), diagnostics }
 }
-type Workflow = { name: string; defaults?: { run: { 'working-directory': string } }; jobs: { check: { services: { postgres: { image: string } }; steps: { run?: string }[] } } }
+type Workflow = { name: string; defaults?: { run: { 'working-directory': string } }; jobs: { check: { services: { postgres: { image: string } }; env: { DATABASE_URL: string }; steps: { run?: string; env?: Record<string, string> }[] } } }
 const workflow = (path: string) => Bun.YAML.parse(readFileSync(path, 'utf8')) as Workflow
 const commands = ({ jobs }: Workflow) => jobs.check.steps.map(({ run }) => run ?? '').join('\n')
 
@@ -41,6 +41,19 @@ test('the workflow has the image and the extensions that the migrations ask for'
   expect(await of('both', 'create extension vector;\ncreate extension if not exists postgis;')).toEqual({ exitCode: 0, said: [], image: 'postgis/postgis:19-3.7', extensions: ['postgis', 'vector'], installs: 'postgresql-19-pgvector' })
   expect(await of('comment', '-- create extension timescaledb: not any more\n/* create extension vector; */\ncreate table notes (id uuid);')).toEqual({ exitCode: 0, said: [], image: 'postgres:19-alpine', extensions: [], installs: undefined })
   expect(await of('unknown', 'create extension timescaledb;')).toEqual({ exitCode: 0, said: ['FW-GEN-002'], image: 'postgres:19-alpine', extensions: ['timescaledb'], installs: undefined })
+})
+
+test('the tests run without the role that owns the tables, when the application has one', async () => {
+  const of = async (name: string, files: Record<string, string>) => {
+    const root = project(name, files)
+    await makeCi(root)
+    const written = workflow(join(root, '.github/workflows/ci.yml'))
+    const { env, steps } = written.jobs.check
+    const migrates = steps.filter((step) => step.env).map((step) => ({ run: step.run, enters: new URL(step.env!.FELLOW_MIGRATE_DATABASE_URL!).username }))
+    return { owner: /create database app owner (\w+);/.exec(commands(written))![1], enters: new URL(env.DATABASE_URL).username, migrates }
+  }
+  expect(await of('one-role', { '.env.example': 'DATABASE_URL=\n' })).toEqual({ owner: 'app', enters: 'app', migrates: [] })
+  expect(await of('two-roles', { '.env.example': 'DATABASE_URL=\n# FELLOW_MIGRATE_DATABASE_URL=\n' })).toEqual({ owner: 'app_owner', enters: 'app', migrates: [{ run: 'bun fellow migrate', enters: 'app_owner' }] })
 })
 
 test('running it again changes nothing, and what somebody edited stays', async () => {

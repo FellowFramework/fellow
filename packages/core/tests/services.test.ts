@@ -341,7 +341,7 @@ describe.skipIf(!enabled)('factories', () => {
 
 describe('OpenID Connect', () => {
   /** A provider with discovery, keys and token endpoint. `code` is whatever the test registers for a nonce and challenge. */
-  async function startProvider(port = 0) {
+  async function startProvider(port = 0, more: (issuer: string) => Record<string, unknown> = () => ({})) {
     const { privateKey, publicKey } = await generateKeyPair('RS256')
     const jwk = { ...(await exportJWK(publicKey)), kid: 'k1', alg: 'RS256', use: 'sig' }
     const grants = new Map<string, { nonce: string; challenge: string }>()
@@ -359,6 +359,7 @@ describe('OpenID Connect', () => {
             response_types_supported: ['code'],
             subject_types_supported: ['public'],
             id_token_signing_alg_values_supported: ['RS256'],
+            ...more(issuer),
           })
         }
         if (url.pathname === '/jwks') return Response.json({ keys: [jwk] })
@@ -456,6 +457,26 @@ describe('OpenID Connect', () => {
       await expect(oidc.callback('http://app.test/callback?code=x&state=forged')).rejects.toMatchObject({ code: 'auth.oidc_state_invalid' })
     } finally {
       provider.stop()
+    }
+  })
+
+  test('says where to sign out of the provider too, and nothing when the provider has no such address', async () => {
+    const leaves = await startProvider(0, (issuer) => ({ end_session_endpoint: `${issuer}/logout` }))
+    const stays = await startProvider()
+    try {
+      const url = await clientFor(leaves.issuer).endSessionUrl({ returnTo: 'http://app.test/login', idToken: 'the-id-token' })
+      expect(url!.origin + url!.pathname).toBe(`${leaves.issuer}/logout`)
+      expect(Object.fromEntries(url!.searchParams)).toEqual({ post_logout_redirect_uri: 'http://app.test/login', id_token_hint: 'the-id-token', client_id: 'fellow-app' })
+      expect([...(await clientFor(leaves.issuer).endSessionUrl())!.searchParams.keys()]).toEqual(['client_id'])
+      // The provider does not know where `/login` is.
+      const goesTo = async (returnTo: string) => (await clientFor(leaves.issuer).endSessionUrl({ returnTo }))!.searchParams.get('post_logout_redirect_uri')
+      expect(await goesTo('/login')).toBe('http://app.test/login')
+      // It compares the text: a whole address goes as it was registered.
+      expect(await goesTo('https://app.example.org')).toBe('https://app.example.org')
+      expect(await clientFor(stays.issuer).endSessionUrl({ returnTo: 'http://app.test/login' })).toBeNull()
+    } finally {
+      leaves.stop()
+      stays.stop()
     }
   })
 

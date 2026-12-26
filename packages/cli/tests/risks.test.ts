@@ -13,6 +13,7 @@ interface Case {
   service?: string
   method?: 'GET' | 'POST' | 'DELETE'
   access?: string
+  atomic?: boolean
 }
 
 const NOTE = "import { getNote, listNotes } from '../services/notes'"
@@ -90,8 +91,29 @@ const WRONG: Record<string, Record<string, Case>> = {
   },
 }
 
+Object.assign(WRONG, {
+  'FW-ROUTE-018': {
+    'recorded-apart': { method: 'POST', run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await audit('fwrisk.note.cleared')" },
+    'recorded-by-a-service': { method: 'POST', access: "'authenticated'", imports: "import { clear } from '../services/recorded-by-a-service'", run: 'await clear(input.body.id)', service: "import { audit, sql } from '@fellowframework/core'\nexport async function clear(id: string) {\n  await sql`update fwrisk_notes set quantity = 0 where id = ${id}`\n  await audit('fwrisk.note.cleared', { resource: { type: 'note', id } })\n}\n" },
+    'recorded-after-its-transaction': { method: 'POST', run: "await transaction(async () => {\n      await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    })\n    await audit('fwrisk.note.cleared')" },
+    'recorded-through-a-helper': { method: 'POST', imports: "import { each } from '../services/recorded-through-a-helper'", run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await each(['a'], async (one) => audit(one))", service: 'export async function each<T>(list: T[], work: (one: T) => Promise<unknown>) {\n  for (const one of list) await work(one)\n}\n' },
+    'saved-for-another-tenant': { method: 'POST', atomic: true, run: "await runAsTenant(input.body.id, async () => {\n      await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    })" },
+  },
+} satisfies Record<string, Record<string, Case>>)
+
 /** What looks like them and is right. */
 const RIGHT: Record<string, Case> = {
+  'recorded-together': { method: 'POST', atomic: true, run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await audit('fwrisk.note.cleared')" },
+  'recorded-in-its-transaction': { method: 'POST', run: "await transaction(async () => {\n      await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n      await audit('fwrisk.note.cleared')\n    })" },
+  'recorded-in-the-transaction-of-a-service': { method: 'POST', imports: "import { together } from '../services/recorded-in-the-transaction-of-a-service'", run: "await together(async () => {\n      await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n      await audit('fwrisk.note.cleared')\n    })", service: "import { transaction } from '@fellowframework/core'\nexport const together = <T>(work: () => Promise<T>) => transaction(work)\n" },
+  // What is started has a transaction of its own, later: it is no part of the change.
+  'atomic-that-emits': { method: 'POST', atomic: true, imports: "import { emitEvent } from '@fellowframework/core'\nimport changed from '../events/changed'", run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await audit('fwrisk.note.cleared')\n    await emitEvent(changed, { id: input.body.id })" },
+  'atomic-that-queues': { method: 'POST', atomic: true, imports: "import { dispatch } from '@fellowframework/core'\nimport copy from '../jobs/copy'", run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await audit('fwrisk.note.cleared')\n    await dispatch(copy, { id: input.body.id })" },
+  'queued-work-that-records': { method: 'POST', imports: "import { dispatch } from '@fellowframework/core'\nimport copy from '../jobs/copy'", run: 'await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await dispatch(copy, { id: input.body.id })' },
+  'records-a-failure': { method: 'POST', run: "await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    if (input.body.id === 'x') await audit('fwrisk.note.cleared', { outcome: 'failure' })" },
+  'only-named-audit': { method: 'POST', run: "const kept = { audit: input.body.id }\n    await sql`update fwrisk_notes set quantity = 0 where id = ${kept.audit}`" },
+  'reads-another-tenant': { method: 'POST', atomic: true, run: "await runAsTenant(input.body.id, async () => {\n      await sql`select id from fwrisk_notes`\n    })\n    await sql`update fwrisk_notes set quantity = 0 where id = ${input.body.id}`\n    await audit('fwrisk.note.cleared')" },
+  'records-what-was-read': { method: 'POST', imports: NOTE, run: "await getNote(input.body.id)\n    await audit('fwrisk.note.read')" },
   parameter: { run: "return Promise.all([sql`select id from fwrisk_notes where title = ${input.query.q}`, query('select id from fwrisk_notes where title = $1', [input.query.q])])" },
   'from-a-list': { imports: "import { sorted } from '../services/from-a-list'", run: 'return sorted(input.query.order, input.query.limit)', service: "import { query } from '@fellowframework/core'\nconst BY = { newest: 'created_at desc', oldest: 'created_at' } as const\nexport const sorted = (order: 'newest' | 'oldest', limit: number) => query(`select id from fwrisk_notes order by ${BY[order]} limit ${limit}`)\n" },
   placeholders: { run: "const where = ['true']\n    const values: unknown[] = []\n    if (input.query.q) {\n      values.push(input.query.q)\n      where.push(`title = $${values.length}`)\n    }\n    return query(`select id from fwrisk_notes where ${where.join(' and ')}`, values)" },
@@ -156,11 +178,11 @@ export async function report(id: string) {
   'search-by-post': { method: 'POST', access: "{ permission: 'fwrisk.note.read' }", imports: NOTE, run: 'await listNotes()' },
 }
 
-const route = (name: string, { run, imports = '', method = 'GET', access }: Case) => `
-import { defineRoute, listTenants, log, query, runAsTenant, safeFetch, sql, transaction, z } from '@fellowframework/core'
+const route = (name: string, { run, imports = '', method = 'GET', access, atomic }: Case) => `
+import { audit, defineRoute, listTenants, log, query, runAsTenant, safeFetch, sql, transaction, z } from '@fellowframework/core'
 ${imports}
 export default defineRoute({
-  id: 'fwrisk.${name}', method: '${method}', path: '/api/fwrisk/${name}', summary: 'Fixture', access: ${access ?? "{ permission: 'fwrisk.note.manage' }"}, tenant: 'required', output: z.any(),
+  id: 'fwrisk.${name}', method: '${method}', path: '/api/fwrisk/${name}', summary: 'Fixture', access: ${access ?? "{ permission: 'fwrisk.note.manage' }"}, tenant: 'required', output: z.any(),${atomic ? ' atomic: true,' : ''}
   input: {
     query: z.object({ id: z.uuid().default(''), q: z.string(), order: z.enum(['newest', 'oldest']), direction: z.enum(['asc', 'desc']), limit: z.coerce.number().int() }),${method === 'GET' ? '' : "\n    body: z.object({ id: z.uuid(), url: z.string(), host: z.string(), urls: z.array(z.string()), password: z.string(), quantity: z.number() }),"}
   },
@@ -172,6 +194,7 @@ export default defineRoute({
 
 const FILES: Record<string, string> = {
   'package.json': JSON.stringify({ name: 'fwrisk-app', private: true, type: 'module' }),
+  'app.ts': "import { defineApp } from '@fellowframework/core'\nexport default defineApp({ atomicAudit: true })\n",
   'tsconfig.json': JSON.stringify({ compilerOptions: { target: 'ESNext', module: 'Preserve', moduleResolution: 'bundler', strict: true, noUncheckedIndexedAccess: true, skipLibCheck: true, noEmit: true, types: ['bun'] }, include: ['modules'] }),
   'modules/fwrisk/module.ts': `import { defineModule } from '@fellowframework/core'
 export default defineModule({ id: 'fwrisk', version: '0.1.0', name: 'Risks', description: 'Fixture', fellow: '*', dependencies: {}, events: { publishes: [], consumes: [] }, requires: ['database'], permissions: { 'fwrisk.note.read': 'Read', 'fwrisk.note.manage': 'Manage' } })
@@ -185,6 +208,11 @@ export async function getNote(id: string): Promise<Note> {
 }
 `,
 }
+Object.assign(FILES, {
+  'modules/fwrisk/events/changed.ts': "import { defineEvent, z } from '@fellowframework/core'\nexport default defineEvent({ name: 'fwrisk.changed', version: 1, payload: z.object({ id: z.string() }) })\n",
+  'modules/fwrisk/listeners/changed.ts': "import { audit, onEvent, sql } from '@fellowframework/core'\nimport changed from '../events/changed'\nonEvent(changed, async ({ id }) => {\n  await sql`update fwrisk_notes set title = 'x' where id = ${id}`\n  await audit('fwrisk.note.indexed')\n})\n",
+  'modules/fwrisk/jobs/copy.ts': "import { audit, defineJob, runAsTenant, sql, z } from '@fellowframework/core'\nexport default defineJob({ name: 'fwrisk.copy', payload: z.object({ id: z.string() }), async handler({ id }) {\n  await runAsTenant(id, () => sql`insert into fwrisk_notes (title) values ('x')`)\n  await audit('fwrisk.note.copied')\n} })\n",
+})
 const all = { ...Object.assign({}, ...Object.values(WRONG)), ...RIGHT } as Record<string, Case>
 for (const [name, one] of Object.entries(all)) {
   FILES[`modules/fwrisk/routes/${name}.ts`] = route(name, one)
@@ -222,6 +250,7 @@ describe('risks the code shows', () => {
     expect(of('routes/loop').message).toBe('`getNote`, which asks the database, runs for each item of `listNotes(…)`: a list of 100 asks 100 times.')
     expect(of('routes/console').message).toStartWith('`password` is written to the log')
     expect(of('routes/sum')).toMatchObject({ id: 'FW-SQL-007', line: 13 })
+    expect(of('routes/recorded-apart').message).toStartWith('POST /api/fwrisk/recorded-apart changes data in one transaction and records it in another')
     expect(of('routes/delete-with-read').message).toContain('DELETE /api/fwrisk/delete-with-read changes data, asks for "fwrisk.note.read"')
   })
 })
