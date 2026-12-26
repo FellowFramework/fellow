@@ -23,7 +23,7 @@ One trip to the database for each query, and nothing that answers beside the fra
 
 - **A `server.ts` in the folder of the project answered every URL without a route,** without sign-in, tenant, limits or audit. Nitro no longer looks for it.
 - **`HEAD` left the stream of a `GET` open,** with its subscriptions and timers, after the client had its answer.
-- **A query that waited for a connection longer than its time limit could still run afterwards,** when nobody was waiting for it. Now it is not sent.
+- **A query that waited for a connection longer than its time limit still ran afterwards.** An `insert` whose request had already answered `db.timeout` was written, and one more try wrote it twice. Now it is not sent.
 
 ## 1.0.0-beta.16 (2026-12-26)
 
