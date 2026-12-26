@@ -93,7 +93,7 @@
     },
     {
       "name": "api",
-      "description": "Headless typed API without a front end: OpenAPI 3.2.1, browser-safe contracts and Nitro on Bun (for mobile, services or separate SPAs)."
+      "description": "Headless typed API without a front end: PostgreSQL, API keys for each tenant, rate limits, OpenAPI 3.2.1 and browser-safe contracts (for mobile, services or separate SPAs)."
     },
     {
       "name": "module",
@@ -103,13 +103,12 @@
   "quickstart": {
     "defaultTemplate": "saas",
     "defaultName": "my-app",
-    "create": "bunx @fellowframework/cli new {name} --template {template}",
+    "create": "bunx @fellowframework/cli@latest new {name} --template {template}",
     "steps": [
       "cd {name}",
       "bun install",
       "cp .env.example .env",
       "docker compose up -d --wait",
-      "bun fellow skills:install",
       "bun fellow doctor",
       "bun fellow migrate",
       "bun fellow tenant:create acme --name \"Acme\"",
@@ -118,10 +117,10 @@
       "bun fellow dev"
     ],
     "stepsOf": {
-      "web": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow skills:install", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
-      "web:react": ["cd {name}", "bun install", "cp .env.example .env", "bun fellow skills:install", "bun fellow doctor", "bun fellow check --tests", "bun fellow dev"],
-      "module": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow skills:install", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
-      "api": ["cd {name}", "bun install", "cp .env.example .env", "bun fellow skills:install", "bun fellow doctor", "bun fellow check --tests", "bun fellow dev"],
+      "web": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
+      "web:react": ["cd {name}", "bun install", "cp .env.example .env", "bun fellow doctor", "bun fellow check --tests", "bun fellow dev"],
+      "module": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow doctor", "bun fellow migrate", "bun fellow check --tests", "bun fellow dev"],
+      "api": ["cd {name}", "bun install", "cp .env.example .env", "docker compose up -d --wait", "bun fellow doctor", "bun fellow migrate", "bun fellow tenant:create acme --name \"Acme\"", "bun fellow apikey:create first --tenant acme --permission health.whoami.read", "bun fellow check --tests", "bun fellow dev"],
       "astro": ["cd {name}", "bun install", "bun run build", "bun run check", "bun run dev"]
     }
   },
@@ -155,6 +154,7 @@
     "neverExposed": [
       "approvals",
       "tokens",
+      "API keys",
       "destructive migrations",
       "forced overwrites"
     ],

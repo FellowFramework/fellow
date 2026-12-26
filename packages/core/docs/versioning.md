@@ -46,7 +46,7 @@ the release with the notes of that version from `CHANGELOG.md` (a pre-release wh
 The packages are on npm under the `@fellowframework` scope. `bun run publish:npm` publishes them in
 dependency order with `bun publish`, which replaces `workspace:*` with the released version (`npm publish` does
 not). Each pre-release goes to its channel dist-tag (`alpha`, `beta`, `rc`, from `publishConfig.tag`). Until 1.0.0,
-`latest` and the tags of the earlier channels also point at the newest pre-release: `bunx @fellowframework/cli new` works,
+`latest` and the tags of the earlier channels also point at the newest pre-release: `bunx @fellowframework/cli@latest new` works,
 and whoever installs `@alpha` does not stay on the last alpha. The documentation at
 https://fellow.run/docs is built from the `docs/` directory of the published `@fellowframework/core`
 (`fellow docs astro`).

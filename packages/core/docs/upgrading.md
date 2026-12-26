@@ -48,6 +48,11 @@ Nothing to change in the code.
 
 - **To have what an agent leaves checked before its turn ends,** run `fellow agent:setup --gate` (`fellow docs agents`, "Before an agent ends"). New projects have it. In yours nothing changes until
   you do, and `fellow upgrade` lists it among what is off. The tests of the application then run on the computer of who works with the agent: see that its test database is there.
+- **`fellow new --template api` makes an API with PostgreSQL, API keys and limits.** A script that counted on one without a database asks for it: `--stack '{"kind":"api","database":"none"}'`.
+- **To make API keys from the terminal** in an application that has `apiKeyBearer()`, nothing is needed: `fellow apikey:create` (`fellow docs auth`, "Service API keys"). In production a person confirms.
+- **The OpenAPI document changes in an application with keys or limits.** With `apiKeyBearer()` the bearer is no longer `bearerFormat: JWT`, and a route that `rateLimit()` covers has a 429 response. Who generates a client from the
+  document has one more answer in its types.
+- **The logs hide password hashes and Fellow's keys (`flw_…`) under any name.** A log that is read by a program may have `[redacted]` where the text was.
 - **`--affected` runs also the tests of no module** (`tests/`, `src/`) when something outside the modules changed, such as `app.ts`. It ran those of every module and left these out. What changes in a folder that begins with a dot,
   such as `.fellow/`, no longer makes every test run.
 

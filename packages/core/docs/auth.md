@@ -177,24 +177,45 @@ tokens with `aud`, and keep the roles or permissions returned by `resolve` narro
 
 ### Service API keys (`apiKeyBearer`)
 
-For machine-to-machine integrations that need revocable, tenant-scoped credentials without an external IdP, Fellow ships
-`fellow_api_keys` (core migration `0009_api_keys`) and `apiKeyBearer()`:
+For who integrates with the application from another system: a credential of one tenant, with its own permissions, that you can revoke, and no
+external identity provider. The application accepts them with one line, which new projects of `--template api` have:
 
 ```ts
-import { apiKeyBearer, createApiKey, defineApp, listApiKeys, revokeApiKey, rotateApiKey, userinfoBearer } from '@fellowframework/core'
+import { apiKeyBearer, defineApp, userinfoBearer } from '@fellowframework/core'
 
-// Place local authenticators (apiKeyBearer, jwksBearer) before remote ones (userinfoBearer):
+// Local authenticators (apiKeyBearer, jwksBearer) before the remote ones (userinfoBearer):
 export default defineApp({
   bearer: [apiKeyBearer({ permissionsOnly: true }), userinfoBearer({ issuer: process.env.OIDC_ISSUER!, resolve })],
 })
+```
 
-// Inside a tenant-scoped admin route (requires an active tenant via useTenant()):
-const { key, secret } = await createApiKey({
-  name: 'Webmail integration',
-  roles: ['records.clerk'],
-  expiresInDays: 90,
-})
-// `secret` (`flw_live_...`) is returned once; Fellow stores only its SHA-256 hash and non-secret `key.prefix`.
+From the terminal (*Preview*):
+
+```bash
+fellow apikey:create "City of X" --tenant acme --permission records.document.read --expires 90d
+fellow apikey:list --tenant acme                 # what each may do, when it was last used, when it ends
+fellow apikey:rotate flw_live_Ab3dEf --tenant acme   # a new one in its place: the old one stops at once
+fellow apikey:revoke flw_live_Ab3dEf --tenant acme
+```
+
+The key is shown once, to who runs the command, with a request to try it. Fellow keeps only its SHA-256 and its beginning, which is how the
+list shows it and how you name it (its id, or the whole key when somebody found it somewhere, also work). `--permission` and `--role` take names that
+the modules declare, and refuse the others; `records.*` is every permission of a module. Without `--expires` the key does not expire, and the
+command says so. When something would refuse the key, such as a module that is not active for the tenant, that is said too.
+
+In production, or in a database of another computer, these commands wait for a person: at the terminal, or before, with
+`fellow approve secrets "<command>"`, for one time. It is the command that refuses, so it holds also for an agent without hooks. Who runs it sees
+the key: in production, run it yourself and not through an agent. No MCP tool makes or shows a key
+([ADR 0061](adr/0061-api-keys-from-the-terminal.md)). The logs hide keys that begin with `flw_`. With a `prefix` of your own, keep them out of what you log.
+
+From the code, for a screen where each customer makes its own:
+
+```ts
+import { createApiKey, listApiKeys, revokeApiKey, rotateApiKey } from '@fellowframework/core'
+
+// In a route or service of the tenant (`useTenant()`):
+const { key, secret } = await createApiKey({ name: 'Webmail integration', roles: ['records.clerk'], expiresInDays: 90 })
+// `secret` (`flw_live_...`) is returned once.
 const keys = await listApiKeys()
 const replacement = await rotateApiKey(key.id)
 await revokeApiKey(replacement!.key.id)

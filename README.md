@@ -22,7 +22,7 @@
 Every command speaks JSON with stable exit codes, every change carries evidence, and the risky ones wait for a person.
 
 ```bash
-bunx @fellowframework/cli new my-app --template saas
+bunx @fellowframework/cli@latest new my-app --template saas
 ```
 
 - Website: https://fellow.run
@@ -91,7 +91,7 @@ It is called AI-first because the same contracts are readable by machines. An ag
 
 Requirements: Bun ≥ 1.5 and PostgreSQL 19 with a role that is **not** a superuser.
 
-New application: `bunx @fellowframework/cli stack` (guided) or `bunx @fellowframework/cli new my-app --template saas` (see `fellow docs getting-started`).
+New application: `bunx @fellowframework/cli@latest stack` (guided) or `bunx @fellowframework/cli@latest new my-app --template saas` (see `fellow docs getting-started`).
 
 ```bash
 bun install

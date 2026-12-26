@@ -5,6 +5,7 @@ import { git } from '../git'
 
 /** Keys that say whose they are: the start is fixed, and `(…)` is the part nobody can guess. */
 const KEYS: [owner: string, format: RegExp][] = [
+  ['this API', /\bflw_(?:[a-z]+_)?([\w-]{43})(?![\w-])/g],
   ['AWS', /\b(?:AKIA|ASIA)([0-9A-Z]{16})\b/g],
   ['Anthropic', /\bsk-ant-[a-z0-9]+-([\w-]{40,})/g],
   ['OpenAI', /\bsk-(?:proj|svcacct|admin)-([\w-]{40,})/g],

@@ -119,7 +119,7 @@ describe.skipIf(!process.env.DATABASE_URL)('what a tenant has', () => {
     const revoke = ['entitlement:revoke', 'notes', '--tenant', slug]
     const alone = await withoutTerminal(dir, production, ...revoke)
     expect(alone.exitCode).toBe(1)
-    expect(alone.result.diagnostics).toMatchObject([{ id: 'FW-APPROVAL-001', suggestion: expect.stringContaining(`fellow approve entitlement.change "entitlement:revoke notes --tenant ${slug}"`) }])
+    expect(alone.result.diagnostics).toMatchObject([{ id: 'FW-APPROVAL-001', suggestion: expect.stringContaining(`fellow approve entitlement.change 'entitlement:revoke notes --tenant ${slug}'`) }])
     expect(await inTerminal(dir, production, 'n', ...revoke)).toMatchObject({ exitCode: 1, screen: expect.stringContaining('Nothing was changed.') })
     expect(await has()).toEqual(['notes'])
     expect((await inTerminal(dir, production, 'y', ...revoke)).exitCode).toBe(0)

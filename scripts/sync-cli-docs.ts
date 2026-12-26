@@ -92,8 +92,8 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
     ],
   },
   {
-    title: 'Tenancy, flags, audit and retention',
-    intro: 'Tenant lifecycle, quotas, cross-tenant exports, feature flags, hash-chained audit logs and data retention. See `fellow docs tenancy`.',
+    title: 'Tenancy, API keys, flags, audit and retention',
+    intro: 'Tenant lifecycle, quotas, cross-tenant exports, API keys, feature flags, hash-chained audit logs and data retention. See `fellow docs tenancy` and `fellow docs auth`.',
     commands: [
       'tenant:create',
       'tenant:list',
@@ -101,6 +101,10 @@ const GROUPS: { title: string; intro?: string; commands: string[] }[] = [
       'tenant:activate',
       'tenant:limits',
       'tenant:export',
+      'apikey:create',
+      'apikey:list',
+      'apikey:rotate',
+      'apikey:revoke',
       'flag:set',
       'flag:list',
       'audit',

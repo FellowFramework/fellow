@@ -34,7 +34,7 @@ async function hook(event: 'SessionStart' | 'Stop', payload: Record<string, unkn
 const again = { stop_hook_active: true }
 
 beforeAll(async () => {
-  expect((await run([process.execPath, '--no-env-file', bin, 'new', 'gate', '--template', 'api', '--assistants', 'claude', '--workspace', '--dir', app, '--json'], import.meta.dir)).exitCode).toBe(0)
+  expect((await run([process.execPath, '--no-env-file', bin, 'new', 'gate', '--stack', '{"kind":"api","database":"none","assistants":["claude"]}', '--workspace', '--dir', app, '--json'], import.meta.dir)).exitCode).toBe(0)
   // What `bun install` would leave: `examples/records` has the same dependencies.
   symlinkSync(join(import.meta.dir, '../../../examples/records/node_modules'), join(app, 'node_modules'), 'dir')
   git('init', '-q')

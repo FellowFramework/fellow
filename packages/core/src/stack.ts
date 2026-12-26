@@ -299,13 +299,14 @@ export function resolveStackAnswers(input: Partial<StackAnswers> = {}): Resolved
 
   const pgvector: boolean = database === 'postgres' ? (input.pgvector ?? true) : false
 
-  const tenancy: StackTenancy =
-    input.tenancy ??
-    (kind === 'saas' ? 'multi' : 'none')
-
   const auth: StackAuth =
     input.auth ??
-    (kind === 'saas' ? 'sessions' : kind === 'site' ? 'none' : database === 'postgres' ? 'sessions' : 'none')
+    (kind === 'site' || (database === 'none' && kind !== 'saas') ? 'none' : kind === 'api' ? 'bearer' : 'sessions')
+
+  // An API key belongs to a tenant.
+  const tenancy: StackTenancy =
+    input.tenancy ??
+    (kind === 'saas' || (kind === 'api' && hasApiKeys({ auth, database })) ? 'multi' : 'none')
 
   const deploy: StackDeploy =
     input.deploy ??
@@ -436,7 +437,7 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
       plainQuestion: 'Will different customer organizations share this system with separated data?',
       whyItMatters: 'Multi-tenancy enables two-layer isolation (scoped queries + forced PostgreSQL row-level security) from day one.',
       required: false,
-      default: 'none',
+      default: resolved.tenancy,
       options: [
         { value: 'none', label: 'Single organization / shared', summary: 'Simpler data model when all users belong to one workspace.' },
         { value: 'multi', label: 'Multiple isolated customers (tenants)', summary: 'Enforces tenant scoping and PostgreSQL RLS so one customer can never read another’s data.' },
@@ -450,12 +451,14 @@ export function stackQuestions(raw: Partial<StackAnswers> = {}, current?: StackB
       plainQuestion: 'How will people or systems sign in?',
       whyItMatters: 'Sets up the right authentication flow (session cookies with CSRF, bearer tokens, external SSO or fully public).',
       required: false,
-      default: resolved.database === 'postgres' ? 'sessions' : 'none',
+      default: resolved.auth,
       options: [
         ...(resolved.database === 'postgres'
           ? [{ value: 'sessions', label: 'Email & password login', summary: 'Built-in accounts module with HttpOnly session cookies, CSRF protection and rate limiting.' }]
           : []),
-        { value: 'bearer', label: 'API tokens (Bearer / JWT)', summary: 'Stateless signed tokens for mobile apps, CLIs or server-to-server calls.' },
+        resolved.database === 'postgres'
+          ? { value: 'bearer', label: 'API keys and tokens (Bearer)', summary: 'Keys for integrations, each of one customer and with its own permissions, and signed tokens for mobile apps or CLIs.' }
+          : { value: 'bearer', label: 'API tokens (Bearer / JWT)', summary: 'Stateless signed tokens for mobile apps, CLIs or server-to-server calls.' },
         { value: 'oidc', label: 'External SSO (OpenID Connect)', summary: 'Sign in with an external identity provider (Google, Keycloak, Auth0, Entra ID).' },
         { value: 'none', label: 'Public (no login)', summary: 'Every endpoint or page is open without authentication.' },
       ],
@@ -671,6 +674,9 @@ function validateStack(answers: ResolvedStackAnswers): Diagnostic[] {
   return diagnostics
 }
 
+/** Keys are rows of the database. Without one, `bearer` is signed tokens alone. */
+const hasApiKeys = ({ auth, database }: Pick<ResolvedStackAnswers, 'auth' | 'database'>): boolean => auth === 'bearer' && database === 'postgres'
+
 function chooseTemplate(answers: ResolvedStackAnswers): StackTemplate {
   if (answers.kind === 'module') return 'module'
   if (answers.frontend === 'astro') return 'astro'
@@ -805,11 +811,13 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
   if (answers.docker && (answers.database === 'postgres' || answers.cache === 'redis' || answers.storage === 's3')) {
     setup.push('docker compose up -d --wait')
   }
-  if (!isAstro) setup.push('bun fellow skills:install')
   if (answers.database === 'postgres' && !isAstro) setup.push('bun fellow migrate')
   // Who signs in first. The dashboard of operations comes with the template of several tenants.
   if (answers.auth === 'sessions' && !isAstro) {
     setup.push('bun fellow tenant:create acme --name "Acme"', `bun modules/accounts/seed.ts you@example.com acme${template === 'saas' ? ' accounts.operator' : ''}`)
+  }
+  if (hasApiKeys(answers) && isApi) {
+    setup.push('bun fellow tenant:create acme --name "Acme"', 'bun fellow apikey:create first --tenant acme --permission health.whoami.read')
   }
 
   const verify: string[] = isAstro
@@ -825,6 +833,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
     answers.database === 'postgres'
       ? `PostgreSQL ${FELLOW_MANIFEST.requirements.postgresql} with a non-superuser role backs ${answers.tenancy === 'multi' ? 'forced row-level security for multi-tenant isolation, ' : ''}migrations and server state.`
       : 'No database configured: keeps deployment stateless and zero-maintenance.',
+    ...(hasApiKeys(answers) ? ['API keys (`fellow apikey:create`) belong to one tenant, and enter only the routes that name a permission they have.'] : []),
     ...(answers.cache === 'postgres' ? ['PostgreSQL also holds the shared cache (`FELLOW_CACHE=postgres`) and carries live updates between processes: no cache server to run.'] : []),
     ...(answers.cache === 'redis' ? ['Cache server (Redis, Valkey or KiviDB) configured for shared state across processes (`FELLOW_CACHE=redis`).'] : []),
     ...(answers.storage === 's3' ? ['S3-compatible object storage selected for durable, byte-validated file uploads (`FELLOW_STORAGE=s3`).'] : []),
@@ -868,7 +877,7 @@ function buildBlueprint(answers: ResolvedStackAnswers, diagnostics: Diagnostic[]
       ],
     },
     commands: {
-      create: `bunx @fellowframework/cli new ${answers.projectName} --template ${template} --stack stack.json`,
+      create: `bunx @fellowframework/cli@latest new ${answers.projectName} --template ${template} --stack stack.json`,
       setup,
       verify,
       run,
@@ -1015,8 +1024,9 @@ export function renderStackAdr(blueprint: StackBlueprint): string {
  * Renders lean, stack-tailored permanent instruction files for the selected AI coding assistants
  * (`CLAUDE.md`, `AGENTS.md`, `QWEN.md`, `GEMINI.md`), following 2026 context-engineering principles:
  * concise facts only, progressive disclosure via CLI/MCP, no duplicated validator rules, single source of truth.
+ * `recorded`: the project has the files that say why its stack is this one (`fellow new --stack`). Default: true.
  */
-export function renderInstructionFiles(blueprint: StackBlueprint): { path: string; content: string }[] {
+export function renderInstructionFiles(blueprint: StackBlueprint, { recorded = true }: { recorded?: boolean } = {}): { path: string; content: string }[] {
   const { answers, template } = blueprint
   const selected = answers.assistants
   if (selected.length === 0) return []
@@ -1043,7 +1053,7 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
     ? [
         '- `bun run dev` / `bun run build` / `bun run check` (`fellow docs:check dist`)',
         '- `bun fellow docs astro` — Astro integration reference',
-        '- `bun fellow stack --json` — inspect or evolve `.fellow/stack.json`',
+        `- \`bun fellow stack --json\` — inspect or evolve ${recorded ? '`.fellow/stack.json`' : 'the stack of this project'}`,
       ]
     : [
         '- `bun fellow intel --json` / `bun fellow context "<terms>" --pack --json` — inspect stack, contracts and code on demand',
@@ -1058,13 +1068,13 @@ export function renderInstructionFiles(blueprint: StackBlueprint): { path: strin
   const boundaries = isAstro
     ? [
         '- Keep framework facts driven by `virtual:fellow` (`manifest`, `version`, `fill`) instead of hardcoding them.',
-        '- Check `.fellow/stack.json` and `docs/adr/0001-stack.md` before changing hosting or adding server endpoints.',
+        `- Check ${recorded ? '`.fellow/stack.json` and `docs/adr/0001-stack.md`' : '`bun fellow stack --json`'} before changing hosting or adding server endpoints.`,
         endsChecked('bun fellow check'),
         '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
       ]
     : [
         '- Prefer `bun fellow make:* --dry-run` before writing new modules, routes or resources; let `fellow check --tests` enforce architecture and types.',
-        '- Read `.fellow/stack.json` and `docs/adr/0001-stack.md` for active stack decisions; evolve services via `bun fellow stack --json`.',
+        `- ${recorded ? 'Read `.fellow/stack.json` and `docs/adr/0001-stack.md` for active stack decisions; evolve' : 'Evolve'} services via \`bun fellow stack --json\`.`,
         '- Scoped rules (`.agents/rules/`), skills (`.agents/skills/`), subagents (`.agents/agents/`) and hooks (`.agents/hooks.json`) extend this file; verify with `bun fellow agent:check`.',
         '- Never run `fellow approve` or bypass approvals: stop and ask a human before destructive migrations, auth/secret changes or production deploys.',
         endsChecked('bun run check'),

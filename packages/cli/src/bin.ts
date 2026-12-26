@@ -9,11 +9,13 @@ import { ciCommands } from './ci'
 import { projectCommands, readProject, typecheck } from './commands'
 import { generatorCommands } from './generators'
 import { appGeneratorCommands } from './generators-app'
+import { nearestName } from './names'
 import { withClientTypes } from './plan'
 import { EXIT, UsageError, failedInApplication, listenFailure, paint, renderDiagnostics, type Command, type CommandResult } from './runtime'
 import { scaffoldCommands } from './scaffold'
 import { stackCommands } from './stack-commands'
 import { tenancyCommands } from './tenancy-commands'
+import { keyCommands } from './key-commands'
 import { moduleCommands } from './module-commands'
 import { opsCommands } from './ops-commands'
 import { backupCommands } from './backup-commands'
@@ -30,6 +32,7 @@ const commands: Command[] = [
   ...projectCommands,
   ...agentCommands({ commands: () => commands, typecheck, read: readProject }),
   ...tenancyCommands,
+  ...keyCommands,
   ...moduleCommands,
   ...opsCommands,
   ...backupCommands,
@@ -39,6 +42,13 @@ const commands: Command[] = [
   ...[...generatorCommands, ...searchGeneratorCommands, ...appGeneratorCommands, ...opsGeneratorCommands].map(withClientTypes),
   ...ciCommands,
 ]
+/** What was probably meant, or what the family of the command has. */
+function unknownCommand(name: string): string {
+  const near = nearestName(name, commands.map((command) => command.name))
+  const family = `${name.split(':')[0]}:`
+  const relatives = commands.filter((command) => command.name.startsWith(family)).map((command) => command.name.slice(family.length))
+  return `Unknown command "${name}". ${near ? `Did you mean \`fellow ${near}\`? ` : relatives.length > 0 ? `\`${family}\` has: ${relatives.sort().join(', ')}. ` : ''}Run \`fellow help\`.`
+}
 const GLOBAL_OPTIONS = [
   { name: 'json', type: 'boolean' as const, description: 'Print a single compact JSON object: { ok, command, exitCode, data, diagnostics }.' },
   { name: 'pretty', type: 'boolean' as const, description: 'Pretty-print --json output with indentation (for human inspection).' },
@@ -162,11 +172,11 @@ async function main(raw: string[]): Promise<number> {
     if (name === 'help' || argv.length === 0) {
       const target = rest.find((arg) => !arg.startsWith('-'))
       const command = commands.find((entry) => entry.name === target)
-      if (target && !command) throw new UsageError(`Unknown command "${target}".`)
+      if (target && !command) throw new UsageError(unknownCommand(target))
       return finish(command ? commandHelp(command) : help())
     }
     const command = commands.find((entry) => entry.name === name)
-    if (!command) throw new UsageError(`Unknown command "${name}". Run \`fellow help\`.`)
+    if (!command) throw new UsageError(unknownCommand(name))
     if (options.includes('--help') || options.includes('-h')) return finish(commandHelp(command))
 
     const specs = command.options ?? []

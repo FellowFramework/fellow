@@ -81,6 +81,16 @@ describe('logger', () => {
     configureLogger()
   })
 
+  test('a password hash and a key of this API are hidden by what they are, under any name and inside a text', async () => {
+    const [argon2, bcrypt] = await Promise.all([Bun.password.hash('x'), Bun.password.hash('x', { algorithm: 'bcrypt', cost: 4 })])
+    const key = `flw_live_${'aB3-_'.repeat(9).slice(0, 43)}`
+    const hidden = JSON.stringify(redact({ p: argon2, q: bcrypt, r: key, message: `refused ${key} for ${argon2}`, list: [key, bcrypt] }))
+    for (const secret of [argon2, bcrypt, key]) for (const part of [secret, secret.slice(-20), secret.slice(12, 32)]) expect(hidden).not.toContain(part)
+    // What a person sees of a key (its beginning), a price and a sum of a file are not secrets.
+    const shown = { prefix: 'flw_live_aB3-_x', price: '$2,50', sha256: 'a'.repeat(64) }
+    expect(redact(shown)).toEqual(shown)
+  })
+
   test('redactKeys in app.ts adds field names of the application, in any language', () => {
     expect(redact({ cpf: 'x', nome: 'Ana' })).toEqual({ cpf: 'x', nome: 'Ana' })
     registerApp({ redactKeys: ['cpf', 'Convite'] })

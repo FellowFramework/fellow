@@ -49,7 +49,11 @@ describe('the first steps', () => {
       const readme = readFileSync(join(dir, 'README.md'), 'utf8')
       expect(readme).not.toContain('{{')
       // The Astro site has its own list, and the generators already installed the skills.
-      if (template !== 'astro') expect({ name, unsaid: steps.filter((step) => step !== 'bun fellow skills:install' && !readme.includes(step)) }).toEqual({ name, unsaid: [] })
+      if (template !== 'astro') expect({ name, unsaid: steps.filter((step) => !readme.includes(step)) }).toEqual({ name, unsaid: [] })
+      // The files that the instructions of the agents name are there.
+      const instructions = ['CLAUDE.md', 'AGENTS.md'].filter((file) => existsSync(join(dir, file))).map((file) => readFileSync(join(dir, file), 'utf8')).join('\n')
+      const named = [...instructions.matchAll(/`((?:\.?[\w-]+\/)*\.?[\w-]+(?:\.(?:json|md|ts)|\/))`/g)].map(([, path]) => path!)
+      expect({ name, some: named.length > 3, missing: named.filter((path) => !existsSync(join(dir, path))) }).toEqual({ name, some: true, missing: [] })
       // A template with a database says where it comes from; one without does not send anybody to look for it.
       expect({ name, compose: existsSync(join(dir, 'docker-compose.yml')) }).toEqual({ name, compose: steps.includes('bun fellow migrate') })
     }
@@ -85,7 +89,7 @@ describe('the first steps', () => {
   })
 
   test('`fellow migrate` has nothing to do without a database, and still asks for the address where there is one', async () => {
-    expect(await fellow(['migrate', '--cwd', join(base, 'first-api')])).toMatchObject({ exitCode: 0, data: { applied: [], planned: [], modules: [] } })
+    expect(await fellow(['migrate', '--cwd', join(base, 'first-web-react')])).toMatchObject({ exitCode: 0, data: { applied: [], planned: [], modules: [] } })
     expect(await fellow(['migrate', '--cwd', join(base, 'first-web')])).toMatchObject({ exitCode: 3, diagnostics: [{ id: 'FW-ERR-config.missing' }] })
   })
 })

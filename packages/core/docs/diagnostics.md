@@ -107,7 +107,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-TASK-005 | error/warning | Plan modifies or removes an element that did not exist when the task started (error), or adds one that already existed then (warning) |
 | FW-TASK-006 | error | Plan references a module that neither exists nor is planned |
 | FW-TASK-007 | warning | An acceptance criterion's `verifiedBy` names a file that `fellow test` does not run, so it can never prove the criterion |
-| FW-APPROVAL-001 | error | High-risk action without a matching human approval (destructive migration, access, production deploy, entitlements, tenant export, module uninstall, backup restore, module publish) |
+| FW-APPROVAL-001 | error | High-risk action without a matching human approval (destructive migration, access, production deploy, entitlements, API keys, tenant export, module uninstall, backup restore, module publish) |
 | FW-APPROVAL-002 | error | Approval attempted non-interactively |
 | FW-APPROVAL-003 | warning | The code gives access that nobody approved; `fellow build` refuses it (*Preview*) |
 | FW-DEPLOY-001 | error | `fellow deploy` with files that are not in the commit (*Preview*) |
@@ -142,6 +142,8 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-UPG-003 | warning | A `@fellowframework/*` range in `package.json` is newer than the CLI (or not comparable), so `fellow upgrade` leaves it unchanged; update `@fellowframework/cli` |
 | FW-BUILD-001 | error | `fellow build` failed; for the client bundle the message lists each error as `file:line:column: reason` with the source line |
 | FW-CLI-001 | error | Invalid command usage |
+| FW-KEY-001 | warning | `fellow apikey:create` or `apikey:rotate` made a key, and nothing in the application calls `apiKeyBearer()`: every request with it gets 401 (*Preview*) |
+| FW-KEY-002 | warning | A key was made for a module that is not active for the tenant (`moduleActivation`): its routes refuse the key until `fellow module:activate` (*Preview*) |
 | FW-CLI-070 | error | Uncaught internal CLI error (exit 70 — a bug in Fellow itself) |
 | FW-CLI-071 | error | The code of the application failed while a command ran it; `file` and `line` say where |
 | FW-MCP-001 | error | An MCP tool call ran past `FELLOW_MCP_TIMEOUT_MS` or was cancelled, and was stopped |

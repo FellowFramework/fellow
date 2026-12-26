@@ -8,7 +8,7 @@ import { git } from '../git'
 import { executePlan } from '../plan'
 import { EXIT, UsageError, confirmInteractive, paint, personAtTerminal, renderDiagnostics, requireArg, type Command, type CommandContext, type CommandResult } from '../runtime'
 import { ACCESS_FILE, ACCESS_TARGET, accessState, pendingAccess, writeAccess, type AccessState } from './access'
-import { APPROVALS_FILE, APPROVAL_ACTIONS, approverName, cannotRecord, entitlementDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
+import { APPROVALS_FILE, APPROVAL_ACTIONS, approverName, cannotRecord, commandDigest, fileDigest, findPendingApprovals, restoreDigest, targetDigest, taskPendingApprovals, tenantDigest, readApprovals, recordApproval, requiredApprovals, type Approval, type ApprovalAction, type PendingApproval } from './approvals'
 import { measureAgentFiles, measureMcpTools } from './budget'
 import { queryReadOnly } from './db-query'
 import { checkDocs } from './docs-check'
@@ -28,7 +28,7 @@ import {
 } from './hooks'
 import { HOOK_FILES, asksForGate, mergeHooks, renderAgentLayer, validateAgentLayer } from './layer'
 import { startMcpServer } from './mcp'
-import { hybridSearch } from './embeddings'
+import { embeddingConfigFromEnv, hybridSearch } from './embeddings'
 import { buildPack, headOf } from './pack'
 import { search } from './rank'
 import { DOCS_DIR, buildItems } from './search'
@@ -149,7 +149,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
           const hybrid = await hybridSearch(context.root, items, query, lexical, limit)
           return {
             data: { query, mode: hybrid.mode, cachedHits: hybrid.cachedHits, results: hybrid.results },
-            text: hybrid.results.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.',
+            // A search by meaning that fell back to words says so, and why.
+            text:
+              (hybrid.mode === 'lexical' ? `${paint.dim(`By words only: ${embeddingConfigFromEnv() ? 'the embeddings server did not answer' : 'FELLOW_EMBEDDINGS_URL is not set'}.`)}\n` : '') +
+              (hybrid.results.map((result) => `${paint.bold(result.kind.padEnd(12))} ${result.name}\n             ${paint.cyan(`${result.file}${result.line ? `:${result.line}` : ''}`)}  ${paint.dim(result.summary)}`).join('\n') || 'No matches.'),
           }
         }
         return {
@@ -481,10 +484,10 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
             why = action === 'module.publish' ? `publish package ${target} (check \`fellow module:verify ${target}\` first)` : `migration ${target}`
           }
           if (!digest) throw new UsageError(`File "${target}" not found.`)
-        } else if (action === 'entitlement.change') {
+        } else if (action === 'entitlement.change' || (action === 'secrets' && target.startsWith('apikey:'))) {
           const database = process.env.DATABASE_URL
-          if (!database) throw new UsageError('DATABASE_URL is not set: an approval to change what a tenant has is for one database.')
-          digest = entitlementDigest(target, database)
+          if (!database) throw new UsageError('DATABASE_URL is not set: an approval of a command is for one database.')
+          digest = commandDigest(target, database)
           why = `run \`fellow ${target}\`, once, on the database ${placeOf(database)}`
         } else if (action === 'module.uninstall') {
           digest = targetDigest(action, target)

@@ -16,7 +16,7 @@ export const APPROVAL_ACTIONS = {
   'module.uninstall': 'Uninstalling a module (its data stays until exported and expired)',
   'deploy.production': 'Production deploy',
   'tenant.cross': 'Operation across tenants',
-  'secrets': 'Rotation or exposure of secrets',
+  'secrets': 'Creation, rotation or exposure of secrets',
   'backup.restore': 'Restoring a backup over the current data',
 } as const
 
@@ -126,8 +126,8 @@ export function restoreDigest(root: string, path: string, databaseUrl: string): 
   return digest && hashContent(`${digest} over ${withoutPassword(databaseUrl)}`)
 }
 
-/** An approval to change what a tenant has is for one command, on one database, one time. */
-export function entitlementDigest(command: string, databaseUrl: string): string {
+/** An approval of a command is for that command, on one database, one time. */
+export function commandDigest(command: string, databaseUrl: string): string {
   return hashContent(`${command} on ${withoutPassword(databaseUrl)}`)
 }
 

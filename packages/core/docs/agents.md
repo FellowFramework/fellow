@@ -179,7 +179,7 @@ as approved.
 | `deploy.production` | `fellow deploy` ([deployment](deployment.md#a-person-approves-the-deploy)) | `operations.deploy` in `app.ts` |
 | `entitlement.change` | `fellow module:activate`, `fellow entitlement:grant` and the like ([modules](modules.md#lifecycle)) | `approvals` in `app.ts` |
 | `module.publish`, `module.uninstall`, `tenant.cross`, `backup.restore` | `fellow module:publish`, `module:uninstall`, `tenant:export`, `restore` | always |
-| `secrets` | The hook asks before a tool changes or shows a secret. Fellow has no command that does | agents with hooks |
+| `secrets` | `fellow apikey:create`, `apikey:rotate` and `apikey:revoke` in production or in a database of another computer ([auth](auth.md#service-api-keys-apikeybearer)). The hook asks before a tool changes or shows any other secret | always; the hook, in agents that have hooks |
 
 When something waits, do not look for another way: tell the person what it is and which command approves it. Claude Code also
 shows it to the person when the agent stops.
@@ -246,7 +246,7 @@ older ones. By hand: `bun fellow mcp` as the command, in the project directory.
 | `fellow_schema` | Read-only PostgreSQL 19 catalog introspection: tables, columns, indexes, foreign keys and RLS policies (metadata only) | read |
 | `fellow_agent_check` | Validate `.agents/` rules frontmatter, skills, custom subagent tool allowlists, `hooks.json` schema, context budgets and docs drift | read |
 
-The skills are offered as prompts. Approvals, tokens, backups, destructive migrations and forced overwrites are not
+The skills are offered as prompts. Approvals, tokens, API keys, backups, destructive migrations and forced overwrites are not
 exposed. Every tool runs the CLI in its own process group:
 
 - free text (queries, requests, ids) is passed after `--`, so it is never read as an option;

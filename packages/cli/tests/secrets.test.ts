@@ -19,6 +19,8 @@ const WRONG: Record<string, string> = {
   'pem.ts': `const pem = \`-----BEGIN PRIVATE${' '}KEY-----\n${token(64)}\n-----END PRIVATE KEY-----\``,
   'address.ts': `connect('postgres://app:${token(18)}@db.acme-cloud.com:5432/app')`,
   'named.ts': `const PAYMENT_API_KEY = '${hex(32)}'`,
+  // A key that `fellow apikey:create` made, in a constant whose name says nothing.
+  'partner.ts': `export const partner = 'fl${'w'}_live_${token(43)}'`,
   'compose.yml': `    CLIENT_SECRET: ${token(40)}`,
   'https.ts': `fetch('https://user:${token(24)}@api.acme-cloud.com/x')`,
   // A module may be called like the folder of the assets.

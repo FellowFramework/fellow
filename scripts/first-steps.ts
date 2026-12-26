@@ -35,8 +35,14 @@ function usePacked(folder: string) {
   writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
-/** Starts the server, opens the first page and, when the steps created a person, signs in and opens the dashboard. */
-async function open(command: string, folder: string, password: string | undefined): Promise<string | null> {
+/** What the steps show once: the password of the first person, and the key of the first integration. */
+interface Shown {
+  password?: string
+  key?: string
+}
+
+/** Starts the server, opens the first page and enters with what the steps created: the person to the dashboard, the key to the API. */
+async function open(command: string, folder: string, { password, key }: Shown): Promise<string | null> {
   const port = 4300 + Math.floor(Math.random() * 500)
   const origin = `http://localhost:${port}`
   const log = join(folder, 'dev.log')
@@ -47,6 +53,11 @@ async function open(command: string, folder: string, password: string | undefine
     if (!page) return `nothing answered at ${origin}\n${readFileSync(log, 'utf8').slice(-1500)}`
     // The API has no page at the root.
     if (page.status !== 200 && page.status !== 404) return `the first page answered ${page.status}`
+    if (key) {
+      const whoami = (headers?: Record<string, string>) => fetch(`${origin}/api/whoami`, { headers })
+      const [entered, nobody] = [await whoami({ authorization: `Bearer ${key}` }), await whoami()]
+      if (entered.status !== 200 || nobody.status !== 401) return `the first key got ${entered.status}, and no key ${nobody.status}`
+    }
     if (!password) return null
     const signIn = await fetch(`${origin}/api/accounts/session`, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ email: 'you@example.com', password }) })
     if (signIn.status !== 200) return `the first person did not sign in: ${signIn.status} ${await signIn.text()}`
@@ -79,7 +90,7 @@ async function follow(entry: string): Promise<string | null> {
   const [template, frontend] = entry.split(':')
   const { commands } = quickstartCommands(FELLOW_MANIFEST, template, `first-${entry.replace(':', '-')}`, frontend)
   let folder = base
-  let password: string | undefined
+  const shown: Shown = {}
   try {
     for (const command of commands) {
       if (command.startsWith('cd ')) {
@@ -88,13 +99,14 @@ async function follow(entry: string): Promise<string | null> {
         continue
       }
       if (command.endsWith(' dev')) {
-        const problem = await open(command, folder, password)
+        const problem = await open(command, folder, shown)
         if (problem) return `${command}: ${problem}`
         continue
       }
-      const { exitCode, stdout, stderr } = shell(command.replace('bunx @fellowframework/cli', `bun ${join(root, 'packages/cli/src/bin.ts')}`), folder)
+      const { exitCode, stdout, stderr } = shell(command.replace('bunx @fellowframework/cli@latest', `bun ${join(root, 'packages/cli/src/bin.ts')}`), folder)
       if (exitCode !== 0) return `${command}: ended with ${exitCode}\n${stdout}${stderr}`
-      password ??= /^Password: (\S+)$/m.exec(`${stdout}`)?.[1]
+      shown.password ??= /^Password: (\S+)$/m.exec(`${stdout}`)?.[1]
+      shown.key ??= /^\s*(flw_live_\S+)$/m.exec(`${stdout}`)?.[1]
       const unverified = unverifiedContracts(`${stdout}`)
       if (unverified) return `${command}: ${unverified}`
     }

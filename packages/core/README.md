@@ -10,7 +10,7 @@ the auth-protected Web Operations Dashboard (`/__fellow/ops`), Stack Advisor (`@
 documentation, so agents read the docs of the exact version installed.
 
 ```bash
-bunx @fellowframework/cli new my-app
+bunx @fellowframework/cli@latest new my-app
 ```
 
 ```ts

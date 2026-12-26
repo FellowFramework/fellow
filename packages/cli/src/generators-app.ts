@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Diagnostic } from '@fellowframework/core'
 import { OIDC_ENV } from '@fellowframework/core/stack'
-import { GENERATOR_OPTIONS, addPermissions, migrationPath, needsModuleActivationInTest, requireModule } from './generators'
+import { GENERATOR_OPTIONS, addPermissions, migrationPath, activatesPerTenant, requireModule } from './generators'
 import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
@@ -201,6 +201,17 @@ export function detectFrontend(root: string): PageFrontend {
     } catch {}
   }
   return 'vue'
+}
+
+/** An API: nothing of it shows a page, so there is no login page either. */
+function isHeadless(root: string): boolean {
+  if (!existsSync(join(root, 'package.json')) || existsSync(join(root, 'index.html'))) return false
+  try {
+    const { dependencies = {}, devDependencies = {} } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as Record<'dependencies' | 'devDependencies', Record<string, string> | undefined>
+    return '@fellowframework/core' in dependencies && !Object.keys({ ...dependencies, ...devDependencies }).some((name) => /^(?:vue|react|@inertiajs\/.+|@fellowframework\/(?:vue|react))$/.test(name))
+  } catch {
+    return false
+  }
 }
 
 /** What a field starts from in a form: `null` is a field with nothing in it, and is what it is again when somebody clears it. */
@@ -454,7 +465,7 @@ function pageFiles(
       ? `  input: { params: z.object({ ${paramNames.map((param) => `${param}: z.string().min(1)`).join(', ')} }) },\n`
       : ''
   const sampleParams = paramNames.length > 0 ? `params: { ${paramNames.map((param) => `${param}: 'sample'`).join(', ')} }, ` : ''
-  const activate = options.root !== undefined && needsModuleActivationInTest(options.root, module)
+  const activate = options.root !== undefined && activatesPerTenant(options.root, module)
 
   const file = `${slug.join('.')}.page.ts`
   const pageName = compRest.at(-1)!
@@ -560,6 +571,10 @@ export interface AppFile {
   activation?: boolean
   /** People sign in with the module `accounts`. */
   sessions?: boolean
+  /** Integrations enter with the API keys of a tenant. */
+  keys?: boolean
+  /** Every route answers a number of times a minute to each caller. */
+  limits?: boolean
   /** The operations dashboard answers, for who has the role of the module `accounts` that opens it. */
   dashboard?: boolean
   /** Where a visit to a page without signing in goes. */
@@ -570,9 +585,9 @@ export interface AppFile {
 }
 
 /** `app.ts` of a new application, whichever way it is made. */
-export function appFile({ tenancy = true, activation = false, sessions = false, dashboard = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
+export function appFile({ tenancy = true, activation = false, sessions = false, keys = false, limits = false, dashboard = false, loginPath, imports = [], fields = [] }: AppFile = {}): string {
   return [
-    `import { ${['defineApp', ...imports].join(', ')} } from '@fellowframework/core'`,
+    `import { ${[...(keys ? ['apiKeyBearer'] : []), 'defineApp', ...(limits ? ['rateLimit'] : []), ...imports].join(', ')} } from '@fellowframework/core'`,
     ...(sessions ? ["import { currentMembership } from './modules/accounts/public'"] : []),
     '',
     '// Application-level configuration: global middleware, shared page props, notification channels.',
@@ -584,6 +599,14 @@ export function appFile({ tenancy = true, activation = false, sessions = false, 
     '  atomicAudit: true,',
     ...(loginPath ? [`  // Unauthenticated page visits are redirected here (see modules/${sessions ? 'accounts' : 'oidc'}).`, `  loginPath: '${loginPath}',`] : []),
     ...(sessions ? ['  // Asked on every request: a role that is taken away is gone at the next one, and not when the session ends.', '  session: { current: currentMembership },'] : []),
+    ...(keys ? ['  // `fellow apikey:create` makes the keys, each of one tenant. A key enters only the routes that name a permission it has.', '  bearer: [apiKeyBearer({ permissionsOnly: true })],'] : []),
+    ...(limits
+      ? [
+          '  // In each route, 120 requests a minute with the same key, or from the same address without one. After that, 429.',
+          '  // With more than one process, `FELLOW_CACHE=postgres` makes them count together.',
+          '  middleware: [rateLimit({ limit: 120, window: 60 })],',
+        ]
+      : []),
     ...(tenancy ? ['  // Suspended tenants (`fellow tenant:suspend`) are refused. Add requireRegistered: true in production.', '  tenancy: { verifyStatus: true },'] : []),
     ...(activation ? ['  // Non-core modules serve only tenants where they are active: `fellow module:activate <id> --tenant <t>`.', '  moduleActivation: true,'] : []),
     ...(dashboard ? ['  // Queues, workflows, errors and slow queries, live at /__fellow/ops, for who has the role `accounts.operator`.', '  opsDashboard: true,'] : []),
@@ -600,6 +623,8 @@ const APP_COMMENT = '// Application-level configuration: global middleware, shar
 const UNTOUCHED = [
   appFile(),
   appFile({ tenancy: false }),
+  appFile({ keys: true, limits: true }),
+  appFile({ tenancy: false, limits: true }),
   // The templates for React and for an API up to 1.0.0-beta.10. Then, up to 1.0.0-beta.9 and up to 1.0.0-beta.5, the others and these.
   ...[`${APP_COMMENT}export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${LOCKED}${STATUS}})\n`, `export default defineApp({\n${LOCKED}})\n`, `${APP_COMMENT}export default defineApp({\n${STATUS}})\n`, 'export default defineApp({})\n'].map((body) => `import { defineApp } from '@fellowframework/core'\n\n${body}`),
 ]
@@ -617,7 +642,8 @@ declare module '@fellowframework/core' {
 /** app.ts as a new application has it. */
 export const withAppTypes = (app: string) => (app.includes('interface AppTypes') ? app : app.replace(/^(?:import .+\n)+\n/, (first) => first + APP_TYPES))
 
-export function authFiles(context: { root: string; frontend?: PageFrontend; locale?: UiLocale }, notes: Diagnostic[]): PlannedFile[] {
+export function authFiles(context: { root: string; frontend?: PageFrontend; locale?: UiLocale; headless?: boolean }, notes: Diagnostic[]): PlannedFile[] {
+  const headless = context.headless ?? isHeadless(context.root)
   const frontend = context.frontend ?? detectFrontend(context.root)
   const copy = UI_COPY[context.locale ?? detectLocale(context.root)]
   const m = 'modules/accounts'
@@ -1097,13 +1123,17 @@ test('accounts.login.show never redirects outside the site', async () => {
   const appPath = join(context.root, 'app.ts')
   const app = existsSync(appPath) ? readFileSync(appPath, 'utf8') : null
   if (app === null || UNTOUCHED.includes(app.replace(APP_TYPES, ''))) {
-    const signedIn = appFile({ sessions: true, loginPath: '/login' })
+    const [keys, limits] = ['apiKeyBearer(', 'rateLimit('].map((call) => !!app?.includes(call))
+    const signedIn = appFile({ sessions: true, keys, limits, ...(!headless && { loginPath: '/login' }) })
     files.push({ path: 'app.ts', content: app?.includes(APP_TYPES) ? withAppTypes(signedIn) : signedIn, intent: 'update' })
+  } else if (!app.includes(headless ? 'currentMembership' : 'loginPath')) {
+    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: `app.ts was customized, so ${headless ? 'session.current was' : 'loginPath and session.current were'} not added.`, suggestion: `Add ${headless ? '' : "`loginPath: '/login'` and "}\`session: { current: currentMembership }\` (from './modules/accounts/public') to defineApp({...}) in app.ts.` })
   }
-  else if (!app.includes('loginPath')) {
-    notes.push({ id: 'FW-GEN-002', severity: 'warning', rule: 'app-login-path', file: 'app.ts', message: 'app.ts was customized, so loginPath and session.current were not added.', suggestion: "Add `loginPath: '/login'` and `session: { current: currentMembership }` (from './modules/accounts/public') to defineApp({...}) in app.ts." })
-  }
+  if (!headless) return files
+  // Without pages: no login page, and no test of it.
   return files
+    .filter(({ path }) => !/\/pages\/Login\.\w+$|\/routes\/login\.page\.ts$/.test(path))
+    .map((file) => (file.path.endsWith('/tests/accounts.test.ts') ? { ...file, content: file.content.replace(/\ntest\('accounts\.login\.show[\s\S]*$/, '\n') } : file))
 }
 
 /**

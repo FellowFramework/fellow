@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 import type { Diagnostic, EntityDefinition } from '@fellowframework/core'
 import { analyzeMigration } from '@fellowframework/core/project'
 import { factoryFile, inferFieldsFromEntity } from './generators-app'
-import { GENERATOR_OPTIONS, addPermissions, needsModuleActivationInTest, requireDeclaredPermission, requireModule } from './generators'
+import { GENERATOR_OPTIONS, addPermissions, activatesPerTenant, requireDeclaredPermission, requireModule } from './generators'
 import { camel, pascal, resourceNames, words, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command } from './runtime'
@@ -277,7 +277,7 @@ export const searchGeneratorCommands: Command[] = [
       const columns = columnsOf(migrations, n.table, all)
       const migration = searchMigration(migrations, n, fields, before, dated ? ['created_at', 'id'] : ['id'], columns.name)
       const factory = existsSync(join(context.root, `modules/${n.module}/factories/${n.entity}.ts`)) ? null : factoryFile(n, inferFieldsFromEntity(join(context.root, file)))
-      const write = (by: string[]) => searchFiles(n, by, columns.list, permission, dated, needsModuleActivationInTest(context.root, n.module))
+      const write = (by: string[]) => searchFiles(n, by, columns.list, permission, dated, activatesPerTenant(context.root, n.module))
       const files = before ? keepEdited(context.root, write(fields), write(before), notes) : write(fields)
       return executePlan(context, [declared, manifest, migration, factory, ...files].filter((planned) => planned !== null), notes)
     },

@@ -91,7 +91,7 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(base, 'saas/modules/accounts/module.ts'))).toBe(true)
   expect(readFileSync(join(base, 'saas/app.ts'), 'utf8')).toContain('moduleActivation: true')
 
-  // Headless API template: no Vue, no index.html, passes check, tests, doctor (without DATABASE_URL) and AOT build!
+  // Headless API template: no Vue, no index.html, and an AOT build with its keys approved.
   const apiDir = join(base, 'api')
   const createdApi = await fellow(null, 'new', 'demo_api', '--template', 'api', '--workspace', '--dir', apiDir)
   expect(createdApi.exitCode).toBe(0)
@@ -100,11 +100,15 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(apiDir, 'CLAUDE.md'))).toBe(true)
   expect(readFileSync(join(apiDir, 'package.json'), 'utf8')).not.toContain('@fellowframework/vue')
   expect(JSON.parse(readFileSync(join(apiDir, 'package.json'), 'utf8')).scripts.start).toBe('./.output/aot/demo_api')
+  expect(readFileSync(join(apiDir, 'app.ts'), 'utf8')).toContain('bearer: [apiKeyBearer({ permissionsOnly: true })],')
+  expect(readFileSync(join(apiDir, 'app.ts'), 'utf8')).toContain('middleware: [rateLimit({ limit: 120, window: 60 })],')
   symlinkSync(installed, join(apiDir, 'node_modules'), 'dir')
-  const apiCheck = await fellow(apiDir, 'check', '--tests')
+  const apiCheck = await fellow(apiDir, 'check')
   expect({ exitCode: apiCheck.exitCode, diagnostics: apiCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
-  const apiDoctor = await fellow(apiDir, 'doctor')
-  expect({ exitCode: apiDoctor.exitCode, checks: apiDoctor.result.data.checks }).toMatchObject({ exitCode: 0 })
+  // People may sign in there too: the module comes without the page of the login, and the keys stay.
+  const signIn = await fellow(apiDir, 'make:auth', '--dry-run')
+  const planned = signIn.result.data.steps.map(({ path }: { path: string }) => path) as string[]
+  expect({ exitCode: signIn.exitCode, session: planned.includes('modules/accounts/routes/session.create.ts'), pages: planned.filter((path) => /login/i.test(path)) }).toEqual({ exitCode: 0, session: true, pages: [] })
   const apiBuilt = await fellow(apiDir, 'build')
   expect({ exitCode: apiBuilt.exitCode, diagnostics: apiBuilt.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
   expect(apiBuilt.result.data.profile).toBe('aot')
@@ -112,8 +116,18 @@ test('every template scaffolds an application that passes check (rules and types
   expect(existsSync(join(apiDir, '.output/server/index.mjs'))).toBe(true)
   // --target without --profile refuses cleanly because AOT only builds for its own platform.
   expect((await fellow(apiDir, 'build', '--target', 'bun-linux-arm64')).exitCode).toBe(2)
+
+  // The same without a database, which a stack asks for: check, its tests and doctor need nothing else.
+  const statelessDir = join(base, 'stateless')
+  expect((await fellow(null, 'new', 'stateless', '--stack', '{"kind":"api","database":"none"}', '--workspace', '--dir', statelessDir)).exitCode).toBe(0)
+  expect(readFileSync(join(statelessDir, 'app.ts'), 'utf8')).not.toContain('apiKeyBearer')
+  expect(existsSync(join(statelessDir, 'modules/health/routes/whoami.get.ts'))).toBe(false)
+  symlinkSync(installed, join(statelessDir, 'node_modules'), 'dir')
+  const statelessCheck = await fellow(statelessDir, 'check', '--tests')
+  expect({ exitCode: statelessCheck.exitCode, diagnostics: statelessCheck.result.diagnostics }).toEqual({ exitCode: 0, diagnostics: [] })
+  expect((await fellow(statelessDir, 'doctor')).exitCode).toBe(0)
   // Explicit --profile production skips executable compilation and keeps .output/.
-  const apiProd = await fellow(apiDir, 'build', '--profile', 'production')
+  const apiProd = await fellow(statelessDir, 'build', '--profile', 'production')
   expect({ exitCode: apiProd.exitCode, profile: apiProd.result.data.profile }).toEqual({ exitCode: 0, profile: 'production' })
 
   // Astro template + --stack with @fellowframework/ask

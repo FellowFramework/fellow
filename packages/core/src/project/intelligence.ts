@@ -17,10 +17,11 @@ import {
   type StackNotificationChannel,
   type StackOperation,
 } from '../stack'
+import { withoutComments, withoutTexts } from './code-shape'
 import { isPage, lineOf, readPackageJson, sortModules, type Project } from './discovery'
 import { jobNumbers } from '../queue'
 import type { RouteContract } from '../route'
-import { validateProject } from './validator'
+import { acceptsApiKeys, validateProject } from './validator'
 
 export const STACK_BLUEPRINT_FILE = '.fellow/stack.json'
 
@@ -55,7 +56,7 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
     } catch {}
   }
   const deps: Record<string, string> = { ...pkg.dependencies, ...pkg.devDependencies }
-  const appTs = readTextIfExists(join(root, 'app.ts'))
+  const appTs = withoutComments(readTextIfExists(join(root, 'app.ts')))
   const envExample = readTextIfExists(join(root, '.env.example'))
     .split('\n')
     .filter((line) => !/^\s*#/.test(line))
@@ -155,13 +156,15 @@ export function detectStackFromRoot(root: string, project?: Project): DetectedPr
       : 'none'
 
   const kind: StackAnswers['kind'] =
-    tenancy === 'multi' || (hasAccounts && /\bmoduleActivation\s*:\s*true/.test(appTs))
-      ? 'saas'
-      : frontend === 'astro' && database === 'none'
-        ? 'site'
-        : frontend === 'none'
-          ? 'api'
-          : 'web-app'
+    frontend === 'none' && !hasAccounts
+      ? 'api'
+      : tenancy === 'multi' || (hasAccounts && /\bmoduleActivation\s*:\s*true/.test(appTs))
+        ? 'saas'
+        : frontend === 'astro' && database === 'none'
+          ? 'site'
+          : frontend === 'none'
+            ? 'api'
+            : 'web-app'
 
   const assistants: StackAssistant[] = STACK_ASSISTANTS.filter((a) => existsSync(join(root, ASSISTANT_FILES[a])))
 
@@ -353,6 +356,8 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
     description: 'Error',
     content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
   }
+  const tooManyRequests = { ...errorResponse, description: 'Too many requests', headers: { 'Retry-After': { description: 'Seconds to wait.', schema: { type: 'integer' } } } }
+  const everyRouteIsLimited = withoutTexts(readTextIfExists(join(project.root, 'app.ts'))).includes('rateLimit(')
   for (const module of project.modules) {
     let hasApiRoutes = false
     for (const { contract: c } of module.routes) {
@@ -393,6 +398,7 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
           [String(status)]: successResponse,
           ...(secured && { '401': errorResponse, '403': errorResponse }),
           ...((contract.input?.body || contract.input?.params || contract.input?.query) && { '422': errorResponse }),
+          ...((everyRouteIsLimited || contract.middleware?.some(({ name }) => name === 'rateLimit')) && { '429': tooManyRequests }),
         },
         ...(secured && { security: [{ bearer: [] }, { session: [] }], 'x-fellow-permission': contract.access === 'authenticated' ? null : (contract.access as { permission: string }).permission }),
         'x-fellow-tenant': contract.tenant,
@@ -415,7 +421,7 @@ export function buildOpenApi(project: Project, info: { title: string; version: s
     paths,
     components: {
       securitySchemes: {
-        bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
+        bearer: { type: 'http', scheme: 'bearer', ...(acceptsApiKeys(project) ? { description: 'An API key (`flw_…`) or a signed access token.' } : { bearerFormat: 'JWT' }) },
         session: { type: 'apiKey', in: 'cookie', name: 'fellow_session', description: 'Session cookie. Mutations also require the X-CSRF-Token header.' },
       },
       schemas: {

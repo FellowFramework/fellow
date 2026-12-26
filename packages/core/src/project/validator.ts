@@ -108,6 +108,16 @@ function besidesModules(root: string, from: { file: string; code: string }[]): {
   return queue.slice(from.length)
 }
 
+/** What runs in the server: `app.ts`, the modules, and what these import from outside them. */
+function serverSources(project: Project): { module?: string; file: string; code: string }[] {
+  const app = join(project.root, 'app.ts')
+  const sources = [{ module: undefined, file: 'app.ts', code: existsSync(app) ? readFileSync(app, 'utf8') : '' }, ...project.modules.flatMap((module) => module.sources.map((source) => ({ module: module.id, ...source })))]
+  return [...sources, ...besidesModules(project.root, sources).map((source) => ({ module: undefined, ...source }))]
+}
+
+/** Integrations can enter with an API key: something calls `apiKeyBearer()`. */
+export const acceptsApiKeys = (project: Project): boolean => serverSources(project).some(({ code }) => withoutTexts(code).includes('apiKeyBearer('))
+
 /** The first server-only import a browser file reaches through value imports of other application files. */
 function serverImportReached(root: string, file: string, code: string): { specifier: string; server: string; via: string; line: number } | null {
   for (const entry of valueImports(code)) {
@@ -291,8 +301,7 @@ export function validateProject(project: Project): Diagnostic[] {
     ...module.channels.filter(({ access, permission }) => access === 'tenant' && permission === null).map(({ name }) => `channel ${name}`),
   ])
   if (askForLogin.length > 0) {
-    const sources = [{ module: undefined, file: 'app.ts', code: appCode ?? '' }, ...project.modules.flatMap((module) => module.sources.map((source) => ({ module: module.id, ...source })))]
-    for (const { module, file, code } of [...sources, ...besidesModules(project.root, sources).map((source) => ({ module: undefined, ...source }))]) {
+    for (const { module, file, code } of serverSources(project)) {
       if (!code.includes('apiKeyBearer(')) continue
       const read = withoutTexts(code)
       for (const call of read.matchAll(/\bapiKeyBearer\(\s*(?:(\)|\{(?:[^{}]|\{[^{}]*\})*\})|(\w+)\s*\))/g)) {

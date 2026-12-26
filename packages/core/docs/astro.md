@@ -5,7 +5,7 @@ becomes a content collection, the standard agent routes are generated from it, a
 from Astro endpoints. Astro renders the pages; Fellow keeps the contracts.
 
 ```bash
-bunx @fellowframework/cli new portal --template astro # new Astro site with Fellow wired up
+bunx @fellowframework/cli@latest new portal --template astro # new Astro site with Fellow wired up
 cd portal && bun install && bun run dev
 
 # Or add Fellow to an existing Astro site:

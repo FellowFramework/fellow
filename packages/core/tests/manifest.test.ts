@@ -39,30 +39,30 @@ test('manifest bundles cleanly for browsers without server code', async () => {
 test('quickstartCommands and explainExitCode derive from the manifest', () => {
   expect(quickstartCommands(FELLOW_MANIFEST, 'web', 'shop')).toMatchObject({
     template: 'web',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new shop --template web', 'cd shop']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new shop --template web', 'cd shop']),
   })
   expect(quickstartCommands(FELLOW_MANIFEST, 'saas', 'studio', 'react')).toMatchObject({
     template: 'saas',
     frontend: 'react',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new studio --template saas --frontend react', 'cd studio']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new studio --template saas --frontend react', 'cd studio']),
   })
   expect(quickstartCommands(FELLOW_MANIFEST, 'react', 'studio')).toMatchObject({
     template: 'web',
     frontend: 'react',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new studio --template web --frontend react']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new studio --template web --frontend react']),
   })
   expect(quickstartCommands(FELLOW_MANIFEST, 'vue', 'shop')).toMatchObject({
     template: 'web',
     frontend: 'vue',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new shop --template web --frontend vue']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new shop --template web --frontend vue']),
   })
   expect(quickstartCommands(FELLOW_MANIFEST, 'api', 'ledger', 'react')).toMatchObject({
     template: 'api',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new ledger --template api']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new ledger --template api']),
   })
   expect(quickstartCommands(FELLOW_MANIFEST, 'unknown', 'Bad Name')).toMatchObject({
     template: 'saas',
-    commands: expect.arrayContaining(['bunx @fellowframework/cli new my-app --template saas']),
+    commands: expect.arrayContaining(['bunx @fellowframework/cli@latest new my-app --template saas']),
   })
   expect(explainExitCode(FELLOW_MANIFEST, 3)).toContain('Environment not ready')
   expect(explainExitCode(FELLOW_MANIFEST, 99)).toContain('Defined codes: 0, 1, 2, 3, 70.')

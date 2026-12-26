@@ -5,7 +5,8 @@ release, created by the `release` workflow when the version reaches `main`.
 
 ## 1.0.0-beta.14 (unreleased)
 
-What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/docs/adr/0060-what-an-agent-leaves-is-checked.md)).
+What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/docs/adr/0060-what-an-agent-leaves-is-checked.md)), and an API begins with keys and
+limits ([ADR 0061](packages/core/docs/adr/0061-api-keys-from-the-terminal.md)).
 
 ### Added
 
@@ -13,9 +14,16 @@ What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/d
   What does not pass goes back to the agent, with the fix. What the agent may not solve is said to the person. When a task is going on, its Evidence Report is written. When nothing changed it takes about 0.1 seconds.
 - **`fellow agent:setup --gate`** turns it on in a project that exists. It changes only the files of the hooks, and `fellow upgrade` says that it is off.
 - **`fellow check --tests --affected --since <ref>`:** what changed since a commit, as in `fellow test`.
+- **`fellow apikey:create`, `apikey:list`, `apikey:rotate` and `apikey:revoke`.** A key is of one tenant, does only what it was given, and is shown once, with a request to try it. A permission that no module declares is refused, with
+  the name that was probably meant. In production, or in a database of another computer, a person confirms: at the terminal, or before, with `fellow approve secrets "<command>"`, for one time.
+- **An unknown command is answered with the one that was probably meant,** or with what its family has: `make:action` lists the `make:` commands.
 
 ### Changed
 
+- **`fellow new --template api` comes with PostgreSQL, API keys and rate limits,** and with `GET /api/whoami`, which says whose key it is. It had one public route and no database. For an API without a database:
+  `--stack '{"kind":"api","database":"none"}'`. The Stack Advisor proposes the same for an API: keys, and several tenants.
+- **The first steps have one command less:** `fellow new` already writes the skills, so `fellow skills:install` is not one of them.
+- **The command that makes an application says `@latest`:** `bunx @fellowframework/cli@latest new`. Without it, `bunx` asks npm for a newer version once a day, and the application came out of an older Fellow than the page that showed the steps.
 - **`--affected` runs also the tests of no module** (`tests/`, `src/`) when something outside the modules changed. Changes in folders that begin with a dot, such as the plan of a task, no longer make every test run.
 - **`fellow check --tests` keeps in `.fellow/local/`, out of git, which content passed,** so that nobody waits for the same check twice.
 
@@ -26,6 +34,13 @@ What an agent leaves is checked before its turn ends ([ADR 0060](packages/core/d
 - **A merge conflict in `.fellow/approvals.json` ended `fellow check` and `fellow build` with an internal error.** Two branches that approve something meet on the same line. Now it is said, with what to do, and until it is solved nothing in
   the file counts as approved.
 - **The hook at the end of a turn checked nothing when the agent was in a folder inside the project.** It looks for the project above it.
+- **`fellow db:query` showed a password hash that the query called by another name** (`select password_hash as p`). The logs, the audit and the queries now recognise password hashes and Fellow's API keys by what they are, and `fellow check` finds a
+  Fellow key written in the code.
+- **`fellow intel` read the comments of `app.ts` as configuration,** and called an API for several tenants a `saas`.
+- **`fellow make:auth` in an API wrote a login page,** with no front end to show it. Now it writes the module without the page.
+- **The instructions of a new project sent the agent to `.fellow/stack.json` and `docs/adr/0001-stack.md`,** which only exist with `--stack`.
+- **`fellow openapi` said that every bearer is a JWT.** With `apiKeyBearer()` it says API key, and a route with a limit has its 429, with `Retry-After`.
+- **`fellow context --semantic` did not say when it had searched by words only.** It says so, and why.
 
 ## 1.0.0-beta.13 (2026-12-26)
 

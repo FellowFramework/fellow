@@ -121,3 +121,26 @@ export function parseFields(spec: string | undefined): Field[] {
     return { name, type, nullable }
   })
 }
+
+/** How many letters have to change, enter or leave for one name to become the other. */
+function edits(from: string, to: string): number {
+  let row = Array.from({ length: to.length + 1 }, (_, column) => column)
+  for (const [line, letter] of [...from].entries()) {
+    const next = [line + 1]
+    for (const [column, other] of [...to].entries()) next.push(Math.min(row[column]! + (letter === other ? 0 : 1), row[column + 1]! + 1, next[column]! + 1))
+    row = next
+  }
+  return row[to.length]!
+}
+
+/** The name that was probably meant: the nearest one, at one letter, or at two when the name is long. */
+export function nearestName(name: string, known: Iterable<string>): string | undefined {
+  const near = [...known].map((other) => ({ other, distance: edits(other, name) })).filter(({ distance }) => distance > 0 && distance <= (name.length > 4 ? 2 : 1))
+  return near.sort((a, b) => a.distance - b.distance)[0]?.other
+}
+
+/** An argument as a terminal takes it. */
+export function shellQuote(value: string): string {
+  if (/^[\w@%+=:,./-]+$/.test(value)) return value
+  return value.includes("'") && !/["$`\\!]/.test(value) ? `"${value}"` : `'${value.replaceAll("'", "'\\''")}'`
+}

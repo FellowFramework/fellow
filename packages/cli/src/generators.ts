@@ -3,7 +3,7 @@ import { basename, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { FELLOW_VERSION, type Diagnostic } from '@fellowframework/core'
 import { isPage, loadProject } from '@fellowframework/core/project'
-import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, parseFields, pascal, plural, resourceNames, words, type Field, type ResourceNames } from './names'
+import { FIELD_TYPES, FIELD_TYPE_HELP, assertIdentifier, camel, nearestName, parseFields, pascal, plural, resourceNames, words, type Field, type ResourceNames } from './names'
 import { executePlan, type PlannedFile } from './plan'
 import { UsageError, requireArg, type Command, type CommandContext } from './runtime'
 
@@ -31,20 +31,9 @@ export function requireModule(context: CommandContext, module: string): void {
 function missingModule(context: CommandContext, module: string, about: string): PlannedFile[] {
   const modules = join(context.root, 'modules')
   if (existsSync(join(modules, module, 'module.ts'))) return []
-  const near = existsSync(modules) ? readdirSync(modules).find((id) => existsSync(join(modules, id, 'module.ts')) && edits(id, module) <= (module.length > 4 ? 2 : 1)) : undefined
+  const near = existsSync(modules) ? nearestName(module, readdirSync(modules).filter((id) => existsSync(join(modules, id, 'module.ts')))) : undefined
   if (near) throw new UsageError(`Module "${module}" does not exist. Did you mean "${near}"? If not, run \`fellow make:module ${module}\` first.`)
   return moduleFiles(module, about)
-}
-
-/** How many letters have to change, enter or leave for one name to become the other. */
-function edits(from: string, to: string): number {
-  let row = Array.from({ length: to.length + 1 }, (_, column) => column)
-  for (const [line, letter] of [...from].entries()) {
-    const next = [line + 1]
-    for (const [column, other] of [...to].entries()) next.push(Math.min(row[column]! + (letter === other ? 0 : 1), row[column + 1]! + 1, next[column]! + 1))
-    row = next
-  }
-  return row[to.length]!
 }
 
 /**
@@ -201,7 +190,8 @@ create policy tenant_isolation on ${n.table}
   ]
 }
 
-export function needsModuleActivationInTest(root: string, moduleId: string): boolean {
+/** The module serves only the tenants where somebody turned it on. */
+export function activatesPerTenant(root: string, moduleId: string): boolean {
   const appPath = join(root, 'app.ts')
   const modPath = join(root, 'modules', moduleId, 'module.ts')
   if (!existsSync(appPath) || !/\bmoduleActivation\s*:\s*true\b/.test(readFileSync(appPath, 'utf8'))) return false
@@ -597,7 +587,7 @@ export const generatorCommands: Command[] = [
       const { detectFrontend, detectLocale, factoryFile, resourcePageFiles } = await import('./generators-app')
       const locale = detectLocale(context.root, context.flags.locale as string | undefined)
       const pages = context.flags.page ? resourcePageFiles(names, fields, detectFrontend(context.root), locale) : []
-      const activateInTests = needsModuleActivationInTest(context.root, names.module)
+      const activateInTests = activatesPerTenant(context.root, names.module)
       return executePlan(
         context,
         withContracts(context.root, [...(manifest ? [manifest] : []), ...created.slice(1), ...entityFiles(context, names, fields), ...resourceFiles(names, fields, !!context.flags.page, activateInTests), factoryFile(names, fields), ...pages], notes),
@@ -650,7 +640,7 @@ export const generatorCommands: Command[] = [
       const sample = [params.length > 0 ? `params: { ${params.map((name) => `${name}: ${ids.has(name) ? 'crypto.randomUUID()' : "'sample'"}`).join(', ')} }` : ''].filter(Boolean)
       const imports = [...new Set(ids.values())].sort().map((entity) => `import { ${camel(entity)}Id } from '../entities/${entity}'\n`).join('')
       const call = [`identity: testIdentity({ permissions: ['${permission}'] })`, ...sample]
-      const activateInTests = needsModuleActivationInTest(context.root, module)
+      const activateInTests = activatesPerTenant(context.root, module)
       const route = isPublic
         ? `import { defineRoute, rateLimit, z } from '@fellowframework/core'
 ${imports}

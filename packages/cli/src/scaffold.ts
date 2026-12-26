@@ -54,7 +54,7 @@ function defaultAnswersForTemplate(
     case 'astro':
       return { ...base, kind: 'site', frontend: 'astro', database: 'none', deploy: 'cloudflare-static', ask: false }
     case 'api':
-      return { ...base, kind: 'api', frontend: 'none', database: 'none', auth: 'none', deploy: 'aot-binary', ask: false }
+      return { ...base, kind: 'api', frontend: 'none', database: 'postgres', tenancy: 'multi', auth: 'bearer', deploy: 'aot-binary', ask: false }
     case 'module':
       return { ...base, kind: 'module', frontend, database: 'postgres' }
     case 'web':
@@ -309,7 +309,8 @@ declare module '*.sass' {}
   ]
 }
 
-function healthModuleFiles(name: string): PlannedFile[] {
+/** `keys`: the API has keys, and a route that says who the one of a request belongs to. */
+function healthModuleFiles(name: string, keys = false): PlannedFile[] {
   return [
     {
       path: 'modules/health/module.ts',
@@ -320,10 +321,10 @@ export default defineModule({
   version: '0.1.0',
   core: true,
   name: 'Health',
-  description: 'Public API status route.',
+  description: '${keys ? 'Whether the API answers, and who is calling it' : 'Public API status route'}.',
   fellow: '${FELLOW_RANGE}',
   dependencies: {},
-  permissions: {},
+  permissions: ${keys ? "{\n    'health.whoami.read': 'Ask the API who is calling.',\n  }" : '{}'},
 })
 `,
     },
@@ -362,10 +363,95 @@ test('health.status.get returns ok', async () => {
 })
 `,
     },
+    ...(keys ? whoamiFiles : []),
   ]
 }
 
-function apiFiles(name: string, workspace: boolean): PlannedFile[] {
+/** The first route with a permission, and what an API key does and does not do, with a real one. */
+const whoamiFiles: PlannedFile[] = [
+  {
+    path: 'modules/health/routes/whoami.get.ts',
+    content: `import { defineRoute, useTenant, z } from '@fellowframework/core'
+
+/** For whoever integrates with this API: which key is this, and what may it do? */
+export default defineRoute({
+  id: 'health.whoami.get',
+  method: 'GET',
+  path: '/api/whoami',
+  summary: 'Return who is calling: the name of the key, its tenant and its permissions.',
+  access: { permission: 'health.whoami.read' },
+  tenant: 'required',
+  output: z.object({ name: z.string().nullable(), tenant_id: z.uuid(), permissions: z.array(z.string()) }),
+  handler: ({ identity }) => ({ name: identity!.name ?? null, tenant_id: useTenant(), permissions: identity!.permissions }),
+})
+`,
+  },
+  {
+    path: 'modules/health/tests/whoami.test.ts',
+    content: `import { afterAll, beforeAll, expect, setSystemTime, test } from 'bun:test'
+import { createApiKey, revokeApiKey, runAsTenant } from '@fellowframework/core'
+import { createTestApp, type TestApp } from '@fellowframework/core/testing'
+
+let app: TestApp
+let tenant: string
+beforeAll(async () => {
+  app = await createTestApp({ migrate: true })
+  tenant = (await app.createTenant()).id
+})
+afterAll(() => app.close())
+
+const keyFor = (permission: string) => runAsTenant(tenant, () => createApiKey({ name: 'Partner', permissions: [permission] }))
+const ask = (secret?: string) => app.request('GET', '/api/whoami', secret ? { headers: { authorization: \`Bearer \${secret}\` } } : {})
+
+test('health.whoami.get says whose key it is', async () => {
+  const { secret } = await keyFor('health.whoami.read')
+  const { status, body } = await ask(secret)
+  expect(status).toBe(200)
+  expect(body).toEqual({ name: 'Partner', tenant_id: tenant, permissions: ['health.whoami.read'] })
+})
+
+test('without a key, with one for something else and with one that was revoked, nobody enters', async () => {
+  expect((await ask()).status).toBe(401)
+  expect((await ask((await keyFor('health.other.read')).secret)).status).toBe(403)
+  const { key, secret } = await keyFor('health.whoami.read')
+  await runAsTenant(tenant, () => revokeApiKey(key.id))
+  expect((await ask(secret)).status).toBe(401)
+})
+
+test('each key has 120 requests a minute', async () => {
+  setSystemTime(new Date('2030-01-01T00:00:01Z')) // the whole test in one minute
+  try {
+    const [busy, quiet] = [await keyFor('health.whoami.read'), await keyFor('health.whoami.read')]
+    const answers: number[] = []
+    for (let request = 0; request < 121; request++) answers.push((await ask(busy.secret)).status)
+    expect(answers.filter((status) => status === 200)).toHaveLength(120)
+    expect(answers.at(-1)).toBe(429)
+    expect((await ask(quiet.secret)).status).toBe(200)
+  } finally {
+    setSystemTime()
+  }
+})
+`,
+  },
+]
+
+const API_README = `
+## Keys
+
+Whoever calls the API has a key, of one tenant and with its own permissions:
+
+\`\`\`bash
+bun fellow apikey:create "Partner" --tenant acme --permission health.whoami.read --expires 90d
+bun fellow apikey:list --tenant acme
+bun fellow apikey:rotate <key> --tenant acme
+bun fellow apikey:revoke <key> --tenant acme
+\`\`\`
+
+The key goes in the header \`Authorization: Bearer <key>\`. Each key has 120 requests a minute in each route, and after
+that the answer is 429 with \`Retry-After\` (\`app.ts\`).
+`
+
+function apiFiles(name: string, workspace: boolean, keys: boolean): PlannedFile[] {
   const version = workspace ? 'workspace:*' : FELLOW_RANGE
   const executable = name.replace(/[^\w.-]/g, '-') || 'fellow-app'
   return [
@@ -424,7 +510,7 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
         2,
       )}\n`,
     },
-    { path: '.env.example', content: '# No required environment variables yet. Add DATABASE_URL, FELLOW_MIGRATE_DATABASE_URL or FELLOW_SECRET when you enable persistence or auth.\n' },
+    { path: '.env.example', content: POSTGRES_ENV_EXAMPLE(name) },
     { path: '.gitignore', content: GITIGNORE },
     { path: MCP_CONFIG_FILE, content: MCP_CONFIG },
     {
@@ -434,15 +520,15 @@ function apiFiles(name: string, workspace: boolean): PlannedFile[] {
 Headless API built with [Fellow Framework](https://fellow.run) (Nitro + Bun, no Vue).
 
 {{first-steps}}
-
+${keys ? API_README : ''}
 \`\`\`bash
 bun fellow openapi          # inspect the OpenAPI 3.2.1 contract
 bun fellow build            # build .output/aot/${executable} (AOT executable)
 \`\`\`
 `,
     },
-    { path: 'app.ts', content: appFile({ tenancy: false }) },
-    ...healthModuleFiles(name),
+    { path: 'app.ts', content: appFile({ keys, limits: true }) },
+    ...healthModuleFiles(name, keys),
   ]
 }
 
@@ -891,8 +977,10 @@ function renderAppTs(blueprint: StackBlueprint): string {
   const hasPages = blueprint.template !== 'api' && blueprint.template !== 'astro'
   return appFile({
     tenancy: answers.tenancy === 'multi',
-    activation: answers.tenancy === 'multi',
+    activation: answers.tenancy === 'multi' && answers.kind !== 'api',
     sessions: answers.auth === 'sessions',
+    keys: answers.auth === 'bearer' && answers.database === 'postgres',
+    limits: blueprint.template === 'api',
     dashboard: blueprint.template === 'saas' && answers.auth === 'sessions',
     loginPath: !hasPages ? undefined : answers.auth === 'oidc' ? '/api/oidc/login' : answers.auth === 'sessions' ? '/login' : undefined,
     imports,
@@ -985,7 +1073,7 @@ export const TEMPLATES = {
   web: 'Web application with a home module and page (Vue 3 by default, or React 19 via --frontend react).',
   saas: 'Multi-tenant SaaS: web plus the accounts module (users, memberships, sign-in) and per-tenant module activation (Vue 3 or React 19 via --frontend).',
   astro: 'Astro site integrated with Fellow docs, virtual:fellow manifest, generated agent routes and optional <fellow-ask>.',
-  api: 'Headless typed API without a front end: OpenAPI 3.2.1, browser-safe contracts and Nitro on Bun (for mobile, services or separate SPAs).',
+  api: 'Headless typed API without a front end: PostgreSQL, API keys for each tenant, rate limits, OpenAPI 3.2.1 and browser-safe contracts (for mobile, services or separate SPAs).',
   module: 'Module authoring: web host app (Vue 3 or React 19 via --frontend) plus a module skeleton ready to be tested, packed, signed and published to a registry.',
 } as const
 export type TemplateName = keyof typeof TEMPLATES
@@ -1012,18 +1100,6 @@ Consumers trust your public key (\`.fellow/trust/\`) and run \`bun fellow module
 See \`bun fellow docs publishing\`.
 `
 
-function headlessAuthFiles(root: string, notes: Diagnostic[]): PlannedFile[] {
-  return authFiles({ root }, notes)
-    .filter((file) => !file.path.endsWith('/pages/Login.vue') && !file.path.endsWith('/routes/login.page.ts') && file.path !== 'app.ts')
-    .map((file) => {
-      let content = file.content.replace('__RANGE__', FELLOW_RANGE)
-      if (file.path.endsWith('/tests/accounts.test.ts')) {
-        content = content.replace(/\ntest\('accounts\.login\.show[\s\S]*$/, '\n')
-      }
-      return { path: file.path, content }
-    })
-}
-
 /** From the folder of the new application to its first screen: what `fellow new` prints, what its README shows and what `fellow_get_quickstart` answers. */
 function firstCommands(name: string, template: TemplateName, frontend?: PageFrontend, blueprint?: StackBlueprint): string[] {
   const commands = blueprint
@@ -1038,6 +1114,7 @@ const ABOUT_COMMANDS: [start: string, about: string][] = [
   ['bun fellow migrate', 'creates the tables'],
   ['bun fellow tenant:create', 'the first tenant'],
   ['bun modules/accounts/seed.ts', 'who signs in, at /login: shows the password once'],
+  ['bun fellow apikey:create', 'a key of that tenant: shows it once, with a request to try'],
   ['bun fellow check', 'architecture rules, types, linter and tests'],
   ['bun fellow dev', 'http://localhost:3000'],
   ['bun fellow work', 'jobs, workflows and schedules, in another terminal'],
@@ -1047,7 +1124,7 @@ const ABOUT_COMMANDS: [start: string, about: string][] = [
 function firstStepsText(commands: string[]): string {
   const lines = commands
     // `fellow new` wrote what these write.
-    .filter((command) => !/^bun fellow (?:types|skills:install)$/.test(command))
+    .filter((command) => command !== 'bun fellow types')
     .map((command) => {
       const about = ABOUT_COMMANDS.find(([start]) => command.startsWith(start))?.[1]
       return about ? `${command.padEnd(28)} # ${about}` : command
@@ -1080,7 +1157,7 @@ export function templateFiles(
     template === 'astro'
       ? astroFiles(name, options.workspace, Boolean(bp?.answers.ask))
       : template === 'api'
-        ? apiFiles(name, options.workspace)
+        ? apiFiles(name, options.workspace, !bp || (bp.answers.auth === 'bearer' && bp.answers.database === 'postgres'))
         : frontend === 'react'
           ? reactFiles(name, options.workspace, Boolean(bp?.answers.ask), locale)
           : appFiles(name, options.workspace, locale)
@@ -1126,7 +1203,7 @@ export function templateFiles(
       answers: defaultAnswersForTemplate(name, template, frontend, options.assistants),
       useDefaults: true,
     }).blueprint!
-  add(renderInstructionFiles(effectiveBlueprint))
+  add(renderInstructionFiles(effectiveBlueprint, { recorded: !!bp }))
   if (!bp) add(renderDockerFiles(effectiveBlueprint))
   if (effectiveBlueprint.answers.assistants.length > 0) {
     add(renderAgentLayer(effectiveBlueprint, { gate: true }))
@@ -1157,8 +1234,7 @@ export function templateFiles(
     if (template !== 'astro') {
       // Include accounts module when session auth was requested on web, react or api templates.
       if (bp.answers.auth === 'sessions' && !files.has('modules/accounts/module.ts')) {
-        if (template === 'api') add(headlessAuthFiles(options.root, notes))
-        else add(authFiles({ root: options.root, frontend, locale }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
+        add(authFiles({ root: options.root, frontend, locale, headless: template === 'api' }, notes).map((file) => ({ ...file, content: file.content.replace('__RANGE__', FELLOW_RANGE) })))
       }
       // Include OIDC PKCE module when external SSO (auth: 'oidc') was selected.
       if (bp.answers.auth === 'oidc' && !files.has('modules/oidc/module.ts')) {

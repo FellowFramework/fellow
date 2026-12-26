@@ -311,6 +311,38 @@ test('row-level security is read in one statement, and in a loop over names that
   }
 })
 
+test('the OpenAPI document says what enters and which routes refuse who asks too much', async () => {
+  const dir = join(import.meta.dir, `.tmp-openapi-${process.pid}`)
+  const app = (options: string) => `import { apiKeyBearer, defineApp, rateLimit } from '@fellowframework/core'\n\n// Not here: apiKeyBearer() and rateLimit().\nexport default defineApp({ ${options} })\n`
+  const route = (name: string, more = '') => `import { defineRoute, rateLimit, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'notes.${name}', method: 'GET', path: '/api/notes/${name}', access: 'authenticated', tenant: 'required', ${more}output: z.object({}), handler: () => ({}) })\n`
+  const document = async () => {
+    const { paths, components } = buildOpenApi(await loadProject(dir), { title: 'notes', version: '1.0.0' })
+    const limited = Object.values(paths).flatMap(({ get }) => {
+      const { operationId, responses } = get as { operationId: string; responses: Record<string, { headers?: object }> }
+      return responses['429'] ? [[operationId, Object.keys(responses['429'].headers ?? {})]] : []
+    })
+    return { limited, bearer: components.securitySchemes.bearer as object }
+  }
+  try {
+    mkdirSync(join(dir, 'modules/notes/routes'), { recursive: true })
+    mkdirSync(join(dir, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '..'), join(dir, 'node_modules/@fellowframework/core'))
+    writeFileSync(join(dir, 'package.json'), '{ "name": "notes-app", "private": true, "type": "module" }')
+    writeFileSync(join(dir, 'modules/notes/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'notes', version: '0.1.0', name: 'Notes', fellow: '*' })\n")
+    writeFileSync(join(dir, 'modules/notes/routes/list.ts'), route('list'))
+    writeFileSync(join(dir, 'modules/notes/routes/search.ts'), route('search', 'middleware: [rateLimit({ limit: 10, window: 60 })], '))
+    writeFileSync(join(dir, 'app.ts'), app(''))
+    expect(await document()).toEqual({ limited: [['notes.search', ['Retry-After']]], bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } })
+    writeFileSync(join(dir, 'app.ts'), app('bearer: [apiKeyBearer({ permissionsOnly: true })], middleware: [rateLimit({ limit: 120, window: 60 })]'))
+    expect(await document()).toEqual({
+      limited: [['notes.list', ['Retry-After']], ['notes.search', ['Retry-After']]],
+      bearer: { type: 'http', scheme: 'bearer', description: 'An API key (`flw_…`) or a signed access token.' },
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('an API key that enters the routes that ask only for a login is said, where it is put together', async () => {
   const dir = join(import.meta.dir, `.tmp-keys-${process.pid}`)
   const route = (name: string, access: string) => `import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'keys.${name}', method: 'GET', path: '/api/keys/${name}', access: ${access}, tenant: 'required', output: z.object({}), handler: () => ({}) })\n`

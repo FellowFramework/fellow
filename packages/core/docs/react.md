@@ -6,7 +6,7 @@ typed directly from the server contracts. `@fellowframework/build` compiles `.ts
 and Nitro 3: no Vite, no Node.js, no Next.js.
 
 ```bash
-bunx @fellowframework/cli new studio --frontend react # add --template saas for multi-tenant auth (--template react also works)
+bunx @fellowframework/cli@latest new studio --frontend react # add --template saas for multi-tenant auth (--template react also works)
 cd studio && bun install
 bun fellow types && bun fellow doctor
 bun fellow check --tests && bun fellow dev

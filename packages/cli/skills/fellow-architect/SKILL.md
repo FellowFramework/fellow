@@ -17,7 +17,7 @@ Start by calling the Stack Advisor with whatever the user already told you:
 
 - Before a project exists (via `https://fellow.run/mcp` or the CLI):
   - MCP: call `fellow_plan_stack` with `{ answers: { ... } }`
-  - CLI: `bunx @fellowframework/cli stack --json --answers '{...}'`
+  - CLI: `bunx @fellowframework/cli@latest stack --json --answers '{...}'`
 - Inside an existing project (to evolve its stack):
   - `bun fellow intel --json` to read the active `stack`, modules and any drift
   - `bun fellow stack --json --answers '{...}'` (or `fellow_plan_stack`) to compute an incremental `diff`
@@ -54,8 +54,8 @@ Before extending or customizing `CLAUDE.md`, `QWEN.md`, `AGENTS.md` or `GEMINI.m
 Save the confirmed blueprint and scaffold from it:
 
 ```bash
-bunx @fellowframework/cli stack --answers '<confirmed-json>' --defaults --write stack.json
-bunx @fellowframework/cli new <name> --stack stack.json
+bunx @fellowframework/cli@latest stack --answers '<confirmed-json>' --defaults --write stack.json
+bunx @fellowframework/cli@latest new <name> --stack stack.json
 cd <name> && bun install
 ```
 

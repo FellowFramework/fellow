@@ -13,7 +13,8 @@ export {
   type SourceFile,
 } from './discovery'
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
-export { validateProject } from './validator'
+export { acceptsApiKeys, validateProject } from './validator'
+export { OPS_PERMISSION } from '../permissions'
 export { withoutComments } from './code-shape'
 export {
   STACK_BLUEPRINT_FILE,

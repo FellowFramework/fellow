@@ -8,7 +8,7 @@ You need Bun and, for the templates with a database, Docker or a PostgreSQL 19 o
 the other, up to a person who signs in:
 
 ```bash
-bunx @fellowframework/cli new my-app --template saas
+bunx @fellowframework/cli@latest new my-app --template saas
 cd my-app
 bun install
 cp .env.example .env
@@ -23,6 +23,7 @@ bun fellow dev                               # http://localhost:3000
 Sign in at `/login`. The role `accounts.operator` also opens the operations dashboard, at `/__fellow/ops`. `fellow new` ends with the list of its
 template, and the README of the new application has it too: without a database there is no `docker compose`, no `migrate` and no first person.
 
+- **`@latest` makes Bun ask npm which version is the newest.** Without it, `bunx` may run the copy of the day before, which makes an application of that version.
 - **The port 5432 is taken.** Set `POSTGRES_PORT` in `.env`, and the same port in the two addresses below it.
 - **A PostgreSQL of your own.** Create the database, run `docker/postgres-init.sql` in it as a superuser, and set the two addresses in `.env`. The
   application enters with a role that is not a superuser, or PostgreSQL would not separate the tenants.
@@ -38,8 +39,8 @@ its address: `--allow dev.example.com,127.0.0.1`.
 Unsure which template, database or services fit your project? Run the Stack Advisor (interactive in a terminal, or `--json` for coding agents):
 
 ```bash
-bunx @fellowframework/cli stack --write stack.json
-bunx @fellowframework/cli new records --stack stack.json
+bunx @fellowframework/cli@latest stack --write stack.json
+bunx @fellowframework/cli@latest new records --stack stack.json
 ```
 
 ## Supported versions
@@ -57,7 +58,7 @@ bunx @fellowframework/cli new records --stack stack.json
 | `web` | Web applications (Vue 3 or React 19) | `app.ts`, `index.html` shell, a `home` module with a page, lean AI instruction file(s), tests |
 | `saas` | Multi-tenant products (Vue 3 or React 19) | `web` plus the `accounts` module (users, memberships, sign-in/out, login page) and `moduleActivation: true` |
 | `astro` | Content & documentation sites | Astro integrated with `@fellowframework/astro` (`virtual:fellow`, docs collection, `/llms.txt`, optional `<fellow-ask>`) |
-| `api` | Headless typed APIs (mobile, services, separate front ends) | Nitro + Bun without a front end or `index.html`: typed routes, OpenAPI 3.2.1, browser-safe contracts, tests |
+| `api` | Headless typed APIs (mobile, services, separate front ends) | Nitro + Bun without a front end or `index.html`: PostgreSQL, API keys for each tenant, rate limits, typed routes, OpenAPI 3.2.1, browser-safe contracts, tests |
 | `module` | Module authors (Vue 3 or React 19 host) | `web` plus `modules/<id>` with a README, and `fellow.json` pointing at a local registry (`./registry`) |
 
 ```bash
@@ -68,6 +69,10 @@ fellow new portal --template astro
 fellow new ledger-api --template api --assistants qwen
 fellow new billing --template module --module billing
 ```
+
+The template `api` ends its first steps with a key and a request to try it: `GET /api/whoami` says whose key it is. Each key enters only the
+routes that name a permission it has, and has 120 requests a minute in each one: both are lines of `app.ts` (`fellow docs auth`, "Service API keys").
+An API without a database is a stack: `fellow new gateway --stack '{"kind":"api","database":"none"}'`.
 
 `fellow new` generates lean, stack-tailored permanent instruction files matching the active AI coding assistant (`CLAUDE.md` for Claude Code, `QWEN.md` for Qwen Code, `AGENTS.md` for OpenAI Codex, `GEMINI.md` for Gemini CLI / Antigravity) — auto-detected from the environment or chosen explicitly with `--assistants claude,codex,qwen,gemini|all|none` — alongside the full layered `.agents/` architecture (scoped `.agents/rules/`, official `.agents/skills/`, isolated `.agents/agents/` subagents, and deterministic `.agents/hooks.json`).
 

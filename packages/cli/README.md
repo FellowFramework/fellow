@@ -11,7 +11,7 @@ plans, Evidence Reports and a compact-JSON stdio MCP server (24 tools). Every co
 exit codes, so people and coding agents use the same tool.
 
 ```bash
-bunx @fellowframework/cli new my-app --template saas
+bunx @fellowframework/cli@latest new my-app --template saas
 cd my-app && bun install && cp .env.example .env
 docker compose up -d --wait                            # PostgreSQL 19 on this computer, or point .env to yours
 bun fellow migrate && bun fellow dev
@@ -29,7 +29,7 @@ Five canonical templates (`--template`): `web` (Inertia v3 web app), `saas` (mul
 per-tenant module activation), `astro` (Astro site with `@fellowframework/astro`), `api` (headless typed API with
 OpenAPI 3.2.1) and `module` (for module authors). Pass `--frontend vue` (default) or `--frontend react` to choose the
 Inertia front end for `web`, `saas` and `module` (`--template vue` and `--template react` also work as shorthands for
-`--template web --frontend vue|react`). Use `bunx @fellowframework/cli stack` to choose a stack interactively or via
+`--template web --frontend vue|react`). Use `bunx @fellowframework/cli@latest stack` to choose a stack interactively or via
 `--json`. Every server template passes `fellow check` as generated.
 
 ### How does an agent use it?

@@ -10,7 +10,7 @@ stdout then holds that object and nothing else: logs the application writes whil
 `log.info` during `fellow work --once --json`, for example) go to stderr as JSON lines. `fellow mcp` does the same,
 since stdout carries the MCP protocol.
 
-This page lists all 117 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
+This page lists all 121 CLI commands (plus `help` and `version`) with their arguments and options. The same reference is available in your terminal via `fellow help [command]` (or `fellow help --json`).
 
 ## Global options
 
@@ -517,9 +517,9 @@ Start the Model Context Protocol server (stdio) exposing scoped, logged Fellow t
 fellow mcp
 ```
 
-## Tenancy, flags, audit and retention
+## Tenancy, API keys, flags, audit and retention
 
-Tenant lifecycle, quotas, cross-tenant exports, feature flags, hash-chained audit logs and data retention. See `fellow docs tenancy`.
+Tenant lifecycle, quotas, cross-tenant exports, API keys, feature flags, hash-chained audit logs and data retention. See `fellow docs tenancy` and `fellow docs auth`.
 
 ### `fellow tenant:create`
 
@@ -577,6 +577,51 @@ fellow tenant:export <tenant> [--out storage/exports/<slug>-<date>]
 ```
 
 - `--out <value>` — Output directory.
+
+### `fellow apikey:create`
+
+Create an API key for a tenant and show it once. In production, or in a database of another computer, a person confirms.
+
+```bash
+fellow apikey:create <name> --tenant <tenant> --permission <permission> [--role <role>] [--expires 90d]
+```
+
+- `--tenant <value>` — Tenant slug or id: the key only sees its data.
+- `--permission <value>` _(repeatable)_ — What it may do: permissions of the modules, separated by commas or repeated.
+- `--role <value>` _(repeatable)_ — Roles of the modules, whose permissions it gets, now and when they change.
+- `--expires <value>` — When it stops: a time from now (12h, 90d) or a date (2027-12-31). Default: it does not expire.
+
+### `fellow apikey:list`
+
+API keys of a tenant: what each may do, when it was last used and when it ends. Never the key.
+
+```bash
+fellow apikey:list --tenant <tenant> [--all]
+```
+
+- `--tenant <value>` — Tenant slug or id: the key only sees its data.
+- `--all` — Also the ones that were revoked.
+
+### `fellow apikey:rotate`
+
+Replace an API key by a new one with the same name and permissions, shown once. The old one stops at once.
+
+```bash
+fellow apikey:rotate <key> --tenant <tenant> [--expires 90d]
+```
+
+- `--tenant <value>` — Tenant slug or id: the key only sees its data.
+- `--expires <value>` — When the new one stops: a time from now (12h, 90d) or a date (2027-12-31). Default: when the old one did.
+
+### `fellow apikey:revoke`
+
+Revoke an API key: the next request with it gets 401.
+
+```bash
+fellow apikey:revoke <key> --tenant <tenant>
+```
+
+- `--tenant <value>` — Tenant slug or id: the key only sees its data.
 
 ### `fellow flag:set`
 

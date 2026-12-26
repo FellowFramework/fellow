@@ -41,6 +41,8 @@ const SENSITIVE_VALUE = [
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g,
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, // JWT
   /\b(postgres(ql)?|redis|mysql|amqp|smtp)s?:\/\/[^:\s/]+:[^@\s]+@/g, // credentials in URLs
+  /\bflw_[\w-]{40,}/g, // API keys
+  /\$(?:argon2(?:id|i|d)|2[abxy]|scrypt)\$[\w$,=+/.-]{20,}/g, // password hashes, under whatever name a query gives them
 ]
 
 /** Removes secrets from a value before it is logged or stored (logs, audit data, error details). */

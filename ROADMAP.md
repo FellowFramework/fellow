@@ -38,7 +38,7 @@ One release each, as previews. What does not fit before the release candidate mo
 
 ## What is already shipped
 
-Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowframework/cli new my-app --template saas`):
+Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowframework/cli@latest new my-app --template saas`):
 
 - **Runtime & contracts:** Bun-only execution (no Node.js, no Vite), Nitro 3, Zod 4 compiled fast path + Standard Schema support, `defineRoute` (JSON + custom `contentType`), `definePage` (Inertia v3, `redirect()`, per-page `ssr`, `document.head` deduplication), OpenAPI 3.2.1 (`fellow openapi` & opt-in `/__fellow/openapi.json`), `trailingSlash`, 3-phase middleware (`before-auth`, `after-auth`, `after-input`).
 - **Front ends:** First-class **Vue 3** (`@fellowframework/vue`), **React 19** (`@fellowframework/react`) with opt-in SSR hydration, and **Astro** (`@fellowframework/astro`), plus `<fellow-ask>` (`@fellowframework/ask`) with WebMCP and HTTP `/mcp`.
@@ -59,7 +59,7 @@ Everything below is live today on npm under `@fellowframework/*` (`bunx @fellowf
 
 ## Follow the countdown
 
-- Try it now: `bunx @fellowframework/cli stack` or `bunx @fellowframework/cli new my-app --template saas`
+- Try it now: `bunx @fellowframework/cli@latest stack` or `bunx @fellowframework/cli@latest new my-app --template saas`
 - Track every step: [CHANGELOG.md](CHANGELOG.md) · [Releases](https://github.com/FellowFramework/fellow/releases) · [fellow.run](https://fellow.run)
 - Versioning contract: [`fellow docs versioning`](packages/core/docs/versioning.md) · [ADR 0013](packages/core/docs/adr/0013-versioning-strategy.md)
 
