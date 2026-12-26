@@ -176,11 +176,37 @@ function namesThatDifferInCase(root: string): Diagnostic[] {
   return out
 }
 
+/**
+ * What Nitro reads by itself in the folder of a project. A handler or a rule written there answers without sign-in, permission,
+ * tenant, limits or audit, and no other check sees it: they read the routes of the modules.
+ */
+function besideTheFramework(root: string): Diagnostic[] {
+  const config = ['nitro.config.*', '.nitrorc', '.config/nitro.*'].flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root, dot: true })])
+  return [
+    ...config.sort().map((file): Diagnostic => ({
+      id: 'FW-ARCH-006',
+      severity: 'warning',
+      rule: 'every-answer-goes-through-the-framework',
+      file,
+      message: 'Nitro reads this file beside what Fellow gives it. A handler, a plugin or a route rule written here goes around sign-in, permissions, tenant and audit.',
+      suggestion: 'Write routes with `fellow make:route`, and headers with `security` in app.ts or `setResponseHeader()`. For an option of Nitro that has no place in Fellow, say which in the file: `// fellow:allow FW-ARCH-006 <reason>`.',
+    })),
+    ...[...new Bun.Glob('server.{js,ts,mjs,mts,tsx,jsx}').scanSync({ cwd: root })].sort().map((file): Diagnostic => ({
+      id: 'FW-ARCH-006',
+      severity: 'warning',
+      rule: 'every-answer-goes-through-the-framework',
+      file,
+      message: 'For Nitro this name is the entry of the server, which would answer every URL without a route. Fellow does not let it in, so nothing runs this file.',
+      suggestion: 'Write the routes in a module (`fellow make:route`), and delete the file. If it is a script of yours, give it another name.',
+    })),
+  ]
+}
+
 export function validateProject(project: Project): Diagnostic[] {
   const out: Diagnostic[] = [...project.diagnostics]
   const add = (diagnostic: Diagnostic) => out.push(diagnostic)
   const modules = new Map(project.modules.map((module) => [module.id, module]))
-  out.push(...namesThatDifferInCase(project.root))
+  out.push(...namesThatDifferInCase(project.root), ...besideTheFramework(project.root))
   const source = (module: DiscoveredModule, file: string) =>
     module.sources.find((entry) => entry.file === file)?.code ?? ''
 

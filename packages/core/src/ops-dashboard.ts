@@ -5,6 +5,7 @@ import { hasPermission, runWithContext, type Identity, type SessionInfo } from '
 import { dbHealth, getPool, sql, type DbHealth } from './db'
 import { listErrorGroups, type ErrorGroup } from './error-groups'
 import { FellowError, errors, toErrorBody } from './errors'
+import { answerHead } from './head'
 import { installedModules } from './lifecycle'
 import { log } from './logger'
 import { getMetricsSnapshot, type MetricSummary, type MetricsSnapshot } from './metrics'
@@ -744,7 +745,7 @@ export async function opsDashboardStreamHandler(
       },
     })
 
-    return new Response(stream, {
+    return answerHead(request, new Response(stream, {
       status: 200,
       headers: {
         'content-type': 'text/event-stream; charset=utf-8',
@@ -753,7 +754,7 @@ export async function opsDashboardStreamHandler(
         'x-accel-buffering': 'no',
         'x-robots-tag': 'noindex',
       },
-    })
+    }))
   } catch (cause) {
     return errorResponse(cause, requestId)
   }

@@ -61,7 +61,9 @@ test('names that only the case tells apart, and a migration with only comments, 
     write('src/data/notes.txt', 'a')
     write('src/data/Notes.txt', 'b')
     write('modules/games/migrations/0001_games.sql', '-- Migration: games (games)\n-- fellow:global games_kinds\ncreate table games_kinds (code text primary key);\n')
-    expect(await said('FW-ARCH-005', 'FW-MIG-007')).toEqual([])
+    write('src/server.ts')
+    write('modules/games/services/nitro.config.ts')
+    expect(await said('FW-ARCH-005', 'FW-ARCH-006', 'FW-MIG-007')).toEqual([])
 
     write('modules/games/ui/Score.ts', 'export const which = "Score.ts"\n')
     write('src/lib/Money.tsx')
@@ -72,6 +74,9 @@ test('names that only the case tells apart, and a migration with only comments, 
       ['FW-ARCH-005', 'warning', 'src/lib/money.ts', expect.stringContaining('from src/lib/Money.tsx')],
       ['FW-MIG-007', 'warning', 'modules/games/migrations/0002_later.sql', 'This migration has only comments: there is nothing to apply.'],
     ])
+    // What Nitro would read by itself.
+    for (const file of ['nitro.config.ts', '.nitrorc', '.config/nitro.json', 'server.ts']) write(file)
+    expect((await said('FW-ARCH-006')).map(([, severity, file]) => [severity, file])).toEqual(['.config/nitro.json', '.nitrorc', 'nitro.config.ts', 'server.ts'].map((file) => ['warning', file]))
   } finally {
     rmSync(app, { recursive: true, force: true })
   }

@@ -131,7 +131,8 @@ export function commandDigest(command: string, databaseUrl: string): string {
   return hashContent(`${command} on ${withoutPassword(databaseUrl)}`)
 }
 
-const AUTH_FILE_PATTERN = /^modules\/accounts\/|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/
+/** And what makes Nitro answer by itself, without the sign-in of Fellow. */
+const AUTH_FILE_PATTERN = /^modules\/accounts\/|^(?:\.config\/)?(?:nitro\.\w+(?:\.\w+)?|\.nitrorc)$|(^|\/)policies\/|(^|\/)(auth|session|policies?)[^/]*\.ts$/
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/
 const TEST_FILE = /(^|\/)tests\/|[._](test|spec)\.[cm]?[jt]sx?$/
 const ROUTE_FILE = /^modules\/[^/]+\/routes\/.+\.[cm]?[jt]sx?$/

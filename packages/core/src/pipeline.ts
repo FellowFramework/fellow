@@ -4,6 +4,7 @@ import { resolveAuth } from './auth'
 import { assertAccess, runWithContext, type Identity, type SessionInfo } from './context'
 import { transaction } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
+import { answerHead } from './head'
 import { clientIp, resolveSecurityHeaders, runMiddleware, type Middleware } from './middleware'
 import { log } from './logger'
 import { getApp } from './registry'
@@ -239,10 +240,13 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
     headers.set('x-request-id', requestId)
     for (const [name, value] of Object.entries(resolveSecurityHeaders(getApp().security))) if (!headers.has(name)) headers.set(name, value)
     for (const [name, value] of responseHeaders) headers.append(name, value)
+    // What was answered to somebody is theirs: a cache on the way keeps no copy, and the browser asks again.
+    if (!headers.has('cache-control') && (contract.access !== 'public' || state.identity || headers.has('set-cookie'))) headers.set('cache-control', 'private, no-cache')
     if (answered && response.status < 400) for (const [name, value] of ownHeaders) headers.set(name, value)
-    return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
+    return answerHead(request, new Response(response.body, { status: response.status, statusText: response.statusText, headers }))
   }
 
+  const state: { identity: Identity | null; input?: Prepared['input'] } = { identity: null }
   const started = performance.now()
   return withRemoteParent(request.headers.get('traceparent'), () =>
     withSpan(`${contract.method} ${contract.path}`, { 'http.request.method': request.method, 'http.route': contract.path, 'fellow.route': contract.id, 'fellow.request_id': requestId }, async (span) => {
@@ -257,7 +261,6 @@ export async function runPipeline<C extends BaseContract>(contract: C, request: 
   )
 
   async function execute(): Promise<Response> {
-  const state: { identity: Identity | null; input?: Prepared['input'] } = { identity: null }
   const ip = clientIp(request, options.ip)
   const rawParams: Record<string, string> = options.params ?? {}
   try {

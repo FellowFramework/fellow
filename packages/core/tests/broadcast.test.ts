@@ -26,7 +26,7 @@ import {
   transaction,
   type BroadcastMessage,
 } from '../src'
-import { closeBroadcast, closeEventStreams } from '../src/broadcast'
+import { closeBroadcast, closeEventStreams, openStreamCount } from '../src/broadcast'
 import { applyIdleTimeout } from '../src/server'
 
 process.env.FELLOW_SECRET = 'test-secret-with-at-least-32-characters!'
@@ -122,7 +122,14 @@ describe('broadcasting', () => {
     expect((await open('channel=live.unknown', token)).status).toBe(404)
     expect((await open('', token)).status).toBe(400)
 
+    // `HEAD` hears what `GET` would answer, and listens to nothing.
+    const head = await eventStreamHandler(new Request('http://x/__fellow/events?channel=live.documents', { method: 'HEAD', headers: { authorization: `Bearer ${token}` } }))
+    expect([head.status, head.body, head.headers.get('content-type')]).toEqual([200, null, 'text/event-stream; charset=utf-8'])
+    await Bun.sleep(5)
+    expect(openStreamCount()).toBe(0)
+
     const response = await open('channel=live.documents&channel=live.document.7', token)
+    expect(openStreamCount()).toBe(1)
     expect(response.headers.get('content-type')).toContain('text/event-stream')
     const frames = readFrames(response, 2)
     await Bun.sleep(5)

@@ -67,6 +67,8 @@ export async function appNitroConfig(root: string, options: AppNitroOptions) {
     // Disable Nitro's catch-all HTML renderer: every Fellow page is served by its own `definePage` route handler
     // via `#fellow/shell`, so unmatched URLs (such as `/missing` or `/_fellow/missing.js`) return a real 404.
     renderer: false as const,
+    // A `server.ts` in the folder of the project would answer every URL that no route has, without sign-in, tenant or limits.
+    serverEntry: false as const,
     ...fellow,
     ...prerender,
     // Every file the client build writes to public/_fellow/ has a content hash in its name: a year, immutable, so

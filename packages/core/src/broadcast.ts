@@ -3,6 +3,7 @@ import { clientIp } from './middleware'
 import { assertAccess, getContext, runWithContext, type Identity } from './context'
 import { afterCommit } from './db'
 import { FellowError, errors, toErrorBody } from './errors'
+import { answerHead } from './head'
 import { isModuleActive } from './lifecycle'
 import { log } from './logger'
 import { NOTIFY_MAX_BYTES, listen, notify } from './notify'
@@ -290,6 +291,7 @@ export async function closeBroadcast(): Promise<void> {
 }
 
 const openStreams = new Set<() => void>()
+export const openStreamCount = (): number => openStreams.size
 
 /**
  * Ends every open event stream, so a server that is shutting down does not wait for browsers that never hang up.
@@ -453,9 +455,9 @@ export async function eventStreamHandler(request: Request, options: { heartbeatM
       },
       cancel: close,
     })
-    return new Response(stream, {
+    return answerHead(request, new Response(stream, {
       headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache, no-transform', connection: 'keep-alive', 'x-accel-buffering': 'no' },
-    })
+    }))
   } catch (cause) {
     await Promise.all(unsubscribers.map((unsubscribe) => unsubscribe()))
     const error = cause instanceof FellowError ? cause : new FellowError('internal.error', 'An unexpected error occurred.', { cause })

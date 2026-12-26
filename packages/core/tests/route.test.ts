@@ -53,6 +53,32 @@ test('a Response is sent by a route of another format and refused by a JSON rout
   expect([csv.headers.get('content-disposition'), await csv.text()]).toEqual(['attachment; filename="a.csv"', 'a;b'])
 })
 
+test('what was answered to somebody is not for a cache on the way, and what is public is as the route says', async () => {
+  const ask = async (access: 'public' | 'authenticated', who: Identity | null, handler: () => unknown = () => 'x') => {
+    const { contract } = defineRoute({ id: 'notes.files.show', method: 'GET', path: '/api/file', access, tenant: 'none', output: z.string(), contentType: 'text/plain', handler: handler as () => string })
+    const response = await executeRoute(contract, new Request('http://x/api/file'), { identity: who })
+    return [response.status, response.headers.get('cache-control')]
+  }
+  expect(await ask('public', null)).toEqual([200, null])
+  expect(await ask('authenticated', identity)).toEqual([200, 'private, no-cache'])
+  expect(await ask('authenticated', null)).toEqual([401, 'private, no-cache'])
+  // A public page that says the name of who is signed in.
+  expect(await ask('public', identity)).toEqual([200, 'private, no-cache'])
+  expect(await ask('authenticated', identity, () => new Response('x', { headers: { 'cache-control': 'private, max-age=60' } }))).toEqual([200, 'private, max-age=60'])
+  expect(await ask('authenticated', identity, () => (setResponseHeader('cache-control', 'no-store'), 'x'))).toEqual([200, 'no-store'])
+})
+
+test('HEAD ends the stream that the handler of GET opened, and keeps its headers', async () => {
+  let ended = 0
+  const stream = () => new Response(new ReadableStream({ pull: (controller) => controller.enqueue(new Uint8Array(1)), cancel: () => void ended++ }), { headers: { 'content-type': 'text/event-stream' } })
+  const { contract } = defineRoute({ id: 'notes.files.show', method: 'GET', path: '/api/file', access: 'public', tenant: 'none', output: z.string(), contentType: 'text/event-stream', handler: stream as never })
+  const head = await executeRoute(contract, new Request('http://x/api/file', { method: 'HEAD' }), { identity: null })
+  expect([head.status, head.body, head.headers.get('content-type'), ended]).toEqual([200, null, 'text/event-stream', 1])
+  const get = await executeRoute(contract, new Request('http://x/api/file'), { identity: null })
+  expect([!!get.body, ended]).toEqual([true, 1])
+  await get.body!.cancel()
+})
+
 test('a route sets a header in place of the one that is there, and an error goes out without it', async () => {
   const get = async (handler: () => unknown) => {
     const response = await executeRoute(
@@ -78,10 +104,10 @@ test('a route sets a header in place of the one that is there, and an error goes
     headers()
     throw errors.notFound('notes.file.not_found')
   }
-  expect(await get(lost)).toEqual([404, 'SAMEORIGIN', null, 'accept, cookie', 'seen=1'])
+  expect(await get(lost)).toEqual([404, 'SAMEORIGIN', 'private, no-cache', 'accept, cookie', 'seen=1'])
   // The same when the route returns it, as it does with the answer of another service.
   const passedOn = (status: number) => () => (headers(), new Response('upstream', { status }))
-  expect(await get(passedOn(502))).toEqual([502, 'SAMEORIGIN', null, 'accept, cookie', 'seen=1'])
+  expect(await get(passedOn(502))).toEqual([502, 'SAMEORIGIN', 'private, no-cache', 'accept, cookie', 'seen=1'])
   expect(await get(passedOn(206))).toEqual([206, 'DENY', 'public, max-age=60', 'accept, cookie', 'seen=1'])
   configureLogger({ write: () => {} })
   try {
