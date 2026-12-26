@@ -97,7 +97,7 @@ describe('storage.temporaryUrl on a disk that cannot presign', () => {
     }
     const signature = url.searchParams.get('signature')!
     const cases = [
-      await tamper((t) => t.searchParams.set('signature', `${signature.slice(0, -2)}AA`)),
+      await tamper((t) => t.searchParams.set('signature', `${signature.startsWith('A') ? 'B' : 'A'}${signature.slice(1)}`)),
       await tamper((t) => t.searchParams.delete('signature')),
       await tamper((t) => (t.pathname = t.pathname.replace(tenant, other))),
       await tamper((t) => t.searchParams.set('expires', String(Number(t.searchParams.get('expires')) + 3600))),
