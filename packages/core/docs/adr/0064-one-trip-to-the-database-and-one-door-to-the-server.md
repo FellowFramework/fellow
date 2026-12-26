@@ -26,7 +26,7 @@ Nitro 3 and Bun 1.5 were read for what Fellow did not use yet, and what was foun
 
 ## Consequences
 
-- With one millisecond of delay each way added between the application and the database, a query went from 9.7 to 2.5 ms, and 40 at once from 1,040 to 4,140 per second. With both on one machine the gain is smaller and depends on the load.
+- With one millisecond of delay each way added between the application and the database, a query went from 9.7 to 2.5 ms, and 40 at once from 1,040 to 4,140 per second. With both on one machine, a listing with login and row-level security went from 5,740 to 8,416 requests per second, and its p99 from 8.7 to 6.7 ms (`benchmarks/profiles`, ahead-of-time executable, six rounds of each version in turn).
 - A statement that PostgreSQL only refuses in `commit` (a deferred constraint) still fails the query, with its own error.
 - `private, no-cache` lets the browser keep a page for the back button, and asks before using it again. Where not even that may stay, the route says `no-store`.
 - Tried against a real server: every connection busy and the time limit reached, a connection ended by the server in the middle, a cancel that arrives late, an error in each of the four commands, and 2,000 queries of two tenants with errors among them. **Not tried: a pooler in transaction mode** (PgBouncer), which supports commands sent together but was not at hand.

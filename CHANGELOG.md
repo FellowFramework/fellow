@@ -32,7 +32,7 @@ One trip to the database for each query, and nothing that answers beside the fra
 
 ### Changed
 
-- **A query of a tenant crosses the network once, and not four times.** With one millisecond of delay each way it went from 9.7 to 2.5 ms, and 40 at once from 1,040 to 4,140 per second. Row-level security and the errors are the same.
+- **A query of a tenant crosses the network once, and not four times.** With one millisecond of delay each way it went from 9.7 to 2.5 ms, and 40 at once from 1,040 to 4,140 per second. With the database on the same machine, a listing with login and row-level security answers 47% more requests per second. Row-level security and the errors are the same.
 - **What is not public goes out with `Cache-Control: private, no-cache`** when the route says nothing, and so does what a public route answers to somebody signed in.
 - **The build writes each script and style in br, gzip and zstd too,** and the server sends the one the browser takes. The largest script of the reference application goes from 234 to 69 kB, and the build takes the same time.
 - **`cache.remember()` computes once** for the requests of one process that miss the same key at the same time. A value deleted while it was being computed is not kept.
