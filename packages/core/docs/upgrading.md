@@ -42,6 +42,14 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.20
+
+Nothing to change in the code. `fellow check` may report more warnings (and stop under `--strict`):
+
+- **FW-SECRET-001 now scans projects without git.** Fix or remove any secret it finds before committing.
+- **FW-ROUTE-020** warns when a `tenant: 'required'` route declares `tenant_id` or `tenantId` in `input.body`. Take the tenant from `identity.tenantId`, or answer it with `// fellow:allow FW-ROUTE-020 <reason>`.
+- **FW-ROUTE-021** warns when a JSON route `output` schema exposes credential fields (`password`, `password_hash`, `private_key`, etc.). Remove them from `output`, or answer them with `// fellow:allow FW-ROUTE-021 <reason>`.
+
 ## 1.0.0-beta.19
 
 Nothing to change in the code. `fellow check` may say more than it said without a database, or with migrations that did not run:

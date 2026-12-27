@@ -101,3 +101,17 @@ test('what is said never has the secret', () => {
   const said = JSON.stringify(writtenSecrets(root))
   for (const value of [token(16), token(18), token(24), hex(32)]) expect(said).not.toContain(value.slice(0, 8))
 })
+
+test('finds secrets in the application files even before git is initialized', () => {
+  const plain = mkdtempSync(join(tmpdir(), 'fellow-secrets-nogit-'))
+  try {
+    mkdirSync(join(plain, 'modules/billing/services'), { recursive: true })
+    mkdirSync(join(plain, 'src'), { recursive: true })
+    writeFileSync(join(plain, 'modules/billing/services/stripe.ts'), `${WRONG['stripe.ts']}\n`)
+    writeFileSync(join(plain, 'src/config.ts'), `${WRONG['named.ts']}\n`)
+    writeFileSync(join(plain, 'app.ts'), `${WRONG['partner.ts']}\n`)
+    expect(writtenSecrets(plain).map((item) => item.file).sort()).toEqual(['app.ts', 'modules/billing/services/stripe.ts', 'src/config.ts'])
+  } finally {
+    rmSync(plain, { recursive: true, force: true })
+  }
+})

@@ -52,6 +52,44 @@ function takesAnything(schema: unknown): boolean {
   return def.type === 'any' || def.type === 'unknown'
 }
 
+type ZodDefLike = { type: string; innerType?: unknown; element?: unknown; valueType?: unknown; options?: unknown[]; shape?: Record<string, unknown>; getter?: () => unknown }
+const zodDef = (schema: unknown): ZodDefLike | undefined => (schema as { _zod?: { def: ZodDefLike } } | undefined)?._zod?.def
+
+const TENANT_BODY_FIELD = /^tenant_?id$/i
+const SECRET_OUTPUT_FIELD = /^(?:password(?:_?hash|_?salt)?|passwd|passphrase|secret_?hash|private_?key|api_?key_?hash|token_?hash)$/i
+
+/** Top-level `tenant_id` / `tenantId` fields declared in a route body schema (FW-ROUTE-020). */
+function tenantBodyFields(schema: unknown, seen = new WeakSet<object>()): string[] {
+  const def = zodDef(schema)
+  if (!def || typeof def !== 'object' || seen.has(def)) return []
+  seen.add(def)
+  if (def.innerType) return tenantBodyFields(def.innerType, seen)
+  if (def.type === 'object' && def.shape) return Object.keys(def.shape).filter((key) => TENANT_BODY_FIELD.test(key))
+  if (def.options) return [...new Set(def.options.flatMap((option) => tenantBodyFields(option, seen)))]
+  return []
+}
+
+/** Credential field names exposed anywhere inside a route JSON output schema (FW-ROUTE-021). */
+function secretOutputFields(schema: unknown, seen = new WeakSet<object>()): string[] {
+  const def = zodDef(schema)
+  if (!def || typeof def !== 'object' || seen.has(def)) return []
+  seen.add(def)
+  if (def.innerType) return secretOutputFields(def.innerType, seen)
+  if (def.type === 'lazy' && typeof def.getter === 'function') return secretOutputFields(def.getter(), seen)
+  if (def.type === 'array') return secretOutputFields(def.element, seen)
+  if (def.type === 'record') return secretOutputFields(def.valueType, seen)
+  if (def.options) return [...new Set(def.options.flatMap((option) => secretOutputFields(option, seen)))]
+  if (def.type === 'object' && def.shape) {
+    const found: string[] = []
+    for (const [key, value] of Object.entries(def.shape)) {
+      if (SECRET_OUTPUT_FIELD.test(key)) found.push(key)
+      found.push(...secretOutputFields(value, seen))
+    }
+    return [...new Set(found)]
+  }
+  return []
+}
+
 /** Resolves an import specifier to a project-relative path when it points inside `modules/`. */
 function resolveModuleImport(fromFile: string, specifier: string): string | null {
   let target: string
@@ -586,6 +624,34 @@ export function validateProject(project: Project): Diagnostic[] {
           message: `\`${part}\` of "${id}" takes anything, so the documentation, the client and the test of contracts learn nothing from it.`,
           suggestion: 'Write the fields. If the shape belongs to somebody else, say whose: `// fellow:allow FW-ROUTE-016 <reason>`.',
         })
+      }
+      if (!page) {
+        if (contract.tenant === 'required') {
+          const fields = tenantBodyFields(route.input?.body)
+          if (fields.length > 0) {
+            add({
+              ...at('body:'),
+              id: 'FW-ROUTE-020',
+              severity: 'warning',
+              rule: 'tenant-comes-from-identity',
+              message: `Route "${id}" requires a tenant and still declares ${fields.map((field) => `\`${field}\``).join(', ')} in \`input.body\`: take the tenant from \`identity.tenantId\`, not from the client.`,
+              suggestion: 'Remove the field from `input.body` and use `identity!.tenantId!`. If the route intentionally names another tenant, explain why: `// fellow:allow FW-ROUTE-020 <reason>`.',
+            })
+          }
+        }
+        if ((route.contentType ?? 'json').toLowerCase().includes('json')) {
+          const exposed = secretOutputFields(route.output)
+          if (exposed.length > 0) {
+            add({
+              ...at('output:'),
+              id: 'FW-ROUTE-021',
+              severity: 'warning',
+              rule: 'no-credentials-in-output',
+              message: `\`output\` of "${id}" exposes ${exposed.map((field) => `\`${field}\``).join(', ')}.`,
+              suggestion: 'Remove credential fields from `output`. If returning one intentionally (such as a one-time setup), explain why: `// fellow:allow FW-ROUTE-021 <reason>`.',
+            })
+          }
+        }
       }
       if (!module.tests.some((test) => test.code.includes(id))) {
         add({

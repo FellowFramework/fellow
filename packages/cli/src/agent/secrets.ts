@@ -85,7 +85,8 @@ function filesOf(root: string): { files: string[]; tracked: Set<string> } {
   }
   const tracked = list()
   if (tracked) return { files: [...new Set([...tracked, ...list('--others', '--exclude-standard')!])], tracked: new Set(tracked) }
-  return { files: [...new Bun.Glob('{app.ts,*.json,{modules,src,infra,scripts}/**/*}').scanSync({ cwd: root, dot: true })], tracked: new Set() }
+  const patterns = ['app.ts', '*.json', 'modules/**/*', 'src/**/*', 'infra/**/*', 'scripts/**/*']
+  return { files: [...new Set(patterns.flatMap((pattern) => [...new Bun.Glob(pattern).scanSync({ cwd: root, dot: true })]))], tracked: new Set() }
 }
 
 /** The text of a file, or `null` for what is no text, is too big or cannot be read. */

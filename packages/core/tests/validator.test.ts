@@ -480,3 +480,36 @@ test('a role of any module may open the operations dashboard, and give nothing e
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('warns when a tenant route takes tenant_id in the body (FW-ROUTE-020) or an output exposes credentials (FW-ROUTE-021)', async () => {
+  const dir = join(import.meta.dir, `.tmp-route-sec-${process.pid}`)
+  try {
+    mkdirSync(join(dir, 'node_modules/@fellowframework'), { recursive: true })
+    symlinkSync(join(import.meta.dir, '..'), join(dir, 'node_modules/@fellowframework/core'))
+    writeFileSync(join(dir, 'package.json'), '{ "name": "sec-app", "private": true, "type": "module" }')
+    mkdirSync(join(dir, 'modules/docs/routes'), { recursive: true })
+    writeFileSync(join(dir, 'modules/docs/module.ts'), "import { defineModule } from '@fellowframework/core'\nexport default defineModule({ id: 'docs', version: '0.1.0', name: 'Docs', fellow: '*', permissions: { 'docs.write': 'Write', 'docs.read': 'Read' } })\n")
+    // Bad: tenant_id in body on a tenant-required route.
+    writeFileSync(
+      join(dir, 'modules/docs/routes/create.ts'),
+      "import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'docs.create', method: 'POST', path: '/api/docs', access: { permission: 'docs.write' }, tenant: 'required', input: { body: z.object({ title: z.string(), tenant_id: z.uuid().optional() }) }, output: z.object({ id: z.string() }), handler: async () => ({ id: '1' }) })\n",
+    )
+    // Bad: nested password_hash in output.
+    writeFileSync(
+      join(dir, 'modules/docs/routes/list.ts'),
+      "import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'docs.list', method: 'GET', path: '/api/docs', access: { permission: 'docs.read' }, tenant: 'required', output: z.object({ items: z.array(z.object({ id: z.string(), password_hash: z.string().optional() })) }), handler: async () => ({ items: [] }) })\n",
+    )
+    // OK: login-style route with tenant: 'none' and csrf_token/access_token in output.
+    writeFileSync(
+      join(dir, 'modules/docs/routes/login.ts'),
+      "import { defineRoute, z } from '@fellowframework/core'\nexport default defineRoute({ id: 'docs.login', method: 'POST', path: '/api/login', access: 'public', tenant: 'none', input: { body: z.object({ email: z.string(), tenant_id: z.uuid().optional() }) }, output: z.object({ csrf_token: z.string(), access_token: z.string() }), handler: async () => ({ csrf_token: 'c', access_token: 'a' }) })\n",
+    )
+    const found = validateProject(await loadProject(dir)).filter(({ id }) => id === 'FW-ROUTE-020' || id === 'FW-ROUTE-021')
+    expect(found.map(({ id, file, severity }) => ({ id, file, severity })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'FW-ROUTE-020', file: 'modules/docs/routes/create.ts', severity: 'warning' },
+      { id: 'FW-ROUTE-021', file: 'modules/docs/routes/list.ts', severity: 'warning' },
+    ])
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

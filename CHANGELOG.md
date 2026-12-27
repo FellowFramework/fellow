@@ -3,6 +3,20 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.20 (2026-12-27)
+
+Secrets are scanned before git is initialized, and route contracts warn when a tenant comes from the request body or a
+credential leaves in the response.
+
+### Added
+
+- **FW-ROUTE-020** (*Preview*, warning): a route with `tenant: 'required'` that declares `tenant_id` or `tenantId` in `input.body`. Take the tenant from `identity.tenantId`, or explain why with `// fellow:allow FW-ROUTE-020 <reason>`.
+- **FW-ROUTE-021** (*Preview*, warning): a JSON route `output` schema that exposes a credential field (`password`, `password_hash`, `passwd`, `passphrase`, `secret_hash`, `private_key`, `api_key_hash`, `token_hash`, `password_salt`), including inside nested objects and arrays.
+
+### Fixed
+
+- **FW-SECRET-001 returned nothing before `git init`.** The non-git fallback passed nested braces to `Bun.Glob`, which returned an empty list. It now scans `app.ts`, root JSON files, `modules/`, `src/`, `infra/`, and `scripts/` with separate globs.
+
 ## 1.0.0-beta.19 (2026-12-26)
 
 A reference to another tenant is found while it is still one line of a migration.

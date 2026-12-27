@@ -48,6 +48,8 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-ROUTE-017 | warning | `apiKeyBearer()` without `permissionsOnly` in an application with routes that ask only for a login (`access: 'authenticated'`) or channels without a permission: a key enters them whatever permissions it has (*Preview*) |
 | FW-ROUTE-018 | warning | In an application with `atomicAudit`, a route that changes data and records it outside the transaction of the change; or an `atomic` route that saves something inside `runAsTenant()`, which has a transaction of its own (*Preview*) |
 | FW-ROUTE-019 | error | Address the router of the server does not take (`/api/records/:`, `:id` twice), so nothing would start |
+| FW-ROUTE-020 | warning | Route with `tenant: 'required'` declares `tenant_id` or `tenantId` in `input.body`: take the tenant from `identity.tenantId` instead (*Preview*) |
+| FW-ROUTE-021 | warning | Route JSON `output` exposes a credential field (`password`, `password_hash`, `passwd`, `passphrase`, `secret_hash`, `private_key`, `api_key_hash`, `token_hash`, `password_salt`) (*Preview*) |
 | FW-DEPR-001 | warning | Use of a deprecated API |
 | FW-RUNTIME-001 | warning | Lockfile of a Node package manager (`package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock`, `pnpm-lock.yaml`) in a Bun-only application |
 | FW-PAGE-001 | error | Page component file not found under `modules/<module>/pages/` |
@@ -94,7 +96,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-CODE-008 | warning | The server opens an address that comes from the request (*Preview*) |
 | FW-LINT-001 | warning | What `bun lint` says, in a project whose `bunfig.toml` has `[lint]`; `rule` is the rule of the linter (*Preview*) |
 | FW-LINT-002 | warning | `bun lint` failed or read no file, so nothing is known (*Preview*) |
-| FW-SECRET-001 | warning | Key, password or `.env` with values in the files of git (*Preview*) |
+| FW-SECRET-001 | warning | Key, password or `.env` with values in the files of git, or in the application files before git is initialized (*Preview*) |
 | FW-TEST-002 | error | A test failed |
 | FW-TEST-003 | warning | `fellow make:contracts` wrote a test that needs fast-check, which is not installed (`bun add -d fast-check`) |
 | FW-TEST-004 | warning | Module with routes and no test of its contracts, in a project where another module has one (*Preview*) |
@@ -222,7 +224,7 @@ application, so it says little.
 - **FW-CODE-008**: use `safeFetch`, which refuses addresses that are not public and looks at each redirect.
 - **FW-ROUTE-015** is silent when the code of the route looks at who is calling, also when it only signs what is written with it.
 - **FW-ROUTE-014** needs a test with `app.checkContracts()` and `fellow check --tests`.
-- **FW-SECRET-001** reads what git has or would add. It knows the keys of the common providers, private keys, addresses with a password, and
+- **FW-SECRET-001** reads what git has or would add (or, before git is initialized, `app.ts`, root JSON files, `modules/`, `src/`, `infra/`, and `scripts/`). It knows the keys of the common providers, private keys, addresses with a password, and
   random values given to a name of a secret. It never prints the value. Values made up for an example are left alone, and so is a `.env.dist`
   that only names the variables. In tests and in `public/` it says only what has the format of a known key. In an `.env` that git has, a value that
   a generator wrote counts under any name but those of what is public (`…_PUBLIC_KEY`, `…_ID`), and so does the password of a database in the same machine.
