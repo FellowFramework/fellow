@@ -3,6 +3,14 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.22 (2026-12-28)
+
+`fellow fix --id FW-SQL-011` writes covering foreign key index migrations per owning module.
+
+### Added
+
+- **`fellow fix --id FW-SQL-011`** (*Preview*): generates one `NNNN_foreign_key_indexes.sql` migration per owning module with `create index if not exists` for every unindexed foreign key reported against the database, keeping index names within PostgreSQL's 63-byte identifier limit with a deterministic short hash when needed.
+
 ## 1.0.0-beta.21 (2026-12-28)
 
 Unindexed foreign keys are flagged before parent deletes trigger sequential scans, AI tool approvals can bind to live

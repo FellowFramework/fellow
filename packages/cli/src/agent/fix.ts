@@ -27,6 +27,7 @@ const NEW = {
   key_with_tenant: '-- What the references of a tenant point to: the tenant and the id, together.\n-- Each one builds an index, and nobody writes to the table meanwhile: on a large one, migrate at a quiet hour.',
   references_in_tenant: '-- A reference carries the tenant: PostgreSQL looks up a foreign key without row-level security.\n-- `no force` until the end of this migration, so that the rows already there are checked: with it, PostgreSQL sees none of\n-- them and calls the constraint valid. A row that points to another tenant stops the migration, and the error says which.\n-- Nobody uses these tables meanwhile: on large ones, migrate at a quiet hour.',
   views_in_tenant: '-- These views read with the rights of whoever asks, so row-level security holds in them.',
+  foreign_key_indexes: '-- Covering indexes for foreign keys (FW-SQL-011): avoids sequential scans on parent delete/update.\n-- Each index briefly blocks writes while building: on large tables, migrate at a quiet hour.',
 }
 
 /** Migrations that have not been applied (when the database can tell). Applied migrations are never edited. */
@@ -139,6 +140,18 @@ export async function planFixes(context: CommandContext, project: Project, diagn
         fixed(`Write the migration that makes ${view} respect row-level security.`)
         break
       }
+      case 'FW-SQL-011': {
+        const { table, constraint, columns } = (diagnostic.data ?? {}) as { table?: string; constraint?: string; columns?: string[] }
+        const module = diagnostic.module ?? ownerOf(table ?? '')
+        if (!table || !module || !Array.isArray(columns) || columns.length === 0) {
+          skip('No migration of a module creates this table.')
+          break
+        }
+        const indexName = fkIndexName(table, columns)
+        migrate(module, 'foreign_key_indexes', `create index if not exists ${indexName} on ${table} (${columns.join(', ')})`)
+        fixed(`Write the migration that indexes ${constraint ?? table} (${columns.join(', ')}).`)
+        break
+      }
       case 'FW-ARCH-004': {
         if (!diagnostic.file || !existsSync(join(context.root, diagnostic.file))) {
           skip('File not found.')
@@ -181,6 +194,13 @@ export async function planFixes(context: CommandContext, project: Project, diagn
     }
   }
   return { files: [...files.values()], outcomes }
+}
+
+function fkIndexName(table: string, columns: string[]): string {
+  const name = `${table}_${columns.join('_')}_idx`
+  if (name.length <= 63) return name
+  const hash = new Bun.CryptoHasher('sha256').update(name).digest('hex').slice(0, 8)
+  return `${name.slice(0, 50)}_${hash}_idx`
 }
 
 function addPermissionTo(content: string, permission: string): string | null {

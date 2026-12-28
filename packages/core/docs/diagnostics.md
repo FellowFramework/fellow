@@ -205,7 +205,7 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
 - **FW-SQL-003, FW-SQL-008, FW-SQL-009 and FW-ENTITY-003** are explained in `fellow docs database`. `fellow fix --id FW-SQL-008` and `--id FW-SQL-009` write the migrations; the first one mends the reference in its own file when that migration did not run yet.
 - **FW-SQL-010**: a constraint added with `not valid` holds for what is written from then on. `alter table … validate constraint …`, in a migration of its own, checks the rest.
-- **FW-SQL-011**: PostgreSQL checks incoming foreign keys without row-level security and does not index referencing columns automatically. A valid non-partial `btree` index (or single-column `hash` index) whose leading key columns contain the foreign key columns avoids sequential scans on parent `DELETE`/`UPDATE`.
+- **FW-SQL-011**: PostgreSQL checks incoming foreign keys without row-level security and does not index referencing columns automatically. A valid non-partial `btree` index (or single-column `hash` index) whose leading key columns contain the foreign key columns avoids sequential scans on parent `DELETE`/`UPDATE`. `fellow fix --id FW-SQL-011` writes one migration per owning module.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
 - **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without
   running its `boot`. If it does not load here, the three are listed as not verified.

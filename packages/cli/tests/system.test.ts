@@ -607,6 +607,21 @@ create policy tenant_isolation on fwsys_tags using (tenant_id = nullif(current_s
       expect(after.filter((item) => item.id === 'FW-SQL-008' && String(item.data!.table).startsWith('fwsys_'))).toEqual([])
       expect(after.filter((item) => item.id === 'FW-SQL-009').map((item) => item.data!.view)).toEqual(['fwsys_totals'])
       await expect(asTenant(OTHER, `insert into fwsys_lines (tenant_id, draft_id) values ('${OTHER}', '${TENANT}')`)).rejects.toMatchObject({ errno: '23503' })
+      // FW-SQL-011 generates one index migration per owning module and clears every finding.
+      const idxFix = fix('FW-SQL-011')
+      expect(idxFix.exitCode).toBe(0)
+      const idxOutcomes = JSON.parse(idxFix.stdout.toString()).data.outcomes as { diagnostic: string; status: string }[]
+      expect(idxOutcomes.every((item) => item.diagnostic === 'FW-SQL-011' && item.status === 'fixed')).toBe(true)
+      expect(idxOutcomes.length).toBeGreaterThanOrEqual(4)
+      const idxFile = 'modules/fwsys/migrations/0006_foreign_key_indexes.sql'
+      written.push(idxFile)
+      expect(existsSync(join(root, idxFile))).toBe(true)
+      const idxSql = await Bun.file(join(root, idxFile)).text()
+      expect(idxSql).toContain('create index if not exists fwsys_pages_tenant_id_note_id_idx on fwsys_pages (tenant_id, note_id);')
+      expect(idxSql).toContain('create index if not exists fwsys_lines_tenant_id_page_id_idx on fwsys_lines (tenant_id, page_id);')
+      await migrate(await loadProject(root))
+      const afterIdx = (await checkSystem(await loadProject(root), null, 'no code')).diagnostics
+      expect(afterIdx.filter((item) => item.id === 'FW-SQL-011' && String(item.data!.table).startsWith('fwsys_'))).toEqual([])
     } finally {
       for (const file of written) rmSync(join(root, file), { force: true })
     }

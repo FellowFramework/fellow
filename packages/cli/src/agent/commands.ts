@@ -42,7 +42,7 @@ import { affectedTests, contractsInWords, gitChangedFiles, lastFailedFiles, runT
 import type { ProjectReading } from '../commands'
 
 /** What only the database shows, and a new migration mends. */
-const WRITES_MIGRATIONS = new Set(['FW-SQL-008', 'FW-SQL-009'])
+const WRITES_MIGRATIONS = new Set(['FW-SQL-008', 'FW-SQL-009', 'FW-SQL-011'])
 
 export interface AgentCommandDeps {
   commands: () => Command[]
@@ -245,7 +245,7 @@ export function agentCommands(deps: AgentCommandDeps): Command[] {
       options: [
         { name: 'dry-run', type: 'boolean', description: 'Show the fixes without writing files.' },
         { name: 'no-types', type: 'boolean', description: 'Skip the type checker, which says what import is missing: one is written when only one place exports the name.' },
-        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which change migrations, are fixed only when asked for by it, and need the database.' },
+        { name: 'id', type: 'string', description: 'Only fix diagnostics with this id. FW-SQL-008, FW-SQL-009 and FW-SQL-011, which change migrations, are fixed only when asked for by it, and need the database.' },
       ],
       mutates: true,
       async run(context) {

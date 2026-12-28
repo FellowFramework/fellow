@@ -369,7 +369,7 @@ fellow fix [--dry-run] [--no-types] [--id FW-...]
 
 - `--dry-run` — Show the fixes without writing files.
 - `--no-types` — Skip the type checker, which says what import is missing: one is written when only one place exports the name.
-- `--id <value>` — Only fix diagnostics with this id. FW-SQL-008 and FW-SQL-009, which change migrations, are fixed only when asked for by it, and need the database.
+- `--id <value>` — Only fix diagnostics with this id. FW-SQL-008, FW-SQL-009 and FW-SQL-011, which change migrations, are fixed only when asked for by it, and need the database.
 
 ### `fellow rename`
 

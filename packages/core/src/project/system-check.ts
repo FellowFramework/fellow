@@ -525,7 +525,7 @@ async function checkStructure(connection: ReservedSQL, project: Project, add: (d
       rule: 'foreign-key-has-index',
       ...written(project, new RegExp(String.raw`\breferences\s+(?:"?\w+"?\.)?"?${row.target}\b(?<=\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?"?${row.table}\b[^;]*)`, 'i')),
       message: `Foreign key "${row.name}" on "${row.table}" (${columns}) referencing "${row.target}" has no covering index: deleting or updating a referenced row of "${row.target}" scans "${row.table}" sequentially${actionNote}.`,
-      suggestion: `Create it in a new migration: \`create index ${indexName} on ${row.table} (${columns});\`.`,
+      suggestion: `Run \`fellow fix --id FW-SQL-011\`, or create it in a new migration: \`create index ${indexName} on ${row.table} (${columns});\`.`,
       data: { table: row.table, constraint: row.name, columns: row.columns, references: row.target, onDelete },
     })
   }

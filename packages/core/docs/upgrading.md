@@ -42,6 +42,10 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.22
+
+Nothing to change in the code. When `fellow check` reports `FW-SQL-011`, `fellow fix --id FW-SQL-011` now writes one `NNNN_foreign_key_indexes.sql` migration per owning module with `create index if not exists`.
+
 ## 1.0.0-beta.21
 
 Nothing to change in the code. `fellow check` may report one more warning (and stop under `--strict`):

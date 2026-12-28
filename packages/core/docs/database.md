@@ -172,7 +172,7 @@ alter table records_documents force row level security;
 
 Nobody uses the tables until it ends: 0.4 seconds for a reference in 3 million rows, on one computer. When a migration takes `force` off and does not put it back, it waits for a person, like one that destroys data (FW-MIG-004).
 
-**Index incoming foreign keys.** PostgreSQL does not create an index on referencing columns automatically, and checks foreign keys without row-level security. Without a valid non-partial `btree` index (or single-column `hash` index) whose leading key columns cover the foreign key columns, deleting or updating a referenced parent row scans the child table sequentially (and cascades/sets null across it). `fellow check` warns with **FW-SQL-011** (*Preview*) and suggests the `create index` statement. For tables intentionally kept tiny, answer the warning with `-- fellow:allow FW-SQL-011 <reason>`.
+**Index incoming foreign keys.** PostgreSQL does not create an index on referencing columns automatically, and checks foreign keys without row-level security. Without a valid non-partial `btree` index (or single-column `hash` index) whose leading key columns cover the foreign key columns, deleting or updating a referenced parent row scans the child table sequentially (and cascades/sets null across it). `fellow check` warns with **FW-SQL-011** (*Preview*), and `fellow fix --id FW-SQL-011` writes a `NNNN_foreign_key_indexes.sql` migration per owning module. For tables intentionally kept tiny, answer the warning with `-- fellow:allow FW-SQL-011 <reason>`.
 
 ### Views
 
