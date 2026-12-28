@@ -78,6 +78,7 @@ is right as it is [can be answered there](#a-warning-about-code-that-is-right).
 | FW-SQL-008 | warning | A foreign key between two tables of a tenant without `tenant_id` in it: it may point to a row of another tenant (*Preview*) |
 | FW-SQL-009 | warning | A view that reads with the rights of its owner, or a materialized view, over tables of a tenant (*Preview*) |
 | FW-SQL-010 | warning | A constraint that PostgreSQL does not hold: `not enforced`, or `not valid` and never validated (*Preview*) |
+| FW-SQL-011 | warning | A foreign key whose referencing columns are not covered by a valid non-partial index: deleting or updating a parent row scans the child table sequentially (*Preview*) |
 | FW-MIG-001 | error | Migration file name is not `NNNN_description.sql` |
 | FW-MIG-002 | error | Table not prefixed with the module id |
 | FW-MIG-003 | error | Table with `tenant_id` without enabled and forced row-level security |
@@ -174,7 +175,7 @@ dynamically, so row-level security remains the enforcement of last resort.
 
 ## How the system rules work
 
-**Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003, FW-SQL-008 to 010,
+**Preview** until the release candidate (`fellow docs adr/0050-check-reads-the-whole-system`). FW-SQL-001 to 003, FW-SQL-008 to 011,
 FW-ROUTE-013, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002 and FW-JOB-003 compare files with each other and with the database, in a
 read-only session. Queries are prepared and planned, never run; the ones with a row type are asked for their columns with
 `limit 0`. The only rows read are the jobs, events and workflows that wait.
@@ -185,7 +186,7 @@ one is missing `fellow check` still passes, and says what it left out:
 ```text
 No problems found.
 Checked as a system: 12 entries without a tenant.
-Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-SQL-008, FW-SQL-009, FW-SQL-010, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
+Not verified: FW-SQL-001, FW-SQL-002, FW-SQL-003, FW-SQL-008, FW-SQL-009, FW-SQL-010, FW-SQL-011, FW-ENTITY-002, FW-ENTITY-003, FW-JOB-002, FW-JOB-003, because DATABASE_URL is not set.
 ```
 
 FW-SQL-008 still reads the text of the migrations then, so a reference that leaves the tenant is pointed out before it reaches any database. What a `do` block or a function creates is not in that text: only the database shows it, and so the rule stays in the list.
@@ -204,6 +205,7 @@ that `tsconfig.json` leaves out. In CI, start PostgreSQL and run `fellow migrate
   readers (`… or published`) is not one that needs a tenant. Without a database, the migrations say which tables do.
 - **FW-SQL-003, FW-SQL-008, FW-SQL-009 and FW-ENTITY-003** are explained in `fellow docs database`. `fellow fix --id FW-SQL-008` and `--id FW-SQL-009` write the migrations; the first one mends the reference in its own file when that migration did not run yet.
 - **FW-SQL-010**: a constraint added with `not valid` holds for what is written from then on. `alter table … validate constraint …`, in a migration of its own, checks the rest.
+- **FW-SQL-011**: PostgreSQL checks incoming foreign keys without row-level security and does not index referencing columns automatically. A valid non-partial `btree` index (or single-column `hash` index) whose leading key columns contain the foreign key columns avoids sequential scans on parent `DELETE`/`UPDATE`.
 - **FW-JOB-002 and FW-JOB-003** also run in `fellow migrate`, on the production database, before the new release starts.
 - **FW-OPS-001 to 003** need neither the compiler nor the database. They load `app.ts` when it mentions `operations`, without
   running its `boot`. If it does not load here, the three are listed as not verified.

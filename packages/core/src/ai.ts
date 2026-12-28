@@ -106,7 +106,12 @@ export interface AiTool<TInput = unknown, TOutput = unknown> {
   requiresApproval?: boolean
   /** Alias indicating a destructive action; also enforces the human-approval gate. */
   destructive?: boolean
-  execute(input: TInput, ctx: { identity: Identity | null; tenantId: string | null }): Promise<TOutput> | TOutput
+  /**
+   * Optional state snapshot read before human approval and re-read immediately before execution.
+   * Binds approval to the observed database/resource state to prevent TOCTOU races (`409 ai.approval_state_changed`).
+   */
+  witness?(input: TInput, ctx: { identity: Identity | null; tenantId: string | null }): Promise<unknown> | unknown
+  execute(input: TInput, ctx: { identity: Identity | null; tenantId: string | null; stateDigest?: string }): Promise<TOutput> | TOutput
 }
 
 export interface AiQuotaPolicy {
@@ -121,8 +126,10 @@ export interface AiQuotaPolicy {
 export interface AiPendingApproval {
   tool: string
   arguments: Record<string, unknown>
-  /** SHA-256 digest binding any human approval to this exact tool and arguments. */
+  /** SHA-256 digest binding any human approval to this exact tool, arguments, and (when declared) `witness` state. */
   digest: string
+  /** SHA-256 digest of the `tool.witness()` snapshot captured when pausing for approval. */
+  stateDigest?: string
 }
 
 export interface AiAgentConfig {
@@ -155,8 +162,10 @@ export interface AiRunOptions<TOutput = unknown> {
   tenantId?: string | null
   /** Cancels the run: the request to the provider ends, and no other provider, step or tool starts. */
   signal?: AbortSignal
-  /** Tool names explicitly approved by a human for this run. */
+  /** Tool names explicitly approved by a human for this run. Tools declaring `witness` require `approvedDigests` or `onApproval`. */
   approvedTools?: string[]
+  /** Approval digests (`pendingApproval.digest`) explicitly approved by a human, binding execution to exact arguments and `witness` state. */
+  approvedDigests?: string[]
   /** Optional callback to approve sensitive tool calls interactively. */
   onApproval?: (pending: AiPendingApproval) => Promise<boolean> | boolean
   /** Optional atomic claim hook for approved tool digests (defaults to `cache.add`). Return false to reject replays. */
@@ -399,8 +408,26 @@ export function openaiCompatibleProvider(config: {
   }
 }
 
-function digestApproval(tool: string, args: Record<string, unknown>): string {
-  return new Bun.CryptoHasher('sha256').update(JSON.stringify([tool, args])).digest('hex')
+function canonicalJson(value: unknown): string {
+  if (value instanceof Date) return JSON.stringify(value.toISOString())
+  if (typeof value === 'bigint') return JSON.stringify(value.toString())
+  if (Array.isArray(value)) return `[${value.map((item) => canonicalJson(item)).join(',')}]`
+  if (value && typeof value === 'object') {
+    const entries = Object.keys(value as Record<string, unknown>)
+      .sort()
+      .filter((key) => (value as Record<string, unknown>)[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson((value as Record<string, unknown>)[key])}`)
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value ?? null)
+}
+
+function sha256(text: string): string {
+  return new Bun.CryptoHasher('sha256').update(text).digest('hex')
+}
+
+function digestApproval(tool: string, args: Record<string, unknown>, stateDigest?: string): string {
+  return sha256(canonicalJson(stateDigest === undefined ? [tool, args] : [tool, args, stateDigest]))
 }
 
 function estimateTokens(text: string): number {
@@ -624,14 +651,32 @@ export function defineAgent(config: AiAgentConfig) {
               messages.push({ role: 'tool', toolCallId: call.id, name: tool.name, content: JSON.stringify({ error: 'Invalid tool input.', issues: parsed.issues }) })
               continue
             }
+            let stateDigest: string | undefined
             if (tool.requiresApproval || tool.destructive) {
               const safeArgs = shouldRedact ? (redact(call.arguments) as Record<string, unknown>) : call.arguments
-              const pending: AiPendingApproval = { tool: tool.name, arguments: safeArgs, digest: digestApproval(tool.name, call.arguments) }
-              const allowed = options.approvedTools?.includes(tool.name) || (options.onApproval ? await options.onApproval(pending) : false)
+              if (tool.witness) {
+                stateDigest = sha256(canonicalJson(await tool.witness(parsed.value, { identity, tenantId })))
+              }
+              const pending: AiPendingApproval = {
+                tool: tool.name,
+                arguments: safeArgs,
+                digest: digestApproval(tool.name, call.arguments, stateDigest),
+                ...(stateDigest !== undefined && { stateDigest }),
+              }
+              const digestApproved = Boolean(options.approvedDigests?.includes(pending.digest))
+              const nameApproved = Boolean(options.approvedTools?.includes(tool.name))
+              if (nameApproved && !digestApproved && options.approvedDigests && options.approvedDigests.length > 0) {
+                throw new FellowError('ai.approval_state_changed', `Approval digest for tool "${tool.name}" no longer matches the current arguments or state.`, {
+                  status: 409,
+                  details: { tool: tool.name, currentDigest: pending.digest, ...(stateDigest !== undefined && { stateDigest }) },
+                })
+              }
+              const preApproved = digestApproved || (!tool.witness && nameApproved)
+              const allowed = preApproved || (options.onApproval ? await options.onApproval(pending) : false)
               if (!allowed) {
                 toolCalls.push({ name: tool.name, ok: false, status: 'awaiting-approval' })
                 const durationMs = Math.round(performance.now() - started)
-                await emitAudit('ai.run', 'success', { status: 'awaiting-approval', tool: tool.name, provider: lastProvider.name, model: lastProvider.model, usage, durationMs }, tenantId, options)
+                await emitAudit('ai.run', 'success', { status: 'awaiting-approval', tool: tool.name, ...(stateDigest !== undefined && { stateDigest }), provider: lastProvider.name, model: lastProvider.model, usage, durationMs }, tenantId, options)
                 return {
                   status: 'awaiting-approval',
                   text: finalText,
@@ -644,6 +689,15 @@ export function defineAgent(config: AiAgentConfig) {
                   pendingApproval: pending,
                 }
               }
+              if (!preApproved && tool.witness) {
+                const afterStateDigest = sha256(canonicalJson(await tool.witness(parsed.value, { identity, tenantId })))
+                if (afterStateDigest !== stateDigest) {
+                  throw new FellowError('ai.approval_state_changed', `State witnessed for tool "${tool.name}" changed while awaiting approval.`, {
+                    status: 409,
+                    details: { tool: tool.name, expectedStateDigest: stateDigest, currentStateDigest: afterStateDigest },
+                  })
+                }
+              }
               const claimKey = `ai:approval:${config.id}:${pending.digest}`
               const claimed = options.claimApproval
                 ? await options.claimApproval(claimKey, approvalLockTtlSeconds)
@@ -654,10 +708,10 @@ export function defineAgent(config: AiAgentConfig) {
                 throw new FellowError('ai.approval_already_used', `Approval for tool "${tool.name}" was already claimed or executed.`, { status: 409, details: { tool: tool.name, digest: pending.digest } })
               }
             }
-            const output = await tool.execute(parsed.value, { identity, tenantId })
+            const output = await tool.execute(parsed.value, { identity, tenantId, ...(stateDigest !== undefined && { stateDigest }) })
             toolCalls.push({ name: tool.name, ok: true, status: 'executed' })
             const safeOutput = shouldRedact ? redact(output) : output
-            await emitAudit('ai.tool', 'success', { tool: tool.name, arguments: call.arguments, ok: true }, tenantId, options)
+            await emitAudit('ai.tool', 'success', { tool: tool.name, arguments: call.arguments, ...(stateDigest !== undefined && { stateDigest }), ok: true }, tenantId, options)
             messages.push({ role: 'tool', toolCallId: call.id, name: tool.name, content: JSON.stringify(safeOutput) })
           }
         }

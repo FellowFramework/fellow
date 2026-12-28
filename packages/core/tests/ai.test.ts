@@ -517,6 +517,97 @@ describe('@fellowframework/core/ai', () => {
     expect(await used('streaming')).toBe(102) // 2 estimated for "hello", 100 for what was emitted
   })
 
+  test('binds human approvals to live witness state to prevent TOCTOU races', async () => {
+    configureCache(memoryStore())
+    let row = { id: 'doc-1', status: 'draft', updatedAt: '2026-12-28T00:00:00Z' }
+    let executed = 0
+    let seenStateDigest: string | undefined
+
+    const archive = defineAiTool({
+      name: 'docs.archive_cas',
+      description: 'Archive a document only if unchanged since approval',
+      input: z.object({ id: z.string() }),
+      requiresApproval: true,
+      async witness() {
+        return row
+      },
+      async execute(_input, ctx) {
+        executed++
+        seenStateDigest = ctx.stateDigest
+        return { archived: true }
+      },
+    })
+
+    let step = 0
+    const provider = createAiProvider({
+      name: 'mock',
+      model: 'm',
+      async generate() {
+        step++
+        if (step === 1) {
+          return { text: '', toolCalls: [{ id: 'c1', name: 'docs.archive_cas', arguments: { id: 'doc-1' } }] }
+        }
+        return { text: 'Archived' }
+      },
+    })
+    const agent = defineAgent({ id: 'cas-agent', provider, tools: [archive] })
+
+    // 1. `approvedTools` alone does not bypass a tool declaring `witness`.
+    step = 0
+    const paused = await agent.run('archive', { tenantId: 't1', approvedTools: ['docs.archive_cas'], onAudit: () => {} })
+    expect(paused.status).toBe('awaiting-approval')
+    expect(paused.pendingApproval?.stateDigest).toBeDefined()
+    expect(paused.pendingApproval?.digest).toBeDefined()
+    expect(executed).toBe(0)
+
+    // 2. Canonical key ordering produces the exact same stateDigest and digest.
+    row = { updatedAt: '2026-12-28T00:00:00Z', status: 'draft', id: 'doc-1' } as typeof row
+    step = 0
+    const samePause = await agent.run('archive', { tenantId: 't1', onAudit: () => {} })
+    expect(samePause.pendingApproval?.stateDigest).toBe(paused.pendingApproval?.stateDigest)
+    expect(samePause.pendingApproval?.digest).toBe(paused.pendingApproval?.digest)
+
+    // 3. Stale digest rejected with 409 ai.approval_state_changed when state drifted.
+    row = { id: 'doc-1', status: 'published', updatedAt: '2026-12-28T00:05:00Z' }
+    step = 0
+    await expect(
+      agent.run('archive', {
+        tenantId: 't1',
+        approvedTools: ['docs.archive_cas'],
+        approvedDigests: [paused.pendingApproval!.digest],
+        onAudit: () => {},
+      }),
+    ).rejects.toMatchObject({ code: 'ai.approval_state_changed', status: 409 })
+    expect(executed).toBe(0)
+
+    // 4. Interactive onApproval re-reads witness and aborts with 409 if mutated while waiting.
+    step = 0
+    await expect(
+      agent.run('archive', {
+        tenantId: 't1',
+        async onApproval() {
+          row = { id: 'doc-1', status: 'locked', updatedAt: '2026-12-28T00:06:00Z' }
+          return true
+        },
+        onAudit: () => {},
+      }),
+    ).rejects.toMatchObject({ code: 'ai.approval_state_changed', status: 409 })
+    expect(executed).toBe(0)
+
+    // 5. Fresh matching digest allows execution and passes stateDigest to execute().
+    step = 0
+    const fresh = await agent.run('archive', { tenantId: 't1', onAudit: () => {} })
+    step = 0
+    const done = await agent.run('archive', {
+      tenantId: 't1',
+      approvedDigests: [fresh.pendingApproval!.digest],
+      onAudit: () => {},
+    })
+    expect(done.status).toBe('completed')
+    expect(executed).toBe(1)
+    expect(seenStateDigest).toBe(fresh.pendingApproval?.stateDigest)
+  })
+
   test('buildVectorSearchSql validates identifiers and adds outer ORDER BY distance (pgvector#1089)', () => {
     const built = buildVectorSearchSql({
       table: 'docs_chunks',

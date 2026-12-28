@@ -42,6 +42,13 @@ compatibility. If one does not support the new version, `upgrade:check` reports 
 version (`fellow module:outdated`, `fellow module:install <id> --upgrade`) or wait for the publisher before
 upgrading. Ranges that are not a simple caret (`>=0.5 <0.6`, `~0.6.1`) are reported too, to change by hand.
 
+## 1.0.0-beta.21
+
+Nothing to change in the code. `fellow check` may report one more warning (and stop under `--strict`):
+
+- **FW-SQL-011** warns when a foreign key's referencing columns have no covering valid non-partial `btree` index (or single-column `hash` index), causing sequential scans on parent `DELETE`/`UPDATE`. Add the suggested index in a new migration, or answer intentional exceptions with `-- fellow:allow FW-SQL-011 <reason>`.
+- **AI tool approvals with `witness`:** existing tools without `witness` keep working with `approvedTools` unchanged; tools that add `witness` require `approvedDigests: [pending.digest]` or `onApproval` and return `409 ai.approval_state_changed` when witnessed state changes before execution.
+
 ## 1.0.0-beta.20
 
 Nothing to change in the code. `fellow check` may report more warnings (and stop under `--strict`):

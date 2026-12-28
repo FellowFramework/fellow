@@ -1,4 +1,5 @@
 import { getPool } from '@fellowframework/core'
+import { isSingleStatement, mainStatement, pieceAt, sqlWords } from '@fellowframework/core/project'
 
 export interface ExplainResult {
   readOnly: true
@@ -10,30 +11,47 @@ export interface ExplainResult {
 
 const DEFAULT_EXPLAIN_TIMEOUT_MS = 5_000
 
-const MUTATING_KEYWORDS =
-  /\b(?:insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|call|do|set|reset|vacuum|analyze|reindex|cluster|lock|listen|notify|unlisten|discard|begin|commit|rollback|prepare|execute|deallocate)\b/i
+const ALLOWED_STATEMENTS = new Set(['select', 'with', 'table'])
+const MUTATING_KEYWORDS = new Set([
+  'insert', 'update', 'delete', 'merge', 'drop', 'alter', 'create', 'truncate', 'grant', 'revoke', 'copy', 'call',
+  'do', 'set', 'reset', 'vacuum', 'analyze', 'reindex', 'cluster', 'lock', 'listen', 'notify', 'unlisten', 'discard',
+  'begin', 'commit', 'rollback', 'prepare', 'execute', 'deallocate',
+])
+const NON_FUNCTION_KEYWORDS = new Set([
+  'select', 'where', 'in', 'exists', 'any', 'all', 'values', 'case', 'cast', 'coalesce', 'nullif', 'filter', 'over', 'row', 'array',
+])
 
-function stripSqlComments(sql: string): string {
-  return sql.replace(/--[^\n]*/g, ' ').replace(/\/\*[\s\S]*?\*\//g, ' ')
-}
-
-/** Rejects anything that is not a single read-only SELECT / WITH / TABLE query. */
+/**
+ * Rejects anything that is not a single read-only SELECT / WITH / TABLE query.
+ * Uses the shared PostgreSQL lexical scanner (`pieceAt` / `sqlWords`) so nested block comments,
+ * `E'...'` escaped strings, dollar-quoted literals and quoted identifiers cannot confuse the check.
+ */
 export function assertReadOnlyQuery(rawSql: string): string {
-  const trimmed = rawSql.trim().replace(/;+\s*$/, '').trim()
+  const trimmed = rawSql.trim()
   if (!trimmed) throw new Error('SQL query is required.')
-  const cleaned = stripSqlComments(trimmed)
-  if (cleaned.includes(';')) {
+  for (let at = 0; at < trimmed.length; ) {
+    const piece = pieceAt(trimmed, at)
+    if (piece?.kind === 'comment' && piece.unclosed) {
+      throw new Error('db:explain rejected an unclosed SQL comment.')
+    }
+    at = piece?.end ?? at + 1
+  }
+  const words = sqlWords(trimmed)
+  if (words.length === 0) throw new Error('SQL query is required.')
+  if (!isSingleStatement(words)) {
     throw new Error('Only a single SQL statement is allowed in db:explain.')
   }
-  // Remove single-quoted string literals before keyword scanning so e.g. WHERE action = 'delete' passes.
-  const withoutStrings = cleaned.replace(/'(?:''|[^'])*'/g, "''")
-  if (!/^\s*(?:select|with|table)\b/i.test(withoutStrings)) {
+  const statement = words.at(-1)?.text === ';' ? trimmed.slice(0, words.at(-1)!.start).trim() : trimmed
+  const main = mainStatement(words)
+  if (!main || !ALLOWED_STATEMENTS.has(main.text)) {
     throw new Error('db:explain only accepts read-only SELECT, WITH, or TABLE queries.')
   }
-  if (MUTATING_KEYWORDS.test(withoutStrings)) {
-    throw new Error('db:explain rejected a mutating or session-changing SQL keyword.')
+  for (const word of words) {
+    if (!word.text.startsWith('"') && MUTATING_KEYWORDS.has(word.text)) {
+      throw new Error('db:explain rejected a mutating or session-changing SQL keyword.')
+    }
   }
-  return trimmed
+  return statement
 }
 
 function collectPlanNodes(node: unknown, out: Record<string, unknown>[] = []): Record<string, unknown>[] {
@@ -49,13 +67,11 @@ function collectPlanNodes(node: unknown, out: Record<string, unknown>[] = []): R
 }
 
 function extractCalledFunctions(sql: string): string[] {
-  const withoutStrings = stripSqlComments(sql).replace(/'(?:''|[^'])*'/g, "''")
+  const words = sqlWords(sql)
   const names = new Set<string>()
-  for (const match of withoutStrings.matchAll(/\b([a-z_][a-z0-9_]*)\s*\(/gi)) {
-    const fn = match[1]!.toLowerCase()
-    if (!['select', 'where', 'in', 'exists', 'any', 'all', 'values', 'case', 'cast', 'coalesce', 'nullif', 'filter', 'over', 'row', 'array'].includes(fn)) {
-      names.add(fn)
-    }
+  for (const word of words) {
+    if (word.text.startsWith('"') || word.text === ';' || NON_FUNCTION_KEYWORDS.has(word.text)) continue
+    if (/^\s*\(/.test(sql.slice(word.end))) names.add(word.text)
   }
   return [...names]
 }

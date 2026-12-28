@@ -64,6 +64,12 @@ describe('Bet 2: strictly read-only db:explain', () => {
     expect(() => assertReadOnlyQuery('SELECT 1; DROP TABLE notes')).toThrow()
     expect(() => assertReadOnlyQuery('SET app.tenant_id = \'x\'')).toThrow()
     expect(() => assertReadOnlyQuery('WITH d AS (DELETE FROM notes RETURNING *) SELECT * FROM d')).toThrow()
+    expect(assertReadOnlyQuery('SELECT /* /* nested */ delete */ 1')).toBe('SELECT /* /* nested */ delete */ 1')
+    expect(assertReadOnlyQuery('SELECT E\'foo\\\'; DROP TABLE notes --\'')).toBe('SELECT E\'foo\\\'; DROP TABLE notes --\'')
+    expect(assertReadOnlyQuery('SELECT $$delete from notes$$ AS label')).toBe('SELECT $$delete from notes$$ AS label')
+    expect(assertReadOnlyQuery('SELECT 1 AS "delete"')).toBe('SELECT 1 AS "delete"')
+    expect(() => assertReadOnlyQuery('SELECT /* /* unclosed */ 1')).toThrow()
+    expect(() => assertReadOnlyQuery('SELECT /* /* nested */ */ 1; DROP TABLE notes')).toThrow()
   })
 
   test.skipIf(!hasDb)('explainQuery returns JSON plan inside a read-only rolled-back transaction', async () => {

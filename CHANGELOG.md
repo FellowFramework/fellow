@@ -3,6 +3,20 @@
 All notable changes to Fellow Framework are recorded here. Each version's section becomes the notes of its GitHub
 release, created by the `release` workflow when the version reaches `main`.
 
+## 1.0.0-beta.21 (2026-12-28)
+
+Unindexed foreign keys are flagged before parent deletes trigger sequential scans, AI tool approvals can bind to live
+witness state against TOCTOU races, and the read-only query guard uses the shared PostgreSQL lexical scanner.
+
+### Added
+
+- **FW-SQL-011** (*Preview*, warning): a foreign key whose referencing columns are not covered by a valid non-partial `btree` index (or single-column `hash` index), risking sequential scans (and cascades/nulling) when deleting or updating a referenced parent row. Answer intentional small-table exceptions with `-- fellow:allow FW-SQL-011 <reason>`.
+- **`witness` and `approvedDigests` in `@fellowframework/core/ai`** (*Preview*): `AiTool.witness(input, ctx)` captures a canonical SHA-256 `stateDigest` bound into `pendingApproval.digest` before human approval. Tools declaring `witness` require `approvedDigests: [pending.digest]` or `onApproval`, and reject state drift with `409 ai.approval_state_changed` immediately before execution. `execute()` receives `ctx.stateDigest`, and audit entries record it.
+
+### Changed
+
+- **`assertReadOnlyQuery()` in `fellow db:explain` and `fellow db:query`** now reuses the shared PostgreSQL lexical scanner (`pieceAt`, `sqlWords`, `mainStatement`, `isSingleStatement` exported from `@fellowframework/core/project`), properly handling nested block comments, unclosed comments, `E'...'` escaped strings, dollar-quoted literals and quoted identifiers.
+
 ## 1.0.0-beta.20 (2026-12-27)
 
 Secrets are scanned before git is initialized, and route contracts warn when a tenant comes from the request body or a

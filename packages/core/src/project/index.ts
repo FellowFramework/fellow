@@ -15,6 +15,7 @@ export {
 } from './discovery'
 export { setFiles } from './files'
 export { rewriteReference } from './references'
+export { isSingleStatement, mainStatement, pieceAt, singleStatement, sqlWords, type SqlPiece, type SqlWord } from './sql-shape'
 export { analyzeMigration, type MigrationAnalysis } from './sql-analysis'
 export { acceptsApiKeys, validateProject } from './validator'
 export { OPS_PERMISSION } from '../permissions'

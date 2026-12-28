@@ -93,7 +93,7 @@ export interface SystemReport {
 }
 
 const CODE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-ROUTE-013', 'FW-ENTITY-002']
-const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-SQL-008', 'FW-SQL-009', 'FW-SQL-010', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']
+const DATABASE_RULES = ['FW-SQL-001', 'FW-SQL-002', 'FW-SQL-003', 'FW-SQL-008', 'FW-SQL-009', 'FW-SQL-010', 'FW-SQL-011', 'FW-ENTITY-002', 'FW-ENTITY-003', 'FW-JOB-002', 'FW-JOB-003']
 /** A database that answers slowly (another continent, a busy server) must not hold `fellow check` for minutes. */
 const LIMIT_MS = 15_000
 
@@ -483,6 +483,50 @@ async function checkStructure(connection: ReservedSQL, project: Project, add: (d
       message: enforced ? `Constraint "${name}" of "${table}" holds for new rows only: nobody has checked the ones that were there.` : `Constraint "${name}" of "${table}" is \`not enforced\`: PostgreSQL accepts rows that break it.`,
       suggestion: enforced ? `In a new migration: \`alter table ${table} validate constraint ${name}\`. It reads the table without stopping who writes to it.` : `Remove \`not enforced\`, or the constraint: \`alter table ${table} alter constraint ${name} enforced\` checks the rows and holds from then on.`,
       data: { table, constraint: name, enforced },
+    })
+  }
+
+  const ON_DELETE: Record<string, string> = { c: 'cascade', n: 'set null', d: 'set default', r: 'restrict', a: 'no action' }
+  const unindexed = (await connection.unsafe(`
+    select t.relname as table, r.relname as target, con.conname as name, con.confdeltype::text as on_delete,
+      array(select a.attname::text from unnest(con.conkey) with ordinality k(n, place) join pg_attribute a on a.attrelid = t.oid and a.attnum = k.n order by place) as columns
+    from pg_constraint con
+    join pg_class t on t.oid = con.conrelid
+    join pg_class r on r.oid = con.confrelid
+    join pg_namespace n on n.oid = t.relnamespace and n.nspname = current_schema()
+    where con.contype = 'f' and con.conparentid = 0 and t.relkind in ('r', 'p')
+      and t.relname not like 'fellow_%'
+      and not exists (
+        select 1
+        from pg_index ix
+        join pg_class i on i.oid = ix.indexrelid
+        join pg_am am on am.oid = i.relam
+        where ix.indrelid = con.conrelid
+          and ix.indisvalid
+          and ix.indisready
+          and ix.indpred is null
+          and (am.amname = 'btree' or (am.amname = 'hash' and cardinality(con.conkey) = 1))
+          and ix.indnkeyatts >= cardinality(con.conkey)
+          and (
+            select array_agg(k::int2)
+            from unnest(ix.indkey::int2[]) with ordinality as x(k, ord)
+            where ord <= cardinality(con.conkey) and k > 0
+          ) @> con.conkey
+      )
+    order by 1, 2, 3`)) as { table: string; target: string; name: string; on_delete: string; columns: string[] }[]
+  for (const row of unindexed) {
+    const columns = row.columns.join(', ')
+    const onDelete = ON_DELETE[row.on_delete] ?? row.on_delete
+    const actionNote = row.on_delete === 'c' ? ' and cascades the delete' : row.on_delete === 'n' ? ' and sets those columns to null' : row.on_delete === 'd' ? ' and sets those columns to their default' : ''
+    const indexName = `${row.table}_${row.columns.join('_')}_idx`
+    add({
+      id: 'FW-SQL-011',
+      severity: 'warning',
+      rule: 'foreign-key-has-index',
+      ...written(project, new RegExp(String.raw`\breferences\s+(?:"?\w+"?\.)?"?${row.target}\b(?<=\btable\s+(?:if\s+(?:not\s+)?exists\s+)?(?:only\s+)?"?${row.table}\b[^;]*)`, 'i')),
+      message: `Foreign key "${row.name}" on "${row.table}" (${columns}) referencing "${row.target}" has no covering index: deleting or updating a referenced row of "${row.target}" scans "${row.table}" sequentially${actionNote}.`,
+      suggestion: `Create it in a new migration: \`create index ${indexName} on ${row.table} (${columns});\`.`,
+      data: { table: row.table, constraint: row.name, columns: row.columns, references: row.target, onDelete },
     })
   }
 }

@@ -431,6 +431,51 @@ describe.skipIf(!DATABASE_URL)('the code against the database', () => {
     expect(of('FW-SQL-010').map(({ data, line }) => [data!.constraint, data!.enforced, line])).toEqual([['fwsys_lines_large', false, lineIn('fwsys_lines_large')], ['fwsys_lines_small', true, lineIn('fwsys_lines_small')]])
   })
 
+  test('a foreign key without a covering index is pointed out, and its suggestion covers it', async () => {
+    expect(of('FW-SQL-011').map(({ data, line }) => [data!.table, data!.columns, data!.references, data!.onDelete, line])).toEqual([
+      ['fwsys_lines', ['draft_id'], 'fwsys_drafts', 'set null', lineIn('fwsys_lines_draft')],
+      ['fwsys_lines', ['tenant_id', 'page_id'], 'fwsys_pages', 'no action', lineIn('foreign key (tenant_id, page_id)')],
+      ['fwsys_pages', ['note_id'], 'fwsys_notes', 'cascade', 3],
+      ['fwsys_pages', ['plan_id'], 'fwsys_plans', 'no action', 4],
+    ])
+    expect(of('FW-SQL-011')[0]!.message).toContain('sets those columns to null')
+    expect(of('FW-SQL-011')[2]!.message).toContain('cascades the delete')
+    const connection = await getPool().reserve()
+    try {
+      await connection`begin`
+      for (const { suggestion } of of('FW-SQL-011')) await connection.unsafe(/`(create index [^`]+)`/.exec(suggestion!)![1]!).simple()
+      const remaining = (await connection`
+        select con.conname as name from pg_constraint con
+        join pg_class t on t.oid = con.conrelid
+        where con.contype = 'f' and t.relname like 'fwsys_%'
+          and not exists (
+            select 1 from pg_index ix join pg_class i on i.oid = ix.indexrelid join pg_am am on am.oid = i.relam
+            where ix.indrelid = con.conrelid and ix.indisvalid and ix.indisready and ix.indpred is null
+              and am.amname = 'btree' and ix.indnkeyatts >= cardinality(con.conkey)
+              and (select array_agg(k::int2) from unnest(ix.indkey::int2[]) with ordinality as x(k, ord) where ord <= cardinality(con.conkey) and k > 0) @> con.conkey
+          )`) as { name: string }[]
+      expect(remaining).toEqual([])
+      // Verify a partial index or wrong leading column does not satisfy a single-column FK.
+      await connection.unsafe('drop index fwsys_lines_draft_id_idx').simple()
+      await connection.unsafe('create index fwsys_lines_draft_partial_idx on fwsys_lines (draft_id) where draft_id is not null').simple()
+      await connection.unsafe('create index fwsys_lines_tenant_draft_idx on fwsys_lines (tenant_id, draft_id)').simple()
+      const stillMissing = (await connection`
+        select con.conname as name from pg_constraint con
+        join pg_class t on t.oid = con.conrelid
+        where con.contype = 'f' and t.relname = 'fwsys_lines'
+          and not exists (
+            select 1 from pg_index ix join pg_class i on i.oid = ix.indexrelid join pg_am am on am.oid = i.relam
+            where ix.indrelid = con.conrelid and ix.indisvalid and ix.indisready and ix.indpred is null
+              and am.amname = 'btree' and ix.indnkeyatts >= cardinality(con.conkey)
+              and (select array_agg(k::int2) from unnest(ix.indkey::int2[]) with ordinality as x(k, ord) where ord <= cardinality(con.conkey) and k > 0) @> con.conkey
+          )`) as { name: string }[]
+      expect(stillMissing).toEqual([{ name: 'fwsys_lines_draft' }])
+    } finally {
+      await connection`rollback`
+      connection.release()
+    }
+  })
+
   test('an entity field without a column is pointed out, unless a query or the code fills it in', () => {
     expect(of('FW-ENTITY-002').map((item) => item.data)).toEqual([{ table: 'fwsys_plans', fields: ['price', 'path'] }])
   })
